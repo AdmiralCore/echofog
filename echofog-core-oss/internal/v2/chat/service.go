@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -226,9 +227,11 @@ type Service struct {
 	unauth map[[32]byte][]failure
 	// fresh marks accounts whose peer asked for a new session inside a message that opened
 	// (control Reset): the next attempt with them starts a fresh PQXDH (services.md 4.4).
-	fresh    map[[32]byte]bool
-	receiptN int
-	seq      uint64
+	fresh map[[32]byte]bool
+	// boxedStart: accounts whose session start was left in a mailbox, until when (call.go)
+	boxedStart map[[32]byte]int64
+	receiptN   int
+	seq        uint64
 }
 
 type failure struct {
@@ -327,7 +330,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
-		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}}
+		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
 	var after []byte
 	for {
 		var (
@@ -369,6 +372,13 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if err := s.scan(anewPrefix, func(e store.Entry) {
 		if len(e.Value) == 32 {
 			s.markFreshLocked([32]byte(e.Value))
+		}
+	}); err != nil {
+		return nil, err
+	}
+	if err := s.scan(boxedPrefix, func(e store.Entry) {
+		if len(e.Value) == 32+8 {
+			s.leftBoxedLocked([32]byte(e.Value[:32]), int64(binary.BigEndian.Uint64(e.Value[32:])))
 		}
 	}); err != nil {
 		return nil, err
@@ -580,6 +590,11 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 }
 
 func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
+	s.mu.Lock()
+	if s.renewLocked(it) {
+		delete(lookups, it.To) // looked up again, for a new start
+	}
+	s.mu.Unlock()
 	l, ok := lookups[it.To]
 	if !ok {
 		s.mu.Lock()
@@ -637,6 +652,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		_ = s.persist(it)
 		if it.Init {
 			_ = s.cfg.Store.Delete(anewKey(it.To)) // the new session is on its way with it
+			s.forgetBoxedLocked(it.To)
 		}
 		s.mu.Unlock()
 	}

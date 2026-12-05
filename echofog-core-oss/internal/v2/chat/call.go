@@ -8,6 +8,7 @@ package chat
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"time"
@@ -60,14 +61,70 @@ const anewPrefix = "anew:"
 
 func anewKey(node [32]byte) []byte { return []byte(anewPrefix + hex.EncodeToString(node[:])) }
 
+// boxedPrefix keys the accounts whose session start was left in a mailbox: the account and when the
+// mailbox gives it up, unix seconds.
+const boxedPrefix = "inbox:"
+
+func boxedKey(node [32]byte) []byte { return []byte(boxedPrefix + hex.EncodeToString(node[:])) }
+
+// lasts says whether the item is more than a thing of the moment: not a call signal, an announcement
+// or a receipt.
+func (it *item) lasts() bool { return it.Until == 0 && !it.Receipt }
+
 // dropOverLocked removes an item whose time is over: a call signal, an announcement or a receipt.
-// With one that starts the chat session goes all the recipient could learn the session from, unless
-// its envelope lies in a mailbox. s.mu is held.
+// With one that starts the chat session goes all the recipient could learn the session from. A mailbox
+// that has its envelope may still hand it over, so then the session is started anew only for something
+// that lasts, or when the mailbox has given the envelope up (renewLocked). s.mu is held.
 func (s *Service) dropOverLocked(it *item) {
-	lies := len(it.Env) > 0 && s.boxedLocked(it)
+	lies := it.Init && it.active() && len(it.Env) > 0 && s.boxedLocked(it)
+	until := time.Unix(it.Since, 0).Add(mailboxFor).Unix()
 	s.removeLocked(it)
+	for _, o := range s.items {
+		lies = lies && !(o.To == it.To && o.active() && o.lasts())
+	}
 	if !lies {
 		s.startAnewLocked(it)
+		return
+	}
+	s.leftBoxedLocked(it.To, until)
+	_ = s.cfg.Store.Put(boxedKey(it.To), binary.BigEndian.AppendUint64(append([]byte(nil), it.To[:]...), uint64(until)))
+}
+
+// leftBoxedLocked notes a start left in a mailbox until then. s.mu is held, or the service is not
+// running yet.
+func (s *Service) leftBoxedLocked(node [32]byte, until int64) {
+	if _, known := s.boxedStart[node]; !known && len(s.boxedStart) >= maxTrackedDevices {
+		for k := range s.boxedStart {
+			delete(s.boxedStart, k) // full: forget an arbitrary entry, never grow
+			break
+		}
+	}
+	s.boxedStart[node] = until
+}
+
+// renewLocked asks for a new session before it is sent, when its account has a start left in a mailbox
+// that it cannot count on, and says whether it did. s.mu is held.
+func (s *Service) renewLocked(it *item) bool {
+	until, left := s.boxedStart[it.To]
+	if !left || !it.lasts() && s.cfg.Now().Unix() < until {
+		return false
+	}
+	s.anewLocked(it.To)
+	return true
+}
+
+// anewLocked makes the next letter to node start the session anew, a restart in between or not. s.mu
+// is held.
+func (s *Service) anewLocked(node [32]byte) {
+	s.markFreshLocked(node)
+	_ = s.cfg.Store.Put(anewKey(node), node[:])
+	s.forgetBoxedLocked(node)
+}
+
+func (s *Service) forgetBoxedLocked(node [32]byte) {
+	if _, left := s.boxedStart[node]; left {
+		delete(s.boxedStart, node)
+		_ = s.cfg.Store.Delete(boxedKey(node))
 	}
 }
 
@@ -78,8 +135,7 @@ func (s *Service) startAnewLocked(it *item) {
 	if !it.Init || !it.active() {
 		return
 	}
-	s.markFreshLocked(it.To)
-	_ = s.cfg.Store.Put(anewKey(it.To), it.To[:])
+	s.anewLocked(it.To)
 	for _, o := range s.items {
 		if o != it && o.To == it.To && o.active() && len(o.Env) > 0 {
 			o.Env, o.Next = nil, s.cfg.Now().UnixNano()
