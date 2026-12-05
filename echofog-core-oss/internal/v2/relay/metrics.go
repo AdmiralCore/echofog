@@ -208,3 +208,19 @@ func (s *Server) LogMetrics(log *slog.Logger, now time.Time) {
 	}
 	log.Info("Relay node", attrs...)
 }
+
+// LogRefusals writes how many circuits the relay refused since the call before, by cause; nothing
+// when it refused none. The causes stay in this node's journal: a requester learns only "limit" or
+// "unavailable" (services.md §6.3).
+func (s *Server) LogRefusals(log *slog.Logger) {
+	now := [3]uint64{s.stats.LimitRefused.Load(), s.stats.TargetFull.Load(), s.stats.Refused.Load()}
+	s.mu.Lock()
+	before := s.refusalsLogged
+	s.refusalsLogged = now
+	s.mu.Unlock()
+	limit, full, all := now[0]-before[0], now[1]-before[1], now[2]-before[2]
+	if limit == 0 && all == 0 {
+		return
+	}
+	log.Info("relay: refused", "limit", limit, "target_full", full, "unavailable", all-min(full, all))
+}

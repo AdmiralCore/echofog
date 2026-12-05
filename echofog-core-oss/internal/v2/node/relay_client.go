@@ -464,6 +464,9 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 			r.events.Emit(Event{Kind: EventMeetSecretStale, At: r.clock.Now(), Contact: NodeID(card.NodeID),
 				Message: "a contact was not found at its anchor by its meeting secret: a fresh one may be needed"})
 		}
+		if ctx.Err() == nil {
+			r.noteCircuitRefused(NodeID(card.NodeID), len(anchors)+len(hops), err, atAnchor)
+		}
 		return nil, fmt.Errorf("node: relay dial: %w", err)
 	}
 	c.mu.Lock()

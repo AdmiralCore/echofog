@@ -211,6 +211,8 @@ type Server struct {
 	rdvDays map[uint32]map[regKey]struct{} // day → registrations that expire when it ends
 
 	stats Stats
+	// refusalsLogged are the refusals the journal has told of (metrics.go), under mu.
+	refusalsLogged [3]uint64
 	// tap, set by tests only, sees (and may change) every chunk R copies.
 	tap func(cid uint64, sender [32]byte, b []byte)
 	// probers are the nodes dialled back in the last ProbeEvery, probing the dials back at once.
@@ -239,6 +241,7 @@ type Stats struct {
 	Circuits         atomic.Int64
 	Refused          atomic.Uint64
 	LimitRefused     atomic.Uint64
+	TargetFull       atomic.Uint64 // of Refused: the session of the target or the pair was full
 	DatagramsDropped atomic.Uint64
 	Violations       atomic.Uint64
 	Forwarded        atomic.Uint64 // RELAY_DGRAM forwarded
@@ -640,6 +643,7 @@ func (s *Server) handleConnect(ctx context.Context, a Peer, st *mux.Stream, c Co
 	}
 	bp := t.Peer()
 	if !s.reserveTarget(a, bp, c.Mode) {
+		s.stats.TargetFull.Add(1) // for the journal of this node only: the requester is told nothing more
 		s.unavailable(ctx, st, c, start, delay, func() { s.unreserveRequester(a, c.Mode) })
 		return
 	}

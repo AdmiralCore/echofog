@@ -23,6 +23,15 @@ func relaysForOthers(p Profile) bool {
 // relayLimits returns the relay limits of the profile: mem_cap_mb allows at most 16 circuits.
 func relayLimits(p Profile) relay.Limits { return relay.Limits{MemCapMB: p.MemCapMB} }
 
+// anchorPerSession is how many circuits a server that relays carries for one session: a node that a
+// space of a hundred writes to is reached through its anchor by all of them at once. Others keep the
+// limit of services.md §6.5.
+const anchorPerSession = 256
+
+// anchorTotal is how many circuits an anchor carries in all: one node reached by many takes at most
+// an eighth of them.
+const anchorTotal = 8 * anchorPerSession
+
 // registerRelay registers relay/2 (T6.1) when the profile allows relaying for others. Otherwise the
 // service is not offered and a peer's CONNECT gets UNSUPPORTED like for any service the node lacks.
 func (r *Runtime) registerRelay() {
@@ -35,6 +44,16 @@ func (r *Runtime) registerRelay() {
 	// CodeServiceUnsupported.
 	serves := relaysForOthers(r.cfg.Profile)
 	limits := relayLimits(r.cfg.Profile)
+	if r.cfg.Profile.Platform == PlatformServer {
+		limits.PerSession = anchorPerSession
+		if r.cfg.RelayPerSession > 0 {
+			limits.PerSession = r.cfg.RelayPerSession
+		}
+		limits.Total = anchorTotal
+		if r.cfg.RelayTotal > 0 {
+			limits.Total = r.cfg.RelayTotal
+		}
+	}
 	if v := r.cfg.RelayServerLimits.PerCircuit; v != 0 {
 		limits.PerCircuit = v
 	}
@@ -82,6 +101,9 @@ func (r *Runtime) signReach(msg []byte) ([]byte, error) {
 // relayMetricsEvery is how often a node that serves relays writes what its circuits carry.
 const relayMetricsEvery = 5 * time.Second
 
+// relayRefusalsEvery is how often such a node writes how many circuits it refused, and why.
+const relayRefusalsEvery = time.Minute
+
 // logRelayMetrics writes a line a circuit that carries enough, and one for the node, every
 // relayMetricsEvery (STREAM-METRICS-1c). A node with no log writes nothing.
 func (r *Runtime) logRelayMetrics(srv *relay.Server) {
@@ -93,12 +115,16 @@ func (r *Runtime) logRelayMetrics(srv *relay.Server) {
 		defer r.wg.Done()
 		tick := time.NewTicker(relayMetricsEvery)
 		defer tick.Stop()
+		refusals := time.NewTicker(relayRefusalsEvery)
+		defer refusals.Stop()
 		for {
 			select {
 			case <-r.ctx.Done():
 				return
 			case now := <-tick.C:
 				srv.LogMetrics(r.log, now)
+			case <-refusals.C:
+				srv.LogRefusals(r.log)
 			}
 		}
 	}()

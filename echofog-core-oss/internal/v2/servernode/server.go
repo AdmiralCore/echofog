@@ -826,6 +826,9 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 			return nil, fmt.Errorf("%w: invitation suite %q", ErrConfig, suite)
 		}
 	}
+	if cfg.Relay != nil {
+		ncfg.RelayPerSession, ncfg.RelayTotal = cfg.Relay.PerSession, cfg.Relay.Total
+	}
 	rt, err := node.New(ncfg)
 	if err != nil {
 		return nil, fmt.Errorf("node: %w", err)

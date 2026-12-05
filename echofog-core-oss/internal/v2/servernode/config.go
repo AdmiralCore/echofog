@@ -71,6 +71,13 @@ type LimitsSpec struct {
 	Sessions int `json:"sessions,omitempty"`
 }
 
+// RelaySpec are the limits of the circuits the relay carries; a zero field keeps the anchor's number.
+type RelaySpec struct {
+	// PerSession is the circuits for one session, Total the circuits in all.
+	PerSession int `json:"per_session,omitempty"`
+	Total      int `json:"total,omitempty"`
+}
+
 // Config is server.json in the data directory.
 type Config struct {
 	Version int          `json:"version"`
@@ -80,6 +87,8 @@ type Config struct {
 	Visibility string `json:"visibility,omitempty"`
 	// Limits caps the node's own network use; nil means the defaults.
 	Limits *LimitsSpec `json:"limits,omitempty"`
+	// Relay sets the limits of the relayed circuits; nil means the defaults.
+	Relay *RelaySpec `json:"relay,omitempty"`
 	// InviteListen is the separate listener that invitations point to. Without it invitations are
 	// off.
 	InviteListen *ListenSpec `json:"invite_listen,omitempty"`
@@ -251,6 +260,9 @@ func (c *Config) Validate() error {
 			return bad("role %q twice", r)
 		}
 		seen[r] = true
+	}
+	if r := c.Relay; r != nil && (r.PerSession < 0 || r.Total < 0) {
+		return bad("relay limits must not be negative")
 	}
 	if len(c.Bootstrap) > bootstrap.MaxEntries {
 		return bad("%d bootstrap entries, want at most %d", len(c.Bootstrap), bootstrap.MaxEntries)
