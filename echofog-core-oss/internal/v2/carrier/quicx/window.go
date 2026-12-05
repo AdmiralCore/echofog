@@ -97,3 +97,6 @@ func BoundStreamWindows(c *quic.Config, b *WindowBudget) {
 	c.InitialStreamReceiveWindow, c.MaxStreamReceiveWindow = RelayStreamWindow, RelayStreamWindowMax
 	c.AllowStreamWindowIncrease, c.StreamCompleted = b.take, b.completed
 }
+
+// RelayGrownStreams is how many streams of one connection may be above their first window.
+const RelayGrownStreams = 8

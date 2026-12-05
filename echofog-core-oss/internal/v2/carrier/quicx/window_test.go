@@ -232,3 +232,48 @@ func TestRelayWindowBudget(t *testing.T) {
 		}
 	}
 }
+
+// One connection has at most RelayGrownStreams streams above their first window, so that it cannot
+// take the whole budget; a stream that is done leaves its place to another.
+func TestAConnectionGrowsOnlySoManyStreams(t *testing.T) {
+	const total, share = 64 << 20, RelayStreamWindowMax - RelayStreamWindow
+	b := NewWindowBudget(total)
+	from, to := windowPair(t, b)
+	type pair struct{ out, in *quic.Stream }
+	var grown []pair
+	for range RelayGrownStreams {
+		out, in := readStream(t, from, to, 3<<20)
+		grown = append(grown, pair{out, in})
+	}
+	full := total - b.Free()
+	if full == 0 || full > RelayGrownStreams*share {
+		t.Fatalf("%d streams took %d bytes of the budget", RelayGrownStreams, full)
+	}
+	for range 2 {
+		out, _ := readStream(t, from, to, 3<<20)
+		if took := total - b.Free(); took != full {
+			t.Fatalf("a stream past the limit took %d bytes of the budget", took-full)
+		}
+		if n := unread(out, 300*time.Millisecond); n > RelayStreamWindow+4<<10 {
+			t.Fatalf("a stream past the limit holds %d bytes unread", n)
+		}
+	}
+
+	first := grown[0]
+	first.out.CancelWrite(0)
+	first.in.CancelRead(0)
+	_ = first.in.Close()
+	first.out.CancelRead(0)
+	deadline := time.Now().Add(5 * time.Second)
+	for total-b.Free() == full {
+		if time.Now().After(deadline) {
+			t.Fatal("a stream that is done gave nothing back")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	before := b.Free()
+	readStream(t, from, to, 3<<20)
+	if b.Free() >= before {
+		t.Fatal("the place of a stream that is done is not taken by another")
+	}
+}
