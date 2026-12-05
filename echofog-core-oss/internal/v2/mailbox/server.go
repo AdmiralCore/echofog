@@ -90,6 +90,9 @@ func AnchorLimits() Limits {
 	l := DefaultLimits()
 	l.PrivateItems, l.PrivateBytes = 2000, 20<<20
 	l.QueuesPerNode = 256
+	l.TotalItems, l.TotalBytes = 1_000_000, 2<<30
+	// the author of a big space hands over a letter a member for each event
+	l.QuotaItemsPerDay, l.QuotaBytesPerDay = 50000, 512<<20
 	l.MaxWaiters = 50000
 	l.NewSessionsPerSecond = 200
 	l.ItemTTL, l.DedupeTTL = 14*24*time.Hour, 14*24*time.Hour
@@ -1238,8 +1241,11 @@ func (s *Server) isSelf(relay []byte) bool {
 const (
 	// MaxDialsPerMinute is how many new connections F makes for one sender session in a minute.
 	MaxDialsPerMinute = 10
-	// ForwardTimeout is the time F gives a forwarded deposit (services.md 5.1).
+	// ForwardTimeout is the time the sender gives a FORWARD (services.md 5.1).
 	ForwardTimeout = 20 * time.Second
+	// ForwardWait is the time F gives the next relay, short of the sender's, so that a silent one
+	// is told to the sender as a refusal (services.md 5.3).
+	ForwardWait = 15 * time.Second
 )
 
 // forwardOn is the role F: pass a FORWARD on to the mailbox relay it names. F cannot read the sealed
@@ -1307,8 +1313,9 @@ func (s *Server) forwardOn(ctx context.Context, p Peer, m Forward) (uint32, erro
 			return StatusRefused, nil
 		}
 		return ExternalStatus(r.st), nil
-	case <-s.aft(ForwardTimeout):
+	case <-s.aft(ForwardWait):
 		cancel()
+		s.log.Info("delivery: forward refused", "reason", "no answer of the next anchor", "relay", fmt.Sprintf("%x", m.Relay[:4]))
 		return StatusRefused, nil
 	case <-ctx.Done():
 		return StatusRefused, nil
@@ -1511,10 +1518,18 @@ type expiryDelta struct {
 }
 
 // pruneExpiredLocked walks the expiry index from the oldest entry and releases every item whose
-// logical lifetime has passed. It stops at the first live entry, so an idle queue costs one small
-// scan. The caller holds s.mu.
+// logical lifetime has passed. It stops at the first live entry, and with nothing expired reads that
+// entry alone: every request comes through here and every entry read is decrypted. The caller holds
+// s.mu.
 func (s *Server) pruneExpiredLocked(now time.Time) error {
 	nowNanos := now.UnixNano()
+	oldest, err := s.cfg.Store.Scan([]byte(expiryIndexPrefix), 1)
+	if err != nil || len(oldest) == 0 {
+		return err
+	}
+	if expires, _, _, _, _, err := parseExpiryKey(oldest[0].Key); err != nil || expires > nowNanos {
+		return err
+	}
 	var cursor []byte
 	for {
 		entries, err := s.cfg.Store.ScanFrom([]byte(expiryIndexPrefix), cursor, pruneBatch)

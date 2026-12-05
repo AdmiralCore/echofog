@@ -385,6 +385,8 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
    back as `DEPOSITED` through F. M applies the external-sender rule of §5.1 to a forwarded deposit.
    F returns 0, 1, 2, 3 and 6 unchanged and maps everything else to 4 (`refused`), including F's own
    `relay-unreachable` (5) (§5.1).
+   F waits 15 s for M, short of the sender's 20 s, and answers 4 (`refused`) when M has said nothing by then.
+   After 4 the sender tries one other forwarding relay, if it has one, and otherwise repeats later as usual.
 3. M keeps `SHA-256(sealed)` for 7 days; a repeated `sealed` is answered `stored` without storing a
    second copy (replays by F or an on-path party add nothing).
 4. The recipient fetches with `FETCH` (long-poll: `wait` ≤ 60 s) and deletes with `ACK` only after it
@@ -403,6 +405,8 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
   5000 items and 50 MiB per F node ID, 3 times that per diversity unit. At F, the same per day for each
   sender node ID. A new session or a new handshake does not reset a quota. A large F shares its quota
   among its users; F applies its own per-sender quotas so that one sender cannot exhaust it.
+  An anchor (a server that holds mail) takes 50 000 items and 512 MiB per node ID and day by default,
+  and 1 000 000 items and 2 GiB in total; its operator may set other numbers.
 - Codes: 0x100 `pow-invalid`.
 - Later: paid or token-gated deposits (rendezvous tokens, relay payment) in addition to proof of work,
   push notifications.

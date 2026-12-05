@@ -40,6 +40,18 @@ func (r *Runtime) registerMailbox() {
 	var limits *mailbox.Limits
 	if r.cfg.Profile.Platform == PlatformServer {
 		l := mailbox.AnchorLimits()
+		if r.cfg.MailboxTotalItems > 0 {
+			l.TotalItems = r.cfg.MailboxTotalItems
+		}
+		if r.cfg.MailboxTotalBytes > 0 {
+			l.TotalBytes = r.cfg.MailboxTotalBytes
+		}
+		if r.cfg.MailboxQuotaItemsPerDay > 0 {
+			l.QuotaItemsPerDay = r.cfg.MailboxQuotaItemsPerDay
+		}
+		if r.cfg.MailboxQuotaBytesPerDay > 0 {
+			l.QuotaBytesPerDay = r.cfg.MailboxQuotaBytesPerDay
+		}
 		limits = &l
 	} else if volunteer != nil {
 		l := mailbox.VolunteerLimits(volunteer.Disk, volunteer.TrafficPerDay)
