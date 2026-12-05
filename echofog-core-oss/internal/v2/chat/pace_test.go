@@ -97,6 +97,38 @@ func TestAStreamThatDoesNotOpenTakesNoTurn(t *testing.T) {
 	}
 }
 
+// A letter given up while it waits gives its turn back.
+func TestALetterGivenUpWhileItWaitsTakesNoTurn(t *testing.T) {
+	t.Parallel()
+	l, streams := answering(t)
+	letters(t, l, context.Background(), 1, DeliverRate*4/5)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	if _, err := l.Deliver(ctx, [32]byte{1}, []byte("e")); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	l.pace.mu.Lock()
+	defer l.pace.mu.Unlock()
+	if n := len(l.pace.turns[[32]byte{1}]); n != DeliverRate*4/5 || len(*streams) != n {
+		t.Fatalf("%d turns taken, %d streams", n, len(*streams))
+	}
+}
+
+// The service marks what a window says now, as it does a call.
+func TestAWindowsWordIsSentAsUrgent(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	before := l.urgentSends()
+	if _, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, Metadata: "now"}); err != nil {
+		t.Fatal(err)
+	}
+	w.pass(a, 10*time.Second)
+	a.svc.Wait()
+	if n := l.urgentSends() - before; n != 1 {
+		t.Fatalf("%d urgent sends, want the word", n)
+	}
+}
+
 // The service marks what a call says, and not a letter.
 func TestACallIsSentAsUrgent(t *testing.T) {
 	w, a, b, l := racing(t)

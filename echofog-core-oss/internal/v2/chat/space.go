@@ -86,9 +86,6 @@ func (s *Service) short(ctx context.Context, it *item) (silent bool) {
 	if !it.Sync {
 		ctx = look // the lookup and the answer of an event share the one SpaceWait
 	}
-	if it.Call || it.Wire {
-		ctx = urgent(ctx)
-	}
 	send, cancel := context.WithTimeout(ctx, wait)
 	got := make(chan answer, 1)
 	s.tails.Add(1)

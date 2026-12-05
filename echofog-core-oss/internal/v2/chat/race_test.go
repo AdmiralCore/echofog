@@ -23,7 +23,7 @@ type ways struct {
 	gate   map[[32]byte]chan struct{} // what a call waits for
 	// opened and calls count the sends over an open session and the calls
 	opened, calls int
-	urgent        int // the sends over an open session that were marked urgent
+	urgent        int // the sends that were marked urgent
 }
 
 func (l *ways) wait(ctx context.Context, ch chan struct{}) error {
@@ -70,6 +70,9 @@ func (l *ways) Deliver(ctx context.Context, device [32]byte, env []byte) (uint32
 	l.mu.Lock()
 	gate := l.gate[device]
 	l.calls++
+	if isUrgent(ctx) {
+		l.urgent++
+	}
 	l.mu.Unlock()
 	if err := l.wait(ctx, gate); err != nil {
 		return 0, err
