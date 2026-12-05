@@ -75,6 +75,7 @@ var cases = []struct {
 	{signaling.ActionStreamSubscribe, signaling.StreamSubscribePayload{StreamID: "s", Subscriber: pid(3), Profile: prof(3)}, func() any { return new(signaling.StreamSubscribePayload) }},
 	{signaling.ActionStreamUnsub, "s", func() any { return new(string) }},
 	{signaling.ActionPing, nil, nil},
+	{signaling.ActionRefInvalidate, signaling.RefInvalidatePayload{StreamID: "s", AfterTS: 0xfffffff0, SeenTS: 7}, func() any { return new(signaling.RefInvalidatePayload) }},
 	{signaling.ActionSyncRequest, nil, nil},
 	{signaling.ActionStreamReparent, signaling.ReparentPayload{StreamID: "s", Avoid: pid(3), Reason: "silent"}, func() any { return new(signaling.ReparentPayload) }},
 	{signaling.ActionReport, signaling.ReportPayload{Target: pid(4), Reason: "spam"}, func() any { return new(signaling.ReportPayload) }},
@@ -84,7 +85,7 @@ var cases = []struct {
 	{signaling.ActionKeyframeRequest, "s", func() any { return new(string) }},
 	{signaling.ActionKicked, "spam", func() any { return new(string) }},
 	{signaling.ActionNack, signaling.NackPayload{StreamID: "s", Lost: []media.NackEntry{{Seq: 10, Have: 3}, {Seq: 12}}}, func() any { return new(signaling.NackPayload) }},
-	{signaling.ActionStreamFeedback, signaling.StreamFeedbackPayload{StreamID: "s", Reports: []signaling.ViewerFeedback{{Viewer: pid(3), Level: 2, Kbps: 900, Loss: 0.25, DelayMs: 40}}, Layered: true}, func() any { return new(signaling.StreamFeedbackPayload) }},
+	{signaling.ActionStreamFeedback, signaling.StreamFeedbackPayload{StreamID: "s", Reports: []signaling.ViewerFeedback{{Viewer: pid(3), Level: 2, Kbps: 900, Loss: 0.25, DelayMs: 40, FirstLoss: 0.5}}, Layered: true}, func() any { return new(signaling.StreamFeedbackPayload) }},
 	{signaling.ActionStreamWeak, signaling.StreamWeakPayload{StreamID: "s", Weak: []types.PeerID{pid(4), pid(5)}}, func() any { return new(signaling.StreamWeakPayload) }},
 	{signaling.ActionMediaKey, signaling.MediaKeyPayload{KeyEpoch: 4, Eph: bytes.Repeat([]byte{1}, 32), Sealed: bytes.Repeat([]byte{2}, 60), Signers: map[types.PeerID][]byte{pid(2): bytes.Repeat([]byte{3}, 32), pid(3): bytes.Repeat([]byte{4}, 32)}}, func() any { return new(signaling.MediaKeyPayload) }},
 	{signaling.ActionMediaKeyAck, signaling.KeyAckPayload{Epoch: 4}, func() any { return new(signaling.KeyAckPayload) }},
@@ -120,8 +121,8 @@ func norm(t *testing.T, v any) string {
 
 // Every action survives v1 -> CallSignal -> canonical bytes -> CallSignal -> v1.
 func TestRoundTripAllActions(t *testing.T) {
-	if len(cases) != 33 { // 31 actions, and the join once more with a door ticket
-		t.Fatalf("%d cases, the v1 call has 32 actions (and a join with a ticket)", len(cases))
+	if len(cases) != 34 { // 32 actions, and the join once more with a door ticket
+		t.Fatalf("%d cases, the v1 call has 33 actions (and a join with a ticket)", len(cases))
 	}
 	for _, c := range cases {
 		t.Run(string(c.action), func(t *testing.T) {

@@ -201,6 +201,12 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) �
     it is not a departure, and a rotation would leave it unable to open what reaches it on return); the next join,
     leave or kick rotates. A member lost to a timeout stays known to the call until the call ends (it may come back) and
     can claim the lead like any member; the bound is per claim, so repeated claims climb 1024 at a time.
+    **SEC-CALL-3 (0.3.1).** A member of a call does not take the lead from a coordinator that is heard: members take
+    a claim only after their coordinator's silence, in the order of the standbys, or from the coordinator's own
+    handover; a coordinator believes in another half only as far as the members it lost (services §9.1). Residual,
+    not closable without consensus: when the coordinator is really gone any member can take the place, at the latest
+    after the last delay; in a call of two, a member that went silent is as large a half as the one left; whoever can
+    cut a member off from its coordinator altogether makes that silence; a member lost to a timeout stays known.
 27. **Revoked device without a DHT answer (CHAT-ADDR-1, accepted).** Chat/2 addresses a known contact from the card book
     and kept prekeys (chat-addressing.md). With no DHT answer, a **revoked device that is still held by someone keeps
     receiving new messages until a newer device list arrives by any path or the list expires (≤ 30 days)**: the refusal and

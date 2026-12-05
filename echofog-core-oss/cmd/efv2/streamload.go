@@ -50,6 +50,7 @@ type slConfig struct {
 	tracePath, streamID        string
 	quality                    string
 	scale                      float64
+	refSize                    float64
 	watch                      []string
 	duration, warmup           time.Duration
 	startAt                    int64
@@ -82,6 +83,7 @@ func cmdStreamload(args []string) error {
 	fs.StringVar(&c.streamID, "stream-id", "", "stream id (streamer; default screen_<name>)")
 	fs.StringVar(&c.quality, "quality", "1080p60", "quality preset the stream announces")
 	fs.Float64Var(&c.scale, "bitrate-scale", 1, "scale of the trace's frame sizes")
+	fs.Float64Var(&c.refSize, "ref-recovery", 0, "streamer: answer ref_invalidate with a recovery frame of this multiple of the mean P frame (0: it cannot, a keyframe)")
 	fs.StringVar(&watch, "watch", "", "stream ids to watch, comma separated (viewer)")
 	fs.DurationVar(&c.duration, "duration", 5*time.Minute, "how long to run after the start")
 	fs.DurationVar(&c.warmup, "warmup", 8*time.Second, "seconds after the first frame left out of the fps figures")
@@ -189,6 +191,7 @@ type slEncoder struct {
 	forceKey atomic.Bool
 	setRate  atomic.Uint64
 	keyReqs  atomic.Uint64
+	ref      *slRef // nil: it cannot recover without a keyframe
 }
 
 func (e *slEncoder) SetBitrate(bps uint64) {
@@ -429,7 +432,12 @@ func runStreamload(c slConfig) error {
 		enc = &slEncoder{log: log, baseBps: tr.Kbps * 1000 * c.scale, pacer: pacer}
 		enc.bps.Store(uint64(enc.baseBps))
 		pacer.bitrate.Store(uint64(enc.baseBps))
-		cm.SetLocalEncoder(bridge.RoleScreen, enc)
+		if c.refSize > 0 {
+			enc.ref = &slRef{fps: tr.FPS}
+			cm.SetLocalEncoder(bridge.RoleScreen, slRecEncoder{enc})
+		} else {
+			cm.SetLocalEncoder(bridge.RoleScreen, enc)
+		}
 		go playTrace(runCtx, log, tr, c, cm, pacer, enc, &play)
 	case "speaker":
 		go speak(runCtx, cm)
@@ -456,15 +464,21 @@ func waitFor(ctx context.Context, d time.Duration, ok func() bool) bool {
 // playTrace plays the trace in real time, looping, until the run ends.
 func playTrace(ctx context.Context, log *slog.Logger, tr *slTrace, c slConfig, cm *call.CallManager, pacer *slPacer, enc *slEncoder, play *slPlay) {
 	noise := slNoise()
-	var avgKey float64
-	var nk int
+	var avgKey, avgP float64
+	var nk, np int
 	for _, f := range tr.Frames {
 		if f.Key {
 			avgKey += float64(f.Size)
 			nk++
+		} else {
+			avgP += float64(f.Size)
+			np++
 		}
 	}
 	avgKey /= float64(max(nk, 1))
+	avgP /= float64(max(np, 1))
+	var carry bool // the next base frame is marked a recovery frame too
+	var carried uint32
 	// the capture sizes its packets as the app does (app_screen.go): one datagram each, never two
 	mtu := min(media.VideoUnitBudgetFor(len(c.streamID), callnet.MaxDatagram), 1200)
 	if v, err := strconv.Atoi(os.Getenv("SL_MTU")); err == nil && v > 200 { // experiments: a smaller packet than the app's
@@ -490,8 +504,22 @@ func playTrace(ctx context.Context, log *slog.Logger, tr *slTrace, c slConfig, c
 			f = slFrame{Size: int(avgKey), Key: true}
 			play.Forced.Add(1)
 		}
-		f.Size = int(float64(f.Size) * c.scale * enc.scale())
 		tid, disc := l1t3(i, f.Key)
+		pz.rec = nil
+		if enc.ref != nil {
+			base, recovery := enc.ref.next(f.Key)
+			switch {
+			case f.Key:
+				carry = false
+			case recovery:
+				f.Size = int(avgP * c.refSize)
+				pz.rec, carry, carried = &base, tid != 0, base
+			case carry && tid == 0:
+				base, carry = carried, false
+				pz.rec = &base
+			}
+		}
+		f.Size = int(float64(f.Size) * c.scale * enc.scale())
 		au := buildAU(f, uint32(i), time.Now().UnixNano(), tid, noise)
 		ts := uint32(uint64(i) * 90000 / uint64(tr.FPS))
 		pkts := pz.packets(au, ts, tid, disc, f.Key, true)
@@ -632,12 +660,16 @@ func slExtra(c slConfig, cm *call.CallManager, callStats func() any, muxStats fu
 	if len(vs) > 0 {
 		m["view"] = vs
 	}
+	if enc != nil && enc.ref != nil {
+		m["ref"] = enc.ref.counters()
+	}
 	if pacer != nil {
 		m["pacer_backlog"], m["pacer_max_delay_ms"] = pacer.Backlog(), pacer.MaxDelayNS.Load()/1e6
 		m["pacer_frames"], m["pacer_bytes"] = pacer.Frames.Load(), pacer.Bytes.Load()
 	}
 	if play != nil && c.role == "streamer" {
 		m["sent_frames"], m["sent_late"] = play.Frames.Load(), play.Late.Load()
+		m["forced"] = play.Forced.Load()
 	}
 	return m
 }

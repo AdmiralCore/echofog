@@ -150,7 +150,10 @@ type ActiveRoomState struct {
 	// keyframeUpOwed holds the streams we relay with a child's keyframe request that came inside
 	// keyframeMinInterval of our last request up: it goes up when the interval is over (keyframeTickLocked)
 	keyframeUpOwed map[string]struct{}
-	sendRate       sendRateState
+	// refUp holds what we pass up the streams we relay of ref_invalidate (manager_refinv.go)
+	refUp    map[string]*refUpState
+	refFrom  map[refChild][]time.Time // ref_invalidate taken from each child in the last second
+	sendRate sendRateState
 	// pressure is what the rate control reads as its own send queue (videoPressure); nil: the
 	// dispatcher's outbox. Only the stream simulator sets it, to its model of the carrier.
 	pressure func() (dropped uint64, backlog int)
@@ -164,6 +167,8 @@ type ActiveRoomState struct {
 	lastFeedback time.Time
 	// paths holds, for our own streams, each viewer's recent grades and whether it is weak
 	paths map[string]map[types.PeerID]*viewerPath
+	// the parity share of each local stream (fecshare.go)
+	fec map[string]*fecShare
 	// weakKeyframe is when a keyframe a weak viewer asked for was last passed on, by stream
 	weakKeyframe map[string]time.Time
 	// layers holds the temporal layers of each child on each stream we send on (layers.go), and
@@ -213,6 +218,12 @@ type ActiveRoomState struct {
 	// timedOut remembers members dropped for a network reason and the key epoch they had when
 	// dropped: one taken back in before any rotation still speaks the room's key (mediakey.go)
 	timedOut map[types.PeerID]uint64
+	// takenOver are those left out when this node took the lead: they count among the members it lost.
+	takenOver map[types.PeerID]bool
+	// leadSpoke is, for each coordinator this node took signals of the lead from, the latest time it stamped on
+	// one; handovers are those taken. Both last as long as the room: any member holds a copy of a handover.
+	leadSpoke map[types.PeerID]int64
+	handovers map[floodKey]bool
 	// The newest key handed out, for resends and for a member taken in while others confirm it,
 	// and the members that have not confirmed it yet (mediakey.go)
 	mediaKey          []byte
@@ -347,6 +358,9 @@ type CallManager struct {
 
 	// rewindCfg is what the app set for going back in a stream; a room takes it when it starts
 	rewindCfg rewindConfig
+
+	// refSrc is what our captures have sent, for ref_invalidate (manager_refinv.go)
+	refSrc refSources
 
 	keyframesServed atomic.Uint64
 	// key pictures asked of our own encoder by reason (PIC-KF-0)

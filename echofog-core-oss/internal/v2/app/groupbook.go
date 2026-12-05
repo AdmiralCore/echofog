@@ -463,7 +463,7 @@ const groupWebMarker = "/join/#group/"
 func (a *App) webInvite(link string) string {
 	host := a.cfg.JoinHost
 	prefix := invitePrefix(link)
-	if host == "" || strings.ContainsAny(host, "/?#@\\ ") || prefix == "" {
+	if !joinPageOK(host) || prefix == "" {
 		return ""
 	}
 	data := link[len(prefix):]
@@ -473,19 +473,25 @@ func (a *App) webInvite(link string) string {
 	return "https://" + host + groupWebMarker + data
 }
 
+// joinPageOK reports whether the text names a join page: a host, with the path of the page if it has one
+// (objects.DefaultJoinPage); no scheme, query, user part or fragment.
+func joinPageOK(page string) bool {
+	return page != "" && !strings.HasPrefix(page, "/") && !strings.Contains(page, "://") && !strings.ContainsAny(page, "?#@\\ ")
+}
+
 // groupWeb3 marks the data of a :3 link in the web form. The join page takes the same characters
 // either way, and the data of a :2 link always begins with "eyJ" (a JSON object).
 const groupWeb3 = "v3_"
 
-// unwebInvite turns the web form back into the app's: anything else comes back as it is. The host is
-// any host without a path, query, user part or fragment; the data must be in the fragment alone.
+// unwebInvite turns the web form back into the app's: anything else comes back as it is. The page is
+// any join page (joinPageOK); the data must be in the fragment alone.
 func unwebInvite(s string) string {
 	if !strings.HasPrefix(s, "https://") {
 		return s
 	}
 	rest := s[len("https://"):]
 	i := strings.Index(rest, groupWebMarker)
-	if i <= 0 || strings.ContainsAny(rest[:i], "/?#@\\ ") {
+	if i <= 0 || !joinPageOK(rest[:i]) {
 		return s
 	}
 	data := rest[i+len(groupWebMarker):]

@@ -113,6 +113,16 @@ func (s *Session) LinkInfo() (LinkInfo, bool) {
 	return info, true
 }
 
+// PathRTT is the active path's round trip; false without a path or before it was measured.
+func (s *Session) PathRTT() (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil || s.active.rtt <= 0 {
+		return 0, false
+	}
+	return s.active.rtt, true
+}
+
 // ActivePath names the path the session sends on; false without one.
 func (s *Session) ActivePath() (id uint64, kind PathKind, ok bool) {
 	select {

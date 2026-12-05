@@ -16,7 +16,12 @@ import (
 // the broadcaster has room for one child, so the second subscriber hangs below the first.
 func relayChain(t *testing.T, nodes []*testNode) {
 	t.Helper()
-	relay := nodes[1].cm
+	relayChainOn(t, nodes, nodes[1].cm)
+}
+
+// relayChainOn builds that tree in the engine of one node.
+func relayChainOn(t *testing.T, nodes []*testNode, relay *CallManager) {
+	t.Helper()
 	relay.mu.Lock()
 	defer relay.mu.Unlock()
 	e := relay.activeRoom.StreamEngine

@@ -218,12 +218,16 @@ type slPacketizer struct {
 	ssrc uint32
 	seq  uint16
 	pl   codecs.H264Payloader
+	rec  *uint32 // the frame being packed is a recovery frame that goes on from this timestamp
 }
 
 func (p *slPacketizer) packets(au []byte, ts uint32, tid uint8, discardable, key, layered bool) [][]byte {
 	room := p.mtu - 12
 	if layered {
 		room -= videolayer.ExtensionLen
+		if p.rec != nil {
+			room -= videolayer.RecoveryExtra
+		}
 	}
 	payloads := p.pl.Payload(uint16(room), au)
 	out := make([][]byte, 0, len(payloads))
@@ -236,6 +240,11 @@ func (p *slPacketizer) packets(au []byte, ts uint32, tid uint8, discardable, key
 			pkt.Header.Extension, pkt.Header.ExtensionProfile = true, 0xBEDE
 			if err := pkt.Header.SetExtension(videolayer.ExtensionID, m.Data()); err != nil {
 				continue
+			}
+			if p.rec != nil {
+				if err := pkt.Header.SetExtension(videolayer.RecoveryID, videolayer.RecoveryData(*p.rec)); err != nil {
+					continue
+				}
 			}
 		}
 		b, err := pkt.Marshal()

@@ -128,8 +128,9 @@ func CheckPhrase(phrase string) (string, error) {
 		return "", fmt.Errorf("a recovery phrase has 12 or 24 words, this one has %d", n)
 	}
 	for i, w := range words {
+		// the number only: the error reaches the journal, and a mistyped word is nearly the real one
 		if _, ok := bip39.GetWordIndex(w); !ok {
-			return "", fmt.Errorf("word %d (%q) is not in the recovery word list: check its spelling", i+1, w)
+			return "", fmt.Errorf("word %d is not in the recovery word list: check its spelling", i+1)
 		}
 	}
 	norm := strings.Join(words, " ")

@@ -50,8 +50,11 @@ const (
 type Feedback struct {
 	Level   Congestion
 	Kbps    int     // what arrived the first time, the rate the path carried
-	Loss    float64 // the share of units that did not come the first time
+	Loss    float64 // the share of units that had to be asked for
 	DelayMs int     // the queue: how far the window's delay is above the path's lowest
+	// FirstLoss is the share of units that did not come the first time: rebuilt from parity or asked for again,
+	// each once. It is what the parity share is chosen by: Loss alone falls as parity repairs more.
+	FirstLoss float64
 }
 
 // A loss the NACKs and the parity repair, with no queue building, is the path's random loss, not
@@ -112,6 +115,8 @@ type rxMeter struct {
 	newestTs  uint32  // the newest sealing time seen
 	units     float64 // units the stream moved on by in this window
 	lost      float64 // ... that had to be asked for
+	fixed     float64 // ... and that parity rebuilt before anybody asked
+	prevFixed float64
 	prevUnits float64 // the same for the window before
 	prevLost  float64
 	bytes     int
@@ -134,6 +139,7 @@ func (r *rxMeter) add(seq uint32, ts uint32, size int, now int64) {
 		// the first fragment, or the stream jumped: count from here on, keep the path's delay
 		r.started, r.highest, r.newestTs = true, seq, ts
 		r.units, r.lost, r.prevUnits, r.prevLost = 0, 0, 0, 0
+		r.fixed, r.prevFixed = 0, 0
 	}
 	if jump := int32(seq - r.highest); jump > 0 {
 		r.units += float64(jump)
@@ -164,6 +170,7 @@ func (r *rxMeter) window(interval time.Duration) Feedback {
 	if r.settle > 0 {
 		r.settle--
 		r.units, r.lost, r.prevUnits, r.prevLost = 0, 0, 0, 0
+		r.fixed, r.prevFixed = 0, 0
 		r.bytes, r.delaySum, r.delayN = 0, 0, 0
 		return fb
 	}
@@ -172,6 +179,7 @@ func (r *rxMeter) window(interval time.Duration) Feedback {
 	burst := 0.0
 	if units > 0 {
 		fb.Loss = min(1, lost/units)
+		fb.FirstLoss = min(1, (lost+r.fixed+r.prevFixed)/units)
 	}
 	if r.units >= feedbackMinUnits {
 		burst = min(1, r.lost/r.units)
@@ -188,8 +196,8 @@ func (r *rxMeter) window(interval time.Duration) Feedback {
 	fb.Level = congestionOf(fb.Loss, burst, units, lossKnown, fb.DelayMs, r.prevQ)
 	r.prevQ = fb.DelayMs
 	if r.units >= feedbackMinUnits/2 {
-		r.prevUnits, r.prevLost = r.units, r.lost
-		r.units, r.lost = 0, 0
+		r.prevUnits, r.prevLost, r.prevFixed = r.units, r.lost, r.fixed
+		r.units, r.lost, r.fixed = 0, 0, 0
 	}
 	r.bytes, r.delaySum, r.delayN = 0, 0, 0
 	return fb
@@ -240,6 +248,15 @@ func (m *rxMeters) lost(streamID string, units int) {
 	m.mu.Lock()
 	if r := m.meters[streamID]; r != nil {
 		r.lost += float64(units)
+	}
+	m.mu.Unlock()
+}
+
+// repaired counts units of a stream that parity rebuilt before they were asked for.
+func (m *rxMeters) repaired(streamID string, units int) {
+	m.mu.Lock()
+	if r := m.meters[streamID]; r != nil {
+		r.fixed += float64(units)
 	}
 	m.mu.Unlock()
 }
@@ -302,6 +319,7 @@ const pathSettleWindows = 2
 func (r *rxMeter) newPath() {
 	r.nBase, r.prevQ, r.settle = 0, 0, pathSettleWindows
 	r.units, r.lost, r.prevUnits, r.prevLost = 0, 0, 0, 0
+	r.fixed, r.prevFixed = 0, 0
 	r.delaySum, r.delayN = 0, 0
 }
 
@@ -323,4 +341,14 @@ func (d *MediaDispatcher) PathChanges(streamID string) int {
 	d.rx.mu.Lock()
 	defer d.rx.mu.Unlock()
 	return d.rx.changes[streamID]
+}
+
+// SetParityShare sets the parity a local stream goes out with, a share of its fragments; until it is set, rsShare.
+func (d *MediaDispatcher) SetParityShare(streamID string, share float64) {
+	d.fecTx.setShare(streamID, share)
+}
+
+// ParityShare is the share of parity a local stream goes out with.
+func (d *MediaDispatcher) ParityShare(streamID string) float64 {
+	return d.fecTx.share(streamID, rsShare)
 }

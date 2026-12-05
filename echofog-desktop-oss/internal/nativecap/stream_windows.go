@@ -64,6 +64,7 @@ type Stream struct {
 	ended  atomic.Bool // stopped by Stop, not by itself
 
 	wantKey atomic.Bool
+	wantRec atomic.Bool // a recovery frame is wanted: the next picture goes at once
 	// layersWanted is the count of temporal layers asked from outside, 0: all (layers_set_windows.go)
 	layersWanted atomic.Int32
 	bitrate      atomic.Uint64
@@ -214,6 +215,7 @@ func (s *Stream) run(ready chan<- error) {
 		return
 	}
 	defer d.close()
+	d.refWanted = s.o.RefRecovery
 	defer raiseStreamGPU(d)()
 	tg, err := target(s.o.Source)
 	if err != nil {
@@ -227,7 +229,7 @@ func (s *Stream) run(ready chan<- error) {
 	}
 	defer c.close()
 	top := Level{Width: s.o.Width, Height: s.o.Height, FPS: s.o.FPS, Kbps: s.o.BitrateKbps}
-	lad := newStreamLadder(top, s.o.Levels)
+	lad := s.startLadder(top)
 	sourceHz := refreshRate(tg)
 	lad.follow(top.FPS, sourceHz, s.viewerRates())
 	lv := lad.start(int(s.bitrate.Load()/1000), time.Now())
@@ -398,11 +400,7 @@ func (s *Stream) run(ready chan<- error) {
 				sourceHz = hz // the monitor's mode changed, or the window moved to another one
 			}
 			lad.follow(top.FPS, sourceHz, s.viewerRates())
-			s.mu.Lock()
-			avgQP := s.st.QPAvg
-			s.mu.Unlock()
-			lad.quantiser(avgQP, now)
-			if l, why, ok := lad.next(int(s.bitrate.Load()/1000), now); ok {
+			if l, why, ok := s.stepLadder(lad, now); ok {
 				if err := change(l, why); err != nil {
 					endErr = err
 				}
@@ -412,6 +410,24 @@ func (s *Stream) run(ready chan<- error) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// streamLadder is the ladder a running stream steps once a second. A type of its own: the loop cannot step one made
+// without the switches.
+type streamLadder struct{ *ladder }
+
+// startLadder is the ladder of this stream, as its switches have it.
+func (s *Stream) startLadder(top Level) streamLadder {
+	return streamLadder{newStreamLadder(top, s.o.Levels)}
+}
+
+// stepLadder gives the ladder the quantiser of the last second and the rate now, and reports the level to change to.
+func (s *Stream) stepLadder(lad streamLadder, now time.Time) (Level, string, bool) {
+	s.mu.Lock()
+	avgQP := s.st.QPAvg
+	s.mu.Unlock()
+	lad.quantiser(avgQP, now)
+	return lad.next(int(s.bitrate.Load()/1000), now)
 }
 
 // arrived counts the frames a FrameArrived event brought (got of them) and says whether a frame
@@ -435,7 +451,7 @@ func (s *Stream) beaten(now time.Time, clock *frameClock) bool {
 		s.st.Repeats++
 		s.mu.Unlock()
 	}
-	return beat || s.wantKey.Load()
+	return beat || s.wantKey.Load() || s.wantRec.Load()
 }
 
 // makeSlots creates the nv12Slots NV12 frames of w x h and their render target views on conv. The
@@ -520,6 +536,7 @@ func (s *Stream) send(d *device, conv *converter, c *wgcCapture) (bool, error) {
 	}
 	d.flush()
 	s.timing.addConvert(time.Since(convFrom))
+	s.wantRec.Store(false)
 	key := s.wantKey.Swap(false)
 	encFrom := time.Now()
 	if err := s.cur().encode(sl.tex, pts, key); err != nil {
@@ -590,7 +607,10 @@ func (s *Stream) onFrame(f encodedFrame) {
 	}
 	s.mu.Unlock()
 	s.account(f, time.Now())
-	ts := s.tsAt + uint32(f.pts/(time.Second/90000))
+	ts := s.rtpOf(f.pts)
+	if f.recovery {
+		f.layer.rec, f.layer.base = true, s.rtpOf(f.base)
+	}
 	s.pk.frame(f.layered, f.data, ts, f.layer, f.keyframe, s.pacer.push)
 }
 

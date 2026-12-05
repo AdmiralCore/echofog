@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -17,6 +18,13 @@ import (
 // webview would have sent, so viewers see no difference but the frame rate. Where it cannot run
 // (another system, Windows before 1903, no hardware encoder, any failure to start) the interface
 // shares through the webview as before.
+
+// The call recovers from a viewer's loss without a keyframe through the capture, where its encoder
+// can (call.RefEncoder in the core).
+var _ interface {
+	RefRecovery() bool
+	InvalidateRefs(afterTS uint32) bool
+} = (*nativecap.Stream)(nil)
 
 // screenRole is the capture role of a shared screen in the call (bridge.RoleScreen).
 const screenRole = "screen"
@@ -95,9 +103,10 @@ func (a *App) startNativeScreenLocked(streamID, sourceID, qualityID string, curs
 	var s *nativecap.Stream
 	s, err := nativecap.Start(nativecap.Options{
 		Source: sourceID, Width: q.w, Height: q.h, FPS: q.fps, BitrateKbps: q.kbps, Cursor: cursor,
-		MTU:     min(nodeAPI.CaptureRTPBudget(streamID), 1200),
-		Publish: func(p []byte) { nodeAPI.PublishCaptureRTP(screenRole, p) },
-		Levels:  levels,
+		MTU:         min(nodeAPI.CaptureRTPBudget(streamID), 1200),
+		Publish:     func(p []byte) { nodeAPI.PublishCaptureRTP(screenRole, p) },
+		Levels:      levels,
+		RefRecovery: screenRefRecovery(),
 		OnLevel: func(l nativecap.Level, why string) {
 			screenLog.Info("Native screen capture changed its level", "stream", streamID, "width", l.Width, "height", l.Height, "fps", l.FPS, "why", why)
 		},
@@ -131,8 +140,22 @@ func (a *App) startNativeScreenLocked(streamID, sourceID, qualityID string, curs
 	st := s.Stats()
 	screenLog.Info("Native screen capture started", "stream", streamID, "source", sourceKind(sourceID), "quality", qualityID,
 		"width", st.Width, "height", st.Height, "source_width", st.SourceWidth, "source_height", st.SourceHeight,
-		"fps", q.fps, "kbps", q.kbps, "encoder", st.Encoder, "adapter", st.Adapter, "temporal_layers", st.TemporalLayers)
+		"fps", q.fps, "kbps", q.kbps, "encoder", st.Encoder, "adapter", st.Adapter, "temporal_layers", st.TemporalLayers, "ref_recovery", s.RefRecovery())
 	return nil
+}
+
+// refRecoveryByDefault turns on recovery of a native screen stream without a keyframe (the NVIDIA
+// encoder). Off until it has been checked on real machines; ECHOFOG_REF_RECOVERY=1 or 0 overrides.
+const refRecoveryByDefault = false
+
+func screenRefRecovery() bool {
+	switch os.Getenv("ECHOFOG_REF_RECOVERY") {
+	case "1":
+		return true
+	case "0":
+		return false
+	}
+	return refRecoveryByDefault
 }
 
 // displayRateEvery is how often the refresh rate of the screen the app's window is on is looked at.

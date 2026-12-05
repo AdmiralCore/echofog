@@ -872,6 +872,7 @@ func (s *simRun) tick(now int64, at int) {
 		nd.lastFb = now
 		if nd.meter.started {
 			fb := nd.meter.window(min(since, 2*media.FeedbackInterval))
+			fb.FirstLoss = 0 // the model sends no parity, so none is asked for: fecshare_test.go holds the share
 			nd.own = fb.Level
 			if s.lies(at, now) {
 				fb = s.sc.HostileFb // what it tells, not what it has: its own layers still follow the truth

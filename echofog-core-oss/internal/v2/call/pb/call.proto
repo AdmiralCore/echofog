@@ -26,7 +26,8 @@ enum Action {
   ACTION_STREAM_ANNOUNCE = 3;
   ACTION_STREAM_CLOSE = 4;
   ACTION_STREAM_TREE_UPDATE = 5;
-  // Flooded, originated by the peer the payload is about.
+  // Flooded, originated by the winner the payload names, or by the coordinator that hands the lead over to the
+  // peer the payload names (services.md 9.1).
   ACTION_COORDINATOR_ELECTION = 6;
   ACTION_VAD_STATE = 7;
   // Join and its signed variants.
@@ -60,6 +61,9 @@ enum Action {
   // Flooded over the voice tree, originated by the coordinator of a call with a door: the door's part of
   // the manifest (services.md 9.4.6): the seats, the journal of those removed, the return graces.
   ACTION_DOOR_MANIFEST = 32;
+  // Hop-local, from a child to its parent on a stream's tree: pictures after after_ts were lost, code
+  // the next one without them (services.md 9.1).
+  ACTION_REF_INVALIDATE = 33;
 }
 
 // Signal is one SIGNAL frame body (services.md 9.1).
@@ -93,7 +97,7 @@ message CallSignal {
     // keyframe_request.
     string stream_id = 19;
     StreamManifest stream_manifest = 20;
-    // peer is the payload of coordinator_election (the winner) and parent_lost (the parent).
+    // peer is the payload of coordinator_election (who leads now) and parent_lost (the parent).
     bytes peer = 21;
     VADState vad = 22;
     Join join = 23;
@@ -110,6 +114,7 @@ message CallSignal {
     KeyAck media_key_ack = 33;
     DoorChallenge door_challenge = 34;
     DoorManifest door_manifest = 35;
+    RefInvalidate ref_invalidate = 36;
   }
 }
 
@@ -207,6 +212,17 @@ message StreamAnnounce {
   string codec = 8;
   string quality_id = 9;
   PeerNodeProfile profile = 10;
+  // ref_recovery says the broadcaster answers ref_invalidate; without it a viewer does not ask.
+  bool ref_recovery = 11;
+}
+
+// RefInvalidate mirrors signaling.RefInvalidatePayload. Both are RTP timestamps of the stream's video.
+message RefInvalidate {
+  string stream_id = 1;
+  // after_ts is the newest picture the asker has whole together with everything it refers to.
+  fixed32 after_ts = 2;
+  // seen_ts is the newest picture the asker has seen anything of.
+  fixed32 seen_ts = 3;
 }
 
 // StreamSubscribe mirrors signaling.StreamSubscribePayload.
@@ -306,6 +322,8 @@ message ViewerFeedback {
   int64 kbps = 3;
   float loss = 4;
   int64 delay_ms = 5;
+  // Share of video units that did not come the first time: rebuilt from parity or asked for again, each once.
+  float first_loss = 6;
 }
 
 // StreamWeak mirrors signaling.StreamWeakPayload.

@@ -140,7 +140,7 @@ func InitLang(dataDir string, cfg Config, lang string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := createProfile(dataDir, cfg, lang, phrase, 1); err != nil {
+	if _, err := createProfile(dataDir, cfg, lang, phrase); err != nil {
 		return "", err
 	}
 	return phrase, nil
@@ -152,14 +152,13 @@ func InitLang(dataDir string, cfg Config, lang string) (string, error) {
 // and a wrong phrase leaves the directory as it was.
 func Restore(dataDir string, cfg Config, lang, phrase string) (string, error) {
 	phrase = strings.Join(strings.Fields(strings.ToLower(phrase)), " ")
-	// Peers may still hold the device list of the lost server, and the highest seq wins. A list
-	// numbered by the time of issue in seconds replaces it (objects.md §3.2).
-	return createProfile(dataDir, cfg, lang, phrase, uint64(time.Now().Unix()))
+	return createProfile(dataDir, cfg, lang, phrase)
 }
 
-// createProfile writes the profile of the account of phrase with a new device, whose first device
-// list has the number listSeq, and returns the node ID.
-func createProfile(dataDir string, cfg Config, lang, phrase string, listSeq uint64) (string, error) {
+// createProfile writes the profile of the account of phrase with a new device and returns the node
+// ID. Its first device list is numbered by the clock: peers may still hold the list of a lost
+// server of this account, and the highest seq wins.
+func createProfile(dataDir string, cfg Config, lang, phrase string) (string, error) {
 	if err := cfg.Validate(); err != nil {
 		return "", err
 	}
@@ -201,7 +200,7 @@ func createProfile(dataDir string, cfg Config, lang, phrase string, listSeq uint
 		Version: fileVersion, Mnemonic: phrase,
 		DeviceSeed: hex.EncodeToString(seed), HsPrivate: hex.EncodeToString(hs), MaskPrivate: hex.EncodeToString(mask),
 		NodeID: hex.EncodeToString(nodeID[:]), DeviceID: hex.EncodeToString(deviceID[:]),
-		CreatedAt: now.Unix(), DeviceListSeq: listSeq, DeviceListNotAfter: uint64(now.Add(identity.DeviceListLifetime).Unix()),
+		CreatedAt: now.Unix(), DeviceListSeq: identity.NextDeviceListSeq(0, now), DeviceListNotAfter: uint64(now.Add(identity.DeviceListLifetime).Unix()),
 	}
 	// The store first: a profile whose store cannot be created is not a profile.
 	st, err := store.Open(store.Options{Dir: store.Path(dataDir), Key: account.StorageKey(), MemCapMB: node.DefaultProfile(node.PlatformServer).MemCapMB, Server: true})
@@ -294,7 +293,7 @@ func sealDeviceList(account *identity.Account, device *identity.Device, idf *ide
 		raw, err := account.SealDeviceList(idf.DeviceListSeq, idf.DeviceListNotAfter, entry)
 		return raw, false, err
 	}
-	seq := idf.DeviceListSeq + 1
+	seq := identity.NextDeviceListSeq(idf.DeviceListSeq, now)
 	notAfter := now.Add(identity.DeviceListLifetime)
 	raw, err := account.SealDeviceList(seq, uint64(notAfter.Unix()), entry)
 	if err != nil {

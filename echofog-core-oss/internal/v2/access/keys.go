@@ -148,6 +148,13 @@ func (m *Manager) keyCountsLocked() map[uint32]int {
 	return counts
 }
 
+func invitationKeysPerListener(shared bool) int {
+	if shared {
+		return SharedInvitationKeys
+	}
+	return KeysPerListener
+}
+
 // freeSlotLocked returns a listener slot that may hold one more invitation key (wire.md §2.1: at
 // most 8 live masking keys per listener).
 func (m *Manager) freeSlotLocked() (uint32, bool) {
@@ -155,7 +162,7 @@ func (m *Manager) freeSlotLocked() (uint32, bool) {
 	best := -1
 	for i := range m.listeners {
 		slot := uint32(i)
-		if counts[slot] >= KeysPerListener {
+		if counts[slot] >= m.perListener {
 			continue
 		}
 		if best < 0 || counts[slot] < counts[uint32(best)] {
@@ -201,7 +208,7 @@ func (m *Manager) keyForMintLocked(now time.Time, share bool) (*keyRecord, bool,
 		rec, err := m.newKeyLocked(keyInvitation, slot, now, 0, 0, 0)
 		return rec, true, err
 	}
-	return nil, false, fmt.Errorf("%w: all %d listeners hold %d keys", ErrKeyLimit, len(m.listeners), KeysPerListener)
+	return nil, false, fmt.Errorf("%w: all %d listeners hold %d keys", ErrKeyLimit, len(m.listeners), m.perListener)
 }
 
 // pruneInvitationKeysLocked removes keys no invitation can use any more. An expired invitation

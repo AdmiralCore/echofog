@@ -877,6 +877,20 @@ outside the call see neither (P8).
   a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
   room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move
   an admitted member's epoch at most 1024 ahead (SEC-CALL-2, security.md §4.26).
+- A claim from another coordinator is not taken while the receiver's own is heard (SEC-CALL-3). A member that was
+  admitted takes it only after its coordinator has been silent for half the coordinator watchdog's wait plus
+  `min(r, 3)` election waits, `r` being the claimant's place among the standbys of the manifest the member holds
+  (3 for a claimant not listed). A coordinator that left is silent at once. It probes its coordinator from a quarter
+  of the watchdog's wait. Exception: in a stage whose coordinator names no signer, a member that can sign.
+- A coordinator with members counts another half as `min(members it claims, members this coordinator lost)` and
+  yields only if that is more than its own members, or equal and the claim wins by epoch and device ID. An election
+  claims no members, and neither does a claimant that is still a member of this coordinator, until it is dropped
+  for silence. A coordinator alone in its call judges by epoch and ID as before.
+- **Handover.** `coordinator_election` whose `peer` differs from the sender is taken only from the coordinator the
+  receiver follows: the receiver moves to `peer` at the signal's `epoch` (at most 1024 ahead) and joins it. A
+  coordinator that yields floods it to its members before it goes. A handover is taken once in a call, and not if
+  its signed `timestamp` is older than that of a signal of the lead the receiver took from the same coordinator.
+  `peer` equal to the sender stays an election.
 - Bounds kept by the coordinator and the members: at most 8 streams and 8 stream announcements per broadcaster, at
   most 64 members in a call without a door (a call with a door has its 64 seats, §9.4.6). Past a bound the request
   is dropped and counted; the sender is not disconnected.
@@ -885,6 +899,16 @@ outside the call see neither (P8).
   raw clock; only call signalling applies the offset.
 - `CALL_SIGNAL` datagrams duplicate lossy signals (NACK, reports) for low latency. Timeout for
   request-like signals: 2 s.
+- `ref_invalidate` is a hop-local, lossy signal (also sent as a `CALL_SIGNAL` datagram, ≤ 200 bytes) from a child
+  to its parent on the stream's tree; from anyone else it is dropped. A viewer sends at most one per stream per
+  100 ms and 3 per loss, repeating no sooner than `max(RTT, 50 ms)`. A node accepts at most 4 per second per child
+  per stream. A relay passes the oldest `after_ts` of its children up, at most once per 100 ms. The broadcaster
+  ignores a request already covered by a recovery frame sent after `seen_ts` and answers one it cannot serve with a
+  keyframe, within the keyframe limits. `after_ts`/`base_ts` compare as RFC 3550 timestamps (wrapping); one further
+  than 2 s behind the newest is "cannot serve". A sender asks only for a stream announced with `ref_recovery`, and
+  falls back to `keyframe_request` when no recovery frame arrives in time. A recovery frame carries in each of its
+  RTP packets, inside the sealed unit, header extension element 11 (4 bytes, `base_ts`): it refers to no picture
+  newer than that.
 
 ### 9.2 Media packet v3
 
@@ -923,6 +947,36 @@ kind(u8) ‖ epoch(u8) ‖ sender(u8) ‖ stream(u8) ‖ gen(u8) ‖ seq(u32) �
   now. A datagram over that limit is refused at the send, never handed to a carrier that would drop it. The
   limit comes from the sender's own transport state and can only be lowered by the peer; a sender never
   cuts below 600 bytes, and refuses what does not fit a narrower path. The wire format is unchanged.
+
+#### Interim v1 media: stream video parity
+
+Until media v3 is connected (§9.3, interim v1 media), stream video is repaired by Reed-Solomon parity in v1 media
+packets of `kind` **0x07**. The v1 kinds 0x05 and 0x06 (XOR parities) are not sent and not read; a node that does not
+know 0x07 drops it as malformed, which costs it only the repair.
+
+- **Block.** Whole units of one layer class of one stream: at most 48 data fragments `k` in at most 7 runs, at most
+  16 parities `m`. A unit is never split between blocks. A sender closes a block at the end of a picture (RTP marker
+  or a new timestamp), when the next unit would not fit, or after 100 ms.
+- **Header.** As any v1 media packet: `seq` = the block's first unit, `frag_idx` = parity number `j` (0 … `m`−1),
+  `frag_count` = `m`, `broadcaster` and `stream_id` of the stream.
+- **Payload.** `[class:1][r:1]`, then `r` × `[Δseq:1][units:1][frags_per_unit:1]`, then the parity shard. `class`: 0 key
+  pictures, the base layer and unlayered video, 1 the middle layer, 2 the layers above. A run names `units` units
+  from `seq`+`Δseq` on, each of `frags_per_unit` fragments, all of them. The first `Δseq` is 0, runs ascend and do not
+  overlap, 1 ≤ `r` ≤ 7, `k` ≤ 48.
+- **Shards.** The data shard of a fragment is `[ts:4][len:2][ciphertext]` (its header timestamp, the length of its
+  sealed payload, the payload), padded with zeros to the longest of the block; the parity shard has that length.
+  Data fragments are numbered `i` = 0 … `k`−1 in the order of the runs. Arithmetic is in GF(256) with the polynomial
+  0x11D; parity `j` is the sum over `i` of shard `i` times 1/(`j` ⊕ (128+`i`)). Any `k` of the `k`+`m` give the block.
+- **Share.** A tenth of the block's fragments, rounded up, at least one (fixed for now).
+- **Receivers.** A parity is taken only from the node's current feeder on the stream's tree, and only if its
+  `broadcaster` is the stream's. It is not authenticated by itself: the first copy of a (`block`, `j`) is kept, and a
+  rebuilt fragment is treated as one that came from the parity's sender, authenticated with its unit before it is
+  relayed or played; one that does not authenticate waits for the real fragment.
+- **Relays** forward a parity to their children unchanged, leaving out the classes a child does not get, and repair
+  for themselves with it.
+- **Feedback.** `ViewerFeedback.first_loss` (call.proto, field 6; a share, 0 … 1) is the share of video units that did
+  not come the first time: completed with a fragment rebuilt from parity, or asked for again, each unit once. `loss`
+  keeps its meaning (units asked for). A receiver clamps both to 0 … 1; a node that does not send the field reports 0.
 
 ### 9.3 Batched source authentication
 

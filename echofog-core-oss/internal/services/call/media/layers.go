@@ -419,6 +419,7 @@ type gapGroup struct {
 	seqs   []uint32
 	expect int
 	got    int
+	upper  bool // no base unit among them: not worth a keyframe
 }
 
 // space is the numbering a delivered unit's path is measured in (feedback.go): the count of the
@@ -451,6 +452,7 @@ func (d *MediaDispatcher) gcLayersLocked(now time.Time) {
 			delete(d.renum, k)
 		}
 	}
+	d.dropGatesLocked(func(k sourceKey) bool { return !live(k.streamID) })
 	for k := range d.lastLayer {
 		if !live(k.streamID) {
 			delete(d.lastLayer, k)

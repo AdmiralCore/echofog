@@ -166,6 +166,11 @@ type Config struct {
 	// ContactListenerSources are built at Start like ListenerSources and treated like ContactListeners.
 	ContactListenerSources []ListenerSource
 	ListenerSources        []ListenerSource
+	// SharedAccessSources are built after ListenerSources and are public listeners like them. One
+	// socket answers contacts and invitations: with Access set, the runtime keeps its key set equal
+	// to the contacts keys plus the live invitation keys and opens no listeners of its own for the
+	// invitation slots. The access manager is then built with access.Config.SharedListener.
+	SharedAccessSources []ListenerSource
 	// Registry replaces the carrier suite registry (tests, a build without a suite).
 	Registry *carrier.Registry
 	// CarrierClock is the raw carrier clock for tests (AD13). Nil means the system clock. When a
@@ -464,6 +469,8 @@ type Runtime struct {
 	accessContactsSet bool
 	contactLs         []carrier.Listener
 	contactPrints     []accessKeyPrint
+	sharedLs          []carrier.Listener
+	sharedPrints      []accessKeyPrint
 	// admitMu guards admitted: the sessions that passed handleAccess with a pass. Only they get
 	// the peer card (objects.md §10.3); a session leaves the set when it ends or its pass dies.
 	admitMu  sync.Mutex
@@ -862,6 +869,26 @@ func (r *Runtime) Start(ctx context.Context) error {
 		}
 		listeners = append(listeners, l)
 	}
+	var sharedLs []carrier.Listener
+	for i, src := range r.cfg.SharedAccessSources {
+		if src == nil {
+			closeListeners(listeners)
+			_ = table.Close()
+			cancel()
+			r.mu.Unlock()
+			return fmt.Errorf("%w: shared listener source %d is nil", ErrConfig, i)
+		}
+		l, lerr := src.Listen(runCtx)
+		if lerr != nil {
+			closeListeners(listeners)
+			_ = table.Close()
+			cancel()
+			r.mu.Unlock()
+			return fmt.Errorf("node: building shared listener %d: %w", i, lerr)
+		}
+		listeners = append(listeners, l)
+		sharedLs = append(sharedLs, l)
+	}
 	var contactLs []carrier.Listener
 	for i, src := range r.cfg.ContactListenerSources {
 		if src == nil {
@@ -890,6 +917,8 @@ func (r *Runtime) Start(ctx context.Context) error {
 		contactLs = append(contactLs, l)
 	}
 	r.contactLs = contactLs
+	r.sharedLs = sharedLs
+	r.sharedPrints = nil
 	r.listeners = listeners
 	r.mu.Unlock()
 
@@ -921,7 +950,7 @@ func (r *Runtime) Start(ctx context.Context) error {
 		return fmt.Errorf("node: access listeners: %w", err)
 	}
 
-	r.startPortMapping(listeners[:len(r.cfg.Listeners)+len(r.cfg.ListenerSources)])
+	r.startPortMapping(listeners[:len(r.cfg.Listeners)+len(r.cfg.ListenerSources)+len(r.cfg.SharedAccessSources)])
 
 	for _, l := range listeners {
 		r.wg.Add(1)
