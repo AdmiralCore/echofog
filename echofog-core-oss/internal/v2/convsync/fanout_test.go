@@ -3,6 +3,7 @@ package convsync
 import (
 	"bytes"
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -301,5 +302,22 @@ func TestAnEventAfterTheFirstRoundHasRoundsOfItsOwn(t *testing.T) {
 	}
 	if len(rounds) != 2 {
 		t.Fatalf("%d rounds of the second event after the first event's were over", len(rounds))
+	}
+}
+
+// Letters that wait for a place when the engine stops are not dropped without a word.
+func TestTheLettersDroppedAtStopAreCounted(t *testing.T) {
+	c := newCluster(t, 2, 2)
+	e := c.members[0].e
+	e.cfg.Spawn = nil
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	for i := 0; i < asideSends+3; i++ {
+		e.later(func() { <-stop })
+	}
+	j := journalOf(t)
+	e.Stop()
+	if got := j.String(); !strings.Contains(got, "letters that waited were dropped") || !strings.Contains(got, "count=3") {
+		t.Fatalf("journal: %q", got)
 	}
 }

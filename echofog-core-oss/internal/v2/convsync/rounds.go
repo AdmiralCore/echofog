@@ -3,6 +3,7 @@ package convsync
 import (
 	"bytes"
 	"context"
+	"log/slog"
 	"math/rand/v2"
 	"slices"
 	"time"
@@ -123,6 +124,9 @@ func (e *Engine) Start() {
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if n := len(e.waiting); n > 0 {
+		slog.Warn("convsync: letters that waited were dropped at stop", "count", n)
+	}
 	e.rounds.running = false
 	e.stopped, e.waiting = true, nil
 	clear(e.news.again)
