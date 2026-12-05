@@ -154,3 +154,39 @@ func TestStreamWithoutRefRecovery(t *testing.T) {
 		t.Fatal("a closed session was called")
 	}
 }
+
+// With the layers of a running session lowered to one there is nothing a viewer could ask with.
+func TestNvencRefRecoveryGoesWithTheLayers(t *testing.T) {
+	e := stubEncoderNV(t, 3, 1, 0)
+	e.live.Store(1)
+	if e.refRecovery() || e.invalidateRefs(0, rtpTicks) {
+		t.Fatal("one layer, and recovery all the same")
+	}
+	if len(stubDropped()) != 0 {
+		t.Fatal("the driver was called")
+	}
+	e.live.Store(3)
+	if !e.refRecovery() {
+		t.Fatal("the layers are back")
+	}
+}
+
+// Recovery is off unless the stream asks for it: then the driver is not even asked what it can.
+func TestNvencRefRecoveryIsOffUnlessAsked(t *testing.T) {
+	e := stubEncoderNV(t, 3, 1, 0)
+	stubNV.Lock()
+	stubNV.asked = nil
+	stubNV.Unlock()
+	e.rfi.Store(false)
+	e.askRef(false)
+	stubNV.Lock()
+	asked := len(stubNV.asked)
+	stubNV.Unlock()
+	if e.refRecovery() || asked != 0 {
+		t.Fatalf("off: recovery %v, the driver asked %d times", e.refRecovery(), asked)
+	}
+	e.askRef(true)
+	if !e.refRecovery() {
+		t.Fatal("asked for, and not on")
+	}
+}

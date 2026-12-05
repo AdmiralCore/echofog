@@ -27,7 +27,17 @@ type refEnc struct {
 	off    bool // the device cannot
 }
 
-func (e *refEnc) RefRecovery() bool { return !e.off }
+func (e *refEnc) RefRecovery() bool {
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
+	return !e.off
+}
+
+func (e *refEnc) setOff(off bool) {
+	e.rmu.Lock()
+	defer e.rmu.Unlock()
+	e.off = off
+}
 
 func (e *refEnc) InvalidateRefs(after uint32) bool {
 	e.rmu.Lock()
@@ -306,4 +316,25 @@ func TestRefInvalidate_AKeyframeOnItsWayCovers(t *testing.T) {
 	assert.Equal(t, before, b.KeyframesServed())
 	refAsk(b, nodes[1].id, 497000, 503000, time.Now())
 	require.Eventually(t, func() bool { return len(enc.got()) == 1 }, time.Second, 5*time.Millisecond)
+}
+
+// An encoder that stops being able to recover, after a call its driver refused or with its layers
+// gone, is announced as such without anyone setting it again; and announced again when it can.
+func TestRefInvalidate_AnEncoderThatNoLongerCanIsAnnounced(t *testing.T) {
+	nodes, _, _ := signedRoom(t, 2)
+	b, v := nodes[0].cm, nodes[1].cm
+	enc := &refEnc{}
+	b.SetLocalEncoder(bridge.RoleScreen, enc)
+	q, _ := tree.QualityByID("1080p60")
+	require.NoError(t, b.StartStream("s1", "screen", q))
+	can := func() bool {
+		v.mu.RLock()
+		defer v.mu.RUnlock()
+		return v.activeRoom.Dispatcher.RefRecovery("s1")
+	}
+	require.Eventually(t, can, 3*time.Second, 10*time.Millisecond)
+	enc.setOff(true)
+	require.Eventually(t, func() bool { return !can() }, 2*time.Second, 10*time.Millisecond)
+	enc.setOff(false)
+	require.Eventually(t, can, 2*time.Second, 10*time.Millisecond)
 }

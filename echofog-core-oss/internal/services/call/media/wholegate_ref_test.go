@@ -296,3 +296,40 @@ func TestRefGate_AnOpeningKeyframeOutOfOrderCounts(t *testing.T) {
 	assert.Zero(t, g.losses.Load())
 	assert.Zero(t, a.count(), "the recovery frame came with the rest")
 }
+
+// The NACK is given a round trip and a half from its going out, 60 ms at least, before a recovery
+// is asked for.
+func TestRefGate_ARecoveryIsAskedOnlyAfterTheNackHadItsTime(t *testing.T) {
+	g, a := refViewer(t, layeredFrames(t, 10))
+	g.v.mu.Lock()
+	g.v.sampleRTTLocked("s1", 100*time.Millisecond)
+	g.v.mu.Unlock()
+	start := time.Now()
+	g.feed(t, frameLost(4))
+	require.Eventually(t, func() bool { return a.count() > 0 }, time.Second, 2*time.Millisecond)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	assert.GreaterOrEqual(t, a.at[0].Sub(start), 168*time.Millisecond)
+}
+
+// An ask the encoder could only refuse, with more frames newer than its window by the time it got
+// there, is not sent: the keyframe is asked for at once, and once.
+func TestRefGate_AnAskPastTheWindowIsAKeyframeAtOnce(t *testing.T) {
+	g, a := refViewer(t, layeredFrames(t, 40))
+	g.feed(t, frameLost(4))
+	require.Eventually(t, func() bool { return g.losses.Load() == 1 }, 200*time.Millisecond, 2*time.Millisecond)
+	time.Sleep(pastLossWait)
+	assert.Zero(t, a.count())
+	assert.Equal(t, int32(1), g.losses.Load(), "not another at the end of the wait")
+}
+
+// A repeat that has meanwhile fallen past the window is not sent either.
+func TestRefGate_ARepeatPastTheWindowIsAKeyframe(t *testing.T) {
+	g, a := refViewer(t, layeredFrames(t, 40))
+	g.feed(t, func(u gateUnitRaw) bool { return u.frame != 4 && u.frame < 12 })
+	require.Eventually(t, func() bool { return a.count() == 1 }, time.Second, 2*time.Millisecond)
+	g.feed(t, func(u gateUnitRaw) bool { return u.frame >= 12 })
+	time.Sleep(pastLossWait)
+	assert.Equal(t, 1, a.count())
+	assert.Equal(t, int32(1), g.losses.Load())
+}
