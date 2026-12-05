@@ -29,11 +29,11 @@ func TestAnAnnouncementThatLayOnTheWayDoesNotMoveARoomOverChat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tell(time.Now().Add(-time.Hour), "QQQQQQQQQQQ")
+	tell(w.clk.Now().Add(-time.Hour), "QQQQQQQQQQQ")
 	if roomOf(t, bob, id).CallID != b.CallID {
 		t.Fatal("an announcement of an hour ago moved a room just entered")
 	}
-	tell(time.Now(), "UUUUUUUUUUU")
+	tell(w.clk.Now(), "UUUUUUUUUUU")
 	if roomOf(t, bob, id).CallID != "call_older" {
 		t.Fatal("a fresh announcement did not move a room just entered")
 	}
