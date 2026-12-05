@@ -198,6 +198,7 @@ Edit `deploy/v2/.env`. The values that matter:
 | `ECHOFOG_ACME_ACCEPT_TOS` | `true` records your acceptance of the CA's terms. `false` refuses ACME and requires a certificate. |
 | `ECHOFOG_ACME_EMAIL` | Optional contact for ACME. |
 | `ECHOFOG_ACME_CHALLENGE` | Empty means `tls-alpn-01`, which needs TCP 443. `http-01` also needs TCP 80. The CA validates `tls-alpn-01` on port 443 of the domain, so a cover moved to another port needs `http-01` or a certificate. |
+| `ECHOFOG_GOMEMLIMIT` | The soft memory limit of the node, about 70 % of the memory the node may use (the smaller of the machine's and `mem_limit` in the compose file). The default `700MiB` fits `mem_limit: 1g` and a 1 GB machine. With more of both, raise it, for example `1400MiB` for 2 GB. |
 | `ECHOFOG_DATA_DIR` | Leave `/data`. The profile lives in the volume mounted there. |
 
 **The exit role.** `exit` in `ECHOFOG_ROLES` shares this server's connection: other people's traffic
