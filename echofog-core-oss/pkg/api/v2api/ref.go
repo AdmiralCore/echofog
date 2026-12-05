@@ -43,6 +43,17 @@ func (l LazyChat) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 	return rt.Chat().Send(ctx, to, m)
 }
 
+// SendSpace sends news of a space through the runtime's chat service: over an open session at once.
+func (l LazyChat) SendSpace(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) ([16]byte, error) {
+	rt := l.Ref.Get()
+	if rt == nil || rt.Chat() == nil {
+		return [16]byte{}, errors.New("chat is not running")
+	}
+	return rt.Chat().SendSpace(ctx, to, m)
+}
+
+var _ app.SpaceSendNet = LazyChat{}
+
 // SendCall queues a call signal through the runtime's chat service.
 func (l LazyChat) SendCall(to [32]byte, c *chatpb.CallSignal) ([16]byte, error) {
 	rt := l.Ref.Get()

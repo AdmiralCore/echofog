@@ -79,7 +79,7 @@ func largeGroup(t *testing.T, size, outside int) *cluster {
 	c.live = func(a, b [32]byte) bool { return a != b }
 	c.rosterOf(size, nil)
 	c.catchUp(size)
-	c.advance(time.Minute)
+	c.advance(activeFor + time.Minute) // the group is quiet again: nothing is checked or repeated
 	return c
 }
 
@@ -348,17 +348,20 @@ func TestAnnouncementsAreBoundedOnTheWayIn(t *testing.T) {
 	}
 }
 
-// While a group is active and the window is open, the node compares it with one online member at a
-// time, twice a minute: what both pushes and announcements missed comes within half a minute.
-func TestAnActiveGroupIsCheckedWhileTheWindowIsOpen(t *testing.T) {
+// While a group is active the node compares it with one online member at a time, twice a minute,
+// with a window or without: what both pushes and announcements missed comes within half a minute.
+// A stopped engine checks nothing.
+func TestAnActiveGroupIsCheckedWithoutAWindow(t *testing.T) {
 	c := newCluster(t, 10, 10)
-	c.live = func(a, b [32]byte) bool { return a != b }
 	c.rosterOf(10, nil)
 	miss := c.members[3].a.node
 	c.n.cut = func(_, to [32]byte) bool { return bytes.Equal(to[:], miss[:]) }
 	c.say(0, "missed")
 	c.advance(time.Second)
 	c.n.cut = nil
+	// sessions from now on: nothing was announced again before, so only the check can bring it
+	c.advance(10 * time.Second)
+	c.live = func(a, b [32]byte) bool { return a != b }
 	sent := c.watch()
 	hellos := func() (at []time.Time) {
 		for _, w := range *sent {
@@ -368,13 +371,7 @@ func TestAnActiveGroupIsCheckedWhileTheWindowIsOpen(t *testing.T) {
 		}
 		return
 	}
-	// the window has not said it is open
-	c.advance(2 * time.Minute)
-	if len(hellos()) != 0 || c.texts(3)["missed"] {
-		t.Fatalf("checked with the window closed: %d", len(hellos()))
-	}
-	c.members[3].e.SetWindowOpen(true)
-	c.members[3].e.SetWindowOpen(true) // focus comes again and again
+	c.members[3].e.markActive(c.group) // an event of the group was just heard of
 	c.advance(36 * time.Second)
 	if !c.texts(3)["missed"] {
 		t.Fatal("the missed message did not come")
@@ -389,17 +386,18 @@ func TestAnActiveGroupIsCheckedWhileTheWindowIsOpen(t *testing.T) {
 			t.Fatalf("two checks %v apart", d)
 		}
 	}
-	c.members[3].e.SetWindowOpen(false)
+	// ten quiet minutes: the group is not active any more
+	c.advance(10 * time.Minute)
 	n := len(hellos())
 	c.advance(2 * time.Minute)
 	if len(hellos()) != n {
-		t.Fatal("checked after the window was closed")
+		t.Fatalf("a quiet group was checked %d times", len(hellos())-n)
 	}
-	// ten quiet minutes: the group is not active any more
-	c.advance(10 * time.Minute)
-	c.members[3].e.SetWindowOpen(true)
+	c.members[3].e.markActive(c.group)
+	c.members[3].e.Stop()
+	n = len(hellos())
 	c.advance(2 * time.Minute)
 	if len(hellos()) != n {
-		t.Fatalf("a quiet group was checked %d times", len(hellos())-n)
+		t.Fatal("checked after the engine was stopped")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"slices"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -27,7 +28,12 @@ const (
 	MailLimit = 100
 	// asideSends bounds the letters being sent aside; past it the caller sends and so waits.
 	asideSends = 16
+	// maxWaiting bounds the letters of events that wait for a place aside; past it the
+	// comparisons bring the event.
+	maxWaiting = 1024
 )
+
+var errLettersWait = errors.New("convsync: too many letters wait")
 
 // inLetter says whether a message of the log whose body in the given field is n bytes long travels both
 // by chat/2 and in a letter to a member.
@@ -75,7 +81,7 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 	return out
 }
 
-// spawn runs f aside.
+// spawn runs f aside; with no place free the caller runs it and so waits.
 func (e *Engine) spawn(f func()) {
 	if e.cfg.Spawn != nil {
 		e.cfg.Spawn(f)
@@ -83,27 +89,64 @@ func (e *Engine) spawn(f func()) {
 	}
 	select {
 	case e.aside <- struct{}{}:
-		go func() {
-			defer func() { <-e.aside }()
-			f()
-		}()
+		go e.runAside(f)
 	default:
 		f()
 	}
 }
 
-// letter sends pm to the queue of a member, aside; what is not taken is written to the journal.
-func (e *Engine) letter(to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
-	e.spawn(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), letterTimeout)
-		defer cancel()
-		if err := e.cfg.Letters.SendMember(ctx, to, pm); err != nil {
-			LogUnsent(to.Node, pm, err)
-			if unsent != nil {
-				unsent()
-			}
+// later runs f aside and never in the caller: with no place free it waits for one. false: too many
+// wait already.
+func (e *Engine) later(f func()) bool {
+	if e.cfg.Spawn != nil {
+		e.cfg.Spawn(f)
+		return true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	select {
+	case e.aside <- struct{}{}:
+		go e.runAside(f)
+	default:
+		if len(e.waiting) >= maxWaiting {
+			return false
 		}
-	})
+		e.waiting = append(e.waiting, f)
+	}
+	return true
+}
+
+// runAside runs f in a place aside, then what waits for one, and frees the place.
+func (e *Engine) runAside(f func()) {
+	for {
+		f()
+		e.mu.Lock()
+		if len(e.waiting) == 0 {
+			<-e.aside
+			e.mu.Unlock()
+			return
+		}
+		f = e.waiting[0]
+		e.waiting = e.waiting[1:]
+		e.mu.Unlock()
+	}
+}
+
+// sendLetter writes pm into the queue of a member; what is not taken is written to the journal.
+func (e *Engine) sendLetter(to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
+	ctx, cancel := context.WithTimeout(context.Background(), letterTimeout)
+	defer cancel()
+	if err := e.cfg.Letters.SendMember(ctx, to, pm); err != nil {
+		LogUnsent(to.Node, pm, err)
+		if unsent != nil {
+			unsent()
+		}
+	}
+}
+
+// letter sends pm to the queue of a member, aside.
+func (e *Engine) letter(to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
+	e.spawn(func() { e.sendLetter(to, pm, unsent) })
 }
 
 // route sends a message about the group c to the account behind node: over its session while it has
@@ -127,7 +170,9 @@ func (e *Engine) writeAway(c convlog.Conv, members [][32]byte, pm *chatpb.Person
 	var rest [][32]byte
 	for _, pub := range members {
 		if to, ok := book[pub]; ok && !e.live(to.Node) {
-			e.letter(to, pm, nil)
+			if !e.later(func() { e.sendLetter(to, pm, nil) }) {
+				LogUnsent(to.Node, pm, errLettersWait)
+			}
 		} else {
 			rest = append(rest, pub)
 		}

@@ -112,17 +112,20 @@ func (e *Engine) Start() {
 		return
 	}
 	e.rounds.running, e.rounds.ticked, e.rounds.rounded = true, time.Time{}, time.Time{}
+	e.stopped = false
 	e.rounds.run++
 	run := e.rounds.run
 	e.mu.Unlock()
 	e.after(roundStart, func() { e.roundTick(run) })
 }
 
-// Stop ends them.
+// Stop ends them, the checks of active groups, the announcements again and the letters that wait.
 func (e *Engine) Stop() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.rounds.running = false
+	e.stopped, e.waiting = true, nil
+	clear(e.news.again)
 }
 
 func (e *Engine) roundTick(run uint64) {

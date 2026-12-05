@@ -279,7 +279,7 @@ func (s *Service) recover(ctx context.Context, all PeerAddresses, to [32]byte, e
 		unconfirmed = unconfirmed || it.To == to && it.Init && it.active()
 	}
 	s.mu.Unlock()
-	if _, err := s.put(to, addressRequest(), unconfirmed, true); err != nil {
+	if _, err := s.put(to, addressRequest(), unconfirmed, true, false); err != nil {
 		s.mu.Lock()
 		if a := s.asked[to]; a != nil && len(a.at) > 0 {
 			a.at, a.heard = a.at[:len(a.at)-1], true // not queued: the next failure asks again

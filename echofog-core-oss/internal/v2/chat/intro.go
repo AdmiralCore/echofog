@@ -120,7 +120,7 @@ func (s *Service) introduceAhead(to [32]byte, size int) error {
 	if talked || own == nil {
 		return nil
 	}
-	_, err := s.put(to, introLetter(own), false, false)
+	_, err := s.put(to, introLetter(own), false, false, false)
 	return err
 }
 
@@ -147,7 +147,7 @@ func (s *Service) answerAddressRequest(node [32]byte) {
 	}
 	s.mu.Unlock()
 	_ = s.cfg.Store.Delete(toldKey(node))
-	_, _ = s.put(node, introLetter(own), false, false)
+	_, _ = s.put(node, introLetter(own), false, false, false)
 }
 
 // noteCard asks node for its address again when a letter names another version of its card than the
