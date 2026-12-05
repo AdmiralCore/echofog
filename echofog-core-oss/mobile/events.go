@@ -125,10 +125,10 @@ func resyncEvent() string {
 	return event(map[string]any{"source": "mobile", "kind": "events.lost", "event": "efbridge:resync", "data": map[string]any{}})
 }
 
-// messageStateEvent is the desktop's message:state: a message of ours moved on.
-func messageStateEvent(id, state string) string {
-	return event(map[string]any{"source": "chat", "kind": "message.state", "event": "message:state",
-		"data": map[string]any{"id": id, "state": state}})
+// messageStateEvent is the desktop's message:state: a message of ours moved on. The data is the
+// desktop's own: the recipient, the state and, for "stale" and "expired", why.
+func messageStateEvent(d v2api.MessageStateDTO) string {
+	return event(map[string]any{"source": "chat", "kind": "message.state", "event": "message:state", "data": d})
 }
 
 func peerStateEvent(node string, online bool) string {

@@ -3,7 +3,6 @@ package mobile
 import (
 	"context"
 	"encoding/hex"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -66,8 +65,7 @@ func TestThePhoneIsToldThatItsMessageWasRead(t *testing.T) {
 	if err := host.app.ChatMarkRead(ctx, theirs, there); err != nil {
 		t.Fatal(err)
 	}
-	want := messageStateEvent(sent.ID, app.StateRead)
-	eventually(t, "the phone's screens are told it was read", func() bool { return slices.Contains(cb.all(), want) })
+	eventually(t, "the phone's screens are told it was read, and by whom", func() bool { return toldState(cb, hostHex, sent.ID, app.StateRead) })
 }
 
 // The setting of the window, under the same names: with it off the phone's reading is not told to the author.

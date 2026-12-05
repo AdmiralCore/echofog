@@ -118,7 +118,9 @@ func TestTheStateSignals(t *testing.T) {
 		Event string         `json:"event"`
 		Data  map[string]any `json:"data"`
 	}
-	if err := json.Unmarshal([]byte(messageStateEvent("ev1", "delivered")), &e); err != nil || e.Event != "message:state" || e.Data["id"] != "ev1" || e.Data["state"] != "delivered" {
+	stale := v2api.MessageStateDTO{PeerID: "p1", ID: "ev1", State: "stale", Reason: "why"}
+	if err := json.Unmarshal([]byte(messageStateEvent(stale)), &e); err != nil || e.Event != "message:state" || e.Data["id"] != "ev1" ||
+		e.Data["state"] != "stale" || e.Data["peer_id"] != "p1" || e.Data["reason"] != "why" {
 		t.Fatalf("message:state = %+v, %v", e, err)
 	}
 	var seen presence
