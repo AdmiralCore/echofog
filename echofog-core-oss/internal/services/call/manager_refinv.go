@@ -96,11 +96,17 @@ func (m *CallManager) noteSentRTP(role string, packet []byte) {
 	m.refSrc.byRole[role] = s
 }
 
-// sendRefInvalidate passes on what our dispatcher asks for a stream it watches.
+// sendRefInvalidate passes on what our dispatcher asks for a stream it watches; when we relay the
+// stream too, it goes with what our children ask, within the same interval.
 func (m *CallManager) sendRefInvalidate(streamID string, after, seen uint32) {
 	m.mu.Lock()
 	if room := m.activeRoom; room != nil && room.StreamEngine != nil {
-		m.refUpLocked(room, streamID, signaling.RefInvalidatePayload{StreamID: streamID, AfterTS: after, SeenTS: seen})
+		p := signaling.RefInvalidatePayload{StreamID: streamID, AfterTS: after, SeenTS: seen}
+		if len(room.StreamEngine.GetDownstream(streamID, m.selfID)) > 0 {
+			m.mergeRefUpLocked(room, p, m.now())
+		} else {
+			m.refUpLocked(room, streamID, p)
+		}
 	}
 	m.unlockAndFlush()
 }
@@ -148,6 +154,13 @@ func (m *CallManager) handleRefInvalidateLocked(room *ActiveRoomState, from type
 		m.serveRefLocked(room, id, captureRole(ann.MediaType), p, now)
 		return
 	}
+	m.mergeRefUpLocked(room, p, now)
+}
+
+// mergeRefUpLocked joins a ref_invalidate to what waits to go up its stream, and sends it if the
+// interval allows.
+func (m *CallManager) mergeRefUpLocked(room *ActiveRoomState, p signaling.RefInvalidatePayload, now time.Time) {
+	id := p.StreamID
 	if room.refUp == nil {
 		room.refUp = make(map[string]*refUpState)
 	}
