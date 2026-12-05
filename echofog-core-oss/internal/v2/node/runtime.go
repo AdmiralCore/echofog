@@ -234,6 +234,9 @@ type Config struct {
 	// RelayServerLimits overrides the limit per circuit of this node's relay (tests); zero keeps the
 	// limits of the profile.
 	RelayServerLimits relay.Limits
+	// RelayPerSession is how many circuits an anchor (a server that relays) carries for one session,
+	// as the node that asks and as the node that is asked for; zero keeps 256.
+	RelayPerSession int
 	// RelayRenewAt and RelayRenewDrain tune the replacement of a relay circuit before the relay's
 	// limit (tests); zero selects the defaults.
 	RelayRenewAt    uint64

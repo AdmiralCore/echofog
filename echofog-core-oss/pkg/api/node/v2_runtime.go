@@ -100,6 +100,11 @@ type v2Settings struct {
 		QuotaItemsPerDay int   `json:"quota_items_per_day,omitempty"`
 		QuotaBytesPerDay int64 `json:"quota_bytes_per_day,omitempty"`
 	} `json:"mailbox,omitzero"`
+	// Relay is how many circuits a server that relays carries for one session; zero keeps the anchor's
+	// default.
+	Relay struct {
+		PerSession int `json:"per_session,omitempty"`
+	} `json:"relay,omitzero"`
 }
 
 // releaseSetting is node.json "release": the release public keys the profile trusts (Ed25519, hex,
@@ -684,6 +689,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		MailboxTotalBytes:       set.Mailbox.TotalBytes,
 		MailboxQuotaItemsPerDay: set.Mailbox.QuotaItemsPerDay,
 		MailboxQuotaBytesPerDay: set.Mailbox.QuotaBytesPerDay,
+		RelayPerSession:         set.Relay.PerSession,
 	}
 	// the access manager keeps the passes of the people who came in by an invitation; it needs the
 	// listener the invitations are answered on (the first noise3 one). A hidden node cannot work without it.
