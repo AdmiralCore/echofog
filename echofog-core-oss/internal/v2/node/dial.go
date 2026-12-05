@@ -158,6 +158,7 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 	if err != nil {
 		return nil, Peer{}, err
 	}
+	r.noteFirstSession()
 	if opt.EntryNode {
 		r.noteEntrySession(est.SID)
 	}
@@ -282,6 +283,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 
 	attempt := firstAttempt(attempts)
 	var first mux.Carrier
+	var entryPause time.Duration // set for a listed entry while the node never had a session
 	switch {
 	case opt.Carrier != nil:
 		first = opt.Carrier
@@ -292,6 +294,9 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 		var rerr error
 		if opt.ownAnchor {
 			r.holdAnchorPairs(attempts) // before the reservation: a long window open already must end
+		}
+		if opt.ListEntry {
+			entryPause = r.holdFirstEntry(attempts)
 		}
 		if attempts, taken, rerr = run.admit(attempts); rerr != nil {
 			return nil, rerr
@@ -308,6 +313,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 				r.releaseReservations(reserved)
 			} else {
 				r.failReservations(ctx, reserved, epoch)
+				r.noteEntryRetry(entryPause, fmt.Errorf("%w: %w", errCarrierDial, err))
 			}
 			r.maybeClockCheck()
 			return nil, fmt.Errorf("%w: %w", errCarrierDial, err)
@@ -374,6 +380,7 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 				r.policy.Abandon(chosenPair)
 			case penalizeDial(err):
 				r.penalizeDialed(ctx, chosenPair, epoch)
+				r.noteEntryRetry(entryPause, err)
 			default:
 				r.policy.Release(chosenPair)
 			}

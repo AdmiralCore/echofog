@@ -116,6 +116,9 @@ type DialOpt struct {
 	// EntryNode marks a dial of a node the user's own entry list names (T5.5). A carrier pair that
 	// held such a session is backed off only briefly after it drops.
 	EntryNode bool
+	// ListEntry marks a dial of an entry of any list: the built-in one, the configured one or one that
+	// came with a link. Until the node has had a session, a lost try of it is paused only briefly.
+	ListEntry bool
 	// Timers replaces mux session timers of a session this call dials (session.WithTimers); zero
 	// fields keep the defaults. A session that exists already is taken as it is.
 	Timers mux.Timers

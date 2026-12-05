@@ -160,6 +160,7 @@ func (e *Entry) keeperConfig(log *slog.Logger, onChange func(LinkStatus), probe 
 		hasRoute:    e.HasRoute,
 		onChange:    onChange,
 		beginRun:    e.rt.BeginDialRun,
+		entryRetry:  e.rt.FirstEntryRetry,
 		networkChanged: func(c context.Context) error {
 			return e.rt.NetworkChanged(c, v2node.DialOpt{})
 		},

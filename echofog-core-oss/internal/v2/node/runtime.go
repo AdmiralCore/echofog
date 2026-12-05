@@ -354,6 +354,10 @@ type Runtime struct {
 	// entryPairs are the pairs that carried a session to a node of the user's entry list
 	// (DialOpt.EntryNode): their pauses after a drop are brief at first.
 	entryPairs map[session.Pair]struct{}
+	// firstPairs are the pairs of listed entries tried before the node had a session, each with its
+	// short pause (entryfirst.go); hadSession is set by the first one.
+	firstPairs map[session.Pair]time.Duration
+	hadSession atomic.Bool
 	// traces and sessionNumber are the journal of sessions (sessionlog.go), under pathsMu.
 	traces        map[[16]byte]*sessionTrace
 	sessionNumber uint64

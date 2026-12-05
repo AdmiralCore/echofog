@@ -31,6 +31,9 @@ var DialOwnAnchor = func(ctx context.Context, r *Runtime, device [32]byte) error
 	return err
 }
 
+// NoteFirstSession makes the node one that has had a session.
+var NoteFirstSession = func(r *Runtime) { r.noteFirstSession() }
+
 // MailBatch is how the letters of one answer reach the chat.
 var MailBatch = mailBatch
 

@@ -414,7 +414,10 @@ func (s *Service) logRefusal(e Entry, err error) {
 
 // userDial are the options of a dial of an entry: a line the user added is theirs to name
 // (Explicit), and its node is one of their entry nodes (EntryNode). The official list is neither.
-func userDial(user bool) node.DialOpt { return node.DialOpt{Explicit: user, EntryNode: user} }
+// A dial of any list is a ListEntry.
+func userDial(user bool) node.DialOpt {
+	return node.DialOpt{Explicit: user, EntryNode: user, ListEntry: true}
+}
 
 // own reports a line the user added by hand: neither the official list nor one that came with a link.
 func (e Entry) own() bool { return !e.Builtin && !e.FromLink }
@@ -424,6 +427,7 @@ func (e Entry) own() bool { return !e.Builtin && !e.FromLink }
 func checkDial(e Entry) node.DialOpt {
 	opt := userDial(e.own())
 	opt.EntryNode = opt.EntryNode && e.Listed
+	opt.ListEntry = false // a check is not a try to get in
 	return opt
 }
 

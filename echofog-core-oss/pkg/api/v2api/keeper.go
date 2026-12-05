@@ -59,6 +59,8 @@ const (
 	// two dial runs in it, whether the route is missing or the dials do not answer. A returned
 	// uplink is never held back by it.
 	v2KeeperAttemptsLimit = 2
+	// v2KeeperRetrySlack is how long after the pause of a listed entry ends the keeper dials it again.
+	v2KeeperRetrySlack = 200 * time.Millisecond
 	// v2KeeperMigrate bounds one Runtime.NetworkChanged call.
 	v2KeeperMigrate = 5 * time.Second
 )
@@ -225,6 +227,9 @@ type KeeperConfig struct {
 	// beginRun starts a dial run for one pass (v2node.Runtime.BeginDialRun): the pauses of a
 	// carrier pair wait until every candidate of the pass had its turn. Nil: no runs.
 	beginRun func(context.Context) (context.Context, func())
+	// entryRetry is how long until a listed entry may be tried again while the node never had a
+	// session (v2node.Runtime.FirstEntryRetry). The keeper dials then, outside its pause and budget.
+	entryRetry func() (time.Duration, bool)
 	// entrySession is the rule of a phone (E19-2, Р4): the keeper wants a session with the entry node,
 	// not any session. It says whether an entry node is named and whether a session with it lives, and
 	// gives the channel of that session's end. Nil: any session will do, as on the desktop.
@@ -363,6 +368,8 @@ type Keeper struct {
 	// wake asks the watcher to look now; forced makes the next step dial through the pause.
 	wake   chan struct{}
 	forced bool
+	// retry is set when next is the end of the pause of a listed entry (entryRetry).
+	retry bool
 	// The session with the entry node the keeper waits for (entrySession): its end channel, when the
 	// keeper first saw it, and whether it saw one.
 	entryEnd   <-chan struct{}
@@ -572,10 +579,10 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 		}
 		k.state = LinkStatus{State: LinkConnecting, Reason: reason}
 		// A returned uplink and a wake ignore the budget: the dial after them must happen at once.
-		budget := changed || cameOnline || forced || k.attemptBudgetLocked(now)
+		budget := changed || cameOnline || forced || k.retry || k.attemptBudgetLocked(now)
 		if budget && !k.running && !now.Before(k.next) {
 			dial = true
-			k.running = true
+			k.running, k.retry = true, false
 		}
 	}
 	k.mu.Unlock()
@@ -699,8 +706,13 @@ func (k *Keeper) dial(ctx context.Context) {
 
 	now := k.cfg.nowTime()
 	route := joined > 0 || k.cfg.anyRoute()
+	var wait time.Duration
+	retry := false
+	if joined == 0 && k.cfg.entryRetry != nil {
+		wait, retry = k.cfg.entryRetry()
+	}
 	k.mu.Lock()
-	k.running = false
+	k.running, k.retry = false, false
 	switch {
 	case joined > 0:
 		k.backoff, k.next = 0, time.Time{}
@@ -713,8 +725,12 @@ func (k *Keeper) dial(ctx context.Context) {
 		k.backoff, k.next = 0, time.Time{}
 		k.state = LinkStatus{State: LinkNoEntry}
 	default:
-		k.backoff = k.cfg.grow(k.backoff)
-		k.next = now.Add(k.cfg.spread(k.backoff))
+		if retry {
+			k.retry, k.next = true, now.Add(wait+v2KeeperRetrySlack)
+		} else {
+			k.backoff = k.cfg.grow(k.backoff)
+			k.next = now.Add(k.cfg.spread(k.backoff))
+		}
 		k.state = LinkStatus{State: LinkConnecting, Reason: class}
 	}
 	k.mu.Unlock()
