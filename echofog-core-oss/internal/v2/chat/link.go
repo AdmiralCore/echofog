@@ -21,7 +21,8 @@ type StreamLink struct {
 	// After is the timer (AD13); nil means time.After.
 	After func(d time.Duration) <-chan time.Time
 
-	req atomic.Uint64
+	req  atomic.Uint64
+	pace pacer
 }
 
 // ErrNoAnswer is a DELIVER that got no DELIVERED: closed, timed out or answered with another frame.
@@ -41,8 +42,24 @@ func (l *StreamLink) DeliverOpen(ctx context.Context, device [32]byte, envelope 
 }
 
 func (l *StreamLink) deliver(ctx context.Context, open func(context.Context, [32]byte) (Stream, error), device [32]byte, envelope []byte) (uint32, error) {
+	// the turn comes before the stream: one opened does not stand idle
+	at, ok := l.pace.take(ctx, device, time.Now())
+	if !ok {
+		return 0, ErrNotConnected // no time to wait for it: nothing is tried
+	}
+	if d := time.Until(at); d > 0 {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			l.pace.giveBack(device, at)
+			return 0, ctx.Err()
+		}
+	}
 	st, err := open(ctx, device)
 	if err != nil {
+		l.pace.giveBack(device, at)
 		return 0, err
 	}
 	req := l.req.Add(1)

@@ -161,6 +161,9 @@ func (s *Service) spent(it *item) bool {
 // inTime bounds one try to send the item: that of an item of a limited time ends with it, and none is
 // made after it. It does not remove the item: that is for who has the account (attempt, pick).
 func (s *Service) inTime(ctx context.Context, it *item) (context.Context, context.CancelFunc, error) {
+	if it.Call || it.Wire {
+		ctx = urgent(ctx)
+	}
 	if it.Until == 0 {
 		return ctx, func() {}, nil
 	}
