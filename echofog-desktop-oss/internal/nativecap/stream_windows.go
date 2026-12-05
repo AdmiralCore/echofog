@@ -416,6 +416,17 @@ func (s *Stream) run(ready chan<- error) {
 	}
 }
 
+// streamLadder is the ladder a running stream steps once a second.
+type streamLadder struct{ *ladder }
+
+func (s *Stream) startLadder(top Level) streamLadder {
+	return streamLadder{newLadder(top, s.o.Levels)}
+}
+
+func (s *Stream) stepLadder(lad streamLadder, now time.Time) (Level, string, bool) {
+	return Level{}, "", false
+}
+
 // arrived counts the frames a FrameArrived event brought (got of them) and says whether a frame
 // goes out now, for a beat that was owed.
 func (s *Stream) arrived(got int, clock *frameClock) bool {
