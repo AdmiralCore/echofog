@@ -67,20 +67,20 @@ const boxedPrefix = "inbox:"
 
 func boxedKey(node [32]byte) []byte { return []byte(boxedPrefix + hex.EncodeToString(node[:])) }
 
-// lasts says whether the item is more than a thing of the moment: not a call signal, an announcement
-// or a receipt.
-func (it *item) lasts() bool { return it.Until == 0 && !it.Receipt }
+// renews says whether the item must not count on a start left in a mailbox: what lasts, and what asks
+// for an answer at once, a call signal or a request for the address. An announcement and a receipt may.
+func (it *item) renews() bool { return it.Call || it.Recovery || it.Until == 0 && !it.Receipt }
 
 // dropOverLocked removes an item whose time is over: a call signal, an announcement or a receipt.
 // With one that starts the chat session goes all the recipient could learn the session from. A mailbox
 // that has its envelope may still hand it over, so then the session is started anew only for something
-// that lasts, or when the mailbox has given the envelope up (renewLocked). s.mu is held.
+// that cannot count on that (renews), or when the mailbox has given the envelope up (renewLocked). s.mu is held.
 func (s *Service) dropOverLocked(it *item) {
 	lies := it.Init && it.active() && len(it.Env) > 0 && s.boxedLocked(it)
 	until := time.Unix(it.Since, 0).Add(mailboxFor).Unix()
 	s.removeLocked(it)
 	for _, o := range s.items {
-		lies = lies && !(o.To == it.To && o.active() && o.lasts())
+		lies = lies && !(o.To == it.To && o.active() && o.renews())
 	}
 	if !lies {
 		s.startAnewLocked(it)
@@ -106,7 +106,7 @@ func (s *Service) leftBoxedLocked(node [32]byte, until int64) {
 // that it cannot count on, and says whether it did. s.mu is held.
 func (s *Service) renewLocked(it *item) bool {
 	until, left := s.boxedStart[it.To]
-	if !left || !it.lasts() && s.cfg.Now().Unix() < until {
+	if !left || !it.renews() && s.cfg.Now().Unix() < until {
 		return false
 	}
 	s.anewLocked(it.To)
