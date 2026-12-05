@@ -198,7 +198,8 @@ func AcceptCarrier(ctx context.Context, c mux.Carrier, cfg AcceptConfig) (*Estab
 	local.Features = FeaturesFor(local.Features, cfg.LowPower)
 	observed := cfg.Observed
 	if len(observed) == 0 && cfg.Kind == mux.PathDirect {
-		if ra := remoteOf(c); ra.IsValid() {
+		// without a port (a client address header carries none) it is no address to report
+		if ra := remoteOf(c); ra.IsValid() && ra.Port() != 0 {
 			observed = frame.AppendObservedAddr(nil, ra)
 		}
 	}

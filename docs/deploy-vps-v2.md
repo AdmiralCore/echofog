@@ -254,8 +254,8 @@ The header is read only on a connection that comes from one of `trusted_proxies`
 arrives once and holds one IP address; lists such as `X-Forwarded-For` with several entries are
 refused. Anything else leaves the caller without an address, and a bad header from a trusted network
 is logged at most once a minute. The address is used by the per-address limits, the mailbox quota and
-the peer book. The header carries no port, so it does not yet help direct connections or the client's
-detection of its own public address.
+the peer book. The header carries no port, so for clients behind the CDN the node sends neither the
+observed address (`observed`) nor the address for a direct connection (`PEER_ADDR`).
 
 ### Entry lines, the link and its file
 
