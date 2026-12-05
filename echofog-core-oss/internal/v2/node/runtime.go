@@ -426,6 +426,8 @@ type Runtime struct {
 	anchorDialHook func(BootstrapTarget) DialOpt
 	// anchorDialTerm replaces ownAnchorDialTerm in tests; 0: the built one.
 	anchorDialTerm time.Duration
+	// dialTerm replaces dialFlightTerm in tests; 0: the built one.
+	dialTerm time.Duration
 	// reachWaiting holds the nonces of the reachability probes of this node. The hooks give a test
 	// the address an anchor sees a prober at, the way it dials back and the key it signs with.
 	volunteerBook   *VolunteerBook
