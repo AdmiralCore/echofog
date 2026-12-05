@@ -161,3 +161,50 @@ func TestTheReasonOfADialByTheMeetingSecretIsSaid(t *testing.T) {
 	}
 	oneRefusal(t, &l, g.a.rt, "peer address unknown: dialed by the meeting secret, which asks for no addresses")
 }
+
+// A peer a direct path is tried with after all leaves the status.
+func TestTheReasonLeavesTheStatusWhenAPathIsTried(t *testing.T) {
+	var l logBuf
+	w := newRelayWorldWith(t, l.into(func(c *node.Config) {
+		own := c.Profile.LocalAddrs()[0]
+		c.Country = func(ip netip.Addr) (string, bool) {
+			if ip == own {
+				return "AA", true
+			}
+			return "BB", true
+		}
+	}), nil)
+	w.openChat(t)
+	waitUntil(t, 15*time.Second, "the reason in the status", func() bool { return len(w.a.rt.Status().DirectSkipped) == 1 })
+	w.a.rt.SetCountry("BB") // the peer's country after all
+	// the session of before punches again in minutes (punch.RetryMin); a new one asks at once
+	_, sess, err := w.a.rt.Session(w.ctx, w.b.id.DeviceID, node.DialOpt{Card: w.b.peerCard(t), ViaRelay: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = sess.Close()
+	<-sess.Done()
+	w.openChat(t)
+	waitUntil(t, 20*time.Second, "an empty status", func() bool { return len(w.a.rt.Status().DirectSkipped) == 0 })
+}
+
+// The called end says why it gives no address, though the caller, which cannot punch either, never
+// offers it anything.
+func TestTheCalledEndSaysWhyItGivesNoAddress(t *testing.T) {
+	var l logBuf
+	abroad := func(c *node.Config) {
+		own := c.Profile.LocalAddrs()[0]
+		c.Country = func(ip netip.Addr) (string, bool) {
+			if ip == own {
+				return "AA", true
+			}
+			return "BB", true
+		}
+	}
+	w := newRelayWorldWith(t, abroad, l.into(func(c *node.Config) { c.Profile.LocalAddrs = func() []netip.Addr { return nil } }))
+	w.openChat(t)
+	oneRefusal(t, &l, w.b.rt, "own country unknown")
+	if d, j := w.datagrams(); d != 0 || j != 0 {
+		t.Fatalf("%d Init dials, %d junk datagrams: the stand does not isolate the answer to the caller", d, j)
+	}
+}
