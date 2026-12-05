@@ -229,7 +229,7 @@ func (s *Stream) run(ready chan<- error) {
 	}
 	defer c.close()
 	top := Level{Width: s.o.Width, Height: s.o.Height, FPS: s.o.FPS, Kbps: s.o.BitrateKbps}
-	lad := newStreamLadder(top, s.o.Levels)
+	lad := s.startLadder(top)
 	sourceHz := refreshRate(tg)
 	lad.follow(top.FPS, sourceHz, s.viewerRates())
 	lv := lad.start(int(s.bitrate.Load()/1000), time.Now())
@@ -400,11 +400,7 @@ func (s *Stream) run(ready chan<- error) {
 				sourceHz = hz // the monitor's mode changed, or the window moved to another one
 			}
 			lad.follow(top.FPS, sourceHz, s.viewerRates())
-			s.mu.Lock()
-			avgQP := s.st.QPAvg
-			s.mu.Unlock()
-			lad.quantiser(avgQP, now)
-			if l, why, ok := lad.next(int(s.bitrate.Load()/1000), now); ok {
+			if l, why, ok := s.stepLadder(lad, now); ok {
 				if err := change(l, why); err != nil {
 					endErr = err
 				}
@@ -414,6 +410,24 @@ func (s *Stream) run(ready chan<- error) {
 			s.mu.Unlock()
 		}
 	}
+}
+
+// streamLadder is the ladder a running stream steps once a second. A type of its own: the loop cannot step one made
+// without the switches.
+type streamLadder struct{ *ladder }
+
+// startLadder is the ladder of this stream, as its switches have it.
+func (s *Stream) startLadder(top Level) streamLadder {
+	return streamLadder{newStreamLadder(top, s.o.Levels)}
+}
+
+// stepLadder gives the ladder the quantiser of the last second and the rate now, and reports the level to change to.
+func (s *Stream) stepLadder(lad streamLadder, now time.Time) (Level, string, bool) {
+	s.mu.Lock()
+	avgQP := s.st.QPAvg
+	s.mu.Unlock()
+	lad.quantiser(avgQP, now)
+	return lad.next(int(s.bitrate.Load()/1000), now)
 }
 
 // arrived counts the frames a FrameArrived event brought (got of them) and says whether a frame
