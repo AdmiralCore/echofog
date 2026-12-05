@@ -107,11 +107,11 @@ func TestRoom_ViewerReportsBringTheRateDownToTheirLink(t *testing.T) {
 
 	// the link widens: the rate climbs back. Climbing is slower than falling: the control waits
 	// four clean ticks and then adds 6% a tick, so 4 -> 8 Mbit/s took 7.6-13 s on a quiet 12-vCPU
-	// machine and more than 15 s on the CI race job (two packages on two cores). 30 s is over
-	// twice the measured worst; the checks are the same.
+	// machine; on the build machine since the Reed-Solomon parity 26-30 s, and past 30 s now and
+	// then. 60 s is twice that; the checks are the same.
 	m.shape(b.id, v.id, 0, 0)
 	low, wide := enc.bps.Load(), time.Now()
-	require.Eventually(t, func() bool { return enc.bps.Load() > 2*low }, 30*time.Second, 100*time.Millisecond,
+	require.Eventually(t, func() bool { return enc.bps.Load() > 2*low }, 60*time.Second, 100*time.Millisecond,
 		"the rate stayed at %d kbps", enc.bps.Load()/1000)
 	t.Logf("the link widened: the rate doubled in %v", time.Since(wide).Round(100*time.Millisecond))
 }

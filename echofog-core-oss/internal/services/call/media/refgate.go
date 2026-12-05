@@ -10,7 +10,8 @@ import (
 )
 
 // Recovery of a stream after a loss in its base without a keyframe (services.md 9.1). The whole
-// gate (wholegate.go) holds what follows the hole. When the NACK has had refNackTime to repair it,
+// gate (wholegate.go) holds what follows the hole. When the NACK has had refNackTime to repair it
+// (and, while the stream comes with parity, the time the NACK may wait for it),
 // the parent is asked, with ref_invalidate, to have the broadcaster code on without the pictures
 // after the last one had whole: at most once in refAskGap and refAsks times a hole. An ask that
 // would reach the encoder with more newer frames than its window is not made: a keyframe is asked
@@ -32,8 +33,8 @@ const (
 	refPause    = 2 * time.Second
 )
 
-// refNackTime is how long after a hole shows the first ask for it is made: the NACK goes after
-// nackDelay and is given a round trip and a half, refNackMin at least.
+// refNackTime is how long after a hole shows the first ask for it is made, with no parity: the NACK
+// goes after nackDelay and is given a round trip and a half, refNackMin at least.
 func refNackTime(rtt time.Duration) time.Duration { return nackDelay + max(rtt*3/2, refNackMin) }
 
 // refWait is what a gate keeps of its stream's recovery.
@@ -70,11 +71,16 @@ type refPath struct {
 	rtt    time.Duration // the time a NACK takes to be answered: the round trip to the parent
 	window int           // the frames the stream's encoder can leave out
 	behind bool          // a relay is between the broadcaster and us
+	late   time.Duration // how much later a NACK may go, waiting for parity (nackwait.go)
 }
 
 // refPathLocked is what the gate of a stream goes by; d.mu must be held.
 func (d *MediaDispatcher) refPathLocked(streamID string) refPath {
-	return refPath{d.rtt[streamID], d.refWindowLocked(streamID), d.refBehind[streamID]}
+	p := refPath{rtt: d.rtt[streamID], window: d.refWindowLocked(streamID), behind: d.refBehind[streamID]}
+	if d.parity[streamID].active(time.Now()) {
+		p.late = parityHold - nackDelay
+	}
+	return p
 }
 
 type refDo int
@@ -234,7 +240,8 @@ func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, path refPath) refSt
 		g.ref.waiting, g.ref.since, g.ref.asks, g.ref.keyed = true, at, 0, false
 		g.ref.old = now.Before(g.ref.pausedUntil)
 	}
-	deadline := g.ref.since.Add(max(refMinWait, 2*rtt+100*time.Millisecond, refNackTime(rtt)+rtt+refSpare))
+	nack := refNackTime(rtt) + path.late
+	deadline := g.ref.since.Add(max(refMinWait, 2*rtt+100*time.Millisecond, nack+rtt+refSpare))
 	if !now.Before(deadline) || len(g.held) > maxHeldUnits {
 		if front {
 			d.refGiveUp(g, k, j, now)
@@ -244,7 +251,7 @@ func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, path refPath) refSt
 	}
 	g.ref.wake = deadline
 	if g.ref.haveAfter && !g.ref.keyed && !g.ref.old && g.ref.asks < refAsks {
-		next := g.ref.since.Add(refNackTime(rtt))
+		next := g.ref.since.Add(nack)
 		if !g.ref.lastAsk.IsZero() {
 			if t := g.ref.lastAsk.Add(max(refAskGap, rtt)); t.After(next) {
 				next = t

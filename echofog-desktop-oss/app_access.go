@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+
 	api "github.com/echofog/echofog-core/pkg/api/node"
 )
 
@@ -20,7 +22,16 @@ func (a *App) SetAccessMode(mode string) error {
 	if nodeAPI == nil {
 		return errNodeNotStarted
 	}
-	return nodeAPI.SetAccessMode(mode)
+	return windowAccessError(nodeAPI.SetAccessMode(mode))
+}
+
+// windowAccessError is what the window gets of a refused access mode. It receives the text of an
+// error alone, so a refusal it words itself goes as its code.
+func windowAccessError(err error) error {
+	if errors.Is(err, api.ErrAccessNoListen) {
+		return errors.New(api.AccessNoListenCode)
+	}
+	return err
 }
 
 // RotateAccessSecret makes a new invitation link; the old one lets nobody new in.

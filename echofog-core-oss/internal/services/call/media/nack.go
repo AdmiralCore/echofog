@@ -292,8 +292,9 @@ func (d *MediaDispatcher) resendCap(child types.PeerID, streamID string, seq uin
 	return min(c, l.cap) + 1, true
 }
 
-// nackGap asks upstream for the units of a gap that are still missing.
-func (d *MediaDispatcher) nackGap(k sourceKey, gap []uint32) {
+// nackGap asks upstream for the units of a gap, one that showed at gapAt, that are still missing and may be asked for
+// by now (nackwait.go).
+func (d *MediaDispatcher) nackGap(k sourceKey, gap []uint32, gapAt time.Time) {
 	select {
 	case <-d.stop:
 		return
@@ -303,8 +304,13 @@ func (d *MediaDispatcher) nackGap(k sourceKey, gap []uint32) {
 	first := 0 // units asked for the first time: what the path lost
 	d.mu.Lock()
 	m := d.missing[k]
+	var parity *paritySeen
+	if k.kind == FrameVideo {
+		parity = d.parity[k.streamID]
+	}
+	now := time.Now()
 	for _, s := range gap {
-		if _, ok := m[s]; ok {
+		if _, ok := m[s]; ok && parity.mayAsk(s, gapAt, now) {
 			lost = append(lost, NackEntry{Seq: s})
 			if _, asked := d.nackAsked[ringKey{k.streamID, s}]; !asked {
 				first++
@@ -319,7 +325,6 @@ func (d *MediaDispatcher) nackGap(k sourceKey, gap []uint32) {
 	if len(lost) == 0 || cb == nil {
 		return
 	}
-	now := time.Now()
 	for i := range lost {
 		_, held, _ := d.ring.lookup(k.streamID, lost[i].Seq, 0, now)
 		lost[i].Have = held | d.reasm.have(unitKey{k.kind, k.broadcaster, k.streamID, lost[i].Seq})
