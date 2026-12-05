@@ -333,3 +333,12 @@ func TestRefGate_ARepeatPastTheWindowIsAKeyframe(t *testing.T) {
 	assert.Equal(t, 1, a.count())
 	assert.Equal(t, int32(1), g.losses.Load())
 }
+
+// A stream whose encoder holds a smaller buffer is told of a smaller window.
+func TestRefGate_TheWindowOfTheStreamCounts(t *testing.T) {
+	g, a := refViewer(t, layeredFrames(t, 16))
+	g.v.SetRefWindow("s1", 8)
+	g.feed(t, frameLost(4))
+	require.Eventually(t, func() bool { return g.losses.Load() == 1 }, 200*time.Millisecond, 2*time.Millisecond)
+	assert.Zero(t, a.count())
+}

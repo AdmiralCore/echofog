@@ -302,7 +302,7 @@ func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.
 	_ = room.StreamEngine.SetStreamQuality(ann.StreamID, q) // the stream was found or created just above
 	room.Dispatcher.OpenStream(ann.StreamID)
 	room.announces[ann.StreamID] = ann
-	room.Dispatcher.SetRefRecovery(ann.StreamID, ann.RefRecovery)
+	setRefRecovery(room.Dispatcher, ann)
 	m.floodLocked(room, signaling.ActionStreamAnnounce, ann)
 	if sm, ok := room.StreamEngine.GetStreamManifest(ann.StreamID); ok {
 		m.floodLocked(room, signaling.ActionStreamTreeUpdate, sm)

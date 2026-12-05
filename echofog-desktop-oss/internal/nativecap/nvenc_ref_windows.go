@@ -13,6 +13,9 @@ import (
 // of the references by the time it went in with, and the next frame is coded from what is left
 // (refstate.go). Media Foundation's encoders have no such call.
 
+// askRef turns recovery on when the stream asks for it and the driver can.
+func (e *nvEncoder) askRef(want bool) { e.rfi.Store(want && e.queryRefSupport()) }
+
 // queryRefSupport asks the driver whether it can leave reference pictures out; a failed question is
 // a no.
 func (e *nvEncoder) queryRefSupport() bool {
@@ -26,9 +29,9 @@ func (e *nvEncoder) queryRefSupport() bool {
 	return st == 0 && val > 0
 }
 
-// refRecovery reports whether the session can recover: the driver can, and the stream has the layer
-// marks a viewer needs to ask.
-func (e *nvEncoder) refRecovery() bool { return e.rfi.Load() && e.layers > 1 }
+// refRecovery reports whether the session can recover: the driver can, and the stream has layers,
+// whose marks a viewer needs to ask; lowered to one it counts as none.
+func (e *nvEncoder) refRecovery() bool { return e.rfi.Load() && e.layerCount() > 1 }
 
 // invalidateRefs has the next picture refer to none newer than the one with the RTP timestamp
 // after. false: it cannot, and the viewers need a keyframe. A call the driver refuses ends the

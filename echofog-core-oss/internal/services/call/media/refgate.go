@@ -10,17 +10,26 @@ import (
 )
 
 // Recovery of a stream after a loss in its base without a keyframe (services.md 9.1). The whole
-// gate (wholegate.go) holds what follows the hole. After a NACK has had its chance the parent is
-// asked, with ref_invalidate, to have the broadcaster code on without the pictures after the last
-// one had whole: at most once in refAskGap and refAsks times a hole. A recovery frame that refers to
-// nothing newer than that picture, or a keyframe, ends the wait. After max(refMinWait, 2·RTT+100 ms)
-// with neither, a keyframe is asked for and the hole is passed as before.
+// gate (wholegate.go) holds what follows the hole. When the NACK has had refNackTime to repair it,
+// the parent is asked, with ref_invalidate, to have the broadcaster code on without the pictures
+// after the last one had whole: at most once in refAskGap and refAsks times a hole. An ask that
+// would reach the encoder with more newer frames than its window is not made: a keyframe is asked
+// for at once. A recovery frame that refers to nothing newer than that picture, or a keyframe, ends
+// the wait. After max(refMinWait, 2·RTT+100 ms) with neither — or, on a long path, once an answer to
+// the first ask had its time — a keyframe is asked for and the hole is passed as before.
 
 const (
 	refAsks    = 3
 	refAskGap  = 100 * time.Millisecond // the least between two asks for a stream, and no less than an RTT
 	refMinWait = 300 * time.Millisecond
+	refNackMin = 60 * time.Millisecond // the least a NACK is given to repair a loss before an ask
+	refSpare   = 50 * time.Millisecond // what an answer is given over its round trip
+	refFrames  = 14                    // the frames an encoder can leave out, when nothing says
 )
+
+// refNackTime is how long after a hole shows the first ask for it is made: the NACK goes after
+// nackDelay and is given a round trip and a half, refNackMin at least.
+func refNackTime(rtt time.Duration) time.Duration { return nackDelay + max(rtt*3/2, refNackMin) }
 
 // refWait is what a gate keeps of its stream's recovery.
 type refWait struct {
@@ -32,8 +41,12 @@ type refWait struct {
 	// hole decodes nothing more until one.
 	chained bool
 
+	lastTS uint32 // the RTP timestamp of the last frame headed in order
+	step   uint32 // RTP ticks from a frame to the next one, smoothed over what was given; 0: not known
+
 	waiting bool
 	since   time.Time // when the first unit after the hole waited for came
+	keyed   bool      // a keyframe was asked for this wait: its ask would have passed the window
 	asks    int
 	lastAsk time.Time
 	wake    time.Time // when to look again
@@ -70,7 +83,10 @@ func rtpTime(pkt []byte) uint32 {
 func (g *wholeGate) noteGiven(h heldUnit) {
 	switch {
 	case h.lay.mark.Index == 0:
-		g.ref.run = true
+		if g.started && g.last.marked && h.p.Seq == g.lastSeq+1 {
+			g.noteStep(rtpTime(h.p.Payload) - g.ref.lastTS)
+		}
+		g.ref.run, g.ref.lastTS = true, rtpTime(h.p.Payload)
 	case !g.continues(h):
 		g.ref.run = false
 	}
@@ -80,6 +96,28 @@ func (g *wholeGate) noteGiven(h heldUnit) {
 			g.ref.after, g.ref.haveAfter = rtpTime(h.p.Payload), true
 		}
 	}
+}
+
+// noteStep folds in the ticks between two frames given one right after the other.
+func (g *wholeGate) noteStep(d uint32) {
+	switch {
+	case d == 0 || d > 90_000/2: // a still picture, or nothing to go by
+	case g.ref.step == 0:
+		g.ref.step = d
+	default:
+		g.ref.step = (3*g.ref.step + d) / 4
+	}
+}
+
+// pastWindow reports whether an ask made now would reach the encoder with more than window frames
+// newer than the one it names: those seen, and those made during the round trip.
+func (g *wholeGate) pastWindow(seen uint32, rtt time.Duration, window int) bool {
+	if g.ref.step == 0 {
+		return false // the encoder judges
+	}
+	ticks := int64(int32(seen-g.ref.after)) + int64(rtt*90_000/time.Second)
+	// half a frame of slack for the uneven times of a capture
+	return ticks > int64(window)*int64(g.ref.step)+int64(g.ref.step)/2
 }
 
 // continues reports whether h goes on the frame of the last unit given, right after it.
@@ -126,8 +164,9 @@ func (g *wholeGate) recoveryFrom(i int) int {
 }
 
 // refStep looks at the first hole of the base among what is held, asks for a recovery when it is
-// time to, and says what the gate is to do; g.mu must be held. g.ref.wake is set while a hole waits.
-func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, retry, rtt time.Duration) refStepped {
+// time to, and says what the gate is to do; g.mu must be held. window is what the stream's encoder
+// can leave out. g.ref.wake is set while a hole waits.
+func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, rtt time.Duration, window int) refStepped {
 	j := g.baseHole()
 	if j < 0 {
 		g.ref.waiting = false
@@ -144,9 +183,9 @@ func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, retry, rtt time.Dur
 	}
 	now := time.Now()
 	if at := g.held[j].at; !g.ref.waiting || at.After(g.ref.since) {
-		g.ref.waiting, g.ref.since, g.ref.asks = true, at, 0
+		g.ref.waiting, g.ref.since, g.ref.asks, g.ref.keyed = true, at, 0, false
 	}
-	deadline := g.ref.since.Add(max(refMinWait, 2*rtt+100*time.Millisecond))
+	deadline := g.ref.since.Add(max(refMinWait, 2*rtt+100*time.Millisecond, refNackTime(rtt)+rtt+refSpare))
 	if !now.Before(deadline) || len(g.held) > maxHeldUnits {
 		if front {
 			d.refGiveUp(g, k, j, now)
@@ -155,20 +194,26 @@ func (d *MediaDispatcher) refStep(g *wholeGate, k sourceKey, retry, rtt time.Dur
 		return refStepped{do: refHurries}
 	}
 	g.ref.wake = deadline
-	if g.ref.haveAfter && g.ref.asks < refAsks {
-		next := g.ref.since.Add(retry) // the first NACK has had its chance
+	if g.ref.haveAfter && !g.ref.keyed && g.ref.asks < refAsks {
+		next := g.ref.since.Add(refNackTime(rtt))
 		if !g.ref.lastAsk.IsZero() {
 			if t := g.ref.lastAsk.Add(max(refAskGap, rtt)); t.After(next) {
 				next = t
 			}
 		}
 		if !now.Before(next) {
-			g.ref.asks++
-			g.ref.lastAsk = now
-			d.askRef(k.streamID, g.ref.after, rtpTime(g.held[len(g.held)-1].p.Payload))
+			seen := rtpTime(g.held[len(g.held)-1].p.Payload)
+			if g.pastWindow(seen, rtt, window) {
+				g.ref.keyed, g.ref.gaveUp = true, now
+				d.refKeyframe(k, "Too far behind for a recovery frame, asking for a keyframe")
+			} else {
+				g.ref.asks++
+				g.ref.lastAsk = now
+				d.askRef(k.streamID, g.ref.after, seen)
+			}
 			next = now.Add(max(refAskGap, rtt))
 		}
-		if g.ref.asks < refAsks && next.Before(g.ref.wake) {
+		if !g.ref.keyed && g.ref.asks < refAsks && next.Before(g.ref.wake) {
 			g.ref.wake = next
 		}
 	}
@@ -204,9 +249,14 @@ func (d *MediaDispatcher) refGiveUp(g *wholeGate, k sourceKey, j int, now time.T
 		d.release(g, k, j) // the head of the frame the hole is in
 	}
 	g.lastSeq = h.p.Seq - 1
-	if again {
-		return // the keyframe asked for a moment ago is on its way
+	if again || g.ref.keyed {
+		return // the keyframe asked for is on its way
 	}
+	d.refKeyframe(k, "No recovery frame in time, asking for a keyframe")
+}
+
+// refKeyframe asks for a keyframe where a recovery frame will not do.
+func (d *MediaDispatcher) refKeyframe(k sourceKey, why string) {
 	d.mu.Lock()
 	if d.forgotten[k.streamID] {
 		d.mu.Unlock()
@@ -214,7 +264,7 @@ func (d *MediaDispatcher) refGiveUp(g *wholeGate, k sourceKey, j int, now time.T
 	}
 	d.streamLocked(k.streamID).RefFallback++
 	d.mu.Unlock()
-	d.lim.Log(d.log, slog.LevelWarn, "ref:"+k.streamID, "No recovery frame in time, asking for a keyframe", "stream", k.streamID)
+	d.lim.Log(d.log, slog.LevelWarn, "ref:"+k.streamID, why, "stream", k.streamID)
 	go d.reportVideoLoss(k.streamID, k.broadcaster)
 }
 

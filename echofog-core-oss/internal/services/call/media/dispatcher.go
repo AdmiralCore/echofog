@@ -112,6 +112,7 @@ type MediaDispatcher struct {
 	adopted          map[types.PeerID]bool
 	watchingStreams  map[string]bool
 	refStreams       map[string]bool // streams whose broadcaster answers ref_invalidate
+	refWindows       map[string]int  // stream -> the frames its encoder can leave out
 	videoSeq         map[string]*atomic.Uint32
 	streamAudioSeq   map[string]*atomic.Uint32
 	lastDelivered    map[sourceKey]uint32
@@ -1695,6 +1696,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 	delete(d.streamAudioSeq, streamID)
 	delete(d.lastForward, streamID)
 	delete(d.rtt, streamID)
+	delete(d.refWindows, streamID)
 	delete(d.keyWanted, streamID)
 	delete(d.feeders, streamID)
 	delete(d.layerTop, streamID)
@@ -1831,6 +1833,28 @@ func (d *MediaDispatcher) SetRefRecovery(streamID string, on bool) {
 		d.refStreams = make(map[string]bool)
 	}
 	d.refStreams[streamID] = true
+}
+
+// SetRefWindow says how many of its newest frames a stream's encoder can leave out; 0: not known.
+func (d *MediaDispatcher) SetRefWindow(streamID string, frames int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if frames <= 0 {
+		delete(d.refWindows, streamID)
+		return
+	}
+	if d.refWindows == nil {
+		d.refWindows = make(map[string]int)
+	}
+	d.refWindows[streamID] = frames
+}
+
+// refWindowLocked is the window of a stream's encoder; d.mu must be held.
+func (d *MediaDispatcher) refWindowLocked(streamID string) int {
+	if n := d.refWindows[streamID]; n > 0 {
+		return n
+	}
+	return refFrames
 }
 
 // RefRecovery reports what SetRefRecovery was told of a stream.

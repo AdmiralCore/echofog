@@ -215,6 +215,7 @@ func (s *Stream) run(ready chan<- error) {
 		return
 	}
 	defer d.close()
+	d.refWanted = s.o.RefRecovery
 	defer raiseStreamGPU(d)()
 	tg, err := target(s.o.Source)
 	if err != nil {

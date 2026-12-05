@@ -36,6 +36,21 @@ type RefEncoder interface {
 	InvalidateRefs(afterTS uint32) bool
 }
 
+// refWindowFrames is how many of its newest frames an encoder of a width x height stream can leave
+// out: 2·DPB−2 of a buffer of 8 pictures up to 2560x1440, of 5 above it.
+func refWindowFrames(width, height int) int {
+	if width*height > 2560*1440 {
+		return 8
+	}
+	return 14
+}
+
+// setRefRecovery tells the dispatcher what an announcement says of recovery.
+func setRefRecovery(d *media.MediaDispatcher, ann signaling.StreamAnnouncePayload) {
+	d.SetRefWindow(ann.StreamID, refWindowFrames(ann.Width, ann.Height))
+	d.SetRefRecovery(ann.StreamID, ann.RefRecovery)
+}
+
 // refUpState is what a relay passes up a stream of its children's ref_invalidate.
 type refUpState struct {
 	pending             bool
@@ -199,8 +214,13 @@ func (m *CallManager) flushRefUpLocked(room *ActiveRoomState, id string, s *refU
 	}
 }
 
-// refTickLocked sends up what was held back for the interval, and forgets ended streams.
+// refTickLocked sends up what was held back for the interval, forgets ended streams, and announces
+// our own again when what their encoders can do has changed: a driver that refused a call, layers
+// lowered to one.
 func (m *CallManager) refTickLocked(room *ActiveRoomState, now time.Time) {
+	for _, ann := range room.localStreams {
+		m.reannounceRecoveryLocked(room, captureRole(ann.MediaType))
+	}
 	for id, s := range room.refUp {
 		if _, ok := room.StreamEngine.GetStreamManifest(id); !ok {
 			delete(room.refUp, id)

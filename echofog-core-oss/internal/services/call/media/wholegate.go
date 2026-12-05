@@ -162,8 +162,8 @@ func (d *MediaDispatcher) throughGate(unit MediaPacket, lay unitLayer) {
 // advance gives what can be given, in order; g.mu must be held.
 func (d *MediaDispatcher) advance(g *wholeGate, k sourceKey) {
 	d.mu.RLock()
-	wait, retry := d.lossTimingLocked(k.streamID)
-	ref, rtt := d.refStreams[k.streamID], d.rtt[k.streamID]
+	wait, _ := d.lossTimingLocked(k.streamID)
+	ref, rtt, window := d.refStreams[k.streamID], d.rtt[k.streamID], d.refWindowLocked(k.streamID)
 	d.mu.RUnlock()
 	g.ref.wake = time.Time{}
 	if !ref {
@@ -175,7 +175,7 @@ func (d *MediaDispatcher) advance(g *wholeGate, k sourceKey) {
 		upper := h.lay.class() != capBase
 		passing := false // a hole of the base given up on: its frame goes as it comes
 		if ref {
-			switch step := d.refStep(g, k, retry, rtt); step.do {
+			switch step := d.refStep(g, k, rtt, window); step.do {
 			case refWaits:
 				d.arm(g, k, g.ref.wake)
 				return

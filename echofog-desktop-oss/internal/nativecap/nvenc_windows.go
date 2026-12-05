@@ -212,7 +212,7 @@ func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, ou
 	copy(e.cfg, pc[off_NV_ENC_PRESET_CONFIG_presetCfg:off_NV_ENC_PRESET_CONFIG_presetCfg+size_NV_ENC_CONFIG])
 	e.cfg.u32(off_NV_ENC_CONFIG_version, ver_CONFIG)
 	e.dpb = dpbFrames(width, height)
-	e.rfi.Store(e.queryRefSupport())
+	e.askRef(d.refWanted)
 	e.layers = e.configure(layers, bitrateKbps)
 
 	e.initP = newNvBuf(size_NV_ENC_INITIALIZE_PARAMS, ver_INIT)

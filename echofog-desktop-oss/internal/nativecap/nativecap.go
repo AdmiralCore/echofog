@@ -44,6 +44,9 @@ type Options struct {
 	// TemporalLayers is how many temporal layers to ask the encoder for (1: none); 0 picks by the
 	// frame rate. An encoder that cannot make them sends one layer, as before.
 	TemporalLayers int
+	// RefRecovery asks for recovery without a keyframe from an encoder that can (the NVIDIA one
+	// with temporal layers); without it the encoder is set up and announced as before.
+	RefRecovery bool
 }
 
 // Stats are totals since the stream started, plus what it does now; the app turns totals into
