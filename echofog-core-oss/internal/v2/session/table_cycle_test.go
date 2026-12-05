@@ -125,3 +125,34 @@ func TestACallerOfItsOwnIsNotRefusedForTheCycleOfAnother(t *testing.T) {
 func secondDial(context.Context, ...session.DialOption) (*session.Established, error) {
 	return nil, errors.New("a second dial of a peer being dialed")
 }
+
+// A flight that was refused nothing answers every caller that waited for it: its failure is not dialed again.
+func TestACallerOfItsOwnTakesTheFailureOfAWholeDial(t *testing.T) {
+	tbl, local := newTable(t), cycleLocal(t)
+	x := [32]byte{1}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	inside, release := make(chan struct{}), make(chan struct{})
+	failed := errors.New("no way to the peer")
+	first := make(chan struct{})
+	go func() {
+		defer close(first)
+		_, _ = tbl.Get(ctx, local, x, func(context.Context, ...session.DialOption) (*session.Established, error) {
+			close(inside)
+			<-release
+			return nil, failed
+		})
+	}()
+	<-inside
+	got := make(chan error, 1)
+	go func() {
+		_, err := tbl.Get(ctx, local, x, secondDial)
+		got <- err
+	}()
+	time.Sleep(100 * time.Millisecond) // the caller has joined
+	close(release)
+	if err := <-got; !errors.Is(err, failed) {
+		t.Fatalf("%v, want the failure of the dial that was waited for", err)
+	}
+	<-first
+}
