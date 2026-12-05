@@ -13,6 +13,7 @@ import (
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/links"
+	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
@@ -128,9 +129,22 @@ func (a *App) addStranger(node, alias string) error {
 	return a.forgetMark(node)
 }
 
+// greetNode tells the node that the account is a contact of the user now: what it holds back until
+// then (the pass of this node on a session of a space, the exchange of addresses) it may give. Not
+// under cmu: the node asks the app about the contact.
+func (a *App) greetNode(account string) {
+	rt, ok := a.cfg.Runtime.(interface{ GreetContact(node.NodeID) })
+	raw, err := hex.DecodeString(account)
+	if !ok || err != nil || len(raw) != len(node.NodeID{}) {
+		return
+	}
+	rt.GreetContact(node.NodeID(raw))
+}
+
 // nowContact is what follows a stranger that wrote becoming a contact.
 func (a *App) nowContact(node string) {
 	a.unmarkByLink(node)
+	a.greetNode(node)
 	a.applyEarly(node)
 	a.sendProfile(node)
 }
@@ -138,6 +152,7 @@ func (a *App) nowContact(node string) {
 // addedByHand gives the profile to a contact this account added itself. The other side may not have
 // added us yet and then drops it, so it is not noted as sent: its first letter gets it again.
 func (a *App) addedByHand(node string) {
+	a.greetNode(node)
 	a.applyEarly(node)
 	a.chats.prof.mu.Lock()
 	defer a.chats.prof.mu.Unlock()
