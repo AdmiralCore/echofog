@@ -276,7 +276,8 @@ message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
   itself; the old session is kept 7 days for late messages.
 - Every v2 bundle has a KEM prekey and every init MUST use it; a classic X3DH init is refused (no
   downgrade window; audit P1). The label `FOG_X3DH_V2` is therefore retired in v2.
-- DELIVER: 20/s per session. BUNDLE_GET: 2 per minute per session; on direct sessions, and on a
+- DELIVER: 20/s per session; what is over the rate is closed unanswered, and a sender keeps under it, what it
+  has more of waiting for the next second. BUNDLE_GET: 2 per minute per session; on direct sessions, and on a
   relayed session that was admitted by a pass or opened with one. On such a relayed session it is
   also limited to 2 per minute and 20 per day per pass, and the limit per network unit does not
   apply (every circuit comes from the relay); other relayed sessions are refused
