@@ -8,13 +8,20 @@
   import Icon from './ui/Icon.svelte';
   import { t, lang } from '../i18n/index.js';
   import { ask } from '../stores/dialog.js';
+  import { features } from '../features.js';
 
   export let contacts = [];
 
-  $: MODES = ['public', 'hidden'].map((id) => ({ id, label: $t('access.mode.' + id), text: $t('access.mode.' + id + 'Text') }));
+  // with the VPN hidden the card speaks of access alone: nothing here is shared or has a price
+  $: plain = $features.vpn ? '' : 'NoVpn';
+  $: MODES = ['public', 'hidden'].map((id) => ({ id, label: $t('access.mode.' + id), text: $t('access.mode.' + id + 'Text' + plain) }));
+
+  // the core's words for a node with no address to answer invitations on (it refuses the hidden mode)
+  const NO_LISTEN = 'Скрытый режим требует адреса для приглашений';
 
   let st = null;
   let error = '';
+  let refusal = ''; // why the picked mode was not taken: it stays beside the switch, a refresh keeps it
   let busy = '';
   let copied = false;
   let qr = '';
@@ -49,7 +56,18 @@
     }
   }
 
-  const setMode = (id) => id !== mode && run('mode', () => App.SetAccessMode(id));
+  async function setMode(id) {
+    if (id === mode) return;
+    busy = 'mode';
+    refusal = '';
+    try {
+      await App.SetAccessMode(id);
+    } catch (err) {
+      refusal = errText(err);
+    }
+    await load();
+    busy = '';
+  }
   const rotate = async () => {
     if (!(await ask({ message: $t('access.rotateConfirm'), confirm: $t('access.rotate') }))) return;
     run('rotate', async () => {
@@ -89,7 +107,7 @@
       <h2>{$t('access.title')}
         {#if hidden}<span class="chip ok live-chip">{$t('access.mode.' + st.mode).toLowerCase()}</span>{/if}
       </h2>
-      <p class="small muted">{$t('access.hint')}</p>
+      <p class="small muted">{$t('access.hint' + plain)}</p>
     </div>
   </div>
   {#if error}<p class="small error">{error}</p>{/if}
@@ -103,6 +121,7 @@
           <button role="radio" aria-checked={mode === m.id} class:active={mode === m.id} disabled={!!busy} on:click={() => setMode(m.id)}>{m.label}</button>
         {/each}
       </div>
+      {#if refusal}<p class="small error" role="alert">{refusal.includes(NO_LISTEN) ? $t('access.noListen') : refusal}</p>{/if}
       <p class="small muted">{modeInfo.text}</p>
       {#if st.nextMode}<p class="small warn">{$t('access.restart')}</p>{/if}
     {/if}

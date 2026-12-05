@@ -15,6 +15,7 @@
   import PeerList from '../components/PeerList.svelte';
   import RelayCard from '../components/RelayCard.svelte';
   import AccessCard from '../components/AccessCard.svelte';
+  import { features } from '../features.js';
   import TestnetNotice from '../components/TestnetNotice.svelte';
   import ExitAccessCard from '../components/ExitAccessCard.svelte';
   import { parseRelayLink } from '../contact.js';
@@ -721,7 +722,7 @@
         </div>{/if}
       </section>
 
-      <AccessCard {contacts} />
+      {#if $features.vpn}<AccessCard {contacts} />{/if}
 
       {#if !v2}<RelayCard {contacts} />{/if}
     {/if}
