@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -192,5 +194,61 @@ func TestNewsOfASpaceHasWorkersOfItsOwn(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("the news waited for the letters")
 		}
+	}
+}
+
+// A page of a comparison that is answered after SpaceWait is not taken for silence: its answer is
+// waited for, and the bytes do not go again.
+func TestAPageAnsweredSlowlyIsNotSentAgain(t *testing.T) {
+	w := newWorld(t)
+	link := &ways{open: map[[32]byte]bool{}, hang: map[[32]byte]chan struct{}{}}
+	b := w.newPeer()
+	w.tune = func(c *ServiceConfig) { link.linkFake = linkFake{w: w}; c.Link = link }
+	a := w.newPeer()
+	link.from = a
+	answer := make(chan struct{})
+	link.open[b.self.Device], link.hang[b.self.Device] = true, answer
+	id, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{ConvSync: []byte("page")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	w.tick(a)
+	if d := time.Since(began); d > SpaceWait+2*time.Second {
+		t.Fatalf("the worker was held for %v", d)
+	}
+	w.clock.Add(5 * time.Second)
+	w.tick(a)
+	if opened, calls := link.counts(); opened != 1 || calls != 0 {
+		t.Fatalf("while the answer is waited for: %d sends, %d calls", opened, calls)
+	}
+	close(answer)
+	a.svc.Wait()
+	if st, _ := a.svc.Status(id); st != StateDelivered {
+		t.Fatalf("state %v", st)
+	}
+	if opened, _ := link.counts(); opened != 1 {
+		t.Fatalf("%d sends", opened)
+	}
+}
+
+// The journal says "sent" over a session only when there is one.
+func TestNoSentLineWithoutASession(t *testing.T) {
+	w := newWorld(t)
+	out := &lines{}
+	link := &ways{open: map[[32]byte]bool{}}
+	b := w.newPeer()
+	w.tune = func(c *ServiceConfig) {
+		link.linkFake = linkFake{w: w}
+		c.Link, c.Log = link, slog.New(slog.NewTextHandler(out, nil))
+	}
+	a := w.newPeer()
+	link.from = a
+	if _, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{ConvEvent: []byte("event")}); err != nil {
+		t.Fatal(err)
+	}
+	a.svc.serveSpace(context.Background(), b.self.Node)
+	if got := out.String(); !strings.Contains(got, "state=queued") || strings.Contains(got, "state=sent") {
+		t.Fatalf("journal:\n%s", got)
 	}
 }
