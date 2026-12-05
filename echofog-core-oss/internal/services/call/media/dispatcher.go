@@ -71,6 +71,8 @@ type StreamCounters struct {
 	ParitySent     uint64 // parity units this node sent for its own stream
 	NackRepaired   uint64 // units that came after this node asked for them
 	Late           uint64 // units that came after they were given up
+	CutMiddle      uint64 // frames of the middle layer left out of the picture whole: not all of one came
+	CutTop         uint64 // the same for the top layer, and those left out with a middle frame
 }
 
 // MediaDispatcher forwards media fragments along the call trees and delivers decrypted units
