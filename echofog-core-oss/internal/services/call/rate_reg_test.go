@@ -106,19 +106,34 @@ func TestRateReg_AGrowingViewerDelayHoldsTheClimb(t *testing.T) {
 	assert.LessOrEqual(t, growing, 5000.0*1.2, "and holds it early")
 }
 
-// SIM: three seconds of queue on a channel that is free again after them. The rate comes back to 95 % of the
-// preset within five seconds in 19 of 20 runs (STREAM-REG-1; before: 18-46 s).
+// SIM: three seconds of queue on a channel that is free again after them. What the broadcaster sends, the encoder's rate
+// and the parity on it, comes back to 95 % of the preset within five seconds in 19 of 20 runs (STREAM-REG-1; before:
+// 18-46 s). Parity counts as bandwidth in use (E30-FEC-1c-NORM): the losses of the queue raise the share, which holds
+// the encoder under its preset until the share has come down, a step each fecShareHold; the encoder is back that much
+// later at most.
 func TestRateRegSim_QueueThenFreeChannelRecoversFast(t *testing.T) {
 	rig := newSimRig(t)
-	ok, worst := 0, 0.0
+	encoderBy := 5 + float64(len(fecShares)-1)*fecShareHold.Seconds()
+	sent, encoder, shared, worstSent, worstEncoder := 0, 0, 0, 0.0, 0.0
 	for seed := int64(1); seed <= 20; seed++ {
-		r := runSim(rig, simStandQueueFree(seed))
-		if r.RecoverRateS >= 0 && r.RecoverRateS <= 5 {
-			ok++
+		sc := simStandQueueFree(seed)
+		sc.FirstLoss = true
+		r := runSim(rig, sc)
+		if r.RecoverSentS >= 0 && r.RecoverSentS <= 5 {
+			sent++
 		}
-		worst = max(worst, r.RecoverRateS)
+		if r.RecoverRateS >= 0 && r.RecoverRateS <= encoderBy {
+			encoder++
+		}
+		if r.ShareMax == fecShares[len(fecShares)-1] {
+			shared++
+		}
+		worstSent, worstEncoder = max(worstSent, r.RecoverSentS), max(worstEncoder, r.RecoverRateS)
 	}
-	assert.GreaterOrEqual(t, ok, 19, "recovered within 5 s in %d of 20 runs, worst %.1f s", ok, worst)
+	assert.GreaterOrEqual(t, sent, 19, "sent 95 %% of the preset within 5 s in %d of 20 runs, worst %.1f s", sent, worstSent)
+	assert.GreaterOrEqual(t, encoder, 19, "the encoder was back within %.0f s in %d of 20 runs, worst %.1f s", encoderBy, encoder, worstEncoder)
+	assert.GreaterOrEqual(t, shared, 19, "the queue's losses raised the share to the most in %d of 20 runs", shared)
+	t.Logf("worst of 20: sent %.1f s, encoder %.1f s", worstSent, worstEncoder)
 }
 
 // A probe that meets trouble goes back at once to the rate that held before it and ends.
