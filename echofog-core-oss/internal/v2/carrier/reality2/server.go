@@ -51,6 +51,8 @@ type ListenerConfig struct {
 	// QUICConfig, when set, replaces the default QUIC config. The own-cover mode passes the
 	// config its HTTP/3 website uses, so the transport parameters match.
 	QUICConfig *quic.Config
+	// StreamWindow, when set, is the receive window of every stream (quicx.BoundStreamWindow).
+	StreamWindow uint64
 }
 
 // Listener accepts reality2-quic connections: the gate verifies tokens, the cover answers
@@ -121,6 +123,8 @@ func Listen(conn net.PacketConn, cfg ListenerConfig) (*Listener, error) {
 			MaxIncomingUniStreams: -1, // mux.Carrier has no unidirectional streams
 		}
 	}
+	qconf = qconf.Clone()
+	quicx.BoundStreamWindow(qconf, cfg.StreamWindow)
 	ql, err := quic.Listen(gate, serverTLS, qconf)
 	if err != nil {
 		replay.release()

@@ -60,6 +60,9 @@ type Reality2Listener struct {
 	// MaxPreToken and FirstRecordTimeout override the reality2-tcp defaults.
 	MaxPreToken        int
 	FirstRecordTimeout time.Duration
+	// StreamWindow, when set, is the receive window of every QUIC stream (quicx.RelayStreamWindow on a
+	// server that relays). The streams of reality2-tcp already have their own, of 256 KiB.
+	StreamWindow uint64
 	// Now is the injectable clock; nil means time.Now.
 	Now func() time.Time
 	// OnWarn receives the non-fatal findings of the cover (an empty site folder).
@@ -107,7 +110,7 @@ func (r Reality2Listener) Listen(ctx context.Context) (carrier.Listener, error) 
 		Domain: r.Domain, Content: selfcover.Content{Dir: r.SiteDir}, ACME: r.ACME, Cert: r.Cert,
 		KV: carrierKV{r.CertKV}, Masks: r.Masks, Addrs: r.Addrs, Replay: replay,
 		TCPAddr: r.TCPAddr, UDPAddr: r.UDPAddr, HTTPAddr: r.HTTPAddr,
-		MaxPreToken: r.MaxPreToken, FirstRecordTimeout: r.FirstRecordTimeout,
+		MaxPreToken: r.MaxPreToken, FirstRecordTimeout: r.FirstRecordTimeout, StreamWindow: r.StreamWindow,
 		Now: now, OnWarn: r.OnWarn, OnError: r.OnError, OnCert: r.OnCert,
 	})
 	if err != nil {

@@ -138,6 +138,7 @@ func NewListener(cfg ListenerConfig) (*Listener, error) {
 	if err != nil {
 		return nil, err
 	}
+	quicx.BoundStreamWindow(quicConf, cfg.StreamWindow)
 
 	l := &Listener{
 		cfg:             cfg,

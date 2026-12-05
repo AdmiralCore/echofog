@@ -31,6 +31,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
+	"github.com/echofog/echofog-core/internal/v2/carrier/quicx"
 	"github.com/echofog/echofog-core/internal/v2/carrier/reality2"
 	"github.com/echofog/echofog-core/internal/v2/carrier/reality2/selfcover"
 	"github.com/echofog/echofog-core/internal/v2/clock"
@@ -708,6 +709,13 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 		return nil, err
 	}
 
+	// What the far ends of its circuits do not read stays at a server that relays: its streams get
+	// a window of their own.
+	var window uint64
+	if slices.Contains(profile.Roles, node.RoleRelay) {
+		window = quicx.RelayStreamWindow
+	}
+
 	var sources []node.ListenerSource
 	var local []netip.Addr
 	gate := newGate(cfg.Limits, s.meter, log)
@@ -721,7 +729,7 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 			var mk noise3.MaskKey
 			copy(mk.Private[:], maskPriv)
 			sources = append(sources, countingSource{src: node.Noise3Listener{Addr: l.Bind, Masks: []noise3.MaskKey{mk}, Profile: shapeProfile,
-				ReplayKV: st.Store("v2/carrier/noise3/replay"), LowPower: profile.LowPower}, gate: gate})
+				ReplayKV: st.Store("v2/carrier/noise3/replay"), LowPower: profile.LowPower, StreamWindow: window}, gate: gate})
 		case "reality2-quic", "reality2-tcp":
 			if seenReality[l.Bind] {
 				continue // the pair shares one cover node and one certificate
@@ -738,7 +746,7 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 				CertKV: st.Store("v2/reality2/self/cert"), ReplayKV: st.Store("v2/reality2/replay"),
 				TCPAddr: tcpBind, UDPAddr: udpBind,
 				Masks: []reality2.MaskKey{mk}, Addrs: []string{tokenAddr(l)},
-				Shape: tlsShape, LowPower: profile.LowPower,
+				Shape: tlsShape, LowPower: profile.LowPower, StreamWindow: window,
 			}
 			sources = append(sources, countingSource{src: src, gate: gate})
 		case "ws2":
@@ -800,7 +808,7 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 					mk.NotAfter = k.NotAfter
 					n3 = append(n3, mk)
 				}
-				l, err := node.Noise3Listener{Addr: bind, Masks: n3, Profile: shapeProfile, LowPower: profile.LowPower,
+				l, err := node.Noise3Listener{Addr: bind, Masks: n3, Profile: shapeProfile, LowPower: profile.LowPower, StreamWindow: window,
 					ReplayKV: st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}.Listen(context.Background())
 				return wrapAccess(l, err, gate)
 			case "reality2-quic", "reality2-tcp":
@@ -808,7 +816,7 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 					Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir, Cert: coverCert, ACME: acme,
 					OnCert: s.onCoverCert, OnWarn: s.onCoverWarn,
 					CertKV: st.Store("v2/reality2/self/access/" + strconv.Itoa(slot)), ReplayKV: replayKV,
-					Masks: masks, Addrs: []string{advertise}, Shape: tlsShape, LowPower: profile.LowPower,
+					Masks: masks, Addrs: []string{advertise}, Shape: tlsShape, LowPower: profile.LowPower, StreamWindow: window,
 				}
 				if suite == "reality2-tcp" {
 					src.TCPAddr = bind

@@ -102,15 +102,11 @@ func TestAnchorScaleChild(t *testing.T) {
 	}
 	cfg := noise3.ListenerConfig{
 		Keys: []noise3.MaskKey{{Private: sk, NotAfter: time.Now().Add(time.Hour)}}, MaxPendingPerIP: 4096}
-	// ECHOFOG_ANCHOR_SCALE_WINDOW (KiB) tries a smaller receive window of a connection with the anchor.
-	if k, err := strconv.ParseUint(os.Getenv(scaleEnv+"_WINDOW"), 10, 32); err == nil && k > 0 {
-		q, err := quicx.Noise3QUICConfig(0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		q.InitialConnectionReceiveWindow, q.MaxConnectionReceiveWindow = k<<10, k<<10
-		q.InitialStreamReceiveWindow, q.MaxStreamReceiveWindow = min(k, 512)<<10, min(k, 512)<<10
-		cfg.QUICConfig = q
+	// The anchor's streams have the window of a server that relays; ECHOFOG_ANCHOR_SCALE_WINDOW (KiB)
+	// tries another one, 0 the default of QUIC.
+	cfg.StreamWindow = quicx.RelayStreamWindow
+	if k, err := strconv.ParseUint(os.Getenv(scaleEnv+"_WINDOW"), 10, 32); err == nil {
+		cfg.StreamWindow = k << 10
 	}
 	l, err := noise3.Listen("127.0.0.1:0", cfg)
 	if err != nil {
@@ -261,11 +257,28 @@ func TestAnchorScale(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Run(s, func(t *testing.T) { scaleRun(t, n) })
+		t.Run(s, func(t *testing.T) { scaleRun(t, n, 0) })
 	}
 }
 
-func scaleRun(t *testing.T, n int) {
+// unreadHeapLimit is the heap an anchor may reach with 2048 circuits nobody reads, written to both
+// ways: 4096 windows of relay streams and what the circuits themselves take.
+const unreadHeapLimit = 400 << 20
+
+// 2048 circuits nobody reads cost the anchor their windows and no more, however few sessions they
+// come from: past its window a circuit holds its sender back. A minute of load, run by hand like the
+// measurement.
+func TestUnreadCircuitsStayAtTheirWindows(t *testing.T) {
+	if os.Getenv(scaleEnv) == "" {
+		t.Skip("run by hand: " + scaleEnv + "=1 -run UnreadCircuits")
+	}
+	t.Setenv(scaleEnv+"_STALL", "1")
+	scaleRun(t, 2048, unreadHeapLimit)
+}
+
+// scaleRun opens n circuits through an anchor of its own and loads it; with heapLimit the heap of the
+// anchor may not pass it while nobody reads.
+func scaleRun(t *testing.T, n int, heapLimit uint64) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	anchor, hello := startAnchor(t)
@@ -301,6 +314,10 @@ func scaleRun(t *testing.T, n int) {
 	}
 	nReq := (n + scalePerReq - 1) / scalePerReq
 	nTgt := ((n+nReq-1)/nReq + 1) / 2 // two circuits a pair
+	// ECHOFOG_ANCHOR_SCALE_SESSIONS spreads the circuits over that many sessions, half of each side.
+	if s, err := strconv.Atoi(os.Getenv(scaleEnv + "_SESSIONS")); err == nil && s >= 2*nReq {
+		nReq, nTgt = s/2, s/2
+	}
 	var reqs, tgts []*scaleNode
 	for range nReq {
 		reqs = append(reqs, connect())
@@ -342,8 +359,10 @@ func scaleRun(t *testing.T, n int) {
 		gate <- struct{}{}
 		go func() {
 			defer func() { <-gate; wg.Done() }()
-			a, k := reqs[i%nReq], i/nReq
-			b := tgts[k%nTgt]
+			a, b := reqs[i%nReq], tgts[(i/nReq)%nTgt]
+			if nReq == nTgt { // no pair gets more than its two circuits
+				b = tgts[(i+i/nReq)%nTgt]
+			}
 			dctx, done := context.WithTimeout(ctx, 30*time.Second)
 			defer done()
 			circ, err := Dial(dctx, func(c context.Context) (*mux.Stream, error) { return a.est.Session.OpenStream(c, 5, 2) }, rNode, b.node, ConnectOptions{})
@@ -417,52 +436,63 @@ func scaleRun(t *testing.T, n int) {
 	t.Logf("RESULT n=%d phase=sessions-only %s", n, memLine(base))
 	t.Logf("RESULT n=%d phase=circuits-idle %s per-circuit: heap=%.1fKiB stacks=%.1fKiB rss=%.1fKiB goroutines=%.2f", n, memLine(idle),
 		per(idle.Heap, base.Heap, n), per(idle.Stacks, base.Stacks, n), per(idle.RSS, base.RSS, n), float64(idle.Goroutines-base.Goroutines)/float64(n))
-	window("quiet", func() { time.Sleep(20 * time.Second) })
-	window("1pkt/s", func() {
-		tick := time.NewTicker(10 * time.Millisecond)
-		defer tick.Stop()
-		start, next := time.Now(), 0
-		for time.Since(start) < 30*time.Second {
-			<-tick.C
-			for due := int(time.Since(start).Seconds() * float64(n)); next < due; next++ {
-				select {
-				case circuits[next%n].out <- 1:
-				default:
+	traffic := func() {
+		window("quiet", func() { time.Sleep(20 * time.Second) })
+		window("1pkt/s", func() {
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			start, next := time.Now(), 0
+			for time.Since(start) < 30*time.Second {
+				<-tick.C
+				for due := int(time.Since(start).Seconds() * float64(n)); next < due; next++ {
+					select {
+					case circuits[next%n].out <- 1:
+					default:
+					}
 				}
 			}
-		}
-		time.Sleep(time.Second)
-	})
-	window("burst-10pkt", func() {
-		for range 3 {
-			for _, c := range circuits {
-				for range 10 {
-					c.out <- 1
+			time.Sleep(time.Second)
+		})
+		window("burst-10pkt", func() {
+			for range 3 {
+				for _, c := range circuits {
+					for range 10 {
+						c.out <- 1
+					}
 				}
+				time.Sleep(10 * time.Second)
 			}
-			time.Sleep(10 * time.Second)
-		}
-	})
-	window("flood-64", func() { // as much as the anchor forwards, on 64 circuits
-		stop := time.After(15 * time.Second)
-		var end atomic.Bool
-		var wg sync.WaitGroup
-		for _, c := range circuits[:64] {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for !end.Load() {
-					c.out <- 1
-				}
-			}()
-		}
-		<-stop
-		end.Store(true)
-		wg.Wait()
-		time.Sleep(3 * time.Second)
-	})
+		})
+		window("flood-64", func() { // as much as the anchor forwards, on 64 circuits
+			stop := time.After(15 * time.Second)
+			var end atomic.Bool
+			var wg sync.WaitGroup
+			for _, c := range circuits[:64] {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for !end.Load() {
+						c.out <- 1
+					}
+				}()
+			}
+			<-stop
+			end.Store(true)
+			wg.Wait()
+			time.Sleep(3 * time.Second)
+		})
+	}
+	if os.Getenv(scaleEnv+"_STALL") == "" { // else only what nobody reads
+		traffic()
+	}
 	// Nobody reads: first the targets of every circuit stop, then the requesters, who never read, are
 	// written to as well. What the anchor holds then is its worst case.
+	// ECHOFOG_ANCHOR_SCALE_STALLSEC is how long the writers push: thousands of sessions need longer to
+	// fill what the anchor will take.
+	stallFor := 20 * time.Second
+	if s, err := strconv.Atoi(os.Getenv(scaleEnv + "_STALLSEC")); err == nil && s > 0 {
+		stallFor = time.Duration(s) * time.Second
+	}
 	stall := func(name string, pick func(*scaleCircuit) Pipe) {
 		var wrote atomic.Uint64
 		var wg sync.WaitGroup
@@ -471,7 +501,7 @@ func scaleRun(t *testing.T, n int) {
 			go func() {
 				defer wg.Done()
 				p := pick(c)
-				_ = p.SetWriteDeadline(time.Now().Add(20 * time.Second))
+				_ = p.SetWriteDeadline(time.Now().Add(stallFor))
 				buf := make([]byte, 16<<10)
 				for {
 					k, err := p.Write(buf)
@@ -485,6 +515,10 @@ func scaleRun(t *testing.T, n int) {
 		wg.Wait()
 		s := anchor.stat()
 		t.Logf("RESULT n=%d phase=%s written=%dMiB %s", n, name, wrote.Load()>>20, memLine(s))
+		if heapLimit > 0 && (s.Heap > heapLimit || s.Circuits != n) {
+			t.Errorf("%s: %d circuits and %d MiB of heap at the anchor, want %d circuits within %d MiB",
+				name, s.Circuits, s.Heap>>20, n, heapLimit>>20)
+		}
 	}
 	for _, c := range circuits {
 		c.paused.Store(true)
