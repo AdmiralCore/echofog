@@ -244,6 +244,10 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 			a.api = nil
 		}
 		a.mu.Unlock()
+		// stopping leaves the long-term keys in memory: those of a deleted profile do not stay
+		if err := activeAPI.TriggerPanicButton(); err != nil {
+			slog.Warn("The keys of the profile could not be wiped from memory", "error", err)
+		}
 	}
 
 	if err := svc.DeleteProfile(profileName, appPassword); err != nil {
