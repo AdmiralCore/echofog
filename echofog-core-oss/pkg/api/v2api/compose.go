@@ -231,7 +231,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 				}
 			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
-				if _, err := a.TakeIncoming(context.Background(), in.From, in.Message); err != nil {
+				if _, err := a.TakeIncoming(app.WithStored(context.Background(), in.Stored), in.From, in.Message); err != nil {
 					return err
 				}
 			}

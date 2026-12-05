@@ -14,8 +14,13 @@ import (
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
-// callLife is how long a call signal is tried: as long as a call that nobody answers lasts.
-const callLife = 45 * time.Second
+const (
+	// callLife is how long a call signal is tried: as long as a call that nobody answers lasts.
+	callLife = 45 * time.Second
+	// roomLife is how long an announcement of a room is tried: it speaks of the moment it was made in,
+	// and carries no time its reader could judge it by.
+	roomLife = time.Minute
+)
 
 var errCallOver = errors.New("chat: the time of the call signal is over")
 
@@ -43,12 +48,13 @@ func (s *Service) inviteEnd(callID string, now time.Time) time.Time {
 	return end
 }
 
-// overLocked says whether the item is a call signal whose time is over. s.mu is held.
+// overLocked says whether the item is one of a limited time, a call signal or an announcement of a
+// room, whose time is over. s.mu is held.
 func (s *Service) overLocked(it *item) bool {
-	return it.Call && s.cfg.Now().UnixNano() >= it.Until
+	return it.Until != 0 && s.cfg.Now().UnixNano() >= it.Until
 }
 
-// spent removes a call signal whose time is over and says whether it did, or was gone already.
+// spent removes an item whose time is over and says whether it did, or was gone already.
 func (s *Service) spent(it *item) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -61,10 +67,10 @@ func (s *Service) spent(it *item) bool {
 	return true
 }
 
-// inTime bounds one try to send the item: that of a call signal ends with its time, and none is
+// inTime bounds one try to send the item: that of an item of a limited time ends with it, and none is
 // made after it.
 func (s *Service) inTime(ctx context.Context, it *item) (context.Context, context.CancelFunc, error) {
-	if !it.Call {
+	if it.Until == 0 {
 		return ctx, func() {}, nil
 	}
 	if s.spent(it) {

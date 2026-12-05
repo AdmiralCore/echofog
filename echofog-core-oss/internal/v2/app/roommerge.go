@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
-	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 )
@@ -59,7 +58,7 @@ const (
 )
 
 // roomStored is when the anchor stored the letter an announcement came in.
-var roomStored = chat.LetterStored
+var roomStored = storedAt
 
 // roomMail writes into the queue of a member for a space and knows who is there; *convsync.Engine does.
 type roomMail interface {
