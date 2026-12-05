@@ -126,6 +126,9 @@ type simScenario struct {
 	HostileFb     media.Feedback
 	HostileEvery  int     // one lie in this many reports, the truth between; 0: every one
 	HostileUntilS float64 // the lies stop here; 0: they go on
+	// FirstLoss: viewers report their first_loss, so the broadcaster's parity share follows it and takes its room from the
+	// encoder. The model's own parity stays the fixed XOR whatever the share.
+	FirstLoss bool
 }
 
 // simResult is what the stand's judge reads, and a little more.
@@ -139,6 +142,9 @@ type simResult struct {
 	OverCap      float64 // share of rate ticks under a limit in which the rate times the copies on the limited egress was above it
 	RecoverFpsS  float64 // after ReleaseAtS: seconds until every viewer had a second at 95 % fps; -1 never
 	RecoverRateS float64 // after ReleaseAtS: seconds until the rate reached 95 % of the preset; -1 never
+	// ... and until what the broadcaster sends, the encoder's rate and the parity share on it, did; -1 never
+	RecoverSentS float64
+	ShareMax     float64 // the most parity share the broadcaster set
 	Resends      int
 	KeyReqs      int
 	LayerCuts    int
@@ -423,7 +429,7 @@ func runSim(rig *simRig, sc simScenario) simResult {
 		sc.RelayFanout = 2
 	}
 	s := &simRun{sc: sc, rng: rand.New(rand.NewSource(sc.Seed)), open: map[[2]int]int{}, cm: rig.cm}
-	s.res.RecoverFpsS, s.res.RecoverRateS = -1, -1
+	s.res.RecoverFpsS, s.res.RecoverRateS, s.res.RecoverSentS = -1, -1, -1
 	n := sc.Viewers + 1
 	for i := 0; i < n; i++ {
 		nd := &simNode{parent: -1, gotIn: map[int]int{}, parity: map[int]bool{}, out: map[int]*simOut{}, space: 2,
@@ -467,7 +473,7 @@ func runSim(rig *simRig, sc simScenario) simResult {
 	s.room.localStreams = map[string]signaling.StreamAnnouncePayload{simStream: {StreamID: simStream, MediaType: "screen", BitrateKbps: sc.PresetKbps}}
 	s.room.feedback = map[string]map[types.PeerID]viewerReport{}
 	s.room.paths = map[string]map[types.PeerID]*viewerPath{}
-	s.room.sendRate = sendRateState{}
+	s.room.sendRate, s.room.fec = sendRateState{}, nil
 	s.room.offered = func() uint64 { return s.offeredBytes }
 	s.room.queueDelay = s.queueDelay
 	if sc.Carrier {
@@ -872,7 +878,9 @@ func (s *simRun) tick(now int64, at int) {
 		nd.lastFb = now
 		if nd.meter.started {
 			fb := nd.meter.window(min(since, 2*media.FeedbackInterval))
-			fb.FirstLoss = 0 // the model sends no parity, so none is asked for: fecshare_test.go holds the share
+			if !s.sc.FirstLoss {
+				fb.FirstLoss = 0 // the model's parity is fixed: without this the share stays none
+			}
 			nd.own = fb.Level
 			if s.lies(at, now) {
 				fb = s.sc.HostileFb // what it tells, not what it has: its own layers still follow the truth
@@ -914,6 +922,11 @@ func (s *simRun) tick(now int64, at int) {
 	if s.room.sendRate.at != before {
 		if r := s.room.sendRate.kbps; r > 0 {
 			s.kbps = r
+		}
+		share := s.room.fec[simStream].share()
+		s.res.ShareMax = max(s.res.ShareMax, share)
+		if s.sc.ReleaseAtS > 0 && s.res.RecoverSentS < 0 && float64(now)/1e6 >= s.sc.ReleaseAtS && s.kbps*(1+share) >= 0.95*float64(s.sc.PresetKbps) {
+			s.res.RecoverSentS = float64(now)/1e6 - s.sc.ReleaseAtS
 		}
 		s.res.Rates = append(s.res.Rates, s.kbps)
 		s.res.RateT = append(s.res.RateT, float64(now)/1e6)
