@@ -292,6 +292,11 @@ func TestAfterAPageLeftTheRestTakesTheOrdinaryWay(t *testing.T) {
 	if opened, _ := link.counts(); opened != 1 {
 		t.Fatalf("%d sends over the silent session", opened)
 	}
+	// nor in a later pass, while the session is still there and still says nothing
+	a.svc.serveSpace(context.Background(), b.self.Node)
+	if opened, _ := link.counts(); opened != 1 {
+		t.Fatalf("%d sends over the silent session after the next short pass", opened)
+	}
 	link.mu.Lock()
 	link.open[b.self.Device] = false
 	link.mu.Unlock()
