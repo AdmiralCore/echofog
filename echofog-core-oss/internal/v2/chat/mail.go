@@ -325,8 +325,11 @@ type MailboxMail struct {
 	// Via lists the forwarding relays to try, in order.
 	Via func() [][32]byte
 	// HS returns the handshake key of the mailbox relay, from its card or the relay card given.
-	HS  func(relay [32]byte, card []byte) ([]byte, error)
-	Now func() time.Time
+	HS func(relay [32]byte, card []byte) ([]byte, error)
+	// Named returns the device ID and the card of the relay of this node ID and handshake key, when
+	// its card is held; nil: nothing is.
+	Named func(node [32]byte, hs []byte) (device [32]byte, card []byte, ok bool)
+	Now   func() time.Time
 }
 
 // Deposit hands the envelope for node to its mailbox queue. A queue that ended or that M does not
@@ -353,6 +356,12 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	}
 	if len(envelope) > chatpb.MaxEnvelope {
 		return mailbox.ErrTooLarge
+	}
+	if len(t.HS) > 0 && m.Named != nil {
+		// a deposit is forwarded to a device
+		if device, card, ok := m.Named(t.Relay, t.HS); ok {
+			t.Relay, t.RelayCard = device, card
+		}
 	}
 	hs, err := m.HS(t.Relay, t.RelayCard)
 	if err != nil {

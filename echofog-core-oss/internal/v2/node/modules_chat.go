@@ -210,7 +210,7 @@ func (r *Runtime) registerChat() {
 			if via == nil {
 				via = r.cfg.MailboxRelays
 			}
-			cfg.Mail = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Now: r.clock.Now}
+			cfg.Mail = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now}
 		}
 	}
 	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)
@@ -393,6 +393,19 @@ func (r *Runtime) relayHandshakeKey(relay [32]byte, card []byte) ([]byte, error)
 		}
 	}
 	return nil, unknownAnchor(relay)
+}
+
+// namedRelay is the mailbox relay that the record of a member names by node ID and handshake key,
+// when the node holds its card: the way the anchors of a contact are found (targets).
+func (r *Runtime) namedRelay(node [32]byte, hs []byte) ([32]byte, []byte, bool) {
+	if len(hs) != 32 {
+		return [32]byte{}, nil, false
+	}
+	c := cardOfListed(r.cardBook.LatestCards(0), SignedAnchor{Node: node, HS: [32]byte(hs)})
+	if c == nil {
+		return [32]byte{}, nil, false
+	}
+	return c.DeviceID, c.Env.Raw, true
 }
 
 // anchorTimers keep a session with an anchor: a keepalive every 15 s, and a PING without an answer
