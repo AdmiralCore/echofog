@@ -265,17 +265,22 @@ func (r *Runtime) keepCard(card *objects.Card) {
 	}
 }
 
-// GreetContact hands the pass of this node to an account the user has just added, on the sessions
-// with it that are up: on a session of a space nothing was given before.
+// GreetContact is told of an account the user has just added or accepted. On the sessions with it
+// that are up it hands over the pass of this node (on a session of a space nothing was given before)
+// and asks for the exchange of addresses.
 func (r *Runtime) GreetContact(account NodeID) {
 	if r.table == nil {
 		return
 	}
+	if r.relayc != nil {
+		r.relayc.kickRegister() // a pass that waited for this word is one of a contact now
+	}
 	for _, est := range r.table.Sessions() {
-		if est == nil || est.Peer == nil || est.Peer.NodeID != [32]byte(account) || !liveSession(est) || !r.spaceSession(est) {
+		if est == nil || est.Peer == nil || est.Peer.NodeID != [32]byte(account) || !liveSession(est) {
 			continue
 		}
-		if r.track() {
+		r.askDirect(est)
+		if r.spaceSession(est) && r.track() {
 			go func(est *session.Established) {
 				defer r.wg.Done()
 				r.sendPassGrant(r.ctx, est)

@@ -119,7 +119,8 @@ side may have to open the next session.
   circuits on an invitation ID, a group ID or the personal ID of a redeemer not yet accepted, and no
   `CONNECT{want_addr}` when dialing with a link or group secret. Otherwise the holder of a posted
   link could learn the node's IP through `PEER_ADDR`. Only the personal ID of an accepted contact may
-  agree.
+  agree. A dial by the personal pass of an accepted contact may ask even when the newest card of the
+  peer this node holds is the invitation card of the link.
 - **A reach entry wins over a stored address.** When the reach store holds a secret for a device, a
   relay dial to it always uses the rendezvous ID, also if an older card of the device still has
   addresses (a node that used to listen). A dial by node ID would be refused.

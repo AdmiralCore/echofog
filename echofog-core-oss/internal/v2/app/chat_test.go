@@ -139,6 +139,9 @@ func newChatPair(t *testing.T) (*chatNet, *chatNode, *chatNode) {
 			Convs: eng, States: c.st,
 			PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return net.Pub(ctx, n) },
 		}
+		if chatPairConfig != nil {
+			chatPairConfig(&c.cfg)
+		}
 		a, err := app.New(c.cfg)
 		if err != nil {
 			t.Fatal(err)

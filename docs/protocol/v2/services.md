@@ -525,7 +525,13 @@ not learn which condition failed.
 1. A asks for addresses with `CONNECT{want_addr = true}`; B agrees with `ACCEPT{want_addr = true}`. Only
    then does R send `PEER_ADDR` with each end's observed public address to the other. A node keeps the
    `PEER_ADDR` of the newest circuit of the session, also of a circuit that only added a path
-   (PATH_BIND).
+   (PATH_BIND). A session that runs relayed and has no direct path may ask later: either end, the one
+   that accepted it too, opens one more circuit with `want_addr` on the personal pass the other gave
+   it, binds it with PATH_BIND as a standby path and abandons it afterwards. It does so only towards a
+   peer that may learn its address, when that peer's pass arrives, when the peer is added or accepted
+   as a contact, and when a call with it starts; at most once a minute to a peer, with one more try
+   after a refusal. The circuit that replaces a lost one asks by the rules of a first dial. An initiator
+   that was waiting for an address looks again as soon as `PEER_ADDR` arrives.
 2. Inside the end-to-end session, A (the session initiator) sends `PUNCH_OFFER{addrs, nonce, mask}`; B
    answers with its own `PUNCH_OFFER` with the same nonce. Each side accepts at most 4 targets from the
    other, and only addresses whose IP equals the IP in `PEER_ADDR` or appears in the peer's card;

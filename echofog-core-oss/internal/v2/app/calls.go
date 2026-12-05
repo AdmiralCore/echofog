@@ -163,6 +163,10 @@ func (c *Calls) connect(ctx context.Context, id types.PeerID) error {
 		opt.MeetSecret, opt.Anchors = c.cfg.Meet(node.DeviceID(id))
 	}
 	_, _, err := c.host.Session(ctx, node.DeviceID(id), opt)
+	// a call is a reason for a direct path, however the session was opened (services.md §6.4 step 1)
+	if a, ok := c.host.(interface{ AskDirect(node.DeviceID) }); ok && err == nil {
+		a.AskDirect(node.DeviceID(id))
+	}
 	return err
 }
 

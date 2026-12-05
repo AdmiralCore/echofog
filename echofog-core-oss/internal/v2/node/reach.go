@@ -446,7 +446,9 @@ func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
 		node: est.Peer.NodeID, device: est.Peer.DeviceID})
 	if err != nil {
 		r.log.Warn("node: the pass of a peer was not kept", "err", err)
+		return
 	}
+	r.askDirectIfUnknown(est)
 }
 
 // reachSecret is the secret the device gave this node, or nil.
@@ -570,15 +572,20 @@ func (r *Runtime) RevokeReachLink(ctx context.Context) error {
 
 // mayAskAddress says whether a dial through a relay may ask for the address exchange
 // (CONNECT{want_addr}).
-func (r *Runtime) mayAskAddress(card *objects.Card, secret []byte) bool {
+func (r *Runtime) mayAskAddress(card *objects.Card, secret []byte, link bool) bool {
 	// Asking gives ours too: a node without a listener asks accepted contacts only, not a redeemer
 	// it answers.
 	if r.hidesAddress() && !r.directContact(card.NodeID) {
 		return false
 	}
+	if len(secret) == 0 || card.Scope != objects.ScopeInvite {
+		return true
+	}
 	// A link names an invitation card: whoever posted it must not learn this node's address, nor
-	// ours reach them, before the user keeps them as a contact (drafts/reach-card.md §5).
-	return !(len(secret) > 0 && card.Scope == objects.ScopeInvite)
+	// ours reach them, before the user keeps them as a contact (drafts/reach-card.md §5). The card
+	// of the link may still be the newest one of a contact dialed by the pass it gave: that dial is
+	// none by the link.
+	return !link && r.directContact(card.NodeID)
 }
 
 // ownRendezvous finds the pass of this node that a circuit's rendezvous ID belongs to: today's or

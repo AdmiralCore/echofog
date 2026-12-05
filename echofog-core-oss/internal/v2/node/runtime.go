@@ -248,6 +248,9 @@ type Config struct {
 	// limit (tests); zero selects the defaults.
 	RelayRenewAt    uint64
 	RelayRenewDrain time.Duration
+	// DirectAskGap is the least time between two circuits opened to a peer for the exchange of
+	// addresses alone (tests); zero selects a minute.
+	DirectAskGap time.Duration
 	// PunchNet supplies the datagram side of hole punching (T6.2). Nil disables punching: sessions
 	// through a relay stay relayed.
 	PunchNet PunchNetwork
