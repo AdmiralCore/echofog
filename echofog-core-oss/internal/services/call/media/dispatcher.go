@@ -688,7 +688,7 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	plain, raws, ok := d.authenticateUnit(p, rawBytes, watching || p.Kind == FrameStreamAudio, rebuilt, now)
 	if !ok {
 		// a fragment of a unit not whole yet counts for its block too
-		if p.Kind == FrameVideo && !rebuilt {
+		if p.Kind == FrameVideo && !rebuilt && d.broadcasts(p.StreamID, p.Broadcaster) {
 			d.recoverFragments(p.StreamID, d.fecRx.fragment(p, now))
 		}
 		return nil
