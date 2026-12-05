@@ -1,0 +1,145 @@
+package chat
+
+import (
+	"context"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/dht"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+)
+
+// hangDir is a directory whose lookup does not end, and that knows some accounts without it.
+type hangDir struct {
+	known map[[32]byte]*peer
+	stop  chan struct{}
+}
+
+func (d *hangDir) Resolve(ctx context.Context, _ [32]byte) (*dht.Resolved, error) {
+	select {
+	case <-d.stop:
+	case <-ctx.Done():
+	}
+	return nil, errNoData
+}
+
+func (d *hangDir) Known(_ context.Context, account [32]byte) (*dht.Resolved, error) {
+	p := d.known[account]
+	if p == nil {
+		return nil, errNoData
+	}
+	return &dht.Resolved{Devices: p.dl, Prekeys: []*objects.Prekeys{p.prekeys()}}, nil
+}
+
+// crowd is the link to many accounts behind two devices: one answers, the other says nothing.
+type crowd struct {
+	silent [32]byte
+	took   atomic.Int32
+	calls  atomic.Int32
+}
+
+func (c *crowd) DeliverOpen(ctx context.Context, device [32]byte, _ []byte) (uint32, error) {
+	if device == c.silent {
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	c.took.Add(1)
+	return chatpb.StatusOK, nil
+}
+
+func (c *crowd) Deliver(context.Context, [32]byte, []byte) (uint32, error) {
+	c.calls.Add(1)
+	return 0, ErrNoAnswer
+}
+
+// An event of a space goes over the sessions there are at once: a directory that does not answer
+// and members who say nothing hold nobody else back.
+func TestAnEventOfASpaceDoesNotWaitForTheDirectoryOrTheSilent(t *testing.T) {
+	w := newWorld(t)
+	loud, quiet := w.newPeer(), w.newPeer()
+	dir := &hangDir{known: map[[32]byte]*peer{}, stop: make(chan struct{})}
+	link := &crowd{silent: quiet.self.Device}
+	w.tune = func(c *ServiceConfig) { c.Dir, c.Link, c.Mail = dir, link, nil }
+	a := w.newPeer()
+	var to [][32]byte
+	for i := 0; i < 50; i++ {
+		id := [32]byte{0xee, byte(i)}
+		p := loud
+		if i%5 == 0 {
+			p = quiet
+		}
+		dir.known[id] = p
+		to = append(to, id)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancel(); close(dir.stop); a.svc.Wait() })
+	for _, id := range to {
+		if _, err := a.svc.SendSpace(ctx, id, &chatpb.PersonalMessageProto{ConvEvent: []byte("event")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := time.After(time.Second)
+	for link.took.Load() < 40 {
+		a.svc.Dispatch(ctx)
+		select {
+		case <-a.svc.Woken():
+		case <-time.After(10 * time.Millisecond):
+		case <-end:
+			t.Fatalf("%d of 40 have the event after a second", link.took.Load())
+		}
+	}
+	if n := link.calls.Load(); n != 0 {
+		t.Fatalf("%d calls were made", n)
+	}
+}
+
+// Without a session the event takes the ordinary way.
+func TestAnEventOfASpaceWithoutASessionTakesTheOrdinaryWay(t *testing.T) {
+	w := newWorld(t)
+	link := &ways{open: map[[32]byte]bool{}}
+	b := w.newPeer()
+	w.tune = func(c *ServiceConfig) { link.linkFake = linkFake{w: w}; c.Link = link }
+	a := w.newPeer()
+	link.from = a
+	id, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{ConvEvent: []byte("event")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.tick(a)
+	w.tick(a)
+	a.svc.Wait()
+	if st, _ := a.svc.Status(id); st != StateDelivered && st != StateMailbox {
+		t.Fatalf("state %v", st)
+	}
+}
+
+// A silent session is waited for SpaceWait, then the letter goes on the ordinary way.
+func TestASilentSessionLeavesTheEventToTheOrdinaryWay(t *testing.T) {
+	w := newWorld(t)
+	link := &ways{open: map[[32]byte]bool{}, hang: map[[32]byte]chan struct{}{}}
+	b := w.newPeer()
+	w.tune = func(c *ServiceConfig) { link.linkFake = linkFake{w: w}; c.Link = link }
+	a := w.newPeer()
+	link.from = a
+	link.open[b.self.Device], link.hang[b.self.Device] = true, make(chan struct{})
+	id, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{ConvEvent: []byte("event")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	w.tick(a)
+	if d := time.Since(began); d < SpaceWait-100*time.Millisecond || d > SpaceWait+2*time.Second {
+		t.Fatalf("the silent session was waited for %v", d)
+	}
+	link.mu.Lock()
+	link.open[b.self.Device] = false
+	link.mu.Unlock()
+	w.clock.Add(time.Minute)
+	w.tick(a)
+	a.svc.Wait()
+	if st, _ := a.svc.Status(id); st != StateDelivered && st != StateMailbox {
+		t.Fatalf("state %v", st)
+	}
+}

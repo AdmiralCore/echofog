@@ -65,3 +65,15 @@ func LogUnsent(node [32]byte, pm *chatpb.PersonalMessageProto, err error) {
 	slog.Warn("convsync: a message was not sent", append([]any{"kind", kind, "bytes", size, "err", err,
 		"node", hex.EncodeToString(node[:4])}, more...)...)
 }
+
+// SpaceNet is a Net that also has a short way for the events of a space to a member with a session;
+// *chat.Service does (SendSpace).
+type SpaceNet interface {
+	SendSpace(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) error
+}
+
+// SendSpace queues a message of a space for the account behind node.
+func (n ChatNet) SendSpace(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) error {
+	_, err := n.Svc.SendSpace(ctx, to, m)
+	return err
+}
