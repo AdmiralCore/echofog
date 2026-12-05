@@ -24,6 +24,7 @@ type slRef struct {
 	base     int
 	Asked    uint64
 	Refused  uint64
+	PastKey  uint64 // refused because a keyframe is newer than what the viewer has
 	Deep     uint64 // answered from further back than slRefDeep frames
 	Sent     uint64 // recovery frames
 	MaxDepth int
@@ -48,6 +49,7 @@ func (r *slRef) invalidate(after uint32) bool {
 			return true
 		}
 		if i == r.lastKey {
+			r.PastKey++
 			break
 		}
 	}
@@ -77,7 +79,7 @@ func (r *slRef) next(key bool) (base uint32, recovery bool) {
 func (r *slRef) counters() map[string]any {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return map[string]any{"asked": r.Asked, "refused": r.Refused, "frames": r.Sent, "deep": r.Deep, "max_depth": r.MaxDepth}
+	return map[string]any{"asked": r.Asked, "refused": r.Refused, "past_key": r.PastKey, "frames": r.Sent, "deep": r.Deep, "max_depth": r.MaxDepth}
 }
 
 // slRecEncoder is the bot's encoder when it can recover.
