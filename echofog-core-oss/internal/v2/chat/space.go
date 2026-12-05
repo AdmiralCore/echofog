@@ -62,14 +62,20 @@ func (s *Service) short(ctx context.Context, it *item) (silent bool) {
 	if !ok || first != nil || anew {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(ctx, SpaceWait)
-	defer cancel()
+	// A comparison, a page of history among them, may be long on its way and long taken in: its
+	// answer is waited for as long as any DELIVER, though the worker leaves it after SpaceWait.
+	wait := SpaceWait
+	if it.Sync {
+		wait = DeliverTimeout
+	}
+	look, done := context.WithTimeout(ctx, SpaceWait)
+	defer done()
 	var res *dht.Resolved
 	var err error
 	if k, ok := s.cfg.Dir.(knownResolver); ok {
-		res, err = k.Known(ctx, it.To)
+		res, err = k.Known(look, it.To)
 	} else {
-		res, err = s.cfg.Dir.Resolve(ctx, it.To)
+		res, err = s.cfg.Dir.Resolve(look, it.To)
 	}
 	if err != nil || res == nil || res.Devices == nil || pickPrekeys(res) == nil || !s.envelope(it, res) {
 		return false
@@ -77,14 +83,49 @@ func (s *Service) short(ctx context.Context, it *item) (silent bool) {
 	s.mu.Lock()
 	device, env := it.Device, it.Env
 	s.mu.Unlock()
-	s.dlOut(it, "sent", "direct", "open-session")
-	status, err := open.DeliverOpen(ctx, device, env)
-	if errors.Is(err, ErrNotConnected) {
-		return false // nothing was tried: the ordinary way is due now
+	if !it.Sync {
+		ctx = look // the lookup and the answer of an event share the one SpaceWait
 	}
-	if !s.sent(it, device, env, status, err) {
-		s.retry(it, s.keepState(it))
-		return true
+	send, cancel := context.WithTimeout(ctx, wait)
+	got := make(chan answer, 1)
+	s.tails.Add(1)
+	go func() {
+		defer s.tails.Done()
+		defer cancel()
+		st, err := open.DeliverOpen(send, device, env)
+		got <- answer{st, err}
+	}()
+	// the session was written to, or is being: what ends says which
+	ended := func(a answer) (silent bool) {
+		if errors.Is(a.err, ErrNotConnected) {
+			return false // nothing was tried: the ordinary way is due now
+		}
+		if !s.sent(it, device, env, a.status, a.err) {
+			s.retry(it, s.keepState(it))
+			return true
+		}
+		return false
 	}
-	return false
+	var left <-chan time.Time // never for what is waited for to its end
+	if it.Sync {
+		t := time.NewTimer(SpaceWait)
+		defer t.Stop()
+		left = t.C
+	}
+	select {
+	case a := <-got:
+		if !errors.Is(a.err, ErrNotConnected) {
+			s.dlOut(it, "sent", "direct", "open-session")
+		}
+		return ended(a)
+	case <-left:
+		s.dlOut(it, "sent", "direct", "open-session")
+		s.set(it, s.keepState(it), s.cfg.Now().Add(DeliverTimeout)) // not due while its answer may come
+		s.tails.Add(1)
+		go func() {
+			defer s.tails.Done()
+			ended(<-got)
+		}()
+		return false
+	}
 }
