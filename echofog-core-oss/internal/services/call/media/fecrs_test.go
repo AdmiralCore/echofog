@@ -427,3 +427,61 @@ func TestRSReceiverRefusesAUnitOfAnotherShape(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, out)
 }
+
+// A second copy of a parity is not a second parity: the block keeps waiting, and the other one then repairs it.
+func TestRSReceiverCountsACopyOfAParityOnce(t *testing.T) {
+	wire, parities := rsPath(t, 4, 0.2) // 8 fragments, 2 parities
+	require.Len(t, parities, 2)
+	r, now := newRSReceiver(), time.Now()
+	for i := 2; i < len(wire); i++ {
+		p, err := Decode(wire[i])
+		require.NoError(t, err)
+		assert.Empty(t, r.fragment(p, now))
+	}
+	for range 2 {
+		out, err := r.parity(parities[0], pid(9), now)
+		require.NoError(t, err)
+		assert.Empty(t, out, "two missing, one parity however often it comes")
+	}
+	out, err := r.parity(parities[1], pid(9), now)
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	assert.ElementsMatch(t, wire[:2], [][]byte{out[0].raw, out[1].raw})
+}
+
+// A unit that comes after the open block's time ran out starts a new one: the old block's parity goes at once, though
+// the frame is the same and no flush came.
+func TestRSSenderClosesAnOldBlockWhenAUnitComes(t *testing.T) {
+	s, now, seq := newRSSender(), time.Now(), uint32(0)
+	assert.Empty(t, rsFeed(t, s, &seq, 1, 3, false, 0.1, now))
+	assert.Empty(t, rsFeed(t, s, &seq, 1, 1, false, 0.1, now.Add(fecGroupAge)))
+	k, _ := rsShapes(t, rsFeed(t, s, &seq, 1, 1, false, 0.1, now.Add(fecGroupAge+time.Millisecond)))
+	assert.Equal(t, []int{4}, k)
+}
+
+// Blocks that wait for fragments are held to a number: the oldest goes for a new one.
+func TestRSReceiverHoldsAsManyWaitingBlocksAsParities(t *testing.T) {
+	r, now := newRSReceiver(), time.Now()
+	rnd := rand.New(rand.NewSource(6))
+	const blocks = fecMaxParities + 10
+	var firsts [][]fecFrag
+	for b := range blocks {
+		members, frags := rsBlockOf(rnd, uint32(1+10*b), 2)
+		payloads, err := rsEncode(0, members, frags, 1)
+		require.NoError(t, err)
+		out, err := r.parity(&MediaPacket{Kind: FrameVideoRS, Seq: members[0].seq, StreamID: "s1", FragCount: 1, Payload: payloads[0]}, pid(9), now)
+		require.NoError(t, err)
+		require.Empty(t, out)
+		firsts = append(firsts, frags)
+	}
+	require.Len(t, r.streams, 1)
+	for _, s := range r.streams {
+		require.Len(t, s.blocks, fecMaxParities)
+	}
+	one := func(b int) []fecRebuilt {
+		return r.fragment(&MediaPacket{Kind: FrameVideo, Seq: uint32(1 + 10*b), Timestamp: firsts[b][0].ts, StreamID: "s1",
+			FragCount: 1, Payload: firsts[b][0].chunk}, now)
+	}
+	assert.Empty(t, one(0), "the oldest block was let go")
+	assert.Len(t, one(blocks-1), 1, "the newest waits")
+}
