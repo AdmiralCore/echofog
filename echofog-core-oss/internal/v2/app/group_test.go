@@ -1629,13 +1629,16 @@ func TestHandOversAreBoundedPerGroup(t *testing.T) {
 	if got := ask(first); got != 10 {
 		t.Fatalf("%d of 30 newcomers were handed the history within a minute, want 10", got)
 	}
-	// a minute later there is room again, and a key that was refused is not counted as served
+	// a minute later there is room again: for those who wait, in the order they came
 	w.clk.off.Store(int64(time.Minute))
-	if got := ask(first[29:]); got != 1 {
-		t.Error("a refused newcomer cannot ask again")
+	if got := ask(first[29:]); got != 0 {
+		t.Error("a repeated request went ahead of those who came before")
 	}
-	if got := ask(strangers(20)); got != 9 {
-		t.Errorf("%d more were served, want 9", got)
+	if got := ask(first); got != 20 {
+		t.Errorf("%d of 30 served after a minute, want 20", got)
+	}
+	if got := ask(strangers(20)); got != 0 {
+		t.Errorf("%d later newcomers went ahead of those who wait", got)
 	}
 }
 
