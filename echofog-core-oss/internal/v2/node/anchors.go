@@ -73,8 +73,9 @@ func (d anchorDialer) Dial(ctx context.Context, device [32]byte) (mailbox.Conn, 
 	return conn, err
 }
 
-// noteAnchorDial writes one line when an anchor is lost, when what the tries meet changes and when it
-// answers again; the line names no address and only the start of the device.
+// noteAnchorDial writes one line when an anchor is lost, with what that try met, and one when it
+// answers again, with what the last failed try met: tries made at once meet different things in turn,
+// and a change of reason is not written. The line names no address and only the start of the device.
 func (r *Runtime) noteAnchorDial(device [32]byte, err error) {
 	if err == nil {
 		if reason, lost := r.anchorLost.LoadAndDelete(device); lost {
@@ -94,7 +95,7 @@ func (r *Runtime) noteAnchorDial(device [32]byte, err error) {
 	case errors.Is(err, context.DeadlineExceeded):
 		reason = "timeout"
 	}
-	if prev, lost := r.anchorLost.Swap(device, reason); !lost || prev != reason {
+	if _, lost := r.anchorLost.Swap(device, reason); !lost {
 		r.log.Info("anchor: reconnect", "anchor", chat.ShortID(device[:]), "reason", reason, "ok", false)
 	}
 }
