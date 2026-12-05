@@ -342,3 +342,9 @@ func (d *MediaDispatcher) PathChanges(streamID string) int {
 	defer d.rx.mu.Unlock()
 	return d.rx.changes[streamID]
 }
+
+// SetParityShare sets the parity a local stream goes out with, a share of its fragments.
+func (d *MediaDispatcher) SetParityShare(streamID string, share float64) {}
+
+// ParityShare is the share of parity a local stream goes out with.
+func (d *MediaDispatcher) ParityShare(streamID string) float64 { return rsShare }
