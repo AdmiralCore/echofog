@@ -91,3 +91,25 @@ func TestALetterToAnAbsentMemberLiesDownOnTheAnchorItsRecordNames(t *testing.T) 
 	node.SetMailboxClientOpts(b.rt, w.dialOpts(t))
 	b.fetch(t, "the letter to a member", func() bool { return b.got("to a member") })
 }
+
+// A card is taken for an anchor of a member only when it is of both the node and the handshake key
+// the record names: a record with another key does not send letters to the card kept for that node.
+func TestTheCardOfAMemberAnchorIsNotTakenForAnotherHandshakeKey(t *testing.T) {
+	w := newEntryWorld(t)
+	a := memberNode(t, w, w.f)
+	card := w.m.publicCard(t)
+	if err := a.rt.IngestPeerCard(card.Env.Raw); err != nil {
+		t.Fatal(err)
+	}
+	hs := card.HsKey.Key()
+	if device, _, ok := node.NamedRelay(a.rt, card.NodeID, hs); !ok || device != card.DeviceID {
+		t.Fatal("the card the record names is not found")
+	}
+	other := bytes.Clone(hs)
+	other[0] ^= 1
+	for _, k := range [][]byte{other, hs[:31], nil} {
+		if _, _, ok := node.NamedRelay(a.rt, card.NodeID, k); ok {
+			t.Fatalf("the card is taken for the handshake key %x", k)
+		}
+	}
+}
