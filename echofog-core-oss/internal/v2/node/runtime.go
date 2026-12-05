@@ -237,6 +237,8 @@ type Config struct {
 	// RelayPerSession is how many circuits an anchor (a server that relays) carries for one session,
 	// as the node that asks and as the node that is asked for; zero keeps 256.
 	RelayPerSession int
+	// RelayTotal is how many circuits an anchor carries in all; zero keeps 2048.
+	RelayTotal int
 	// RelayRenewAt and RelayRenewDrain tune the replacement of a relay circuit before the relay's
 	// limit (tests); zero selects the defaults.
 	RelayRenewAt    uint64

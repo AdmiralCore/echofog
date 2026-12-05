@@ -50,6 +50,14 @@ func TestACircuitOverTheAnchorsLimitIsWritten(t *testing.T) {
 	if err := dial(member(cards.Hidden)); err == nil {
 		t.Fatal("a circuit over the limit of the anchor was given")
 	}
+	// the relay has room in all: only the full node is refused
+	other := member(cards.Visible)
+	card2, third := other.peerCard(t), member(cards.Hidden)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, _, err := third.rt.Session(ctx, other.id.DeviceID, node.DialOpt{Card: card2, ViaRelay: true}); err != nil {
+		t.Fatalf("a circuit to another node: %v", err)
+	}
 	if n := r.rt.RelayStats().TargetFull.Load(); n == 0 {
 		t.Fatal("the anchor did not count a full target")
 	}

@@ -684,8 +684,9 @@ every noise3 path.
 
 Relay side: 16 circuits per session, 32 per source IP, 200 in total; idle 5 minutes; 4 GiB per
 circuit; 16 GiB per peer per day; 50 Mbit/s per peer; 256 registered rendezvous IDs per node.
-An anchor (a server that relays) takes 256 circuits per session by default, since a node that many
-write to is reached through it by all of them at once; its operator may set another number.
+An anchor (a server that relays) takes 256 circuits per session and 2048 in total by default, since a
+node that many write to is reached through it by all of them at once and still takes at most an
+eighth; its operator may set other numbers.
 
 Datagram circuits are counted apart: at most 2 per pair of nodes (`PerPairDgram`), beside the two
 stream circuits, still within the per-session, per-IP and total numbers above. Datagrams count
