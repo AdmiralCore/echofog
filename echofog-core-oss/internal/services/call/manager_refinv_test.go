@@ -284,3 +284,26 @@ func TestRefInvalidate_AnEncoderSetLaterIsAnnounced(t *testing.T) {
 	b.SetLocalEncoder(bridge.RoleScreen, nil)
 	require.Eventually(t, func() bool { return !can() }, 3*time.Second, 10*time.Millisecond)
 }
+
+// A keyframe sent after what the asker had seen answers it too: another is not made for it. One
+// that had seen it and still asks is served as any other.
+func TestRefInvalidate_AKeyframeOnItsWayCovers(t *testing.T) {
+	enc := &refEnc{cannot: true}
+	nodes, publish := refSource(t, enc)
+	b := nodes[0].cm
+	publish(500000, nil)
+	p := rtp.Packet{Header: rtp.Header{Version: 2, PayloadType: 112, SequenceNumber: 100, Timestamp: 501500, SSRC: 7,
+		Extension: true, ExtensionProfile: 0xBEDE}, Payload: []byte{0x65, 1, 2, 3}}
+	require.NoError(t, p.Header.SetExtension(videolayer.ExtensionID, videolayer.Mark{Count: 1, Start: true, End: true, Key: true}.Data()))
+	raw, err := p.Marshal()
+	require.NoError(t, err)
+	b.PublishLocalRTP(bridge.RoleScreen, raw)
+	publish(503000, nil)
+	before := b.KeyframesServed()
+	refAsk(b, nodes[1].id, 497000, 500000, time.Now())
+	time.Sleep(50 * time.Millisecond)
+	assert.Empty(t, enc.got())
+	assert.Equal(t, before, b.KeyframesServed())
+	refAsk(b, nodes[1].id, 497000, 503000, time.Now())
+	require.Eventually(t, func() bool { return len(enc.got()) == 1 }, time.Second, 5*time.Millisecond)
+}
