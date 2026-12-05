@@ -52,6 +52,8 @@ type Feedback struct {
 	Kbps    int     // what arrived the first time, the rate the path carried
 	Loss    float64 // the share of units that did not come the first time
 	DelayMs int     // the queue: how far the window's delay is above the path's lowest
+	// FirstLoss is the share of units that did not come the first time: rebuilt from parity or asked for again.
+	FirstLoss float64
 }
 
 // A loss the NACKs and the parity repair, with no queue building, is the path's random loss, not
