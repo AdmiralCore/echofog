@@ -572,7 +572,7 @@ const impl = {
     const w = p.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (w.length !== 12 && w.length !== 24) return `a recovery phrase has 12 or 24 words, this one has ${w.length}`;
     const bad = w.findIndex((x) => !/^[a-z]{3,8}$/.test(x));
-    return bad >= 0 ? `word ${bad + 1} ("${w[bad]}") is not in the recovery word list: check its spelling` : '';
+    return bad >= 0 ? `word ${bad + 1} is not in the recovery word list: check its spelling` : '';
   },
   StartNode: () => null,
   GetMyID: () => SELF,
