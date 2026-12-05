@@ -324,7 +324,7 @@ func New(cfg Config) (*Server, error) {
 		hs:      cfg.HS,
 		waiters: map[string][]*waiter{},
 		writing: map[string]struct{}{}, fwdBusy: map[string]chan struct{}{},
-		dials:   map[[16]byte][]time.Time{},
+		dials: map[[16]byte][]time.Time{},
 
 		admitted: map[[16]byte]struct{}{},
 	}
