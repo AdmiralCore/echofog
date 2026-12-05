@@ -200,6 +200,24 @@ func TestRefGate_ANackThatWaitsForParityIsGivenItsTime(t *testing.T) {
 	}
 }
 
+// With a resend that never comes, the keyframe is not asked for before the recovery asked after the late NACK had its
+// time: refNackTime, the wait for parity, a round trip and refSpare.
+func TestRefGate_WithParityTheKeyframeWaitsForTheLateAsk(t *testing.T) {
+	const rtt = 100 * time.Millisecond
+	g, a := refViewer(t, layeredFrames(t, 7))
+	g.v.mu.Lock()
+	g.v.sampleRTTLocked("s1", rtt)
+	s := &paritySeen{}
+	s.note(1<<31, 1<<31, time.Now())
+	g.v.parity = map[string]*paritySeen{"s1": s}
+	g.v.mu.Unlock()
+	start := time.Now()
+	g.feed(t, frameLost(4))
+	require.Eventually(t, func() bool { return g.v.StreamStats()["s1"].RefFallback == 1 }, time.Second, 2*time.Millisecond)
+	assert.GreaterOrEqual(t, time.Since(start), refNackTime(rtt)+parityHold-nackDelay+rtt+refSpare-5*time.Millisecond)
+	assert.NotZero(t, a.count(), "a recovery was asked for first")
+}
+
 func parityKept(v *MediaDispatcher) bool {
 	v.mu.RLock()
 	defer v.mu.RUnlock()

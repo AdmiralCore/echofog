@@ -120,6 +120,7 @@ func TestRefGate_AsksThenFallsBackToAKeyframe(t *testing.T) {
 	require.NotEmpty(t, a.at)
 	assert.LessOrEqual(t, len(a.at), 3, "at most three a loss")
 	assert.GreaterOrEqual(t, a.at[0].Sub(start), 80*time.Millisecond, "a NACK gets its chance first")
+	assert.Less(t, a.at[0].Sub(start), 140*time.Millisecond, "with no parity, no longer than the NACK needs")
 	for i := 1; i < len(a.at); i++ {
 		assert.GreaterOrEqual(t, a.at[i].Sub(a.at[i-1]), 95*time.Millisecond, "ask %d", i)
 	}
