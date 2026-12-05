@@ -82,7 +82,8 @@ type nvJob struct {
 	bs, mapped unsafe.Pointer
 	pts        time.Duration
 	at         time.Time
-	depth      int // frames inside right after this one went in
+	depth      int     // frames inside right after this one went in
+	rec        recMark // the mark of a frame coded after reference pictures were dropped
 }
 
 // nvEncoder is one NVENC session on the stream's device.
@@ -92,6 +93,10 @@ type nvEncoder struct {
 	fps           int
 	layers        int
 	live          atomic.Int32 // the count set while the session runs, 0: layers (layers_set_windows.go)
+
+	rfi atomic.Bool // the driver leaves reference pictures out when asked (nvenc_ref_windows.go)
+	dpb int         // pictures its buffer holds
+	ref refState    // under mu
 
 	fnList nvBuf
 	enc    unsafe.Pointer
@@ -206,6 +211,8 @@ func newNvEncoderMode(d *device, width, height, fps, bitrateKbps, layers int, ou
 	e.cfg = make(nvBuf, size_NV_ENC_CONFIG)
 	copy(e.cfg, pc[off_NV_ENC_PRESET_CONFIG_presetCfg:off_NV_ENC_PRESET_CONFIG_presetCfg+size_NV_ENC_CONFIG])
 	e.cfg.u32(off_NV_ENC_CONFIG_version, ver_CONFIG)
+	e.dpb = dpbFrames(width, height)
+	e.askRef(d.refWanted)
 	e.layers = e.configure(layers, bitrateKbps)
 
 	e.initP = newNvBuf(size_NV_ENC_INITIALIZE_PARAMS, ver_INIT)
@@ -297,7 +304,13 @@ func (e *nvEncoder) configure(layers, kbps int) int {
 		flags |= bits_H264_enableTemporalSVC
 		c.u32(h+off_NV_ENC_CONFIG_H264_numTemporalLayers, uint32(layers))
 		c.u32(h+off_NV_ENC_CONFIG_H264_maxTemporalLayers, uint32(layers))
-		c.u32(h+off_NV_ENC_CONFIG_H264_maxNumRefFrames, 4)
+		refs := 4
+		if e.rfi.Load() {
+			// a buffer to go back into, one reference a picture: what recovery needs (nvenc_ref_windows.go)
+			refs = e.dpb
+			c.u32(h+off_NV_ENC_CONFIG_H264_numRefL0, 1)
+		}
+		c.u32(h+off_NV_ENC_CONFIG_H264_maxNumRefFrames, uint32(refs))
 	} else {
 		flags &^= bits_H264_enableTemporalSVC
 	}
@@ -410,6 +423,10 @@ func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool)
 	pp.u32(off_NV_ENC_PIC_PARAMS_pictureStruct, nvPicStructFrame)
 	st = nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncEncodePicture), uintptr(e.enc), pp.addr())
 	runtime.KeepAlive(pp)
+	var rec recMark
+	if st == 0 {
+		rec = e.ref.given(pts, keyframe)
+	}
 	if st != 0 {
 		nvCall(e.fn(off_NV_ENCODE_API_FUNCTION_LIST_nvEncUnmapInputResource), uintptr(e.enc), uintptr(mapped))
 		e.mu.Unlock()
@@ -417,7 +434,7 @@ func (e *nvEncoder) encode(tex unsafe.Pointer, pts time.Duration, keyframe bool)
 		return e.nvErr("EncodePicture", st)
 	}
 	e.mu.Unlock()
-	e.jobs <- nvJob{bs: bs, mapped: mapped, pts: pts, at: time.Now(), depth: nvOutputBuffers - len(e.free)}
+	e.jobs <- nvJob{bs: bs, mapped: mapped, pts: pts, at: time.Now(), depth: nvOutputBuffers - len(e.free), rec: rec}
 	return nil
 }
 
@@ -462,6 +479,10 @@ func (e *nvEncoder) outputLoop() {
 			f.layered = true
 			f.data, f.layer = splitLayer(f.data)
 		}
+		e.mu.Lock()
+		m := e.ref.came(f.pts, f.keyframe, f.layered, f.layer.tid, j.rec)
+		e.mu.Unlock()
+		f.recovery, f.base = m.set, m.base
 		e.out(f)
 	}
 }

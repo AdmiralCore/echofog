@@ -627,6 +627,7 @@ func (m *CallManager) keyframeTickLocked(room *ActiveRoomState, now time.Time) {
 		}
 	}
 	m.clipKeyframesLocked(room, now)
+	m.refTickLocked(room, now)
 }
 
 // ---------------------------------------------------------------------------------------------

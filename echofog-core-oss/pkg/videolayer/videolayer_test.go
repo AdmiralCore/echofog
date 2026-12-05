@@ -103,7 +103,7 @@ func TestStripRemovesTheMark(t *testing.T) {
 		if _, _, ok := Find(out); ok {
 			t.Fatal("the mark survived")
 		}
-		if _, ok := element(out); ok {
+		if _, ok := element(out, ExtensionID, DataLen); ok {
 			t.Fatal("an element with the mark's ID survived")
 		}
 		var p rtp.Packet
@@ -123,5 +123,37 @@ func TestStripRemovesTheMark(t *testing.T) {
 	plain := []byte{0x80, 112, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0x65}
 	if out := Strip(plain); &out[0] != &plain[0] {
 		t.Fatal("a packet without a mark is not copied")
+	}
+}
+
+// The recovery element rides beside the layer mark; the webview's capture loses both.
+func TestRecoveryElement(t *testing.T) {
+	p := rtp.Packet{Header: rtp.Header{Version: 2, Extension: true, ExtensionProfile: 0xBEDE}, Payload: []byte{1}}
+	if err := p.Header.SetExtension(ExtensionID, Mark{Count: 1}.Data()); err != nil {
+		t.Fatal(err)
+	}
+	plain, _ := p.Marshal()
+	if _, ok := FindRecovery(plain); ok {
+		t.Fatal("a packet without the element is not a recovery frame's")
+	}
+	if err := p.Header.SetExtension(RecoveryID, RecoveryData(0xdeadbeef)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := p.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if base, ok := FindRecovery(b); !ok || base != 0xdeadbeef {
+		t.Fatalf("base %x, %v", base, ok)
+	}
+	if _, _, ok := Find(b); !ok {
+		t.Fatal("the mark is gone")
+	}
+	s := Strip(b)
+	if _, ok := FindRecovery(s); ok {
+		t.Fatal("Strip left the recovery element")
+	}
+	if _, _, ok := Find(s); ok {
+		t.Fatal("Strip left the mark")
 	}
 }

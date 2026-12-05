@@ -70,6 +70,11 @@ const (
 	ActionDoorChallenge SignalAction = "door_challenge"
 	// ActionDoorManifest floods the door's part of the manifest of a call with a door.
 	ActionDoorManifest SignalAction = "door_manifest"
+
+	// ActionRefInvalidate is a child telling its parent on a stream's tree that pictures were lost for
+	// good, so that the broadcaster codes the next one without them (RefInvalidatePayload,
+	// services.md 9.1). Older nodes reject it as unknown.
+	ActionRefInvalidate SignalAction = "ref_invalidate"
 )
 
 // Kept for source compatibility with older callers.
@@ -122,6 +127,16 @@ type StreamAnnouncePayload struct {
 	Codec       string               `json:"codec,omitempty"`
 	QualityID   string               `json:"quality_id,omitempty"`
 	Profile     tree.PeerNodeProfile `json:"profile"`
+	// RefRecovery says the broadcaster answers ref_invalidate; without it a viewer does not ask.
+	RefRecovery bool `json:"ref_recovery,omitempty"`
+}
+
+// RefInvalidatePayload names, in RTP timestamps of a stream's video, the newest picture the asker
+// has whole with everything it refers to (AfterTS) and the newest it has seen anything of (SeenTS).
+type RefInvalidatePayload struct {
+	StreamID string `json:"stream_id"`
+	AfterTS  uint32 `json:"after_ts"`
+	SeenTS   uint32 `json:"seen_ts"`
 }
 
 // StreamSubscribePayload registers a subscriber for a specific stream.

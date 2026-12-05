@@ -721,6 +721,16 @@ outside the call see neither (P8).
   raw clock; only call signalling applies the offset.
 - `CALL_SIGNAL` datagrams duplicate lossy signals (NACK, reports) for low latency. Timeout for
   request-like signals: 2 s.
+- `ref_invalidate` is a hop-local, lossy signal (also sent as a `CALL_SIGNAL` datagram, ≤ 200 bytes) from a child
+  to its parent on the stream's tree; from anyone else it is dropped. A viewer sends at most one per stream per
+  100 ms and 3 per loss, repeating no sooner than `max(RTT, 50 ms)`. A node accepts at most 4 per second per child
+  per stream. A relay passes the oldest `after_ts` of its children up, at most once per 100 ms. The broadcaster
+  ignores a request already covered by a recovery frame sent after `seen_ts` and answers one it cannot serve with a
+  keyframe, within the keyframe limits. `after_ts`/`base_ts` compare as RFC 3550 timestamps (wrapping); one further
+  than 2 s behind the newest is "cannot serve". A sender asks only for a stream announced with `ref_recovery`, and
+  falls back to `keyframe_request` when no recovery frame arrives in time. A recovery frame carries in each of its
+  RTP packets, inside the sealed unit, header extension element 11 (4 bytes, `base_ts`): it refers to no picture
+  newer than that.
 
 ### 9.2 Media packet v3
 

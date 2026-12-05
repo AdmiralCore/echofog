@@ -60,6 +60,9 @@ enum Action {
   // Flooded over the voice tree, originated by the coordinator of a call with a door: the door's part of
   // the manifest (services.md 9.4.6): the seats, the journal of those removed, the return graces.
   ACTION_DOOR_MANIFEST = 32;
+  // Hop-local, from a child to its parent on a stream's tree: pictures after after_ts were lost, code
+  // the next one without them (services.md 9.1).
+  ACTION_REF_INVALIDATE = 33;
 }
 
 // Signal is one SIGNAL frame body (services.md 9.1).
@@ -110,6 +113,7 @@ message CallSignal {
     KeyAck media_key_ack = 33;
     DoorChallenge door_challenge = 34;
     DoorManifest door_manifest = 35;
+    RefInvalidate ref_invalidate = 36;
   }
 }
 
@@ -207,6 +211,17 @@ message StreamAnnounce {
   string codec = 8;
   string quality_id = 9;
   PeerNodeProfile profile = 10;
+  // ref_recovery says the broadcaster answers ref_invalidate; without it a viewer does not ask.
+  bool ref_recovery = 11;
+}
+
+// RefInvalidate mirrors signaling.RefInvalidatePayload. Both are RTP timestamps of the stream's video.
+message RefInvalidate {
+  string stream_id = 1;
+  // after_ts is the newest picture the asker has whole together with everything it refers to.
+  fixed32 after_ts = 2;
+  // seen_ts is the newest picture the asker has seen anything of.
+  fixed32 seen_ts = 3;
 }
 
 // StreamSubscribe mirrors signaling.StreamSubscribePayload.

@@ -150,7 +150,10 @@ type ActiveRoomState struct {
 	// keyframeUpOwed holds the streams we relay with a child's keyframe request that came inside
 	// keyframeMinInterval of our last request up: it goes up when the interval is over (keyframeTickLocked)
 	keyframeUpOwed map[string]struct{}
-	sendRate       sendRateState
+	// refUp holds what we pass up the streams we relay of ref_invalidate (manager_refinv.go)
+	refUp    map[string]*refUpState
+	refFrom  map[refChild][]time.Time // ref_invalidate taken from each child in the last second
+	sendRate sendRateState
 	// pressure is what the rate control reads as its own send queue (videoPressure); nil: the
 	// dispatcher's outbox. Only the stream simulator sets it, to its model of the carrier.
 	pressure func() (dropped uint64, backlog int)
@@ -347,6 +350,9 @@ type CallManager struct {
 
 	// rewindCfg is what the app set for going back in a stream; a room takes it when it starts
 	rewindCfg rewindConfig
+
+	// refSrc is what our captures have sent, for ref_invalidate (manager_refinv.go)
+	refSrc refSources
 
 	keyframesServed atomic.Uint64
 	// key pictures asked of our own encoder by reason (PIC-KF-0)

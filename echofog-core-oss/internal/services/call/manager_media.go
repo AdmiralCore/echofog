@@ -135,7 +135,10 @@ func (m *CallManager) SetLocalEncoder(role string, enc LocalEncoder) {
 	} else {
 		m.encoders[role] = enc
 	}
-	m.mu.Unlock()
+	if room := m.activeRoom; room != nil {
+		m.reannounceRecoveryLocked(room, role)
+	}
+	m.unlockAndFlush()
 }
 
 // PublishLocalRTP sends one RTP packet of a capture encoded outside the webview, the way the
@@ -143,6 +146,9 @@ func (m *CallManager) SetLocalEncoder(role string, enc LocalEncoder) {
 // of its own to show the broadcaster then. The preview takes only the base layer at PreviewMaxFPS
 // (preview_gate.go); the viewers get the packet as before, before the preview's decision is made.
 func (m *CallManager) PublishLocalRTP(role string, packet []byte) {
+	if role == bridge.RoleScreen || role == bridge.RoleCamera {
+		m.noteSentRTP(role, packet)
+	}
 	m.onBridgeRTP(role, packet)
 	if role != bridge.RoleScreen {
 		return

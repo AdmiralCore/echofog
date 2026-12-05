@@ -24,12 +24,14 @@ func Start(Options) (*Stream, error) { return nil, errNotWindows }
 
 // SetBitrate, RequestKeyframe, SetViewerRates, Stats, Stop and Done do nothing: no Stream exists off
 // Windows.
-func (s *Stream) SetBitrate(uint64)     {}
-func (s *Stream) RequestKeyframe()      {}
-func (s *Stream) SetViewerRates([]int)  {}
-func (s *Stream) Stats() Stats          { return Stats{} }
-func (s *Stream) Stop()                 {}
-func (s *Stream) Done() <-chan struct{} { return nil }
+func (s *Stream) SetBitrate(uint64)          {}
+func (s *Stream) RequestKeyframe()           {}
+func (s *Stream) RefRecovery() bool          { return false }
+func (s *Stream) InvalidateRefs(uint32) bool { return false }
+func (s *Stream) SetViewerRates([]int)       {}
+func (s *Stream) Stats() Stats               { return Stats{} }
+func (s *Stream) Stop()                      {}
+func (s *Stream) Done() <-chan struct{}      { return nil }
 
 // Previews has no thumbnails outside Windows.
 func Previews([]string) map[string]string { return nil }
