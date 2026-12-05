@@ -27,6 +27,10 @@ type refWait struct {
 	after     uint32 // the RTP timestamp of the newest frame given whole with what it refers to
 	haveAfter bool
 	run       bool // the frame of the last unit given has had no hole so far
+	// chained: a keyframe has been given whole, and no hole of the base passed since. Without it
+	// no frame is whole with what it refers to, and only a keyframe makes it so: a webview given a
+	// hole decodes nothing more until one.
+	chained bool
 
 	waiting bool
 	since   time.Time // when the first unit after the hole waited for came
@@ -71,7 +75,10 @@ func (g *wholeGate) noteGiven(h heldUnit) {
 		g.ref.run = false
 	}
 	if g.ref.run && h.lay.mark.Index == h.lay.mark.Count-1 {
-		g.ref.after, g.ref.haveAfter = rtpTime(h.p.Payload), true
+		g.ref.chained = g.ref.chained || h.lay.mark.Key
+		if g.ref.chained {
+			g.ref.after, g.ref.haveAfter = rtpTime(h.p.Payload), true
+		}
 	}
 }
 
@@ -192,7 +199,7 @@ func (d *MediaDispatcher) refGiveUp(g *wholeGate, k sourceKey, j int, now time.T
 	h := g.held[j]
 	again := now.Sub(g.ref.gaveUp) < refMinWait
 	g.ref.passing, g.ref.passFrame, g.ref.waiting = true, h.lay.frame, false
-	g.ref.haveAfter, g.ref.run, g.ref.gaveUp = false, false, now
+	g.ref.haveAfter, g.ref.chained, g.ref.run, g.ref.gaveUp = false, false, false, now
 	if j > 0 {
 		d.release(g, k, j) // the head of the frame the hole is in
 	}
