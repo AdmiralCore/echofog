@@ -130,7 +130,9 @@ func (a *App) serveJoin(ctx context.Context, group string) bool {
 	}
 	w := q[0]
 	a.hmu.Unlock()
-	cv, c, _, ok := a.joinAllowed(w.m, w.pub) // things may have changed while it waited
+	// things may have changed while it waited: it is weighed as a request that has just come
+	cv, c, inv, ok := a.joinAllowed(w.m, w.pub)
+	approval := ok && needsApproval(cv, c, inv, w.pub) // a member removed meanwhile
 	a.hmu.Lock()
 	q = a.handQueue[group]
 	if len(q) == 0 || q[0].pub != w.pub {
@@ -138,7 +140,7 @@ func (a *App) serveJoin(ctx context.Context, group string) bool {
 		return true // another took it
 	}
 	now := a.cfg.Clock.Now()
-	ok = ok && !a.handedLocked(group, w.pub, now)
+	ok = ok && !approval && !a.handedLocked(group, w.pub, now)
 	if ok && !a.takeHandOverLocked(group, now) {
 		a.hmu.Unlock()
 		return false
@@ -152,7 +154,10 @@ func (a *App) serveJoin(ctx context.Context, group string) bool {
 		a.handQueue[group] = slices.Delete(q, 0, 1)
 	}
 	a.hmu.Unlock()
-	if ok {
+	switch {
+	case approval:
+		a.noteRequest(c, w.pub, inv) // no history, and no turn of the others taken
+	case ok:
 		a.handOver(ctx, cv, c, w.pub)
 	}
 	return true

@@ -1394,6 +1394,12 @@ func (a *App) joinAllowed(m joinMsg, pub [32]byte) (Convs, convlog.Conv, convlog
 	return cv, c, inv, true
 }
 
+// needsApproval says whether a request by inv waits for a person's decision: the link asks for one
+// and pub is not in the group.
+func needsApproval(cv Convs, c convlog.Conv, inv convlog.Invite, pub [32]byte) bool {
+	return inv.Approval && !cv.Log().Participant(c, types.PeerPubKeyToID(pub))
+}
+
 // OnGroupMessage takes a join message of chat/2 (a newcomer's request to the maker of an invitation);
 // it reports whether the message was one, so that it is not shown as a chat message. Wire it where
 // the runtime takes chat/2 messages, after the conversation engine. Every refusal is silence.
@@ -1418,7 +1424,7 @@ func (a *App) OnGroupMessage(ctx context.Context, from [32]byte, pm *chatpb.Pers
 		return true
 	}
 	switch {
-	case !cv.Log().Participant(c, types.PeerPubKeyToID(pub)) && inv.Approval:
+	case needsApproval(cv, c, inv, pub):
 		a.noteRequest(c, pub, inv)
 	case a.handOrQueue(m, pub): // a participant too: a device that lost its copy
 		a.handOver(ctx, cv, c, pub)
