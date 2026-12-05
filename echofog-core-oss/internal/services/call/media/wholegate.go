@@ -19,6 +19,12 @@ import (
 // and past the wait of a lost unit the frame is left out and the numbers close up. Nobody is asked
 // for a keyframe for it. Base frames and keyframes are not held for their own sake: a hole in the
 // base stays in the numbering, as it always did.
+//
+// A stream whose broadcaster answers ref_invalidate (SetRefRecovery) goes whole frame by whole
+// frame, base frames too, and a hole in its base is not passed: everything behind it waits while
+// the parent is asked to have the broadcaster code on without what was lost (refgate.go). The
+// recovery frame, or a keyframe, ends the wait: what lies before it is left out and the numbers
+// close up. When neither comes in time, a keyframe is asked for and the hole is passed as before.
 
 const (
 	maxHeldUnits = 4096    // over a second of a 4K stream; past it the oldest wait is cut short
@@ -58,6 +64,11 @@ type wholeGate struct {
 
 	timer *time.Timer
 	due   time.Time
+
+	forgot bool // marks have been dropped: before floor the shift is not known any more
+	floor  uint32
+
+	ref refWait
 }
 
 // upperOnly reports whether the units missing between two units of a source were all above the
@@ -120,16 +131,17 @@ func (d *MediaDispatcher) throughGate(unit MediaPacket, lay unitLayer) {
 	defer g.mu.Unlock()
 	h := heldUnit{p: unit, lay: lay, at: time.Now()}
 	if delta := int32(unit.Seq - g.lastSeq); g.started && (delta > maxUnitJump || delta < -maxUnitJump) {
-		g.started, g.held, g.gone, g.shifts, g.skipUpper = false, nil, nil, nil, false
+		g.started, g.held, g.gone, g.shifts, g.skipUpper, g.forgot, g.ref = false, nil, nil, nil, false, false, refWait{}
 	}
 	switch {
 	case !g.started:
 		// up to the first base unit there is nothing to measure a frame against
 		g.started = lay.class() == capBase
+		g.noteGiven(h)
 		g.lastSeq, g.last = unit.Seq, lay
 		d.give(g, k, h, g.shift)
 	case int32(unit.Seq-g.lastSeq) <= 0:
-		if !g.isGone(unit.Seq) {
+		if !g.isGone(unit.Seq) && !(g.forgot && int32(unit.Seq-g.floor) < 0) {
 			d.give(g, k, h, g.shiftFor(unit.Seq)) // a late repair of a hole left in the numbering
 		}
 	default:
@@ -144,18 +156,39 @@ func (d *MediaDispatcher) throughGate(unit MediaPacket, lay unitLayer) {
 // advance gives what can be given, in order; g.mu must be held.
 func (d *MediaDispatcher) advance(g *wholeGate, k sourceKey) {
 	d.mu.RLock()
-	wait, _ := d.lossTimingLocked(k.streamID)
+	wait, retry := d.lossTimingLocked(k.streamID)
+	ref, rtt := d.refStreams[k.streamID], d.rtt[k.streamID]
 	d.mu.RUnlock()
+	g.ref.wake = time.Time{}
+	if !ref {
+		g.ref = refWait{}
+	}
 	for len(g.held) > 0 {
 		h := g.held[0]
 		over := time.Since(h.at) >= wait || len(g.held) > maxHeldUnits
 		upper := h.lay.class() != capBase
+		passing := false // a hole of the base given up on: its frame goes as it comes
+		if ref {
+			switch step := d.refStep(g, k, retry, rtt); step.do {
+			case refWaits:
+				d.arm(g, k, g.ref.wake)
+				return
+			case refJumps:
+				d.jump(g, k, step.at)
+				continue
+			case refPassed:
+				continue
+			case refHurries:
+				over = true // a recovery frame waits behind: no more waiting for what is before it
+			}
+			passing = g.ref.passing && h.lay.frame == g.ref.passFrame
+		}
 		cands, missing := layerGap(g.lastSeq, g.last, h.p.Seq, h.lay)
 		if missing > 0 {
 			cut := len(cands) <= maxTrackedGap && upperOnly(g.last, h.lay)
 			// a hole with base units in it is passed at once, as before, unless the frame after it
 			// lacks its own head: that one waits like any incomplete frame of an upper layer
-			if (cut || (upper && h.lay.mark.Index != 0)) && !over {
+			if (cut || (upper && h.lay.mark.Index != 0)) && !over && !passing {
 				d.arm(g, k, h.at.Add(wait))
 				return
 			}
@@ -173,13 +206,26 @@ func (d *MediaDispatcher) advance(g *wholeGate, k sourceKey) {
 		} else {
 			g.lastSeq = h.p.Seq - 1 // whatever lies between was not for us: it takes no number
 		}
+		idx, count := int(h.lay.mark.Index), int(h.lay.mark.Count)
+		whole := g.complete(0)
 		if !upper {
-			g.skipUpper = false
+			switch {
+			case !ref || passing || len(g.held) > maxHeldUnits || g.continues(h):
+				g.skipUpper = false
+				d.release(g, k, 1)
+			case whole:
+				g.skipUpper = false
+				d.release(g, k, count)
+			default:
+				d.arm(g, k, g.ref.wake) // the rest of the frame is on its way
+				return
+			}
+			continue
+		}
+		if passing {
 			d.release(g, k, 1)
 			continue
 		}
-		idx, count := int(h.lay.mark.Index), int(h.lay.mark.Count)
-		whole := idx == 0 && len(g.held) >= count && g.held[count-1].p.Seq == h.p.Seq+uint32(count-1)
 		if whole && !g.skipUpper {
 			d.release(g, k, count)
 			continue
@@ -199,6 +245,7 @@ func (d *MediaDispatcher) advance(g *wholeGate, k sourceKey) {
 // release gives the first n held units; g.mu must be held.
 func (d *MediaDispatcher) release(g *wholeGate, k sourceKey, n int) {
 	for _, h := range g.held[:n] {
+		g.noteGiven(h)
 		g.lastSeq, g.last = h.p.Seq, h.lay
 		d.give(g, k, h, g.shift)
 	}
@@ -251,6 +298,7 @@ func (d *MediaDispatcher) cutFrame(g *wholeGate, k sourceKey) {
 func (g *wholeGate) leaveOut(from, to uint32, n uint16) {
 	g.shifts = append(g.shifts, shiftMark{to + 1, g.shift})
 	if len(g.shifts) > maxGoneKept {
+		g.forgot, g.floor = true, g.shifts[0].from
 		g.shifts = g.shifts[1:]
 	}
 	g.shift += n
@@ -298,7 +346,10 @@ func (d *MediaDispatcher) give(g *wholeGate, k sourceKey, h heldUnit, shift uint
 
 // arm has the gate looked at again at due; g.mu must be held.
 func (d *MediaDispatcher) arm(g *wholeGate, k sourceKey, due time.Time) {
-	if g.due.Equal(due) {
+	if w := g.ref.wake; !w.IsZero() && (due.IsZero() || w.Before(due)) {
+		due = w
+	}
+	if due.IsZero() || g.due.Equal(due) {
 		return
 	}
 	if g.timer != nil {

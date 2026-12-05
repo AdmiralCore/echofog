@@ -111,6 +111,7 @@ type MediaDispatcher struct {
 	upstreamOverride types.PeerID
 	adopted          map[types.PeerID]bool
 	watchingStreams  map[string]bool
+	refStreams       map[string]bool // streams whose broadcaster answers ref_invalidate
 	videoSeq         map[string]*atomic.Uint32
 	streamAudioSeq   map[string]*atomic.Uint32
 	lastDelivered    map[sourceKey]uint32
@@ -1073,9 +1074,11 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		}
 	}
 	wait, retry := d.lossTimingLocked(p.StreamID)
+	// the gate of a stream that can recover sees to its base itself (refgate.go)
+	recovers := lay.marked && d.refStreams[p.StreamID]
 	d.mu.Unlock()
 
-	if lostNow {
+	if lostNow && !recovers {
 		d.lim.Log(d.log, slog.LevelWarn, "gap:"+p.StreamID, "Video jumped too far ahead to recover, asking for a keyframe",
 			"stream", p.StreamID, "broadcaster", calllog.Peer(p.Broadcaster), "missing_units", diff-1)
 		d.reportVideoLoss(p.StreamID, p.Broadcaster)
@@ -1107,7 +1110,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 			}
 		}
 		d.mu.Unlock()
-		if still && base { // a frame of an upper layer is left out instead (wholegate.go)
+		if still && base && !recovers { // a frame of an upper layer is left out instead (wholegate.go)
 			d.lim.Log(d.log, slog.LevelWarn, "lost:"+p.StreamID, "Video units lost despite NACKs, asking for a keyframe",
 				"stream", p.StreamID, "broadcaster", calllog.Peer(p.Broadcaster))
 			d.reportVideoLoss(p.StreamID, p.Broadcaster)
@@ -1697,6 +1700,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 	delete(d.layerTop, streamID)
 	delete(d.layerCount, streamID)
 	delete(d.watchingStreams, streamID)
+	delete(d.refStreams, streamID)
 	for k := range d.lastDelivered {
 		if k.streamID == streamID {
 			delete(d.lastDelivered, k)
@@ -1816,7 +1820,22 @@ func (d *MediaDispatcher) giveUpLocked(k ringKey) {
 }
 
 // SetRefRecovery says whether a stream's broadcaster answers ref_invalidate.
-func (d *MediaDispatcher) SetRefRecovery(streamID string, on bool) {}
+func (d *MediaDispatcher) SetRefRecovery(streamID string, on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !on {
+		delete(d.refStreams, streamID)
+		return
+	}
+	if d.refStreams == nil {
+		d.refStreams = make(map[string]bool)
+	}
+	d.refStreams[streamID] = true
+}
 
 // RefRecovery reports what SetRefRecovery was told of a stream.
-func (d *MediaDispatcher) RefRecovery(streamID string) bool { return false }
+func (d *MediaDispatcher) RefRecovery(streamID string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.refStreams[streamID]
+}

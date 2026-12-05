@@ -103,7 +103,7 @@ func TestStripRemovesTheMark(t *testing.T) {
 		if _, _, ok := Find(out); ok {
 			t.Fatal("the mark survived")
 		}
-		if _, ok := element(out); ok {
+		if _, ok := element(out, ExtensionID, DataLen); ok {
 			t.Fatal("an element with the mark's ID survived")
 		}
 		var p rtp.Packet

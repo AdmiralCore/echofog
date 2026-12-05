@@ -208,3 +208,21 @@ func TestWholeGate_AVeryLateRepairNeverTakesANumberTwice(t *testing.T) {
 		assert.Greater(t, last, uint16(1100), "given under %d, not the number that was left for it", last)
 	}
 }
+
+// A hole inside a base frame that no recovery ends is passed as before: every packet that came is
+// given once.
+func TestRefGate_AHoleInsideABaseFrameIsPassedOnce(t *testing.T) {
+	g, _ := refViewer(t, layeredFrames(t, 12))
+	g.feed(t, func(u gateUnitRaw) bool { return !(u.frame == 4 && u.idx == 1) })
+	time.Sleep(pastLossWait)
+	frames, seqs := g.got(t)
+	assert.Equal(t, 2, frames[4], "its head and its tail")
+	assert.NotZero(t, frames[11])
+	assert.Len(t, seqs, len(g.units)-1)
+	seen := map[uint16]bool{}
+	for _, s := range seqs {
+		require.False(t, seen[s], "number %d given twice", s)
+		seen[s] = true
+	}
+	assert.Equal(t, int32(1), g.losses.Load())
+}

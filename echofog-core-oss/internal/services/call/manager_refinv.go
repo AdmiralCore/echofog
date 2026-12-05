@@ -1,16 +1,35 @@
 package call
 
 import (
+	"encoding/binary"
+	"slices"
+	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
+	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
+	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/echofog/echofog-core/pkg/videolayer"
+)
+
+// Recovery of a stream after loss without a keyframe, on its tree (services.md 9.1). A viewer's
+// dispatcher asks its parent with ref_invalidate; a relay passes the oldest of what its children
+// ask up, once in refUpInterval; the broadcaster has its encoder code the next picture without
+// those after after_ts, and answers what the encoder cannot with a keyframe.
+
+const (
+	refUpInterval = 100 * time.Millisecond
+	refPerSecond  = 4          // ref_invalidate taken from a child for a stream
+	refHorizon    = 2 * 90_000 // RTP ticks: further behind the newest picture cannot be served
 )
 
 // RefEncoder is a LocalEncoder that can code its next picture without those after a given one.
 type RefEncoder interface {
 	LocalEncoder
-	// RefRecovery reports whether this encoder, on this device, can.
+	// RefRecovery reports whether this encoder, on this device, can. It must not call back into
+	// the manager.
 	RefRecovery() bool
 	// InvalidateRefs has the next picture refer to none newer than the one with RTP timestamp
 	// afterTS, and marks it a recovery frame. false: it cannot serve this.
@@ -26,5 +45,175 @@ type refUpState struct {
 	sends               int
 }
 
+type refChild struct {
+	stream string
+	peer   types.PeerID
+}
+
+// refSent is what the capture of a role has sent of a stream, for the requests to be judged by.
+type refSent struct {
+	stream string
+	newest uint32
+	rec    bool // a recovery frame went: its timestamp and base
+	recTS  uint32
+	base   uint32
+}
+
+type refSources struct {
+	mu     sync.Mutex
+	byRole map[string]refSent
+}
+
+// noteSentRTP follows a packet of our own capture on its way out.
+func (m *CallManager) noteSentRTP(role string, packet []byte) {
+	if len(packet) < 12 {
+		return
+	}
+	m.mu.RLock()
+	var stream string
+	if _, ok := m.encoders[role].(RefEncoder); ok && m.activeRoom != nil {
+		stream = m.activeRoom.localByRole[role]
+	}
+	m.mu.RUnlock()
+	if stream == "" {
+		return
+	}
+	ts := binary.BigEndian.Uint32(packet[4:8])
+	base, rec := videolayer.FindRecovery(packet)
+	m.refSrc.mu.Lock()
+	defer m.refSrc.mu.Unlock()
+	if m.refSrc.byRole == nil {
+		m.refSrc.byRole = make(map[string]refSent)
+	}
+	s := m.refSrc.byRole[role]
+	if s.stream != stream {
+		s = refSent{stream: stream}
+	}
+	s.newest = ts
+	if rec {
+		s.rec, s.recTS, s.base = true, ts, base
+	}
+	m.refSrc.byRole[role] = s
+}
+
+// sendRefInvalidate passes on what our dispatcher asks for a stream it watches.
+func (m *CallManager) sendRefInvalidate(streamID string, after, seen uint32) {
+	m.mu.Lock()
+	if room := m.activeRoom; room != nil && room.StreamEngine != nil {
+		m.refUpLocked(room, streamID, signaling.RefInvalidatePayload{StreamID: streamID, AfterTS: after, SeenTS: seen})
+	}
+	m.unlockAndFlush()
+}
+
+// refUpLocked sends a ref_invalidate to the stream's parent, as a NACK goes: as a datagram and by
+// stream. It reports whether there was a parent to send it to.
+func (m *CallManager) refUpLocked(room *ActiveRoomState, streamID string, p signaling.RefInvalidatePayload) bool {
+	up, ok := room.StreamEngine.GetUpstream(streamID, m.selfID)
+	if !ok {
+		return false
+	}
+	b, err := m.encodeLocked(room, signaling.ActionRefInvalidate, p)
+	if err != nil {
+		m.warnOnce("encode:refinv", "Failed to encode call signal", "action", signaling.ActionRefInvalidate, "err", err)
+		return false
+	}
+	ob := room.Dispatcher.Outbox()
+	b = m.sealSignalLocked(room, up, b)
+	ob.Send(up, media.ClassAudio, transport.SignalLossy, b)
+	ob.Send(up, media.ClassControl, transport.Signal, b)
+	return true
+}
+
+// handleRefInvalidateLocked takes a ref_invalidate from our child on the stream: the broadcaster
+// serves it, a relay passes it up.
 func (m *CallManager) handleRefInvalidateLocked(room *ActiveRoomState, from types.PeerID, p signaling.RefInvalidatePayload, now time.Time) {
+	id := p.StreamID
+	sm, ok := room.StreamEngine.GetStreamManifest(id)
+	if !ok || sm.ParentMap[from] != m.selfID {
+		m.debugOnce("ref-stranger:"+id, "Ignored ref_invalidate from a peer that is not our child on the stream",
+			"stream", id, "from", calllog.Peer(from))
+		return
+	}
+	key := refChild{id, from}
+	if room.refFrom == nil {
+		room.refFrom = make(map[refChild][]time.Time)
+	}
+	times := slices.DeleteFunc(room.refFrom[key], func(t time.Time) bool { return now.Sub(t) >= time.Second })
+	if len(times) >= refPerSecond {
+		room.refFrom[key] = times
+		return
+	}
+	room.refFrom[key] = append(times, now)
+	if ann, local := room.localStreams[id]; local {
+		m.serveRefLocked(room, id, captureRole(ann.MediaType), p, now)
+		return
+	}
+	if room.refUp == nil {
+		room.refUp = make(map[string]*refUpState)
+	}
+	s := room.refUp[id]
+	if s == nil {
+		s = &refUpState{}
+		room.refUp[id] = s
+	}
+	if !s.pending {
+		s.pending, s.after, s.seen = true, p.AfterTS, p.SeenTS
+	} else {
+		if int32(p.AfterTS-s.after) < 0 {
+			s.after = p.AfterTS
+		}
+		if int32(p.SeenTS-s.seen) > 0 {
+			s.seen = p.SeenTS
+		}
+	}
+	m.flushRefUpLocked(room, id, s, now)
+}
+
+func (m *CallManager) flushRefUpLocked(room *ActiveRoomState, id string, s *refUpState, now time.Time) {
+	if !s.pending || now.Sub(s.sent) < refUpInterval {
+		return
+	}
+	s.pending = false
+	if m.refUpLocked(room, id, signaling.RefInvalidatePayload{StreamID: id, AfterTS: s.after, SeenTS: s.seen}) {
+		s.sent, s.sentAfter, s.sentSeen = now, s.after, s.seen
+		s.sends++
+	}
+}
+
+// refTickLocked sends up what was held back for the interval, and forgets ended streams.
+func (m *CallManager) refTickLocked(room *ActiveRoomState, now time.Time) {
+	for id, s := range room.refUp {
+		if _, ok := room.StreamEngine.GetStreamManifest(id); !ok {
+			delete(room.refUp, id)
+			continue
+		}
+		m.flushRefUpLocked(room, id, s, now)
+	}
+	for k, times := range room.refFrom {
+		if len(times) == 0 || now.Sub(times[len(times)-1]) >= time.Second {
+			delete(room.refFrom, k)
+		}
+	}
+}
+
+// serveRefLocked answers a ref_invalidate for our own stream: nothing when a recovery frame sent
+// since the asker looked covers it, the encoder otherwise, a keyframe when that cannot.
+func (m *CallManager) serveRefLocked(room *ActiveRoomState, id, role string, p signaling.RefInvalidatePayload, now time.Time) {
+	m.refSrc.mu.Lock()
+	s := m.refSrc.byRole[role]
+	m.refSrc.mu.Unlock()
+	enc, ok := m.encoders[role].(RefEncoder)
+	if !ok || !enc.RefRecovery() || s.stream != id || int32(s.newest-p.AfterTS) > refHorizon {
+		m.handleKeyframeRequestLocked(room, m.selfID, id, now)
+		return
+	}
+	if s.rec && int32(s.recTS-p.SeenTS) > 0 && int32(p.AfterTS-s.base) >= 0 {
+		return
+	}
+	m.logger.Info("Stream event", "event", "ref-invalidate", "stream", id)
+	m.later(func() {
+		if !enc.InvalidateRefs(p.AfterTS) {
+			m.previewKeyframe(id) // our own stream's keyframe, within the serve interval
+		}
+	})
 }

@@ -362,7 +362,8 @@ func memberOnly(a signaling.SignalAction) bool {
 	switch a {
 	case signaling.ActionParentLost, signaling.ActionStreamRegister, signaling.ActionStreamUnregister,
 		signaling.ActionStreamSubscribe, signaling.ActionStreamUnsub, signaling.ActionStreamReparent,
-		signaling.ActionPing, signaling.ActionKeyframeRequest, signaling.ActionNack, signaling.ActionStreamFeedback:
+		signaling.ActionPing, signaling.ActionKeyframeRequest, signaling.ActionNack, signaling.ActionStreamFeedback,
+		signaling.ActionRefInvalidate:
 		return true
 	}
 	return false
@@ -618,6 +619,19 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			m.rejectLocked(room, env, "malformed", true)
 		} else if up := room.Dispatcher.ServeNack(sender, np.StreamID, np.Lost); len(up) > 0 {
 			m.nackUpstreamLocked(room, np.StreamID, up)
+		}
+
+	case signaling.ActionRefInvalidate:
+		var rp signaling.RefInvalidatePayload
+		key := floodKey{env.Sender, env.MsgID}
+		if _, dup := room.seen[key]; dup {
+			break // as a nack: the copy that went the other way came first
+		}
+		room.seen[key] = now
+		if decodePayload(env.Payload, &rp) != nil || rp.StreamID == "" {
+			m.rejectLocked(room, env, "malformed", true)
+		} else {
+			m.handleRefInvalidateLocked(room, sender, rp, now)
 		}
 
 	case signaling.ActionStreamFeedback:

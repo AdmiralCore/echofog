@@ -161,10 +161,10 @@ func IsForwarded(a Action) bool {
 }
 
 // IsLossy reports whether a signal is duplicated on a CALL_SIGNAL datagram for low latency
-// (services.md 9.1: NACK and reports).
+// (services.md 9.1: NACK, reports, ref_invalidate).
 func IsLossy(a Action) bool {
 	switch a {
-	case ActionNack, ActionReport, ActionStreamFeedback, ActionStreamWeak:
+	case ActionNack, ActionReport, ActionStreamFeedback, ActionStreamWeak, ActionRefInvalidate:
 		return true
 	}
 	return false

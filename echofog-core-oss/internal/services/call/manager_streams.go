@@ -112,7 +112,14 @@ func (m *CallManager) announceFor(room *ActiveRoomState, streamID, mediaType str
 		Codec:       q.Codec,
 		QualityID:   q.ID,
 		Profile:     room.MyProfile,
+		RefRecovery: m.canRecoverLocked(captureRole(mediaType)),
 	}
+}
+
+// canRecoverLocked reports whether the encoder of a capture role answers ref_invalidate.
+func (m *CallManager) canRecoverLocked(role string) bool {
+	enc, ok := m.encoders[role].(RefEncoder)
+	return ok && enc.RefRecovery()
 }
 
 // SetUploadCapacity updates the measured or user-declared upstream bandwidth used to validate stream quality.
@@ -279,6 +286,7 @@ func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.
 	_ = room.StreamEngine.SetStreamQuality(ann.StreamID, q) // the stream was found or created just above
 	room.Dispatcher.OpenStream(ann.StreamID)
 	room.announces[ann.StreamID] = ann
+	room.Dispatcher.SetRefRecovery(ann.StreamID, ann.RefRecovery)
 	m.floodLocked(room, signaling.ActionStreamAnnounce, ann)
 	if sm, ok := room.StreamEngine.GetStreamManifest(ann.StreamID); ok {
 		m.floodLocked(room, signaling.ActionStreamTreeUpdate, sm)

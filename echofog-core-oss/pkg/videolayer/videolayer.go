@@ -113,7 +113,7 @@ func (m Mark) sane() bool { return m.Count > 0 && m.Count <= MaxFrameUnits && m.
 // packet carries none (an encoder without layers, the webview's camera, an older sender) or one
 // that is not sane: such a packet goes as an unmarked one.
 func Find(pkt []byte) (m Mark, off int, ok bool) {
-	off, ok = element(pkt)
+	off, ok = element(pkt, ExtensionID, DataLen)
 	if !ok {
 		return Mark{}, 0, false
 	}
@@ -123,21 +123,29 @@ func Find(pkt []byte) (m Mark, off int, ok bool) {
 	return m, off, true
 }
 
-// Strip returns pkt without an element that looks like the mark (ID ExtensionID, DataLen long),
-// for a packet whose mark is not to be trusted: the webview's capture, which nothing of ours marks.
-// The element becomes padding in a copy; a packet without one comes back as it is.
+// Strip returns pkt without elements that look like the mark (ID ExtensionID, DataLen long) or the
+// recovery element, for a packet whose elements are not to be trusted: the webview's capture, which
+// nothing of ours marks. They become padding in a copy; a packet without one comes back as it is.
 func Strip(pkt []byte) []byte {
-	off, ok := element(pkt)
-	if !ok {
-		return pkt
+	out := pkt
+	for _, e := range [2]struct{ id, n int }{{ExtensionID, DataLen}, {RecoveryID, recoveryLen}} {
+		for {
+			off, ok := element(out, byte(e.id), e.n)
+			if !ok {
+				break
+			}
+			if &out[0] == &pkt[0] {
+				out = append([]byte(nil), pkt...)
+			}
+			clear(out[off-1 : off+e.n])
+		}
 	}
-	out := append([]byte(nil), pkt...)
-	clear(out[off-1 : off+DataLen])
 	return out
 }
 
-// element finds the data of the mark's element in an RTP packet's one-byte header extension.
-func element(pkt []byte) (off int, ok bool) {
+// element finds the data of the element with the given ID and length in an RTP packet's one-byte
+// header extension.
+func element(pkt []byte, want byte, size int) (off int, ok bool) {
 	if len(pkt) < 12 || pkt[0]>>6 != 2 || pkt[0]&0x10 == 0 {
 		return 0, false
 	}
@@ -161,7 +169,7 @@ func element(pkt []byte) (off int, ok bool) {
 		if i+1+n > end {
 			return 0, false
 		}
-		if id == ExtensionID && n == DataLen {
+		if id == want && n == size {
 			return i + 1, true
 		}
 		i += 1 + n
@@ -186,4 +194,10 @@ const (
 func RecoveryData(base uint32) []byte { return binary.BigEndian.AppendUint32(nil, base) }
 
 // FindRecovery returns the base timestamp of a packet of a recovery frame.
-func FindRecovery(pkt []byte) (base uint32, ok bool) { return 0, false }
+func FindRecovery(pkt []byte) (base uint32, ok bool) {
+	off, ok := element(pkt, RecoveryID, recoveryLen)
+	if !ok {
+		return 0, false
+	}
+	return binary.BigEndian.Uint32(pkt[off : off+recoveryLen]), true
+}
