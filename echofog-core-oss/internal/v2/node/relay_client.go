@@ -52,6 +52,7 @@ type relayClient struct {
 	early       map[*mux.Session][]frame.Frame // F1: PUNCH frames that beat the session into the table
 	lastRelay   map[[32]byte][32]byte          // peer device → relay device that carried the last session
 	dialSecrets map[[16]byte][]byte            // session → the secret it was dialed with through a relay
+	asked       map[[32]byte]time.Time         // peer device → when a circuit last asked it for its address
 	directAsks  atomic.Int64                   // circuits opened for the exchange of addresses alone
 
 	kick    chan struct{}                      // register now: a pass is new or gone
@@ -670,10 +671,14 @@ func (c *relayClient) notePeerAddr(sess *mux.Session, pa netip.AddrPort, relayDe
 	c.mu.Lock()
 	_, known := c.pendingAddr[sess]
 	c.pendingAddr[sess] = seenPeer{pa, relayDevice}
-	if ps := c.engines[sess]; ps != nil {
+	ps := c.engines[sess]
+	if ps != nil {
 		ps.peerAddr, ps.relay = pa, relayDevice
 	}
 	c.mu.Unlock()
+	if ps != nil {
+		ps.eng.Kick() // an engine that waits for an address to punch at has one now
+	}
 	if known {
 		return
 	}

@@ -70,11 +70,13 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 	// The secret a dial to the peer uses now (its own, or a space's while it is a member); before
 	// there is one, the secret of the first dial, which came with a link.
 	secret, space, shared := r.dialSecret(est.Peer.DeviceID)
+	link := false
 	if secret == nil {
 		r.relayc.mu.Lock()
 		secret = r.relayc.dialSecrets[est.SID]
 		r.relayc.mu.Unlock()
-		shared = len(secret) > 0 && card.Scope == objects.ScopeInvite
+		link = len(secret) > 0
+		shared = link && card.Scope == objects.ScopeInvite
 	}
 	route := r.relayRoute(card, secret, space || shared)
 	if len(route.hops) == 0 {
@@ -83,6 +85,9 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 		}
 		return relay.ErrNoRelay
 	}
+	// the new circuit brings the addresses as they are now, by the rules of a first dial
+	co := route.opt
+	co.WantAddr = !space && !shared && r.directOwn() && r.mayAskAddress(card, secret, link)
 	var (
 		bindErr error
 		circ    *relay.Circuit
@@ -97,7 +102,7 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 			return nil, err
 		}
 		return est, nil
-	}, route.opt)
+	}, co)
 	if err != nil {
 		if bindErr != nil {
 			return fmt.Errorf("%w: %w", errRelayBind, bindErr)

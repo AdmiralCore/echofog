@@ -101,6 +101,7 @@ type Engine struct {
 	cfg    Config
 	ctx    context.Context
 	cancel context.CancelFunc
+	kick   chan struct{} // Kick: something Allowed asks about has changed
 
 	mu        sync.Mutex
 	waitNonce uint64
@@ -141,7 +142,16 @@ func New(cfg Config) *Engine {
 		cfg.Budget = NewTargetBudget(cfg.Clock)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Engine{cfg: cfg, ctx: ctx, cancel: cancel}
+	return &Engine{cfg: cfg, ctx: ctx, cancel: cancel, kick: make(chan struct{}, 1)}
+}
+
+// Kick tells a Run that waits because punching was not allowed to look again now. The wait after a
+// round that offered stays as it is.
+func (e *Engine) Kick() {
+	select {
+	case e.kick <- struct{}{}:
+	default:
+	}
 }
 
 // Close stops the junk the engine still sends. Run ends with its own context.
@@ -159,6 +169,11 @@ func (e *Engine) uniformInt(lo, hi int) int { return lo + int(e.cfg.Rand(int64(h
 
 // sleep waits d on the injected clock.
 func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
+	return e.sleepOr(ctx, d, nil)
+}
+
+// sleepOr is sleep that also ends when wake fires.
+func (e *Engine) sleepOr(ctx context.Context, d time.Duration, wake <-chan struct{}) error {
 	if d <= 0 {
 		return ctx.Err()
 	}
@@ -167,6 +182,8 @@ func (e *Engine) sleep(ctx context.Context, d time.Duration) error {
 	defer t.Stop()
 	select {
 	case <-ch:
+		return nil
+	case <-wake:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
@@ -186,7 +203,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		if e.cfg.HasDirect() {
 			return nil
 		}
+		wake := (<-chan struct{})(e.kick)
 		if e.cfg.Allowed() {
+			wake = nil
 			bound, err := e.round(ctx)
 			if err != nil {
 				return err
@@ -195,7 +214,7 @@ func (e *Engine) Run(ctx context.Context) error {
 				return nil
 			}
 		}
-		if err := e.sleep(ctx, e.uniform(RetryMin, RetryMax)); err != nil {
+		if err := e.sleepOr(ctx, e.uniform(RetryMin, RetryMax), wake); err != nil {
 			return err
 		}
 	}

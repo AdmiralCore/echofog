@@ -127,6 +127,13 @@ func (w *askWorld) link(t *testing.T) {
 	})
 }
 
+// accept is the word of b's user for a, once the node has taken it into its passes.
+func (w *askWorld) accept() {
+	w.b.keeps.Store(true)
+	w.b.rt.KickReachRegisterForTest()
+	time.Sleep(500 * time.Millisecond)
+}
+
 func (w *askWorld) addresses() bool {
 	pa, okA := w.a.rt.PeerAddrOf(w.b.id.DeviceID)
 	pb, okB := w.b.rt.PeerAddrOf(w.a.id.DeviceID)
@@ -236,7 +243,7 @@ func TestDirectAskOnALiveSession(t *testing.T) {
 			w.link(t)
 			w.noAddresses(t, 500*time.Millisecond)
 			sid := w.sid(t)
-			w.b.keeps.Store(true)
+			w.accept()
 			reason(w)
 			waitFor(t, 30*time.Second, "both ends told the address of the other", w.addresses)
 			waitFor(t, 30*time.Second, "a direct path", w.direct)
@@ -252,7 +259,7 @@ func TestDirectAskWithTheRepairOfACircuit(t *testing.T) {
 	w := newAskWorld(t, askOpts{})
 	w.link(t)
 	time.Sleep(300 * time.Millisecond)
-	w.b.keeps.Store(true)
+	w.accept()
 	w.noAddresses(t, 300*time.Millisecond)
 	if err := w.a.rt.RebindForTest(w.b.id.DeviceID); err != nil {
 		t.Fatalf("repair: %v", err)
