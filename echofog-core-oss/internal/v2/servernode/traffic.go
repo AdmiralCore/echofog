@@ -10,6 +10,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/ratelimit"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/ws2"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
@@ -150,10 +151,11 @@ type countingListener struct {
 	noRemote bool // see behindProxy
 }
 
-// behindProxy says whether the carriers of a source come from a proxy in front of it, so that their
+// behindProxy says whether every carrier of a source comes from a proxy in front of it, so that its
 // address is not the caller's: ws2 sits behind a CDN (D37), and without the header that names the
 // client the listener knows the CDN's address only. Reporting it would hand it to the caller as its
-// own, send it to the other end of a circuit and count every caller under it.
+// own, send it to the other end of a circuit and count every caller under it. With the header set,
+// the listener says it of each connection (ws2.ProxyAddr).
 func behindProxy(src node.ListenerSource) bool {
 	w, ok := src.(node.WS2Listener)
 	return ok && w.ClientIPHeader == ""
@@ -194,6 +196,9 @@ func (c *countingCarrier) done() { c.once.Do(c.gate.release) }
 // address and a relay sends it as PEER_ADDR; a wrapper that hides it leaves both empty.
 func (c *countingCarrier) RemoteAddr() net.Addr {
 	if r, ok := c.Carrier.(interface{ RemoteAddr() net.Addr }); ok && !c.noRemote {
+		if _, proxy := r.RemoteAddr().(ws2.ProxyAddr); proxy {
+			return nil
+		}
 		return r.RemoteAddr()
 	}
 	return nil

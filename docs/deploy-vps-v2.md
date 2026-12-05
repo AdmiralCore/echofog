@@ -239,6 +239,24 @@ by itself; add the key to `server.json` only to change them:
 "relay": { "per_session": 256, "total": 2048 }
 ```
 
+For a `ws2` listener behind a CDN, `server.json` can say how the node learns the caller's address.
+Without the key it takes no address for such callers. The example is for Cloudflare and lists only
+three of its networks: copy the whole current list from <https://www.cloudflare.com/ips/>.
+
+```json
+"ws2_proxy": {
+  "client_ip_header": "CF-Connecting-IP",
+  "trusted_proxies": ["173.245.48.0/20", "104.16.0.0/13", "2400:cb00::/32"]
+}
+```
+
+The header is read only on a connection that comes from one of `trusted_proxies`, and only when it
+arrives once and holds one IP address; lists such as `X-Forwarded-For` with several entries are
+refused. Anything else leaves the caller without an address, and a bad header from a trusted network
+is logged at most once a minute. The address is used by the per-address limits, the mailbox quota and
+the peer book. The header carries no port, so it does not yet help direct connections or the client's
+detection of its own public address.
+
 ### Entry lines, the link and its file
 
 `v2 entry --data /data` prints one permanent line per carrier: `noise3://…` for a noise3 listener

@@ -726,6 +726,15 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 	var sources []node.ListenerSource
 	var local []netip.Addr
 	gate := newGate(cfg.Limits, s.meter, log)
+	var proxy ws2Proxy
+	if cfg.WS2Proxy != nil {
+		nets, err := cfg.WS2Proxy.prefixes()
+		if err != nil {
+			return nil, fmt.Errorf("%w: ws2_proxy: %w", ErrConfig, err)
+		}
+		proxy = ws2Proxy{header: cfg.WS2Proxy.ClientIPHeader, nets: nets,
+			bad: func(reason string) { log.Warn("ws2: no client address from the proxy", "reason", reason) }}
+	}
 	seenReality := map[string]bool{}
 	for _, l := range cfg.Listen {
 		if a, err := netip.ParseAddr(l.Advertise); err == nil {
@@ -761,12 +770,12 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 			if err != nil {
 				return nil, err
 			}
-			sources = append(sources, countingSource{src: node.WS2Listener{
+			sources = append(sources, countingSource{src: proxy.apply(node.WS2Listener{
 				Addr: l.Bind, Path: path, Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir,
 				Masks: []reality2.MaskKey{mk}, Addrs: []string{ws2TokenAddr(cfg.Cover)},
 				ReplayKV: st.Store("v2/ws2/replay"), Shape: tlsShape, LowPower: profile.LowPower,
 				OnWarn: s.onCoverWarn,
-			}, gate: gate})
+			}), gate: gate})
 		}
 	}
 
@@ -834,9 +843,9 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 				l, err := src.Listen(context.Background())
 				return wrapAccess(src, l, err, gate)
 			case "ws2":
-				src := node.WS2Listener{Addr: bind, Path: path, Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir,
+				src := proxy.apply(node.WS2Listener{Addr: bind, Path: path, Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir,
 					Masks: masks, Addrs: []string{ws2TokenAddr(cfg.Cover)}, ReplayKV: replayKV,
-					Shape: tlsShape, LowPower: profile.LowPower}
+					Shape: tlsShape, LowPower: profile.LowPower})
 				l, err := src.Listen(context.Background())
 				return wrapAccess(src, l, err, gate)
 			}
@@ -854,6 +863,18 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 	s.rt = rt
 	ok = true
 	return s, nil
+}
+
+// ws2Proxy is the proxy setting of the profile as the ws2 listeners take it.
+type ws2Proxy struct {
+	header string
+	nets   []netip.Prefix
+	bad    func(reason string)
+}
+
+func (p ws2Proxy) apply(w node.WS2Listener) node.WS2Listener {
+	w.ClientIPHeader, w.TrustedProxies, w.OnBadClientAddr = p.header, p.nets, p.bad
+	return w
 }
 
 // onCoverWarn keeps a non-fatal cover finding for the operator status and the log.

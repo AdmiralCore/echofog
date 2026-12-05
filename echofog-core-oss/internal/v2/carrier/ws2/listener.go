@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,10 +52,17 @@ type Config struct {
 	// Site answers every request that is not an upgrade on Path; nil is a bare 404 page.
 	Site http.Handler
 	// ClientIPHeader names the header a CDN puts the client's address in (Cloudflare:
-	// CF-Connecting-IP); per-address limits count that address. Only a header that holds one
-	// address is used (not a list such as X-Forwarded-For). Set it only when the node is
-	// reachable through the CDN alone. Empty uses the connection's own source address.
+	// CF-Connecting-IP). It is read only on a connection from one of TrustedProxies, and only
+	// when it comes once and holds one address (not a list such as X-Forwarded-For, whose left
+	// part the client writes); per-address limits then count that address, and the carrier names
+	// it as its remote address. Otherwise the remote address is a ProxyAddr. Empty uses the
+	// connection's own source address.
 	ClientIPHeader string
+	// TrustedProxies are the networks of the CDN, from which ClientIPHeader is believed.
+	TrustedProxies []netip.Prefix
+	// OnBadClientAddr is told, at most once a minute and without any address, that a trusted proxy
+	// sent no usable client address.
+	OnBadClientAddr func(reason string)
 	// MaxConns bounds the open WebSockets; zero is DefaultMaxConns.
 	MaxConns int
 	// Delay is the wait before a refusal; nil is uniform(0.05, 0.5) s (wire.md §4.4).
@@ -77,6 +85,9 @@ type Listener struct {
 	addr net.Addr
 	done chan struct{}
 	once sync.Once
+
+	badMu   sync.Mutex
+	badTold time.Time
 }
 
 var (
@@ -152,22 +163,69 @@ func (l *Listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// clientAddr is the address per-address limits count: the CDN's client header when configured and
-// valid, else the connection's source.
+// ProxyAddr is the remote address of a connection whose caller is not known: the listener reads a
+// client address header, and this connection gave none it believes. It is the address of whoever
+// connected, a proxy, and is good for the limits of this listener only: it is nobody's to report.
+type ProxyAddr struct{ source *net.TCPAddr }
+
+func (ProxyAddr) Network() string { return "tcp" }
+
+// String is deliberately no address, so that nothing reads one out of it.
+func (ProxyAddr) String() string { return "ws2-proxy" }
+
+// LimitAddr is the address the per-address limits of the listener count.
+func (a ProxyAddr) LimitAddr() *net.TCPAddr { return a.source }
+
+const badAddrEvery = time.Minute
+
+// clientAddr is the remote address of an upgraded connection (see Config.ClientIPHeader).
 func (l *Listener) clientAddr(r *http.Request) net.Addr {
-	var ip netip.Addr
-	if h := l.cfg.ClientIPHeader; h != "" {
-		// One address only: a list (X-Forwarded-For) has a left part that the client writes.
-		if a, err := netip.ParseAddr(strings.TrimSpace(r.Header.Get(h))); err == nil {
-			ip = a
-		}
+	var source netip.Addr
+	if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
+		source = ap.Addr().Unmap()
 	}
-	if !ip.IsValid() {
-		if ap, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
-			ip = ap.Addr()
-		}
+	src := &net.TCPAddr{IP: source.AsSlice()}
+	h := l.cfg.ClientIPHeader
+	if h == "" {
+		return src
 	}
-	return &net.TCPAddr{IP: ip.Unmap().AsSlice()}
+	if !slices.ContainsFunc(l.cfg.TrustedProxies, func(p netip.Prefix) bool { return p.Contains(source) }) {
+		return ProxyAddr{src}
+	}
+	values := r.Header.Values(h)
+	if len(values) != 1 {
+		l.badClientAddr("the header is not there exactly once")
+		return ProxyAddr{src}
+	}
+	a, err := netip.ParseAddr(strings.TrimSpace(values[0]))
+	if err != nil || a.Zone() != "" {
+		l.badClientAddr("the header does not hold one IP address")
+		return ProxyAddr{src}
+	}
+	if a = a.Unmap(); a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast() {
+		l.badClientAddr("the header holds no address of a caller")
+		return ProxyAddr{src}
+	}
+	return &net.TCPAddr{IP: a.AsSlice()}
+}
+
+func (l *Listener) badClientAddr(reason string) {
+	if l.cfg.OnBadClientAddr == nil {
+		return
+	}
+	now := time.Now()
+	if l.cfg.Now != nil {
+		now = l.cfg.Now()
+	}
+	l.badMu.Lock()
+	say := l.badTold.IsZero() || now.Sub(l.badTold) >= badAddrEvery
+	if say {
+		l.badTold = now
+	}
+	l.badMu.Unlock()
+	if say {
+		l.cfg.OnBadClientAddr(reason)
+	}
 }
 
 // refuse is the one refusal of every connection without a valid token (wire.md §4.4, AD20): the
