@@ -923,6 +923,11 @@ func (s *simRun) tick(now int64, at int) {
 		if r := s.room.sendRate.kbps; r > 0 {
 			s.kbps = r
 		}
+		share := s.room.fec[simStream].share()
+		s.res.ShareMax = max(s.res.ShareMax, share)
+		if s.sc.ReleaseAtS > 0 && s.res.RecoverSentS < 0 && float64(now)/1e6 >= s.sc.ReleaseAtS && s.kbps*(1+share) >= 0.95*float64(s.sc.PresetKbps) {
+			s.res.RecoverSentS = float64(now)/1e6 - s.sc.ReleaseAtS
+		}
 		s.res.Rates = append(s.res.Rates, s.kbps)
 		s.res.RateT = append(s.res.RateT, float64(now)/1e6)
 		if float64(now)/1e6 >= s.sc.LimitedFromS {
