@@ -239,3 +239,27 @@ func TestRefInvalidate_FromAViewerToTheEncoder(t *testing.T) {
 	require.Eventually(t, func() bool { return len(enc.got()) > 0 || func() bool { _, k := enc.counts(); return k > 0 }() }, 3*time.Second, 10*time.Millisecond)
 	require.Eventually(t, func() bool { return len(enc.got()) == 1 }, 3*time.Second, 10*time.Millisecond)
 }
+
+// A relay that watches the stream it relays asks within the same interval as it passes its
+// children's asks up: one signal to its parent.
+func TestRefInvalidate_ARelaysOwnAskIsMergedWithItsChildrens(t *testing.T) {
+	nodes, _, _ := signedRoom(t, 3)
+	relayChain(t, nodes)
+	r := nodes[1].cm
+	clk := &rwClock{t: time.Now().Add(10 * time.Second)}
+	r.mu.Lock()
+	r.now = clk.now
+	r.mu.Unlock()
+	refAsk(r, nodes[2].id, 90000, 99000, clk.now())
+	require.Equal(t, 1, refUpOf(r).sends)
+	clk.advance(20 * time.Millisecond)
+	r.sendRefInvalidate("s1", 87000, 99000)
+	assert.Equal(t, 1, refUpOf(r).sends, "not a second signal inside the interval")
+	clk.advance(100 * time.Millisecond)
+	r.mu.Lock()
+	r.keyframeTickLocked(r.activeRoom, clk.now())
+	r.unlockAndFlush()
+	u := refUpOf(r)
+	require.Equal(t, 2, u.sends)
+	assert.Equal(t, uint32(87000), u.sentAfter)
+}
