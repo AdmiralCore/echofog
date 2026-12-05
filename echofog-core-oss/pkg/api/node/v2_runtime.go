@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -583,7 +582,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	// listeners: the hook (tests), else the settings, else none (a client behind its NAT)
 	var carriers []carrier.Listener
 	var cardLs []cards.Listener
-	var sources []node.ListenerSource
+	var sources []node.ListenerSource // the node's own socket: contacts and invitations answer on it
 	// Hole punching leaves from the socket of the node's listener (T6.2); a node without one punches
 	// from a socket of its own, whose port alone the router is asked to forward (services.md §6.4).
 	punch := &node.Noise3Punch{}
@@ -651,7 +650,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 
 	ncfg := node.Config{
 		Account: account, Device: s.device, Cards: builder, Store: s.st, Clock: clk, Log: n.Logger,
-		Profile: prof, Listeners: carriers, ListenerSources: sources, ExitShapeProfile: shapeProfile,
+		Profile: prof, Listeners: carriers, SharedAccessSources: sources, ExitShapeProfile: shapeProfile,
 		LocalInfo: carrier.LocalInfo{Addrs: local},
 		ChatDir:   n.v2h.ChatDir,
 		// the release manifest carries the signed entry list (T5.6); the keys and the mirrors of
@@ -680,26 +679,12 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	barred := func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) }
 	if invite != nil {
 		mgr, err = access.New(access.Config{KV: s.st.Store(access.Namespace), Cards: builder,
-			ContactsKey: s.device.Masking(), Listeners: []cards.Listener{*invite}, Barred: barred})
+			ContactsKey: s.device.Masking(), Listeners: []cards.Listener{*invite}, Barred: barred,
+			SharedListener: len(sources) > 0})
 		if err != nil {
 			return nil, fmt.Errorf("access manager: %w", err)
 		}
-		if n.v2h.AccessListener != nil {
-			ncfg.AccessListener = n.v2h.AccessListener
-		} else {
-			bind := set.Listen
-			ncfg.AccessListener = func(slot int, ks []node.AccessMaskKey) (carrier.Listener, error) {
-				masks := make([]noise3.MaskKey, 0, len(ks))
-				for _, k := range ks {
-					var mk noise3.MaskKey
-					copy(mk.Private[:], k.Private)
-					mk.NotAfter = k.NotAfter
-					masks = append(masks, mk)
-				}
-				return node.Noise3Listener{Addr: bind, Masks: masks, Profile: shapeProfile, LowPower: prof.LowPower,
-					ReplayKV: s.st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}.Listen(context.Background())
-			}
-		}
+		ncfg.AccessListener = n.v2h.AccessListener // tests; a real socket takes the invitation keys itself
 	}
 	downloads := n.node.DownloadDir()
 	if downloads == "" {

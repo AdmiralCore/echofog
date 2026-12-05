@@ -272,7 +272,7 @@ func exitShape(cfg Config) *shape.Profile {
 	if cfg.ExitShapeProfile != nil {
 		return cfg.ExitShapeProfile
 	}
-	for _, src := range cfg.ListenerSources {
+	for _, src := range append(append([]ListenerSource(nil), cfg.ListenerSources...), cfg.SharedAccessSources...) {
 		switch l := src.(type) {
 		case Noise3Listener:
 			if l.Profile != nil {

@@ -43,6 +43,9 @@ const (
 	// KeysPerListener is the L0 limit of wire.md §2.1: at most 8 live masking keys per listener.
 	// More pending invitations share a key or the runtime opens another listener.
 	KeysPerListener = 8
+	// SharedInvitationKeys is that limit for invitation keys on a listener that answers contacts
+	// too (Config.SharedListener): two places stay for the current and the previous contacts key.
+	SharedInvitationKeys = KeysPerListener - 2
 	// DefaultLinkTTL is the invitation link lifetime (objects.md §10.3, D12). It is the card's
 	// own lifetime: a link that outlives its card would stop opening before its printed date.
 	DefaultLinkTTL = objects.InviteCardLifetime * time.Second
@@ -112,6 +115,9 @@ type Config struct {
 	// cards with only that listener (cards.InviteOptions.OnlyThese). The contacts listener is not
 	// one of them; the runtime installs ContactsKeys() separately.
 	Listeners []cards.Listener
+	// SharedListener says the invitations are answered on the socket of the contacts: a slot
+	// then holds at most SharedInvitationKeys keys and further invitations share one.
+	SharedListener bool
 	// ContactsKey is the initial contacts masking key pair, usually identity.Device.Masking().
 	// It is copied; the caller keeps ownership. A key already in the store wins.
 	ContactsKey *identity.KeyPair
@@ -346,8 +352,10 @@ type Manager struct {
 	overlap     time.Duration
 
 	noListener bool
-	accepted   func(node [32]byte) bool
-	barred     func(node [32]byte) bool
+	// perListener is the invitation keys one slot may hold.
+	perListener int
+	accepted    func(node [32]byte) bool
+	barred      func(node [32]byte) bool
 
 	contactsKeyID   [8]byte
 	contactsVersion uint64
@@ -381,6 +389,7 @@ func New(cfg Config) (*Manager, error) {
 		clk:         cfg.Clock,
 		rand:        cfg.Rand,
 		listeners:   cloneListeners(cfg.Listeners),
+		perListener: invitationKeysPerListener(cfg.SharedListener),
 		linkTTL:     cfg.LinkTTL,
 		accessTTL:   cfg.AccessTTL,
 		personalTTL: cfg.PersonalTTL,
