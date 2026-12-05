@@ -109,6 +109,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 	room.Dispatcher.OnVideoNack = m.sendNack
 	m.setupOutboxLocked(room)
 	room.Dispatcher.OnVideoLoss = func(streamID string, _ types.PeerID) { m.requestKeyframe(streamID) }
+	room.Dispatcher.OnRefInvalidate = m.sendRefInvalidate
 
 	if b, err := bridge.NewLocalMediaBridge(bridge.Options{
 		OnLocalRTP:       m.onWebviewRTP,
@@ -305,6 +306,7 @@ func (m *CallManager) removeMemberLocked(room *ActiveRoomState, peer types.PeerI
 		delete(room.memberKX, peer)
 		delete(room.memberSK, peer)
 		delete(room.timedOut, peer)
+		delete(room.takenOver, peer)
 		delete(room.pendingKeys, peer)
 	}
 	m.rebuildVoiceLocked(room, reason == "left" || reason == "kicked")

@@ -87,6 +87,9 @@ func (p *packetizer) packets(au []byte, ts uint32, l frameLayer, key bool) [][]b
 	room := p.mtu - 12
 	if p.layered {
 		room -= videolayer.ExtensionLen
+		if l.rec {
+			room -= videolayer.RecoveryExtra
+		}
 	}
 	payloads := p.pl.Payload(uint16(room), au)
 	out := make([][]byte, 0, len(payloads))
@@ -101,6 +104,11 @@ func (p *packetizer) packets(au []byte, ts uint32, l frameLayer, key bool) [][]b
 			pkt.Header.Extension, pkt.Header.ExtensionProfile = true, 0xBEDE
 			if err := pkt.Header.SetExtension(videolayer.ExtensionID, m.Data()); err != nil {
 				continue
+			}
+			if l.rec {
+				if err := pkt.Header.SetExtension(videolayer.RecoveryID, videolayer.RecoveryData(l.base)); err != nil {
+					continue
+				}
 			}
 		}
 		b, err := pkt.Marshal()

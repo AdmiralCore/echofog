@@ -117,7 +117,7 @@ func vendorConstant(n string) bool {
 		}
 	}
 	switch n {
-	case "nvAPIVersion", "nvInfiniteGOP", "nvRateCBR", "nvTuningLowLat", "nvBufferNV12", "nvPicStructFrame", "nvPicTypeIDR", "nvPicFlagEOS", "nvVUIBT709":
+	case "nvAPIVersion", "nvInfiniteGOP", "nvRateCBR", "nvTuningLowLat", "nvBufferNV12", "nvPicStructFrame", "nvPicTypeIDR", "nvPicFlagEOS", "nvVUIBT709", "nvCapRefPicInvalidation":
 		return true
 	}
 	return false

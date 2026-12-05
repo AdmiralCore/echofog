@@ -140,7 +140,7 @@ func InitLang(dataDir string, cfg Config, lang string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := createProfile(dataDir, cfg, lang, phrase, 1); err != nil {
+	if _, err := createProfile(dataDir, cfg, lang, phrase); err != nil {
 		return "", err
 	}
 	return phrase, nil
@@ -152,14 +152,13 @@ func InitLang(dataDir string, cfg Config, lang string) (string, error) {
 // and a wrong phrase leaves the directory as it was.
 func Restore(dataDir string, cfg Config, lang, phrase string) (string, error) {
 	phrase = strings.Join(strings.Fields(strings.ToLower(phrase)), " ")
-	// Peers may still hold the device list of the lost server, and the highest seq wins. A list
-	// numbered by the time of issue in seconds replaces it (objects.md §3.2).
-	return createProfile(dataDir, cfg, lang, phrase, uint64(time.Now().Unix()))
+	return createProfile(dataDir, cfg, lang, phrase)
 }
 
-// createProfile writes the profile of the account of phrase with a new device, whose first device
-// list has the number listSeq, and returns the node ID.
-func createProfile(dataDir string, cfg Config, lang, phrase string, listSeq uint64) (string, error) {
+// createProfile writes the profile of the account of phrase with a new device and returns the node
+// ID. Its first device list is numbered by the clock: peers may still hold the list of a lost
+// server of this account, and the highest seq wins.
+func createProfile(dataDir string, cfg Config, lang, phrase string) (string, error) {
 	if err := cfg.Validate(); err != nil {
 		return "", err
 	}
@@ -201,7 +200,7 @@ func createProfile(dataDir string, cfg Config, lang, phrase string, listSeq uint
 		Version: fileVersion, Mnemonic: phrase,
 		DeviceSeed: hex.EncodeToString(seed), HsPrivate: hex.EncodeToString(hs), MaskPrivate: hex.EncodeToString(mask),
 		NodeID: hex.EncodeToString(nodeID[:]), DeviceID: hex.EncodeToString(deviceID[:]),
-		CreatedAt: now.Unix(), DeviceListSeq: listSeq, DeviceListNotAfter: uint64(now.Add(identity.DeviceListLifetime).Unix()),
+		CreatedAt: now.Unix(), DeviceListSeq: identity.NextDeviceListSeq(0, now), DeviceListNotAfter: uint64(now.Add(identity.DeviceListLifetime).Unix()),
 	}
 	// The store first: a profile whose store cannot be created is not a profile.
 	st, err := store.Open(store.Options{Dir: store.Path(dataDir), Key: account.StorageKey(), MemCapMB: node.DefaultProfile(node.PlatformServer).MemCapMB, Server: true})
@@ -294,7 +293,7 @@ func sealDeviceList(account *identity.Account, device *identity.Device, idf *ide
 		raw, err := account.SealDeviceList(idf.DeviceListSeq, idf.DeviceListNotAfter, entry)
 		return raw, false, err
 	}
-	seq := idf.DeviceListSeq + 1
+	seq := identity.NextDeviceListSeq(idf.DeviceListSeq, now)
 	notAfter := now.Add(identity.DeviceListLifetime)
 	raw, err := account.SealDeviceList(seq, uint64(notAfter.Unix()), entry)
 	if err != nil {
@@ -815,9 +814,10 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 					mk.NotAfter = k.NotAfter
 					n3 = append(n3, mk)
 				}
-				l, err := node.Noise3Listener{Addr: bind, Masks: n3, Profile: shapeProfile, LowPower: profile.LowPower, Windows: windows,
-					ReplayKV: st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}.Listen(context.Background())
-				return wrapAccess(l, err, gate)
+				src := node.Noise3Listener{Addr: bind, Masks: n3, Profile: shapeProfile, LowPower: profile.LowPower, Windows: windows,
+					ReplayKV: st.Store("v2/carrier/noise3/access/" + strconv.Itoa(slot))}
+				l, err := src.Listen(context.Background())
+				return wrapAccess(src, l, err, gate)
 			case "reality2-quic", "reality2-tcp":
 				src := node.Reality2Listener{
 					Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir, Cert: coverCert, ACME: acme,
@@ -831,12 +831,13 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 					src.UDPAddr = bind
 				}
 				l, err := src.Listen(context.Background())
-				return wrapAccess(l, err, gate)
+				return wrapAccess(src, l, err, gate)
 			case "ws2":
-				l, err := node.WS2Listener{Addr: bind, Path: path, Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir,
+				src := node.WS2Listener{Addr: bind, Path: path, Domain: coverHost(cfg.Cover), SiteDir: cfg.SiteDir,
 					Masks: masks, Addrs: []string{ws2TokenAddr(cfg.Cover)}, ReplayKV: replayKV,
-					Shape: tlsShape, LowPower: profile.LowPower}.Listen(context.Background())
-				return wrapAccess(l, err, gate)
+					Shape: tlsShape, LowPower: profile.LowPower}
+				l, err := src.Listen(context.Background())
+				return wrapAccess(src, l, err, gate)
 			}
 			return nil, fmt.Errorf("%w: invitation suite %q", ErrConfig, suite)
 		}

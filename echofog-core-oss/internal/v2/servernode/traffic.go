@@ -3,6 +3,7 @@ package servernode
 import (
 	"context"
 	"log/slog"
+	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -140,20 +141,30 @@ func (s countingSource) Listen(ctx context.Context) (carrier.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &countingListener{Listener: l, gate: s.gate}, nil
+	return &countingListener{Listener: l, gate: s.gate, noRemote: behindProxy(s.src)}, nil
 }
 
 type countingListener struct {
 	carrier.Listener
-	gate *gate
+	gate     *gate
+	noRemote bool // see behindProxy
+}
+
+// behindProxy says whether the carriers of a source come from a proxy in front of it, so that their
+// address is not the caller's: ws2 sits behind a CDN (D37), and without the header that names the
+// client the listener knows the CDN's address only. Reporting it would hand it to the caller as its
+// own, send it to the other end of a circuit and count every caller under it.
+func behindProxy(src node.ListenerSource) bool {
+	w, ok := src.(node.WS2Listener)
+	return ok && w.ClientIPHeader == ""
 }
 
 // wrapAccess wraps a listener the access manager builds (its invitations); a failure passes through.
-func wrapAccess(l carrier.Listener, err error, g *gate) (carrier.Listener, error) {
+func wrapAccess(src node.ListenerSource, l carrier.Listener, err error, g *gate) (carrier.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &countingListener{Listener: l, gate: g}, nil
+	return &countingListener{Listener: l, gate: g, noRemote: behindProxy(src)}, nil
 }
 
 func (l *countingListener) Accept(ctx context.Context) (mux.Carrier, error) {
@@ -166,17 +177,27 @@ func (l *countingListener) Accept(ctx context.Context) (mux.Carrier, error) {
 			_ = c.Close()
 			continue
 		}
-		return &countingCarrier{Carrier: c, gate: l.gate}, nil
+		return &countingCarrier{Carrier: c, gate: l.gate, noRemote: l.noRemote}, nil
 	}
 }
 
 type countingCarrier struct {
 	mux.Carrier
-	gate *gate
-	once sync.Once
+	gate     *gate
+	noRemote bool
+	once     sync.Once
 }
 
 func (c *countingCarrier) done() { c.once.Do(c.gate.release) }
+
+// RemoteAddr is that of the wrapped carrier: the runtime reports it to the caller as its observed
+// address and a relay sends it as PEER_ADDR; a wrapper that hides it leaves both empty.
+func (c *countingCarrier) RemoteAddr() net.Addr {
+	if r, ok := c.Carrier.(interface{ RemoteAddr() net.Addr }); ok && !c.noRemote {
+		return r.RemoteAddr()
+	}
+	return nil
+}
 
 func (c *countingCarrier) Close() error {
 	c.done()

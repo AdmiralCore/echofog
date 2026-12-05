@@ -10,10 +10,11 @@ test('every reason the capture gives has its own line', () => {
   assert.equal(nativeLimit('bitrate'), 'bandwidth');
   assert.equal(nativeLimit('screens'), 'screens');
   assert.equal(nativeLimit('source'), 'source');
+  assert.equal(nativeLimit('quality'), 'quality');
   assert.equal(nativeLimit(''), '');
   assert.equal(nativeLimit(undefined), '');
   for (const lang of ['en', 'ru']) {
-    for (const reason of ['bandwidth', 'screens', 'source']) {
+    for (const reason of ['bandwidth', 'screens', 'source', 'quality']) {
       assert.ok(call[lang]['call.enc.limit.' + reason], `${lang}: ${reason}`);
     }
     assert.notEqual(call[lang]['call.enc.limit.source'], call[lang]['call.enc.limit.screens']);

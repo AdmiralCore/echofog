@@ -36,9 +36,19 @@ test(':2 is read as before', () => {
   assert.equal(webLinkOf(V2), page(`group/${D}`));
 });
 
-test('a :3 invitation has no https form: nothing is made of it', () => {
-  assert.equal(webLinkOf(V3), '');
-  assert.equal(webLinkOf(page(V3)), '');
+// INVITE-WEB-V3-1: the https form of a :3 invitation is the core's …/join/#group/v3_<data>
+// (internal/v2/app/groupbook.go, webInvite).
+test('a :3 invitation goes to the https form and comes back as :3', () => {
+  const web = page(`group/v3_${D}`);
+  assert.equal(webLinkOf(V3), web);
+  assert.equal(webLinkOf(web), web);
+  for (const s of [web, `Заходите: ${web}.`, wrap(web, 76), page(`g/v3_${D}`), `echofog://group/v3_${D}`]) {
+    assert.equal(fromWebLink(s), V3, s.slice(0, 60));
+    assert.equal(classifyLink(s)?.text, V3);
+  }
+  assert.equal(findGroupLink(`вот ${web} заходите`), V3);
+  // the form without the mark stays a :2 one
+  assert.equal(fromWebLink(page(`group/${D}`)), V2);
 });
 
 test('damaged, too long and unknown ones are not links', () => {

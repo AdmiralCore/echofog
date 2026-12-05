@@ -53,6 +53,17 @@ func newReachClient(t *testing.T) *reachClient {
 // newReachClientWith is newReachClient with its access manager told what accepted says.
 func newReachClientWith(t *testing.T, accepted func([32]byte) bool) *reachClient {
 	t.Helper()
+	return buildReachClient(t, accepted, nil)
+}
+
+// newReachClientMut is newReachClient with changes to its configuration.
+func newReachClientMut(t *testing.T, mut func(*node.Config)) *reachClient {
+	t.Helper()
+	return buildReachClient(t, nil, mut)
+}
+
+func buildReachClient(t *testing.T, accepted func([32]byte) bool, mut func(*node.Config)) *reachClient {
+	t.Helper()
 	c := &reachClient{}
 	c.testNode = newTestNodeFull(t, cards.Hidden, false, nil, nil,
 		func(cc *cards.Config) { cc.Listeners = nil },
@@ -63,6 +74,9 @@ func newReachClientWith(t *testing.T, accepted func([32]byte) bool) *reachClient
 				t.Fatalf("access without a listener: %v", err)
 			}
 			c.mgr, cfg.Access, cfg.Chat = m, m, true
+			if mut != nil {
+				mut(cfg)
+			}
 		})
 	t.Cleanup(c.mgr.Close)
 	c.start(t)

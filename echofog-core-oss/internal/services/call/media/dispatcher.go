@@ -71,6 +71,11 @@ type StreamCounters struct {
 	ParitySent     uint64 // parity units this node sent for its own stream
 	NackRepaired   uint64 // units that came after this node asked for them
 	Late           uint64 // units that came after they were given up
+	// RefAsked counts ref_invalidate signals asked for, RefRecovered the waits ended by a recovery
+	// frame or a keyframe, RefFallback those given up to a keyframe request.
+	RefAsked, RefRecovered, RefFallback uint64
+	CutMiddle                           uint64 // frames of the middle layer left out of the picture whole: not all of one came
+	CutTop                              uint64 // the same for the top layer, and those left out with a middle frame
 }
 
 // MediaDispatcher forwards media fragments along the call trees and delivers decrypted units
@@ -106,6 +111,9 @@ type MediaDispatcher struct {
 	upstreamOverride types.PeerID
 	adopted          map[types.PeerID]bool
 	watchingStreams  map[string]bool
+	refStreams       map[string]bool // streams whose broadcaster answers ref_invalidate
+	refWindows       map[string]int  // stream -> the frames its encoder can leave out
+	refBehind        map[string]bool // streams this node gets through a relay
 	videoSeq         map[string]*atomic.Uint32
 	streamAudioSeq   map[string]*atomic.Uint32
 	lastDelivered    map[sourceKey]uint32
@@ -133,13 +141,14 @@ type MediaDispatcher struct {
 	renum      map[sourceKey]*capTrack  // ... and how its delivered units are renumbered
 	lastLayer  map[sourceKey]unitLayer  // the layer of the newest unit delivered
 	layerCount map[string]*[2]uint16    // local stream -> packets of layer 0, and of layers 0-1, sent
+	gates      map[sourceKey]*wholeGate // what waits to go to the webview, see wholegate.go
 
 	audioSeq atomic.Uint32
 	dedup    *dedupTable
 	reasm    *reassembler
 	ring     *fragRing
-	fecTx    *fecSender
-	fecRx    *fecReceiver
+	fecTx    *rsSender
+	fecRx    *rsReceiver
 	rx       rxMeters // what the path of each watched stream does, for the broadcaster's rate
 	repeat   audioRepeat
 	// floorSrc reports the datagram floor of the transport (nil: the v1 DatagramBudget). Media seals
@@ -156,6 +165,9 @@ type MediaDispatcher struct {
 	// OnVideoLoss fires when a gap outlives the reorder window despite NACKs; the call layer turns
 	// it into a keyframe request.
 	OnVideoLoss func(streamID string, broadcaster types.PeerID)
+	// OnRefInvalidate asks for pictures after afterTS of a stream to be coded again without those
+	// lost; seenTS is the newest picture anything arrived of. It is called on its own goroutine.
+	OnRefInvalidate func(streamID string, afterTS, seenTS uint32)
 
 	audioDelivered, videoDelivered, relayed, duplicates, decryptFailures, malformed, incomplete atomic.Uint64
 	forged                                                                                      atomic.Uint64 // opened, but not signed by the member it names
@@ -197,8 +209,8 @@ func NewMediaDispatcher(selfID types.PeerID, sender FrameSender, consumer LocalM
 		dedup:           newDedupTable(),
 		reasm:           newReassembler(),
 		ring:            newFragRing(),
-		fecTx:           newFECSender(),
-		fecRx:           newFECReceiver(),
+		fecTx:           newRSSender(),
+		fecRx:           newRSReceiver(),
 		stop:            make(chan struct{}),
 	}
 	if sender != nil {
@@ -533,6 +545,7 @@ func (d *MediaDispatcher) SetStreamWatching(streamID string, watching bool) {
 		d.unforgetLocked(streamID) // a stream watched again is live again
 	} else {
 		delete(d.watchingStreams, streamID)
+		d.dropGatesLocked(func(k sourceKey) bool { return k.streamID == streamID })
 		d.rx.drop(streamID)
 		d.arrival.drop(streamID)
 	}
@@ -627,7 +640,7 @@ func (d *MediaDispatcher) ProcessIncomingVideo(rawBytes []byte, fromPeer types.P
 // here from FEC parity and fragments that came from it.
 func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, rebuilt bool) error {
 	p, err := Decode(rawBytes)
-	if err != nil || (p.Kind != FrameVideo && p.Kind != FramePulse && p.Kind != FrameStreamAudio && p.Kind != FrameVideoFEC) {
+	if err != nil || (p.Kind != FrameVideo && p.Kind != FramePulse && p.Kind != FrameStreamAudio && p.Kind != FrameVideoRS) {
 		d.malformed.Add(1)
 		d.logMalformed("video", fromPeer, p, err)
 		return err
@@ -648,11 +661,11 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	if d.stageDenies(p) {
 		return nil // every kind of unit of a listener: the picture, the sound of a stream, the parity (stage.md §6.2 item 1)
 	}
-	if p.Kind == FrameVideoFEC {
+	if p.Kind == FrameVideoRS {
 		// a parity cannot be authenticated by itself: it is taken only from the stream's feeder,
 		// as no other member's must shadow the real one (the first copy of a parity is the one
 		// kept) or rebuild a fragment in its name
-		if !d.fromFeeder(p.StreamID, fromPeer, now) || !d.currentFeeder(p.StreamID, fromPeer) {
+		if !d.fromFeeder(p.StreamID, fromPeer, now) || !d.currentFeeder(p.StreamID, fromPeer) || !d.broadcasts(p.StreamID, p.Broadcaster) {
 			d.outsiders.Add(1)
 			return nil
 		}
@@ -674,6 +687,10 @@ func (d *MediaDispatcher) processVideo(rawBytes []byte, fromPeer types.PeerID, r
 	watching := d.IsWatchingStream(p.StreamID)
 	plain, raws, ok := d.authenticateUnit(p, rawBytes, watching || p.Kind == FrameStreamAudio, rebuilt, now)
 	if !ok {
+		// a fragment of a unit not whole yet counts for its block too
+		if p.Kind == FrameVideo && !rebuilt && d.broadcasts(p.StreamID, p.Broadcaster) {
+			d.recoverFragments(p.StreamID, d.fecRx.fragment(p, now))
+		}
 		return nil
 	}
 	lay := unitLayer{cap: capAll}
@@ -795,9 +812,7 @@ func (d *MediaDispatcher) processParity(p *MediaPacket, rawBytes []byte, fromPee
 		d.logMalformed("fec", fromPeer, nil, err)
 		return nil
 	}
-	if rebuilt != nil {
-		d.recoverFragments(p.StreamID, []fecRebuilt{{rebuilt, fromPeer}})
-	}
+	d.recoverFragments(p.StreamID, rebuilt)
 	return nil
 }
 
@@ -851,7 +866,11 @@ func (d *MediaDispatcher) authenticateUnit(p *MediaPacket, raw []byte, verify, r
 	if !complete {
 		return nil, nil, false
 	}
-	defer func() { d.reasm.settle(p, ok) }()
+	defer func() {
+		if d.reasm.settle(p, ok) || (ok && rebuilt && p.FragCount == 1) {
+			d.noteRepaired(p)
+		}
+	}()
 	d.mu.RLock()
 	keys := d.openKeysLocked(now)
 	strict := d.requireSigned
@@ -935,12 +954,8 @@ func (d *MediaDispatcher) consume(p *MediaPacket, plain []byte, lay unitLayer) {
 	}
 	d.trackVideoGap(&unit, lay)
 	if lay.marked {
-		d.mu.Lock()
-		ok := d.renumberLocked(sourceKey{p.Kind, p.Broadcaster, p.StreamID}, p.Seq, lay, plain)
-		d.mu.Unlock()
-		if !ok {
-			return
-		}
+		d.throughGate(unit, lay)
+		return
 	}
 	d.consumer.OnLocalVideo(&unit)
 }
@@ -1021,6 +1036,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		d.noteDeliveredLocked(k, lay)
 	case diff > 0:
 		d.lastDelivered[k] = p.Seq
+		upper := upperOnly(d.lastLayer[k], lay)
 		// in a stream whose layers are cut, only some of the units skipped over were sent to us
 		cands, expect := layerGap(last, d.lastLayer[k], p.Seq, lay)
 		d.noteDeliveredLocked(k, lay)
@@ -1033,7 +1049,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 				m = make(map[uint32]*gapGroup)
 				d.missing[k] = m
 			}
-			g := &gapGroup{seqs: cands, expect: expect}
+			g := &gapGroup{seqs: cands, expect: expect, upper: upper}
 			for _, s := range cands {
 				m[s] = g
 				gap = append(gap, s)
@@ -1066,9 +1082,11 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		}
 	}
 	wait, retry := d.lossTimingLocked(p.StreamID)
+	// the gate of a stream that can recover sees to its base itself (refgate.go)
+	recovers := lay.marked && d.refStreams[p.StreamID]
 	d.mu.Unlock()
 
-	if lostNow {
+	if lostNow && !recovers {
 		d.lim.Log(d.log, slog.LevelWarn, "gap:"+p.StreamID, "Video jumped too far ahead to recover, asking for a keyframe",
 			"stream", p.StreamID, "broadcaster", calllog.Peer(p.Broadcaster), "missing_units", diff-1)
 		d.reportVideoLoss(p.StreamID, p.Broadcaster)
@@ -1081,12 +1099,13 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 		time.AfterFunc(at, func() { d.nackGap(k, gap) })
 	}
 	time.AfterFunc(wait, func() {
-		still := false
+		still, base := false, false
 		d.mu.Lock()
 		if m := d.missing[k]; m != nil {
 			for _, s := range gap {
-				if _, ok := m[s]; ok {
+				if g, ok := m[s]; ok {
 					still = true
+					base = base || !g.upper
 					delete(m, s)
 					if !d.forgotten[p.StreamID] {
 						d.streamLocked(p.StreamID).LostUnits++
@@ -1099,7 +1118,7 @@ func (d *MediaDispatcher) trackVideoGap(p *MediaPacket, lay unitLayer) {
 			}
 		}
 		d.mu.Unlock()
-		if still {
+		if still && base && !recovers { // a frame of an upper layer is left out instead (wholegate.go)
 			d.lim.Log(d.log, slog.LevelWarn, "lost:"+p.StreamID, "Video units lost despite NACKs, asking for a keyframe",
 				"stream", p.StreamID, "broadcaster", calllog.Peer(p.Broadcaster))
 			d.reportVideoLoss(p.StreamID, p.Broadcaster)
@@ -1200,7 +1219,7 @@ func kindName(k FrameKind) string {
 		return "pulse"
 	case FrameStreamAudio:
 		return "streamaudio"
-	case FrameVideoFEC:
+	case FrameVideoRS:
 		return "fec"
 	}
 	return "unknown"
@@ -1283,7 +1302,7 @@ func (d *MediaDispatcher) BroadcastLocalVideo(streamID string, videoBytes []byte
 	for _, sub := range subs {
 		d.sendVideo(sub, streamID, lay, frags)
 	}
-	for _, par := range d.fecTx.add(streamID, seq, frags, videoBytes, now) {
+	for _, par := range d.fecTx.add(streamID, seq, frags, videoBytes, rsShare, now) {
 		d.sendParity(subs, par, now)
 	}
 	d.markForwarded(streamID, now)
@@ -1331,21 +1350,16 @@ func (d *MediaDispatcher) countLayers(streamID string, seq uint32, pkt []byte) (
 }
 
 // sendParity sends a parity of a local stream to the first hop of its tree.
-func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now time.Time) {
+func (d *MediaDispatcher) sendParity(subs []types.PeerID, par rsOut, now time.Time) {
 	pkt := &MediaPacket{
-		Kind:        FrameVideoFEC,
+		Kind:        FrameVideoRS,
 		Seq:         par.first,
 		Timestamp:   uint32(now.UnixMilli()),
 		Broadcaster: d.selfID,
 		StreamID:    par.streamID,
-		FragIdx:     par.lane, // lanes may start at the same unit: this keeps their parities apart
-		FragCount:   fecLanes,
+		FragIdx:     par.j,
+		FragCount:   par.m,
 		Payload:     par.payload,
-	}
-	if par.layered {
-		// a layered stream's parity says its layer class too: class*fecLanes + lane, out of
-		// fecLanes*fecClasses (an older node takes the index as it is)
-		pkt.FragIdx, pkt.FragCount = par.class*fecLanes+par.lane, fecLanes*fecClasses
 	}
 	raw := pkt.Encode()
 	class := parityClass(pkt)
@@ -1365,7 +1379,6 @@ func (d *MediaDispatcher) sendParity(subs []types.PeerID, par fecParityOut, now 
 	}
 }
 
-// parityClass is the layer step a parity's group is left out at.
 // parityVideoClass is the queue layer of a parity of the given class: it is cut with its frames.
 func parityVideoClass(class uint8) VideoClass {
 	switch class {
@@ -1401,17 +1414,18 @@ func frameKey(streamID string, u unitLayer) uint64 {
 	return uint64(h.Sum32())<<32 | uint64(u.frame) + 1
 }
 
+// parityClass is the layer step a parity's block is left out at: its payload names the class.
 func parityClass(p *MediaPacket) uint8 {
-	if p.FragCount != fecLanes*fecClasses {
+	if len(p.Payload) == 0 {
 		return capBase
 	}
-	switch p.FragIdx / fecLanes {
-	case 0:
-		return capBase
+	switch p.Payload[0] {
 	case 1:
 		return capMid
+	case 2:
+		return capAll
 	}
-	return capAll
+	return capBase
 }
 
 // parityFor reports whether a parity of this class goes to a child: not when its cap leaves the
@@ -1431,7 +1445,7 @@ func (d *MediaDispatcher) flushParities(now time.Time) {
 	if d.streamEngine == nil || d.outbox == nil {
 		return
 	}
-	for _, par := range d.fecTx.flush(now) {
+	for _, par := range d.fecTx.flush(rsShare, now) {
 		if subs := d.streamEngine.GetDownstream(par.streamID, d.selfID); len(subs) > 0 {
 			d.sendParity(subs, par, now)
 		}
@@ -1681,14 +1695,18 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 	d.markForgottenLocked(streamID)
 	delete(d.streamStats, streamID)
 	delete(d.videoSeq, streamID)
+	d.fecTx.forget(streamID)
 	delete(d.streamAudioSeq, streamID)
 	delete(d.lastForward, streamID)
 	delete(d.rtt, streamID)
+	delete(d.refWindows, streamID)
+	delete(d.refBehind, streamID)
 	delete(d.keyWanted, streamID)
 	delete(d.feeders, streamID)
 	delete(d.layerTop, streamID)
 	delete(d.layerCount, streamID)
 	delete(d.watchingStreams, streamID)
+	delete(d.refStreams, streamID)
 	for k := range d.lastDelivered {
 		if k.streamID == streamID {
 			delete(d.lastDelivered, k)
@@ -1734,6 +1752,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 			delete(d.lastLayer, k)
 		}
 	}
+	d.dropGatesLocked(func(k sourceKey) bool { return k.streamID == streamID })
 	d.rx.drop(streamID)
 	d.arrival.drop(streamID)
 }
@@ -1804,4 +1823,92 @@ func (d *MediaDispatcher) giveUpLocked(k ringKey) {
 		d.givenUp = make(map[ringKey]struct{})
 	}
 	d.givenUp[k] = struct{}{}
+}
+
+// SetRefRecovery says whether a stream's broadcaster answers ref_invalidate.
+func (d *MediaDispatcher) SetRefRecovery(streamID string, on bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !on {
+		delete(d.refStreams, streamID)
+		return
+	}
+	if d.refStreams == nil {
+		d.refStreams = make(map[string]bool)
+	}
+	d.refStreams[streamID] = true
+}
+
+// SetRefWindow says how many of its newest frames a stream's encoder can leave out; 0: not known.
+func (d *MediaDispatcher) SetRefWindow(streamID string, frames int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if frames <= 0 {
+		delete(d.refWindows, streamID)
+		return
+	}
+	if d.refWindows == nil {
+		d.refWindows = make(map[string]int)
+	}
+	d.refWindows[streamID] = frames
+}
+
+// refWindowLocked is the window of a stream's encoder; d.mu must be held.
+func (d *MediaDispatcher) refWindowLocked(streamID string) int {
+	if n := d.refWindows[streamID]; n > 0 {
+		return n
+	}
+	return refFrames
+}
+
+// SetRefBehindRelay says whether this node gets a stream through a relay, not from its broadcaster.
+func (d *MediaDispatcher) SetRefBehindRelay(streamID string, behind bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !behind || d.forgotten[streamID] {
+		delete(d.refBehind, streamID)
+		return
+	}
+	if d.refBehind == nil {
+		d.refBehind = make(map[string]bool)
+	}
+	d.refBehind[streamID] = true
+}
+
+// RefBehindRelay reports what SetRefBehindRelay was told of a stream.
+func (d *MediaDispatcher) RefBehindRelay(streamID string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.refBehind[streamID]
+}
+
+// RefRecovery reports what SetRefRecovery was told of a stream.
+func (d *MediaDispatcher) RefRecovery(streamID string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.refStreams[streamID]
+}
+
+// broadcasts says whether id may be the stream's broadcaster: the tree known here names it, or none is.
+func (d *MediaDispatcher) broadcasts(streamID string, id types.PeerID) bool {
+	if d.streamEngine == nil {
+		return true
+	}
+	sm, ok := d.streamEngine.GetStreamManifest(streamID)
+	return !ok || sm.Broadcaster == id
+}
+
+// noteRepaired counts a unit of a watched stream made whole with a fragment rebuilt from parity as one that did not
+// come the first time, unless it was asked for again and so is counted already.
+func (d *MediaDispatcher) noteRepaired(p *MediaPacket) {
+	if p.Kind != FrameVideo {
+		return
+	}
+	d.mu.RLock()
+	_, asked := d.nackAsked[ringKey{p.StreamID, p.Seq}]
+	watching := d.watchingStreams[p.StreamID]
+	d.mu.RUnlock()
+	if !asked && watching {
+		d.rx.repaired(p.StreamID, 1)
+	}
 }

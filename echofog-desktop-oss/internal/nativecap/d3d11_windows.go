@@ -88,6 +88,7 @@ type device struct {
 	adapterName   string
 	adapterLUID   uint64
 	adapterVendor uint32
+	refWanted     bool // the stream asked for recovery without a keyframe (Options.RefRecovery)
 }
 
 // newDevice creates the D3D11 device the whole pipeline shares (capture, conversion, encoder), with

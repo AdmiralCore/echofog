@@ -105,21 +105,22 @@ func (r *reassembler) add(p *MediaPacket, raw []byte, now time.Time, rebuilt boo
 
 // settle closes a unit add completed with a fragment rebuilt here: gone once it authenticated (ok).
 // One that did not keeps the fragments that came and waits for the rest again: the parity that
-// rebuilt it was wrong (or forged), and the real fragment may still come.
-func (r *reassembler) settle(p *MediaPacket, ok bool) {
+// rebuilt it was wrong (or forged), and the real fragment may still come. It reports whether it closed
+// a unit that authenticated with such a fragment in it.
+func (r *reassembler) settle(p *MediaPacket, ok bool) (repaired bool) {
 	if p.FragCount == 1 || r.held.Load() == 0 {
-		return
+		return false
 	}
 	k := unitKey{p.Kind, p.Broadcaster, p.StreamID, p.Seq}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	u := r.pending[k]
 	if u == nil || !u.held {
-		return
+		return false
 	}
 	if ok {
 		r.dropLocked(k, u)
-		return
+		return true
 	}
 	u.held = false
 	r.held.Add(-1)
@@ -130,6 +131,7 @@ func (r *reassembler) settle(p *MediaPacket, ok bool) {
 	}
 	u.have &^= u.rebuilt
 	u.rebuilt = 0
+	return false
 }
 
 // have reports which fragments of a pending unit have arrived.

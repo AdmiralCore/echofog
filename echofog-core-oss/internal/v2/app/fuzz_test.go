@@ -53,8 +53,9 @@ func FuzzUnwebInvite(f *testing.F) {
 			t.Fatalf("%q became %q", in, got)
 		}
 		host := in[len("https://"):strings.Index(in, "/join/#group/")]
-		if host == "" || strings.ContainsAny(host, "/?#@\x5c ") {
-			t.Fatalf("a host %q was taken", host)
+		// the join page may have a path (objects.DefaultJoinPage); never a query, a user part or a fragment
+		if host == "" || strings.HasPrefix(host, "/") || strings.ContainsAny(host, "?#@\x5c ") {
+			t.Fatalf("a join page %q was taken", host)
 		}
 		if len(got) > len(in) {
 			t.Fatalf("the result is longer than the input")

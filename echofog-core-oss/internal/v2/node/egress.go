@@ -72,7 +72,7 @@ func (e *Egress) check(cfg *Config) error {
 	}
 	e.Proxy = addr
 	switch {
-	case len(cfg.Listeners)+len(cfg.ListenerSources)+len(cfg.ContactListeners)+len(cfg.ContactListenerSources) > 0:
+	case len(cfg.Listeners)+len(cfg.ListenerSources)+len(cfg.ContactListeners)+len(cfg.ContactListenerSources)+len(cfg.SharedAccessSources) > 0:
 		return fmt.Errorf("%w: a listener", ErrEgressConfig)
 	case cfg.PunchNet != nil:
 		return fmt.Errorf("%w: hole punching", ErrEgressConfig)

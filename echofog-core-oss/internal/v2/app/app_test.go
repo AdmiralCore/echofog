@@ -820,3 +820,17 @@ func TestReportCountsBirthdayWithoutAddresses(t *testing.T) {
 		t.Fatalf("the report leaks an address:\n%s", rep)
 	}
 }
+
+// The report says why no direct path is tried, with no address and no ID (DIRECT-WHY-COUNTRY-1).
+func TestReportSaysWhyNoDirectPathIsTried(t *testing.T) {
+	r := newRig(t, app.ModeHidden)
+	r.rt.status = node.Status{Sessions: sessions(), DirectSkipped: []node.DirectSkip{{Reason: "own country unknown", Peers: 2}}}
+	_ = r.a.Start(context.Background())
+	rep := r.a.Report()
+	if !strings.Contains(rep, "direct path not tried: own country unknown (peers: 2)") {
+		t.Fatalf("report lacks the reason:\n%s", rep)
+	}
+	if ipv4.MatchString(rep) {
+		t.Fatalf("the report leaks an address:\n%s", rep)
+	}
+}

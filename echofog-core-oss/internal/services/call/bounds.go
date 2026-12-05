@@ -50,6 +50,9 @@ func (m *CallManager) keepAnnounceLocked(room *ActiveRoomState, ann signaling.St
 		}
 	}
 	room.announces[ann.StreamID] = ann
+	if room.Dispatcher != nil {
+		setRefRecovery(room.Dispatcher, ann)
+	}
 	return true
 }
 

@@ -14,6 +14,9 @@ import (
 )
 
 // spaceTeam is a team of nodes without a listener; fakes are their runtimes in the order of ns.
+// spaceJoinHost is the join page of the nodes spaceTeam builds ("": none).
+var spaceJoinHost string
+
 func spaceTeam(t *testing.T, n int) (*gWorld, []*gNode, string, []*spaceFake) {
 	t.Helper()
 	var fakes []*spaceFake
@@ -21,6 +24,7 @@ func spaceTeam(t *testing.T, n int) (*gWorld, []*gNode, string, []*spaceFake) {
 		f := &spaceFake{fakeRuntime: c.Runtime.(*fakeRuntime), self: c.Self}
 		fakes = append(fakes, f)
 		c.Runtime = f
+		c.JoinHost = spaceJoinHost
 	}
 	t.Cleanup(func() { groupWorldConfig = nil })
 	w, ns, id := team(t, n)

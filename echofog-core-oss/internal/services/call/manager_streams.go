@@ -112,7 +112,30 @@ func (m *CallManager) announceFor(room *ActiveRoomState, streamID, mediaType str
 		Codec:       q.Codec,
 		QualityID:   q.ID,
 		Profile:     room.MyProfile,
+		RefRecovery: m.canRecoverLocked(captureRole(mediaType)),
 	}
+}
+
+// reannounceRecoveryLocked announces our stream captured in role again when what its encoder can do
+// is no longer what was announced: a capture's encoder is set after its stream is announced.
+func (m *CallManager) reannounceRecoveryLocked(room *ActiveRoomState, role string) {
+	id := room.localByRole[role]
+	ann, ok := room.localStreams[id]
+	if !ok || ann.RefRecovery == m.canRecoverLocked(role) {
+		return
+	}
+	ann.RefRecovery = !ann.RefRecovery
+	room.localStreams[id] = ann
+	m.registerOwnStreamLocked(room, ann, m.now())
+	if !room.IsCoordinator {
+		m.notifyAnnounceLocked(ann) // the coordinator path already notified
+	}
+}
+
+// canRecoverLocked reports whether the encoder of a capture role answers ref_invalidate.
+func (m *CallManager) canRecoverLocked(role string) bool {
+	enc, ok := m.encoders[role].(RefEncoder)
+	return ok && enc.RefRecovery()
 }
 
 // SetUploadCapacity updates the measured or user-declared upstream bandwidth used to validate stream quality.
@@ -279,6 +302,7 @@ func (m *CallManager) registerStreamLocked(room *ActiveRoomState, ann signaling.
 	_ = room.StreamEngine.SetStreamQuality(ann.StreamID, q) // the stream was found or created just above
 	room.Dispatcher.OpenStream(ann.StreamID)
 	room.announces[ann.StreamID] = ann
+	setRefRecovery(room.Dispatcher, ann)
 	m.floodLocked(room, signaling.ActionStreamAnnounce, ann)
 	if sm, ok := room.StreamEngine.GetStreamManifest(ann.StreamID); ok {
 		m.floodLocked(room, signaling.ActionStreamTreeUpdate, sm)

@@ -296,7 +296,7 @@ func announceToPB(a signaling.StreamAnnouncePayload) *pb.StreamAnnounce {
 	return &pb.StreamAnnounce{
 		StreamId: a.StreamID, Broadcaster: idOpt(a.Broadcaster), MediaType: a.MediaType, BitrateKbps: int64(a.BitrateKbps),
 		Width: int64(a.Width), Height: int64(a.Height), Fps: int64(a.FPS), Codec: a.Codec, QualityId: a.QualityID,
-		Profile: profileToPB(a.Profile),
+		Profile: profileToPB(a.Profile), RefRecovery: a.RefRecovery,
 	}
 }
 
@@ -307,7 +307,7 @@ func announceToV1(a *pb.StreamAnnounce) (signaling.StreamAnnouncePayload, error)
 	}
 	out = signaling.StreamAnnouncePayload{
 		StreamID: a.StreamId, MediaType: a.MediaType, BitrateKbps: int(a.BitrateKbps), Width: int(a.Width),
-		Height: int(a.Height), FPS: int(a.Fps), Codec: a.Codec, QualityID: a.QualityId,
+		Height: int(a.Height), FPS: int(a.Fps), Codec: a.Codec, QualityID: a.QualityId, RefRecovery: a.RefRecovery,
 	}
 	var err error
 	if out.Broadcaster, err = toID(a.Broadcaster); err != nil {
@@ -470,6 +470,15 @@ func fillPayload(m *pb.CallSignal, raw []byte) error {
 			n.Lost = append(n.Lost, &pb.NackEntry{Seq: e.Seq, Have: uint32(e.Have)})
 		}
 		m.Payload = &pb.CallSignal_Nack{Nack: n}
+	case pb.Action_ACTION_REF_INVALIDATE:
+		v, err := decode[signaling.RefInvalidatePayload](raw)
+		if err != nil {
+			return err
+		}
+		if v.StreamID == "" {
+			return bad("empty stream id")
+		}
+		m.Payload = &pb.CallSignal_RefInvalidate{RefInvalidate: &pb.RefInvalidate{StreamId: v.StreamID, AfterTs: v.AfterTS, SeenTs: v.SeenTS}}
 	case pb.Action_ACTION_STREAM_FEEDBACK:
 		v, err := decode[signaling.StreamFeedbackPayload](raw)
 		if err != nil {
@@ -477,7 +486,7 @@ func fillPayload(m *pb.CallSignal, raw []byte) error {
 		}
 		f := &pb.StreamFeedback{StreamId: v.StreamID, Layered: v.Layered}
 		for _, r := range v.Reports {
-			f.Reports = append(f.Reports, &pb.ViewerFeedback{Viewer: idOpt(r.Viewer), Level: uint32(r.Level), Kbps: int64(r.Kbps), Loss: r.Loss, DelayMs: int64(r.DelayMs)})
+			f.Reports = append(f.Reports, &pb.ViewerFeedback{Viewer: idOpt(r.Viewer), Level: uint32(r.Level), Kbps: int64(r.Kbps), Loss: r.Loss, DelayMs: int64(r.DelayMs), FirstLoss: r.FirstLoss})
 		}
 		m.Payload = &pb.CallSignal_StreamFeedback{StreamFeedback: f}
 	case pb.Action_ACTION_STREAM_WEAK:
@@ -717,6 +726,12 @@ func payloadV1(m *pb.CallSignal) ([]byte, error) {
 		} else if m.Payload != nil {
 			return nil, bad("%v with a payload of another kind", m.Action)
 		}
+	case pb.Action_ACTION_REF_INVALIDATE:
+		p, ok := m.Payload.(*pb.CallSignal_RefInvalidate)
+		if !ok || p.RefInvalidate.GetStreamId() == "" {
+			return nil, bad("%v without a stream", m.Action)
+		}
+		v = signaling.RefInvalidatePayload{StreamID: p.RefInvalidate.GetStreamId(), AfterTS: p.RefInvalidate.GetAfterTs(), SeenTS: p.RefInvalidate.GetSeenTs()}
 	case pb.Action_ACTION_NACK:
 		p, ok := m.Payload.(*pb.CallSignal_Nack)
 		if !ok || p.Nack == nil {
@@ -744,7 +759,7 @@ func payloadV1(m *pb.CallSignal) ([]byte, error) {
 			if r.GetLevel() > 255 {
 				return nil, bad("congestion level %d", r.GetLevel())
 			}
-			out.Reports = append(out.Reports, signaling.ViewerFeedback{Viewer: id, Level: uint8(r.GetLevel()), Kbps: int(r.GetKbps()), Loss: r.GetLoss(), DelayMs: int(r.GetDelayMs())})
+			out.Reports = append(out.Reports, signaling.ViewerFeedback{Viewer: id, Level: uint8(r.GetLevel()), Kbps: int(r.GetKbps()), Loss: r.GetLoss(), DelayMs: int(r.GetDelayMs()), FirstLoss: r.GetFirstLoss()})
 		}
 		v = out
 	case pb.Action_ACTION_STREAM_WEAK:

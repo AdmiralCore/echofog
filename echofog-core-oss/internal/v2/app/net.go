@@ -115,6 +115,9 @@ func (a *App) Report() string {
 	}
 	a.routeLines(st, line)
 	line("birthday punch: tried %d, direct %d", st.Birthday.Tried, st.Birthday.OK)
+	for _, s := range st.DirectSkipped {
+		line("direct path not tried: %s (peers: %d)", s.Reason, s.Peers)
+	}
 	ids := make([]int, 0, len(suites))
 	for s := range suites {
 		ids = append(ids, int(s))

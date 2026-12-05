@@ -73,6 +73,7 @@ const (
 	ActionDoorAsk              = pb.Action_ACTION_DOOR_ASK
 	ActionDoorChallenge        = pb.Action_ACTION_DOOR_CHALLENGE
 	ActionDoorManifest         = pb.Action_ACTION_DOOR_MANIFEST
+	ActionRefInvalidate        = pb.Action_ACTION_REF_INVALIDATE
 )
 
 // Errors of the call signalling.
@@ -126,6 +127,7 @@ var actionNames = map[Action]string{
 	ActionDoorAsk:              "door_ask",
 	ActionDoorChallenge:        "door_challenge",
 	ActionDoorManifest:         "door_manifest",
+	ActionRefInvalidate:        "ref_invalidate",
 }
 
 var actionByName = func() map[string]Action {
@@ -159,10 +161,10 @@ func IsForwarded(a Action) bool {
 }
 
 // IsLossy reports whether a signal is duplicated on a CALL_SIGNAL datagram for low latency
-// (services.md 9.1: NACK and reports).
+// (services.md 9.1: NACK, reports, ref_invalidate).
 func IsLossy(a Action) bool {
 	switch a {
-	case ActionNack, ActionReport, ActionStreamFeedback, ActionStreamWeak:
+	case ActionNack, ActionReport, ActionStreamFeedback, ActionStreamWeak, ActionRefInvalidate:
 		return true
 	}
 	return false
