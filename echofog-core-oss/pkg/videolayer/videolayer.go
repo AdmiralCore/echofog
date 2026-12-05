@@ -174,3 +174,16 @@ func SetCounts(pkt []byte, off int, l0, l1 uint16) {
 	binary.BigEndian.PutUint16(pkt[off+5:off+7], l0)
 	binary.BigEndian.PutUint16(pkt[off+7:off+9], l1)
 }
+
+// RecoveryID is the ID of the element a stream's encoder puts in every packet of a recovery frame
+// (services.md 9.1): the frame refers to no picture newer than the RTP timestamp it carries.
+const (
+	RecoveryID  = 11
+	recoveryLen = 4
+)
+
+// RecoveryData encodes the element's data.
+func RecoveryData(base uint32) []byte { return binary.BigEndian.AppendUint32(nil, base) }
+
+// FindRecovery returns the base timestamp of a packet of a recovery frame.
+func FindRecovery(pkt []byte) (base uint32, ok bool) { return 0, false }

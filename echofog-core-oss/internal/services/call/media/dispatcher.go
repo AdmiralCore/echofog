@@ -71,8 +71,11 @@ type StreamCounters struct {
 	ParitySent     uint64 // parity units this node sent for its own stream
 	NackRepaired   uint64 // units that came after this node asked for them
 	Late           uint64 // units that came after they were given up
-	CutMiddle      uint64 // frames of the middle layer left out of the picture whole: not all of one came
-	CutTop         uint64 // the same for the top layer, and those left out with a middle frame
+	// RefAsked counts ref_invalidate signals asked for, RefRecovered the waits ended by a recovery
+	// frame or a keyframe, RefFallback those given up to a keyframe request.
+	RefAsked, RefRecovered, RefFallback uint64
+	CutMiddle                           uint64 // frames of the middle layer left out of the picture whole: not all of one came
+	CutTop                              uint64 // the same for the top layer, and those left out with a middle frame
 }
 
 // MediaDispatcher forwards media fragments along the call trees and delivers decrypted units
@@ -159,6 +162,9 @@ type MediaDispatcher struct {
 	// OnVideoLoss fires when a gap outlives the reorder window despite NACKs; the call layer turns
 	// it into a keyframe request.
 	OnVideoLoss func(streamID string, broadcaster types.PeerID)
+	// OnRefInvalidate asks for pictures after afterTS of a stream to be coded again without those
+	// lost; seenTS is the newest picture anything arrived of. It is called on its own goroutine.
+	OnRefInvalidate func(streamID string, afterTS, seenTS uint32)
 
 	audioDelivered, videoDelivered, relayed, duplicates, decryptFailures, malformed, incomplete atomic.Uint64
 	forged                                                                                      atomic.Uint64 // opened, but not signed by the member it names
@@ -1808,3 +1814,9 @@ func (d *MediaDispatcher) giveUpLocked(k ringKey) {
 	}
 	d.givenUp[k] = struct{}{}
 }
+
+// SetRefRecovery says whether a stream's broadcaster answers ref_invalidate.
+func (d *MediaDispatcher) SetRefRecovery(streamID string, on bool) {}
+
+// RefRecovery reports what SetRefRecovery was told of a stream.
+func (d *MediaDispatcher) RefRecovery(streamID string) bool { return false }

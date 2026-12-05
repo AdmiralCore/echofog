@@ -30,6 +30,12 @@ type gateViewer struct {
 // the units they came as. The parities are kept back, so what a test loses stays lost.
 func viewerOfLayers(t *testing.T, frames int, maxCap uint8) *gateViewer {
 	t.Helper()
+	return viewerOf(t, layeredFrames(t, frames), maxCap)
+}
+
+// viewerOf is viewerOfLayers for packets made by the test.
+func viewerOf(t *testing.T, pkts [][]byte, maxCap uint8) *gateViewer {
+	t.Helper()
 	bcast, viewer := pid(1), pid(2)
 	key := newKey(t)
 	m := &tree.StreamManifest{StreamID: "s1", Broadcaster: bcast, Epoch: 2, Subscribers: []types.PeerID{viewer},
@@ -50,7 +56,7 @@ func viewerOfLayers(t *testing.T, frames int, maxCap uint8) *gateViewer {
 		b.SetChildLayers("s1", viewer, true, maxCap)
 	}
 	want := 0
-	for _, p := range layeredFrames(t, frames) {
+	for _, p := range pkts {
 		require.NoError(t, b.BroadcastLocalVideo("s1", p))
 		if _, mk, _ := frameOf(t, p); mk.Key || mk.Class() <= maxCap {
 			want++

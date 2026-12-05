@@ -76,6 +76,7 @@ var v1Actions = []v1Action{
 	{"door_ask", ActionDoorAsk, false, false},
 	{"door_challenge", ActionDoorChallenge, false, false},
 	{"door_manifest", ActionDoorManifest, true, false},
+	{"ref_invalidate", ActionRefInvalidate, false, true},
 }
 
 func TestActionNumbersAndNames(t *testing.T) {
