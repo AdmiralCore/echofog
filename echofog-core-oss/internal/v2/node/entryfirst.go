@@ -20,7 +20,7 @@ const (
 // holdFirstEntry keeps the pauses of the pairs of a listed entry short while the node never had a
 // session. It returns the longest of them, or zero once the node has had one.
 func (r *Runtime) holdFirstEntry(attempts []carrier.Attempt) time.Duration {
-	if r.hadFirstSession() {
+	if r.hadSession.Load() {
 		return 0
 	}
 	var longest time.Duration
@@ -62,14 +62,10 @@ func (r *Runtime) noteFirstSession() {
 	}
 }
 
-func (r *Runtime) hadFirstSession() bool {
-	return r.hadSession.Load() || (r.table != nil && len(r.table.Sessions()) > 0)
-}
-
 // FirstEntryRetry is how long until a listed entry may be tried again, while the node never had a
 // session and the pair of one of them is paused. The connection keeper dials then.
 func (r *Runtime) FirstEntryRetry() (time.Duration, bool) {
-	if r.hadFirstSession() {
+	if r.hadSession.Load() {
 		return 0, false
 	}
 	r.pathsMu.Lock()

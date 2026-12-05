@@ -61,6 +61,9 @@ const (
 	v2KeeperAttemptsLimit = 2
 	// v2KeeperRetrySlack is how long after the pause of a listed entry ends the keeper dials it again.
 	v2KeeperRetrySlack = 200 * time.Millisecond
+	// v2KeeperRetryFloor is the least pause before such a run: the pauses of several dead entries end
+	// one after another, and each end must not make a run of its own.
+	v2KeeperRetryFloor = 5 * time.Second
 	// v2KeeperMigrate bounds one Runtime.NetworkChanged call.
 	v2KeeperMigrate = 5 * time.Second
 )
@@ -726,7 +729,7 @@ func (k *Keeper) dial(ctx context.Context) {
 		k.state = LinkStatus{State: LinkNoEntry}
 	default:
 		if retry {
-			k.retry, k.next = true, now.Add(wait+v2KeeperRetrySlack)
+			k.retry, k.next = true, now.Add(max(wait+v2KeeperRetrySlack, v2KeeperRetryFloor))
 		} else {
 			k.backoff = k.cfg.grow(k.backoff)
 			k.next = now.Add(k.cfg.spread(k.backoff))
