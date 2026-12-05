@@ -113,6 +113,7 @@ type MediaDispatcher struct {
 	watchingStreams  map[string]bool
 	refStreams       map[string]bool // streams whose broadcaster answers ref_invalidate
 	refWindows       map[string]int  // stream -> the frames its encoder can leave out
+	refBehind        map[string]bool // streams this node gets through a relay
 	videoSeq         map[string]*atomic.Uint32
 	streamAudioSeq   map[string]*atomic.Uint32
 	lastDelivered    map[sourceKey]uint32
@@ -1697,6 +1698,7 @@ func (d *MediaDispatcher) ForgetStream(streamID string) {
 	delete(d.lastForward, streamID)
 	delete(d.rtt, streamID)
 	delete(d.refWindows, streamID)
+	delete(d.refBehind, streamID)
 	delete(d.keyWanted, streamID)
 	delete(d.feeders, streamID)
 	delete(d.layerTop, streamID)
@@ -1858,10 +1860,25 @@ func (d *MediaDispatcher) refWindowLocked(streamID string) int {
 }
 
 // SetRefBehindRelay says whether this node gets a stream through a relay, not from its broadcaster.
-func (d *MediaDispatcher) SetRefBehindRelay(string, bool) {}
+func (d *MediaDispatcher) SetRefBehindRelay(streamID string, behind bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !behind || d.forgotten[streamID] {
+		delete(d.refBehind, streamID)
+		return
+	}
+	if d.refBehind == nil {
+		d.refBehind = make(map[string]bool)
+	}
+	d.refBehind[streamID] = true
+}
 
 // RefBehindRelay reports what SetRefBehindRelay was told of a stream.
-func (d *MediaDispatcher) RefBehindRelay(string) bool { return false }
+func (d *MediaDispatcher) RefBehindRelay(streamID string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.refBehind[streamID]
+}
 
 // RefRecovery reports what SetRefRecovery was told of a stream.
 func (d *MediaDispatcher) RefRecovery(streamID string) bool {
