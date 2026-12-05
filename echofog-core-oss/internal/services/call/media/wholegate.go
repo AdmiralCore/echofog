@@ -133,6 +133,12 @@ func (d *MediaDispatcher) throughGate(unit MediaPacket, lay unitLayer) {
 	if delta := int32(unit.Seq - g.lastSeq); g.started && (delta > maxUnitJump || delta < -maxUnitJump) {
 		g.started, g.held, g.gone, g.shifts, g.skipUpper, g.forgot, g.ref = false, nil, nil, nil, false, false, refWait{}
 	}
+	if !g.started && lay.marked && lay.mark.Key && lay.mark.Index > 0 && d.RefRecovery(unit.StreamID) {
+		// the stream's opening keyframe came with a later packet first: it is held until it is
+		// whole and in order, or it would not count as had whole, and nothing could be recovered
+		// until the next keyframe
+		g.started, g.lastSeq, g.last = true, unit.Seq-uint32(lay.mark.Index)-1, unitLayer{}
+	}
 	switch {
 	case !g.started:
 		// up to the first base unit there is nothing to measure a frame against

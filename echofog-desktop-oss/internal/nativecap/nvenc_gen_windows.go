@@ -149,6 +149,12 @@ const (
 	bits_LOCK_doNotWait                                                = 1
 	off_NV_ENC_RECONFIGURE_PARAMS_version                              = 0
 	off_NV_ENC_RECONFIGURE_PARAMS_reInitEncodeParams                   = 8
+	nvCapRefPicInvalidation                                            = 28
+	ver_CAPS                                                           = 1895890956
+	size_NV_ENC_CAPS_PARAM                                             = 256
+	off_NV_ENC_CAPS_PARAM_capsToQuery                                  = 4
+	off_NV_ENCODE_API_FUNCTION_LIST_nvEncGetEncodeCaps                 = 64
+	off_NV_ENCODE_API_FUNCTION_LIST_nvEncInvalidateRefFrames           = 232
 	picflag_FORCEIDR                                                   = 2
 	picflag_OUTPUT_SPSPPS                                              = 4
 	size_RC                                                            = 128

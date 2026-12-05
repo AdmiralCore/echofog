@@ -18,6 +18,13 @@ import (
 // (another system, Windows before 1903, no hardware encoder, any failure to start) the interface
 // shares through the webview as before.
 
+// The call recovers from a viewer's loss without a keyframe through the capture, where its encoder
+// can (call.RefEncoder in the core).
+var _ interface {
+	RefRecovery() bool
+	InvalidateRefs(afterTS uint32) bool
+} = (*nativecap.Stream)(nil)
+
 // screenRole is the capture role of a shared screen in the call (bridge.RoleScreen).
 const screenRole = "screen"
 
@@ -131,7 +138,7 @@ func (a *App) startNativeScreenLocked(streamID, sourceID, qualityID string, curs
 	st := s.Stats()
 	screenLog.Info("Native screen capture started", "stream", streamID, "source", sourceKind(sourceID), "quality", qualityID,
 		"width", st.Width, "height", st.Height, "source_width", st.SourceWidth, "source_height", st.SourceHeight,
-		"fps", q.fps, "kbps", q.kbps, "encoder", st.Encoder, "adapter", st.Adapter, "temporal_layers", st.TemporalLayers)
+		"fps", q.fps, "kbps", q.kbps, "encoder", st.Encoder, "adapter", st.Adapter, "temporal_layers", st.TemporalLayers, "ref_recovery", s.RefRecovery())
 	return nil
 }
 

@@ -64,6 +64,7 @@ type Stream struct {
 	ended  atomic.Bool // stopped by Stop, not by itself
 
 	wantKey atomic.Bool
+	wantRec atomic.Bool // a recovery frame is wanted: the next picture goes at once
 	// layersWanted is the count of temporal layers asked from outside, 0: all (layers_set_windows.go)
 	layersWanted atomic.Int32
 	bitrate      atomic.Uint64
@@ -435,7 +436,7 @@ func (s *Stream) beaten(now time.Time, clock *frameClock) bool {
 		s.st.Repeats++
 		s.mu.Unlock()
 	}
-	return beat || s.wantKey.Load()
+	return beat || s.wantKey.Load() || s.wantRec.Load()
 }
 
 // makeSlots creates the nv12Slots NV12 frames of w x h and their render target views on conv. The
@@ -520,6 +521,7 @@ func (s *Stream) send(d *device, conv *converter, c *wgcCapture) (bool, error) {
 	}
 	d.flush()
 	s.timing.addConvert(time.Since(convFrom))
+	s.wantRec.Store(false)
 	key := s.wantKey.Swap(false)
 	encFrom := time.Now()
 	if err := s.cur().encode(sl.tex, pts, key); err != nil {
@@ -590,7 +592,10 @@ func (s *Stream) onFrame(f encodedFrame) {
 	}
 	s.mu.Unlock()
 	s.account(f, time.Now())
-	ts := s.tsAt + uint32(f.pts/(time.Second/90000))
+	ts := s.rtpOf(f.pts)
+	if f.recovery {
+		f.layer.rec, f.layer.base = true, s.rtpOf(f.base)
+	}
 	s.pk.frame(f.layered, f.data, ts, f.layer, f.keyframe, s.pacer.push)
 }
 

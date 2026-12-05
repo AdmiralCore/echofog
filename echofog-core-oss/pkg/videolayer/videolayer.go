@@ -188,6 +188,8 @@ func SetCounts(pkt []byte, off int, l0, l1 uint16) {
 const (
 	RecoveryID  = 11
 	recoveryLen = 4
+	// RecoveryExtra is what the element adds to an RTP packet that has the mark already.
+	RecoveryExtra = (1+DataLen+1+recoveryLen+3)/4*4 - (1+DataLen+3)/4*4
 )
 
 // RecoveryData encodes the element's data.

@@ -135,7 +135,10 @@ func (m *CallManager) SetLocalEncoder(role string, enc LocalEncoder) {
 	} else {
 		m.encoders[role] = enc
 	}
-	m.mu.Unlock()
+	if room := m.activeRoom; room != nil {
+		m.reannounceRecoveryLocked(room, role)
+	}
+	m.unlockAndFlush()
 }
 
 // PublishLocalRTP sends one RTP packet of a capture encoded outside the webview, the way the
