@@ -67,27 +67,13 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 	if card == nil {
 		return fmt.Errorf("%w: %s", ErrNoPeerCard, DeviceID(est.Peer.DeviceID))
 	}
-	// The secret a dial to the peer uses now (its own, or a space's while it is a member); before
-	// there is one, the secret of the first dial, which came with a link.
-	secret, space, shared := r.dialSecret(est.Peer.DeviceID)
-	link := false
-	if secret == nil {
-		r.relayc.mu.Lock()
-		secret = r.relayc.dialSecrets[est.SID]
-		r.relayc.mu.Unlock()
-		link = len(secret) > 0
-		shared = link && card.Scope == objects.ScopeInvite
-	}
-	route := r.relayRoute(card, secret, space || shared)
+	route, co := r.repairRoute(est, card)
 	if len(route.hops) == 0 {
 		if route.keep != nil {
 			return r.noEntry()
 		}
 		return relay.ErrNoRelay
 	}
-	// the new circuit brings the addresses as they are now, by the rules of a first dial
-	co := route.opt
-	co.WantAddr = !space && !shared && r.directOwn() && r.mayAskAddress(card, secret, link)
 	var (
 		bindErr error
 		circ    *relay.Circuit
@@ -115,6 +101,27 @@ func (r *Runtime) rebindRelay(ctx context.Context, est *session.Established) err
 	r.keepCircuit(est, circ)
 	r.relayc.offerDatagrams(est, circ, hop, route.target, route.opt)
 	return nil
+}
+
+// repairRoute is the way a repair of the circuit of est is asked: the route to the peer of card and
+// the options of CONNECT.
+func (r *Runtime) repairRoute(est *session.Established, card *objects.Card) (relayRouteTo, relay.ConnectOptions) {
+	// The secret a dial to the peer uses now (its own, or a space's while it is a member); before
+	// there is one, the secret of the first dial, which came with a link.
+	secret, space, shared := r.dialSecret(est.Peer.DeviceID)
+	link := false
+	if secret == nil {
+		r.relayc.mu.Lock()
+		secret = r.relayc.dialSecrets[est.SID]
+		r.relayc.mu.Unlock()
+		link = len(secret) > 0
+		shared = link && card.Scope == objects.ScopeInvite
+	}
+	route := r.relayRoute(card, secret, space || shared)
+	// the new circuit brings the addresses as they are now, by the rules of a first dial
+	co := route.opt
+	co.WantAddr = !space && !shared && r.directOwn() && r.mayAskAddress(card, secret, link)
+	return route, co
 }
 
 // retirePaths abandons, after the drain time, the paths a new circuit replaced. The one that carries

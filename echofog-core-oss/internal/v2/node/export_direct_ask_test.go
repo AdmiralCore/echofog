@@ -24,3 +24,21 @@ func (r *Runtime) HasPassOfForTest(peer DeviceID) bool {
 	secret, space, shared := r.dialSecret([32]byte(peer))
 	return secret != nil && !space && !shared
 }
+
+// RepairWantsAddrForTest says whether a repair of the session with a device would ask for the
+// exchange of addresses.
+func (r *Runtime) RepairWantsAddrForTest(peer DeviceID) (bool, error) {
+	est := r.liveMainSession(peer)
+	if est == nil {
+		return false, ErrNoSession
+	}
+	card := r.repairCard(est.SID)
+	if card == nil {
+		card = r.cardBook.Latest(est.Peer.DeviceID)
+	}
+	if card == nil {
+		return false, ErrNoPeerCard
+	}
+	_, co := r.repairRoute(est, card)
+	return co.WantAddr, nil
+}

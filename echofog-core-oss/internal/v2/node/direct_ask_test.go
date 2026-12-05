@@ -17,6 +17,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 type askSide struct {
@@ -29,6 +30,8 @@ type askWorld struct {
 	r    *reachRelay
 	a, b *askSide // a opens the link of b
 	udp  *memNet
+
+	linkText string // the link of b that a opened
 }
 
 type askOpts struct {
@@ -113,6 +116,7 @@ func (w *askWorld) link(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the link: %v", err)
 	}
+	w.linkText = link
 	card, secret := openLink(t, link)
 	if err := dialPass(w.a.reachClient, w.b.reachClient, card, secret, true); err != nil {
 		t.Fatalf("dial by the link: %v", err)
@@ -338,5 +342,54 @@ func TestDirectAskAcrossCountries(t *testing.T) {
 	time.Sleep(time.Second)
 	if w.sentAcross() || w.direct() {
 		t.Fatal("a datagram went to a contact in another country")
+	}
+}
+
+// The secret of a link that stands in the reach store is held by others too: no address is asked on
+// it, though this side keeps the peer.
+func TestDirectAskNotBySharedSecret(t *testing.T) {
+	w := newAskWorld(t, askOpts{gap: 200 * time.Millisecond})
+	w.link(t)
+	time.Sleep(500 * time.Millisecond)
+	if err := w.a.rt.ForgetReachEntryForTest(w.b.id.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	link, err := objects.ParseLink(w.linkText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.a.rt.AddLinkWay(link.Card, link.Secret, w.b.id.NodeID); err != nil {
+		t.Fatalf("the way of the link: %v", err)
+	}
+	before := w.a.rt.DirectAsksForTest()
+	w.b.keeps.Store(true)
+	w.a.rt.AskDirect(w.b.id.DeviceID)
+	w.noAddresses(t, time.Second)
+	if got := w.a.rt.DirectAsksForTest() - before; got != 0 {
+		t.Fatalf("a opened %d circuits by a shared secret", got)
+	}
+}
+
+// The repair of a session that was opened by a link asks for no address while the link is all this
+// side has.
+func TestDirectAskRepairOfALinkSession(t *testing.T) {
+	w := newAskWorld(t, askOpts{})
+	w.link(t)
+	wants := func() bool {
+		t.Helper()
+		got, err := w.a.rt.RepairWantsAddrForTest(w.b.id.DeviceID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if !wants() {
+		t.Fatal("a repair by the pass of an accepted contact asks for no address")
+	}
+	if err := w.a.rt.ForgetReachEntryForTest(w.b.id.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	if wants() {
+		t.Fatal("a repair by the secret of a link asks for the address")
 	}
 }
