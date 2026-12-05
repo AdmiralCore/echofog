@@ -35,6 +35,12 @@ const (
 	checkEvery  = 30 * time.Second
 	checkJitter = 5 * time.Second
 	checkTick   = time.Second
+
+	// firstAgain and secondAgain are when a node that holds a fresh event announces it again,
+	// each up to againSpread later: what the pushes lost is asked for within ten seconds.
+	firstAgain  = 3 * time.Second
+	secondAgain = 8 * time.Second
+	againSpread = 500 * time.Millisecond
 )
 
 type newsKey struct {
@@ -63,18 +69,33 @@ type activeGroup struct {
 	seen, next time.Time
 }
 
+// repeat is the announcements again of one conversation.
+type repeat struct {
+	c   convlog.Conv
+	raw []byte // the newest event of the rounds under way
+	// own: this node wrote one of their events, and tells every member with a session
+	own bool
+	// told: the first round is out. next is the newest event that came since: it gets rounds of its
+	// own, and is not in the second of these.
+	told    bool
+	next    []byte
+	nextOwn bool
+}
+
 // newsState is guarded by Engine.mu.
 type newsState struct {
-	out           map[newsKey]*newsOut
-	ask           map[convlog.ConvID]*newsAsk
-	active        map[convlog.ConvID]*activeGroup
-	open, ticking bool
-	in            *ratelimit.Keyed[[32]byte]
+	out     map[newsKey]*newsOut
+	ask     map[convlog.ConvID]*newsAsk
+	active  map[convlog.ConvID]*activeGroup
+	again   map[convlog.ConvID]*repeat
+	ticking bool
+	in      *ratelimit.Keyed[[32]byte]
 }
 
 func newNewsState() newsState {
 	return newsState{out: map[newsKey]*newsOut{}, ask: map[convlog.ConvID]*newsAsk{}, active: map[convlog.ConvID]*activeGroup{},
-		in: ratelimit.NewKeyed[[32]byte](newsRate, newsBurst, maxNews)}
+		again: map[convlog.ConvID]*repeat{},
+		in:    ratelimit.NewKeyed[[32]byte](newsRate, newsBurst, maxNews)}
 }
 
 func (e *Engine) after(d time.Duration, f func()) {
@@ -117,6 +138,76 @@ func (e *Engine) announce(c convlog.Conv, raw []byte, members [][32]byte, skip m
 		}
 		e.sendNews(newsKey{node, c.ID}, msg)
 	}
+}
+
+// ---- announcing again ----------------------------------------------------------------------------------
+
+// repeatNews has a fresh event of a group announced twice more: by its author to every member with
+// a session, by one who took it from a push to PassOn of them. Who has it says nothing. The rounds
+// are one per conversation, whatever the number of events, and announce the newest with the heads.
+func (e *Engine) repeatNews(c convlog.Conv, raw []byte, own bool) {
+	if c.Kind != convlog.KindGroup || e.cfg.Live == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped {
+		return
+	}
+	if r := e.news.again[c.ID]; r != nil {
+		if r.told {
+			r.next, r.nextOwn = raw, r.nextOwn || own
+		} else {
+			r.raw, r.own = raw, r.own || own
+		}
+		return
+	}
+	r := &repeat{c: c, raw: raw, own: own}
+	e.news.again[c.ID] = r
+	e.armRepeat(r)
+}
+
+// armRepeat sets the two rounds of r. e.mu is held; After does not call back into it.
+func (e *Engine) armRepeat(r *repeat) {
+	first := firstAgain + time.Millisecond + rand.N(againSpread)
+	second := secondAgain + rand.N(againSpread)
+	e.after(first, func() {
+		e.announceAgain(r, false)
+		e.after(second-first, func() { e.announceAgain(r, true) })
+	})
+}
+
+func (e *Engine) announceAgain(r *repeat, last bool) {
+	e.mu.Lock()
+	if e.stopped || e.news.again[r.c.ID] != r {
+		e.mu.Unlock()
+		return
+	}
+	raw, own := r.raw, r.own
+	r.told = true
+	e.mu.Unlock()
+	members := e.recipients(r.c)
+	if !own {
+		var here [][32]byte
+		for _, pub := range members {
+			if e.live(NodeOf(pub)) {
+				here = append(here, pub)
+			}
+		}
+		members = pick(here, PassOn)
+	}
+	e.announce(r.c, raw, members, nil)
+	if !last {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if r.next == nil {
+		delete(e.news.again, r.c.ID)
+		return
+	}
+	r.raw, r.own, r.told, r.next, r.nextOwn = r.next, r.nextOwn, false, nil, false
+	e.armRepeat(r)
 }
 
 // sendNews sends an announcement now, or when the member's turn comes; the newest takes the place
@@ -246,25 +337,22 @@ func (e *Engine) markActive(c convlog.Conv) {
 		e.news.active[c.ID] = g
 	}
 	g.seen = now
-}
-
-// SetWindowOpen says whether the application's window is shown. Until it says so the window counts
-// as closed; while it is closed no group is checked.
-func (e *Engine) SetWindowOpen(open bool) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.news.open = open
-	if open && !e.news.ticking {
+	if !e.news.ticking && !e.stopped {
 		e.news.ticking = true
 		e.after(checkTick, e.tick)
 	}
 }
 
-// tick compares every active group that is due with one of its online members.
+// SetWindowOpen says whether the application's window is shown. Active groups are checked either
+// way: a node with no window, a bot or a phone in a pocket, misses pushes too.
+func (e *Engine) SetWindowOpen(bool) {}
+
+// tick compares every active group that is due with one of its online members, as long as there is
+// an active one.
 func (e *Engine) tick() {
 	now := e.now()
 	e.mu.Lock()
-	if !e.news.open {
+	if e.stopped || len(e.news.active) == 0 {
 		e.news.ticking = false
 		e.mu.Unlock()
 		return

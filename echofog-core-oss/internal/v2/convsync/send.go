@@ -30,11 +30,37 @@ func carried(field protowire.Number) func(n int) bool {
 
 // send sends a message of the log; one the transport does not take is written to the journal.
 func (e *Engine) send(ctx context.Context, node [32]byte, pm *chatpb.PersonalMessageProto) error {
-	err := e.cfg.Net.Send(ctx, node, pm)
+	var err error
+	if short, ok := e.cfg.Net.(SpaceNet); ok && e.live(node) && e.ofSpace(pm) {
+		err = short.SendSpace(ctx, node, pm)
+	} else {
+		err = e.cfg.Net.Send(ctx, node, pm)
+	}
 	if err != nil {
 		LogUnsent(node, pm, err)
 	}
 	return err
+}
+
+// ofSpace says whether pm is an event or a comparison of one group.
+func (e *Engine) ofSpace(pm *chatpb.PersonalMessageProto) bool {
+	if e.cfg.Groups == nil {
+		return false
+	}
+	if raw := pm.GetConvEvent(); len(raw) > 0 {
+		cid, ok := convlog.PeekConv(raw)
+		if !ok {
+			return false
+		}
+		c, ok := e.cfg.Groups(cid)
+		return ok && c.Kind == convlog.KindGroup
+	}
+	m, err := convlog.DecodeSync(pm.GetConvSync())
+	if err != nil {
+		return false
+	}
+	_, ok := e.groupOf(m)
+	return ok
 }
 
 // LogUnsent writes to the journal that a message of the log to the account behind node was not
@@ -64,4 +90,16 @@ func LogUnsent(node [32]byte, pm *chatpb.PersonalMessageProto, err error) {
 	}
 	slog.Warn("convsync: a message was not sent", append([]any{"kind", kind, "bytes", size, "err", err,
 		"node", hex.EncodeToString(node[:4])}, more...)...)
+}
+
+// SpaceNet is a Net that also has a short way for the events of a space to a member with a session;
+// *chat.Service does (SendSpace).
+type SpaceNet interface {
+	SendSpace(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) error
+}
+
+// SendSpace queues a message of a space for the account behind node.
+func (n ChatNet) SendSpace(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) error {
+	_, err := n.Svc.SendSpace(ctx, to, m)
+	return err
 }

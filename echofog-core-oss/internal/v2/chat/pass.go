@@ -16,21 +16,36 @@ const (
 	passWorkers = 32
 	// flushWorkers bounds the accounts one Flush works on at once.
 	flushWorkers = 64
+	// spaceWorkers bounds the accounts news of a space goes to at once, apart from passWorkers: a
+	// space of fifty is written to in one go.
+	spaceWorkers = 64
 )
 
-// Tick works on the outbox items that are due and returns when it is done with them. An account
-// another pass works on is left to that pass.
+// Tick works on the outbox items that are due and returns when it is done with them: news of
+// spaces over the open sessions first, then the rest. An account another pass works on is left to
+// that pass.
 func (s *Service) Tick(ctx context.Context) error {
 	s.replay(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
-	for _, to := range s.pick() {
+	_, short := s.pick()
+	for _, to := range short {
+		select {
+		case s.spaces <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		s.start(ctx, to, s.spaces, s.serveSpace, &wg)
+	}
+	wg.Wait()
+	normal, _ := s.pick()
+	for _, to := range normal {
 		select {
 		case s.places <- struct{}{}:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		s.start(ctx, to, &wg)
+		s.start(ctx, to, s.places, s.serve, &wg)
 	}
 	wg.Wait()
 	return ctx.Err()
@@ -40,13 +55,20 @@ func (s *Service) Tick(ctx context.Context) error {
 // no free worker stays due. Wait returns when the workers it left are done.
 func (s *Service) Dispatch(ctx context.Context) {
 	s.replay(ctx)
-	for _, to := range s.pick() {
+	normal, short := s.pick()
+	s.startFree(ctx, short, s.spaces, s.serveSpace)
+	s.startFree(ctx, normal, s.places, s.serve)
+}
+
+// startFree gives the accounts to the workers that are free.
+func (s *Service) startFree(ctx context.Context, accounts [][32]byte, places chan struct{}, serve func(context.Context, [32]byte)) {
+	for _, to := range accounts {
 		select {
-		case s.places <- struct{}{}:
+		case places <- struct{}{}:
 		default:
 			return
 		}
-		s.start(ctx, to, &s.work)
+		s.start(ctx, to, places, serve, &s.work)
 	}
 }
 
@@ -58,17 +80,23 @@ func (s *Service) Wait() {
 }
 
 // start gives a free account to a worker; the caller has taken a place, which the worker returns.
-func (s *Service) start(ctx context.Context, to [32]byte, wg *sync.WaitGroup) {
+func (s *Service) start(ctx context.Context, to [32]byte, places chan struct{}, serve func(context.Context, [32]byte), wg *sync.WaitGroup) {
 	release, _ := s.claim(to)
 	if release == nil {
-		<-s.places
+		<-places
 		return
 	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		defer func() { release(); <-s.places }()
-		s.serve(ctx, to)
+		defer func() {
+			release()
+			<-places
+			if places == s.spaces {
+				s.notify() // what did not go the short way, or found no place for it, is due
+			}
+		}()
+		serve(ctx, to)
 	}()
 }
 
@@ -105,6 +133,7 @@ func (s *Service) Flush(ctx context.Context, accounts [][32]byte) {
 				return
 			}
 			defer func() { <-places }()
+			s.serveSpace(ctx, to)
 			s.serve(ctx, to)
 		}()
 	}
@@ -160,8 +189,8 @@ func (s *Service) claim(to [32]byte) (release func(), held <-chan struct{}) {
 }
 
 // pick does the housekeeping and returns the accounts with something due that no worker has, the
-// one that waits longest first. The items of an account a worker has are left alone.
-func (s *Service) pick() [][32]byte {
+// one that waits longest first: normal for the ordinary way, short for news of a space. The items of an account a worker has are left alone.
+func (s *Service) pick() (normal, short [][32]byte) {
 	s.pickMu.Lock()
 	defer s.pickMu.Unlock()
 	now := s.cfg.Now()
@@ -194,40 +223,48 @@ func (s *Service) pick() [][32]byte {
 		}
 	}
 	sortDue(due)
-	var order [][32]byte
-	seen := map[[32]byte]bool{}
+	seen := [2]map[[32]byte]bool{{}, {}}
 	for _, it := range due {
-		if !seen[it.To] {
-			seen[it.To] = true
-			order = append(order, it.To)
+		list, had := &normal, seen[0]
+		if it.Space {
+			list, had = &short, seen[1]
+		}
+		if !had[it.To] {
+			had[it.To] = true
+			*list = append(*list, it.To)
 		}
 	}
 	s.mu.Unlock()
 	for _, it := range failed {
 		s.fail(it, "expired")
 	}
-	return order
+	return normal, short
 }
 
 // serve attempts what is due for an account the caller has claimed, in the order it was due.
 func (s *Service) serve(ctx context.Context, to [32]byte) {
-	now := s.cfg.Now().UnixNano()
-	s.mu.Lock()
-	var due []*item
-	for _, it := range s.items {
-		if it.To == to && it.active() && it.Next <= now {
-			due = append(due, it)
-		}
-	}
-	sortDue(due)
-	s.mu.Unlock()
 	lookups := map[[32]byte]lookup{} // one lookup per account and pass, not one per item
-	for _, it := range due {
+	for _, it := range s.dueOf(to, false) {
 		if ctx.Err() != nil {
 			return
 		}
 		s.attempt(ctx, it, lookups)
 	}
+}
+
+// dueOf is what is due for an account by one of the two ways, in the order it was due.
+func (s *Service) dueOf(to [32]byte, space bool) []*item {
+	now := s.cfg.Now().UnixNano()
+	s.mu.Lock()
+	var due []*item
+	for _, it := range s.items {
+		if it.To == to && it.Space == space && it.active() && it.Next <= now {
+			due = append(due, it)
+		}
+	}
+	sortDue(due)
+	s.mu.Unlock()
+	return due
 }
 
 // sortDue orders items by when they are due, then by when they were sent. s.mu is held.

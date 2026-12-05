@@ -254,6 +254,18 @@ func (d *KnownDir) Resolve(ctx context.Context, account [32]byte) (*dht.Resolved
 	return nil, dhtErr
 }
 
+// Known is Resolve without the DHT: what is kept about the account, or what its device hands over
+// a session there is.
+func (d *KnownDir) Known(ctx context.Context, account [32]byte) (*dht.Resolved, error) {
+	now := d.cfg.Now()
+	if dl := d.cfg.Book.DeviceList(account); listLive(dl, now) {
+		if res := d.known(ctx, account, dl, false, now); res != nil {
+			return res, nil
+		}
+	}
+	return nil, errNoData
+}
+
 // dhtBackground bounds a refresh that runs without a caller.
 const dhtBackground = 20 * time.Second
 

@@ -210,8 +210,27 @@ type trackNet struct {
 	n SendNet
 }
 
+// SpaceSendNet is a SendNet with the short way for news of spaces; *chat.Service has it.
+type SpaceSendNet interface {
+	SendNet
+	SendSpace(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) ([16]byte, error)
+}
+
 func (t trackNet) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) error {
-	id, err := t.n.Send(ctx, to, m)
+	return t.track(ctx, to, m, t.n.Send)
+}
+
+// SendSpace implements convsync.SpaceNet; over a SendNet without the short way it is Send.
+func (t trackNet) SendSpace(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto) error {
+	if short, ok := t.n.(SpaceSendNet); ok {
+		return t.track(ctx, to, m, short.SendSpace)
+	}
+	return t.Send(ctx, to, m)
+}
+
+func (t trackNet) track(ctx context.Context, to [32]byte, m *chatpb.PersonalMessageProto,
+	send func(context.Context, [32]byte, *chatpb.PersonalMessageProto) ([16]byte, error)) error {
+	id, err := send(ctx, to, m)
 	if err != nil {
 		return err
 	}

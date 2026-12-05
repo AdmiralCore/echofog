@@ -104,6 +104,8 @@ type Engine struct {
 	news    newsState                 // announcements and the check of active groups
 	rounds  roundState                // the comparisons by the clock (rounds.go)
 	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
+	waiting []func()                  // letters that wait for a place there
+	stopped bool                      // Stop was called: nothing is checked or repeated
 }
 
 // New opens the log.
@@ -209,11 +211,26 @@ func pick(list [][32]byte, n int) [][32]byte {
 	return out
 }
 
+// pickLive chooses n of the list at random, those with a session before the others.
+func (e *Engine) pickLive(list [][32]byte, n int) [][32]byte {
+	var here, away [][32]byte
+	for _, pub := range list {
+		if e.live(NodeOf(pub)) {
+			here = append(here, pub)
+		} else {
+			away = append(away, pub)
+		}
+	}
+	out := pick(here, n)
+	return append(out, pick(away, n-len(out))...)
+}
+
 // Publish sends an event this account appended to the others of the conversation: all of them, or at
 // most MaxFanout of a large group; the other members of it who are online are told that it exists,
 // and ask for it (services.md §11.1).
 func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error {
 	e.markActive(c)
+	e.repeatNews(c, raw, true)
 	members := e.recipients(c)
 	pm := &chatpb.PersonalMessageProto{ConvEvent: raw}
 	if c.Kind == convlog.KindGroup && e.cfg.Letters != nil && len(members) <= MailLimit {
@@ -223,7 +240,7 @@ func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error 
 	if c.Kind != convlog.KindGroup || len(members) <= MeshLimit {
 		return e.sendAll(ctx, members, pm)
 	}
-	to := pick(members, MaxFanout)
+	to := e.pickLive(members, MaxFanout)
 	err := e.sendAll(ctx, to, pm)
 	skip := map[[32]byte]bool{}
 	for _, pub := range to {
@@ -335,6 +352,8 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		}
 	case err == nil && fresh && c.Kind == convlog.KindGroup:
 		e.markActive(c)
+		// taken from a push: what a comparison brings, as after an announcement, does not come here
+		e.repeatNews(c, raw, false)
 		e.passOn(ctx, c, from, raw)
 	}
 	return nil

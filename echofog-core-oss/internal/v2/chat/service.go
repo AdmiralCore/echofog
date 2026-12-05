@@ -179,6 +179,7 @@ type Service struct {
 
 	pickMu sync.Mutex     // picking what is due: one at a time, never held over the network
 	places chan struct{}  // the accounts the passes work on at once (pass.go)
+	spaces chan struct{}  // ... and those that get news of a space over a session (space.go)
 	work   sync.WaitGroup // the workers Dispatch left running
 	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
 	calls  chan struct{}  // the accounts called for letters in the mailbox at once
@@ -288,6 +289,8 @@ type item struct {
 	// Call: a call signal: it goes to every anchor at once and does not leave after Until, unix
 	// nanoseconds (call.go).
 	Call bool `json:"call,omitempty"`
+	// Space: an event or a comparison of a space not yet tried over an open session (space.go).
+	Space bool `json:"space,omitempty"`
 	// Until, unix nanoseconds, bounds a call signal and an announcement of a room; zero: unbounded.
 	Until int64 `json:"until,omitempty"`
 }
@@ -328,7 +331,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	if cfg.Crypto == nil || cfg.Dir == nil || cfg.Link == nil || cfg.Store == nil || cfg.Now == nil {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
-	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers),
+	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers), spaces: make(chan struct{}, spaceWorkers),
 		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
 	var after []byte
@@ -406,10 +409,10 @@ func (s *Service) Send(ctx context.Context, to [32]byte, m *chatpb.PersonalMessa
 }
 
 func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit bool) ([16]byte, error) {
-	return s.put(to, m, forceInit, false)
+	return s.put(to, m, forceInit, false, false)
 }
 
-func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, recovery bool) ([16]byte, error) {
+func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool) ([16]byte, error) {
 	var id [16]byte
 	if m == nil {
 		return id, errors.New("chat: no message")
@@ -433,7 +436,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
 	if roomAnnouncement(msg.GetMetadata()) {
 		it.Until = now.Add(roomLife).UnixNano()
 	}
@@ -574,6 +577,54 @@ func (s *Service) retry(it *item, st State) {
 	s.set(it, st, s.cfg.Now().Add(pause))
 }
 
+// envelope makes sure the item has an envelope for a device of the answer res. false: it did not
+// and the item is dealt with.
+func (s *Service) envelope(it *item, res *dht.Resolved) bool {
+	pk := pickPrekeys(res)
+	if pk == nil {
+		s.why(it, whyNotFound)
+		s.dlOut(it, "not-sent", "", "no-prekeys")
+		s.retry(it, s.keepState(it))
+		return false
+	}
+	s.mu.Lock()
+	needBuild := len(it.Env) == 0 || it.Device != pk.DeviceID
+	if needBuild && s.fresh[it.To] {
+		// an authenticated Reset asked for a new session: the first item starts it, the rest of
+		// the items for the account go over the session it makes
+		it.ForceInit = true
+		delete(s.fresh, it.To)
+	}
+	s.mu.Unlock()
+	if needBuild {
+		env, err := s.build(it, pk, res.Devices)
+		if err != nil {
+			if errors.Is(err, errTooLarge) {
+				s.why(it, whyTooLarge)
+				s.fail(it, "too-large")
+				return false
+			}
+			s.dlOut(it, "not-sent", "", "build")
+			s.retry(it, s.keepState(it))
+			return false
+		}
+		s.mu.Lock()
+		if !it.active() {
+			s.mu.Unlock()
+			return false
+		}
+		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
+		s.resizeLocked(it)
+		_ = s.persist(it)
+		if it.Init {
+			_ = s.cfg.Store.Delete(anewKey(it.To)) // the new session is on its way with it
+			s.forgetBoxedLocked(it.To)
+		}
+		s.mu.Unlock()
+	}
+	return true
+}
+
 func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
 	if s.spent(it) {
 		return
@@ -614,47 +665,8 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		s.retry(it, s.keepState(it))
 		return
 	}
-	pk := pickPrekeys(res)
-	if pk == nil {
-		s.why(it, whyNotFound)
-		s.dlOut(it, "not-sent", "", "no-prekeys")
-		s.retry(it, s.keepState(it))
+	if !s.envelope(it, res) {
 		return
-	}
-	s.mu.Lock()
-	needBuild := len(it.Env) == 0 || it.Device != pk.DeviceID
-	if needBuild && s.fresh[it.To] {
-		// an authenticated Reset asked for a new session: the first item starts it, the rest of
-		// the items for the account go over the session it makes
-		it.ForceInit = true
-		delete(s.fresh, it.To)
-	}
-	s.mu.Unlock()
-	if needBuild {
-		env, err := s.build(it, pk, res.Devices)
-		if err != nil {
-			if errors.Is(err, errTooLarge) {
-				s.why(it, whyTooLarge)
-				s.fail(it, "too-large")
-				return
-			}
-			s.dlOut(it, "not-sent", "", "build")
-			s.retry(it, s.keepState(it))
-			return
-		}
-		s.mu.Lock()
-		if !it.active() {
-			s.mu.Unlock()
-			return
-		}
-		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
-		s.resizeLocked(it)
-		_ = s.persist(it)
-		if it.Init {
-			_ = s.cfg.Store.Delete(anewKey(it.To)) // the new session is on its way with it
-			s.forgetBoxedLocked(it.To)
-		}
-		s.mu.Unlock()
 	}
 	// A received Reset (forceFresh) or a new session (invalidate) may drop the envelope concurrently:
 	// read the device and the envelope under the same lock they are written with (ЧМ-6).
