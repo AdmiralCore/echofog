@@ -5,6 +5,7 @@ import { on as EventsOn } from '../api.js';
 import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
+import { callTag } from '../calltag.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
@@ -157,7 +158,7 @@ class CallService {
     const muted = !!sound?.muted, deaf = !!sound?.deaf;
     callState.update((s) => ({ ...freshState(s), connecting: true, callId, isMicMuted: muted, isDeafened: deaf }));
     this.ensureEvents();
-    log.info('call', 'joining the call', { callId, coordinator: short(coordPeerId) });
+    log.info('call', 'joining the call', { call: callTag(callId), coordinator: short(coordPeerId) });
     try {
       this.ensureAudioContext();
       this.mic = await this.openMic().catch((e) => {
@@ -210,7 +211,7 @@ class CallService {
 
       this.startLevelMonitor();
       this.startStatsLog();
-      log.info('call', 'joined the call', { callId, mic: !!this.mic, transceivers: t.length, ice: pc.iceGatheringState });
+      log.info('call', 'joined the call', { call: callTag(callId), mic: !!this.mic, transceivers: t.length, ice: pc.iceGatheringState });
       callState.update((s) => ({ ...s, inCall: true, connecting: false }));
       if (muted) app().SetVADState?.(false, 0);
       if (deaf) this.reportWhisperState();
@@ -220,7 +221,7 @@ class CallService {
       this.syncFromCore();
       return true;
     } catch (err) {
-      log.error('call', 'joining the call failed', errAttrs(err, { callId }));
+      log.error('call', 'joining the call failed', errAttrs(err, { call: callTag(callId) }));
       const message = callErrorMessage(err, tr);
       await this.leaveCall();
       callState.update((s) => ({ ...s, error: message }));
@@ -372,7 +373,7 @@ class CallService {
     this.stopScreenPcm();
     if (this.pc) {
       await this.logStats('at leaving').catch(() => {});
-      log.info('call', 'leaving the call', { callId: get(callState).callId });
+      log.info('call', 'leaving the call', { call: callTag(get(callState).callId) });
     }
     await this.stopWhisper();
     this.closeWhisper();
