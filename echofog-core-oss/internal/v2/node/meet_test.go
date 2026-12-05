@@ -26,7 +26,10 @@ type meetRig struct {
 	events chan node.Event
 }
 
-func newMeetRig(t *testing.T) *meetRig {
+func newMeetRig(t *testing.T) *meetRig { return newMeetRigWith(t, nil, nil) }
+
+// newMeetRigWith is newMeetRig with changes to A's and B's configuration.
+func newMeetRigWith(t *testing.T, mutA, mutB func(*node.Config)) *meetRig {
 	t.Helper()
 	q := newCarrierQueue()
 	rn := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{q}, nil, func(cc *cards.Config) {
@@ -36,7 +39,7 @@ func newMeetRig(t *testing.T) *meetRig {
 	}, func(c *node.Config) { c.Profile.Roles, c.Chat = []node.Role{node.RoleRelay}, true })
 	rn.start(t)
 	g := &meetRig{r: &reachRelay{testNode: rn, queue: q}, events: make(chan node.Event, 64)}
-	g.b = newReachClient(t)
+	g.b = newReachClientMut(t, mutB)
 	g.b.join(t, g.r)
 
 	reg := carrier.NewRegistry()
@@ -52,6 +55,9 @@ func newMeetRig(t *testing.T) *meetRig {
 			t.Fatalf("access without a listener: %v", err)
 		}
 		g.a.mgr, cfg.Access, cfg.Chat, cfg.Registry = m, m, true, reg
+		if mutA != nil {
+			mutA(cfg)
+		}
 	})
 	t.Cleanup(g.a.mgr.Close)
 	g.a.start(t)

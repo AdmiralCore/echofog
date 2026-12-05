@@ -276,6 +276,7 @@ type Runtime struct {
 	registry     *carrier.Registry
 	services     *service.Registry
 	localInfo    carrier.LocalInfo
+	noDirect     noDirectLog // why no direct path is tried, per peer
 	relayc       *relayClient
 	reach        reachState
 	spaces       atomic.Pointer[SpaceWays]
