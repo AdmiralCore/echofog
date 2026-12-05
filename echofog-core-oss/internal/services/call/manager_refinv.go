@@ -54,6 +54,8 @@ type refChild struct {
 type refSent struct {
 	stream string
 	newest uint32
+	keyed  bool // a keyframe went: its timestamp
+	keyTS  uint32
 	rec    bool // a recovery frame went: its timestamp and base
 	recTS  uint32
 	base   uint32
@@ -80,6 +82,7 @@ func (m *CallManager) noteSentRTP(role string, packet []byte) {
 	}
 	ts := binary.BigEndian.Uint32(packet[4:8])
 	base, rec := videolayer.FindRecovery(packet)
+	mark, _, marked := videolayer.Find(packet)
 	m.refSrc.mu.Lock()
 	defer m.refSrc.mu.Unlock()
 	if m.refSrc.byRole == nil {
@@ -90,6 +93,9 @@ func (m *CallManager) noteSentRTP(role string, packet []byte) {
 		s = refSent{stream: stream}
 	}
 	s.newest = ts
+	if marked && mark.Key {
+		s.keyed, s.keyTS = true, ts
+	}
 	if rec {
 		s.rec, s.recTS, s.base = true, ts, base
 	}
@@ -209,8 +215,8 @@ func (m *CallManager) refTickLocked(room *ActiveRoomState, now time.Time) {
 	}
 }
 
-// serveRefLocked answers a ref_invalidate for our own stream: nothing when a recovery frame sent
-// since the asker looked covers it, the encoder otherwise, a keyframe when that cannot.
+// serveRefLocked answers a ref_invalidate for our own stream: nothing when a keyframe or a recovery
+// frame sent since the asker looked covers it, the encoder otherwise, a keyframe when that cannot.
 func (m *CallManager) serveRefLocked(room *ActiveRoomState, id, role string, p signaling.RefInvalidatePayload, now time.Time) {
 	m.refSrc.mu.Lock()
 	s := m.refSrc.byRole[role]
@@ -219,6 +225,9 @@ func (m *CallManager) serveRefLocked(room *ActiveRoomState, id, role string, p s
 	if !ok || !enc.RefRecovery() || s.stream != id || int32(s.newest-p.AfterTS) > refHorizon {
 		m.handleKeyframeRequestLocked(room, m.selfID, id, now)
 		return
+	}
+	if s.keyed && int32(s.keyTS-p.SeenTS) > 0 {
+		return // on its way: coding from before it is no longer possible, and another is not needed
 	}
 	if s.rec && int32(s.recTS-p.SeenTS) > 0 && int32(p.AfterTS-s.base) >= 0 {
 		return
