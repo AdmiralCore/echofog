@@ -2,20 +2,14 @@ package app_test
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/echofog/echofog-core/internal/v2/app"
-	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 )
 
@@ -82,56 +76,21 @@ func TestThirtyNewcomersAtOnceAreAllLetIn(t *testing.T) {
 	}
 }
 
-// strangers sends alice join messages like the one bob sent, each from a new key.
-type strangers struct {
-	t     *testing.T
-	alice *gNode
-	meta  string
-}
-
-func (s strangers) key() [32]byte {
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return [32]byte(pub)
-}
-
-func (s strangers) ask(pub [32]byte) {
-	s.t.Helper()
-	var m map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(s.meta, "fogjoin2:")), &m); err != nil {
-		s.t.Fatal(err)
-	}
-	m["pub"] = hex.EncodeToString(pub[:])
-	raw, err := json.Marshal(m)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	pm := &chatpb.PersonalMessageProto{Metadata: "fogjoin2:" + string(raw)}
-	if !s.alice.app.OnGroupMessage(context.Background(), convsync.NodeOf(pub), proto.Clone(pm).(*chatpb.PersonalMessageProto)) {
-		s.t.Fatal("not taken for a join message")
-	}
-}
-
-// asStrangers asks to join once as bob, whose message does not arrive, and takes its form.
-func asStrangers(t *testing.T) (*gWorld, *gNode, strangers) {
+// asStrangers makes a group of alice with a link; ask hands alice the join message of an account.
+func asStrangers(t *testing.T) (w *gWorld, alice *gNode, ask func([32]byte)) {
 	t.Helper()
-	w, ns := newGroupWorld(t, 2)
-	alice, bob := ns[0], ns[1]
-	_, link := joinGroupOf(t, w, alice)
-	w.drop = joinLettersTo(alice)
-	if _, err := bob.app.JoinGroup(context.Background(), link); err != nil {
+	w, ns := newGroupWorld(t, 1)
+	alice = ns[0]
+	ctx := context.Background()
+	g, err := alice.app.CreateGroup(ctx, "По ссылке", "", app.GroupPrivate)
+	if err != nil {
 		t.Fatal(err)
 	}
-	w.drain()
-	for _, l := range w.sentLog {
-		if l.from == bob.node && strings.HasPrefix(l.pm.GetMetadata(), "fogjoin2:") {
-			return w, alice, strangers{t: t, alice: alice, meta: l.pm.GetMetadata()}
-		}
+	inv, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("no join message")
-	return nil, nil, strangers{}
+	return w, alice, func(pub [32]byte) { askAs(t, alice, g.ID, inv.Nonce, pub) }
 }
 
 func journal(t *testing.T) *journalOut {
@@ -148,23 +107,23 @@ const droppedLine = `msg="delivery: join request dropped"`
 // The queue of a group takes 128 requests, one place for each key; the one over that is dropped and
 // written in the journal.
 func TestTheJoinQueueIsBoundedAndTakesAKeyOnce(t *testing.T) {
-	_, _, s := asStrangers(t)
+	_, _, ask := asStrangers(t)
 	out := journal(t)
 	for range 10 {
-		s.ask(s.key())
+		ask(strangerKey(t))
 	}
-	repeated := s.key()
+	repeated := strangerKey(t)
 	for range 300 {
-		s.ask(repeated)
+		ask(repeated)
 	}
 	for range 127 {
-		s.ask(s.key())
+		ask(strangerKey(t))
 	}
 	if n := strings.Count(out.String(), droppedLine); n != 0 {
 		t.Fatalf("%d requests dropped with 128 keys waiting", n)
 	}
-	last := s.key()
-	s.ask(last)
+	last := strangerKey(t)
+	ask(last)
 	got := out.String()
 	if strings.Count(got, droppedLine) != 1 || !strings.Contains(got, "cause=queue-full") {
 		t.Fatalf("the request over 128 is not written as dropped:\n%s", got)
@@ -176,12 +135,12 @@ func TestTheJoinQueueIsBoundedAndTakesAKeyOnce(t *testing.T) {
 
 // A request waits ten minutes and no longer.
 func TestAJoinRequestThatWaitedTenMinutesIsDropped(t *testing.T) {
-	w, alice, s := asStrangers(t)
+	w, alice, ask := asStrangers(t)
 	for range 10 {
-		s.ask(s.key())
+		ask(strangerKey(t))
 	}
-	late := s.key()
-	s.ask(late)
+	late := strangerKey(t)
+	ask(late)
 	out := journal(t)
 	w.clk.off.Store(int64(10*time.Minute + time.Second))
 	alice.app.ServeJoinQueue(context.Background())
