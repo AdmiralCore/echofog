@@ -186,3 +186,66 @@ func TestANewcomerRepeatsTheRequestEarly(t *testing.T) {
 		t.Fatalf("the half-hourly repeat asked %d groups", n)
 	}
 }
+
+// A member whose request waits, and who is removed before the turn comes, is asked about as one who
+// writes after the removal: a link with approval gives no history, and takes no turn of the others.
+func TestAMemberRemovedWhileWaitingNeedsApprovalAgain(t *testing.T) {
+	w, ns := newGroupWorld(t, 2)
+	alice, bob, ctx := ns[0], ns[1], context.Background()
+	g, err := alice.app.CreateGroup(ctx, "По заявкам", "", app.GroupPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour, Approval: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := alice.app.GroupInviteCreate(ctx, g.ID, app.InviteSpec{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bob.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if err := alice.app.GroupJoinDecide(ctx, g.ID, bob.nodeHex(), true); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	w.clk.off.Store(int64(20 * time.Minute))
+	for range 10 {
+		askAs(t, alice, g.ID, plain.Nonce, strangerKey(t))
+	}
+	askAs(t, alice, g.ID, inv.Nonce, bob.pub) // a member that lost its copy: it waits
+	next := strangerKey(t)
+	askAs(t, alice, g.ID, plain.Nonce, next)
+	w.drain()
+	if err := alice.app.GroupRemove(ctx, g.ID, bob.nodeHex(), false); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	events := func() (n int) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for _, l := range w.sentLog {
+			if l.from == alice.node && l.to == bob.node && len(l.pm.GetConvEvent()) > 0 {
+				n++
+			}
+		}
+		return n
+	}
+	before := events()
+	// room for one hand-over: it goes to the newcomer behind
+	w.clk.off.Store(int64(20*time.Minute + 7*time.Second))
+	alice.app.ServeJoinQueue(ctx)
+	w.drain()
+	if n := events() - before; n != 0 {
+		t.Fatalf("%d events of the log went to the removed one", n)
+	}
+	if reqs, err := alice.app.GroupJoinRequests(g.ID); err != nil || len(reqs) != 1 || reqs[0].Node != bob.nodeHex() {
+		t.Fatalf("no request for approval: %+v, %v", reqs, err)
+	}
+	if !slices.Contains(w.handedTo(alice), convsync.NodeOf(next)) {
+		t.Fatal("the one behind lost the turn")
+	}
+}
