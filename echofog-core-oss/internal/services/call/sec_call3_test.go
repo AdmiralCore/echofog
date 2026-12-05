@@ -332,3 +332,32 @@ func TestDoorHandoverToAnAccountTheLogDropsIsRefused(t *testing.T) {
 	time.Sleep(5 * time.Millisecond)
 	assert.Equal(t, b.id, hand(epoch+2), "a handover to a seated member was refused")
 }
+
+// A member the coordinator hears is in no other half, however many it lost earlier: two of four timed out and never
+// came back, and the one left claims the lead with a made-up half.
+func TestAMemberTheCoordinatorHearsClaimsNoHalf(t *testing.T) {
+	for _, how := range []signaling.SignalAction{signaling.ActionCoordinatorHeartbeat, signaling.ActionRoomSync, signaling.ActionTreeManifest} {
+		t.Run(string(how), func(t *testing.T) {
+			nodes, signers := callOf(t, 4)
+			c, id := nodes[0], nodes[1].id
+			c.cm.mu.Lock()
+			c.cm.removeMemberLocked(c.cm.activeRoom, nodes[2].id, "timeout")
+			c.cm.removeMemberLocked(c.cm.activeRoom, nodes[3].id, "timeout")
+			c.cm.unlockAndFlush()
+			_, e := roomEpoch(c)
+			profiles := []tree.PeerNodeProfile{{PeerID: id, UploadKbps: 40000}, {PeerID: nodes[2].id}, {PeerID: nodes[3].id}, {PeerID: c.id}}
+			var payload any = signaling.CoordinatorHeartbeatPayload{Coordinator: id, Epoch: e + 1, Members: 1000}
+			if how != signaling.ActionCoordinatorHeartbeat {
+				mf := tree.BuildVoiceTopology("room-1", e+1, id, profiles)
+				payload = mf
+				if how == signaling.ActionRoomSync {
+					payload = signaling.RoomSyncPayload{Voice: mf}
+				}
+			}
+			sendSigned(t, c.cm, signers[1], id, how, e+1, payload)
+			coord, now := roomEpoch(c)
+			assert.Equal(t, c.id, coord, "a member the coordinator hears took the lead")
+			assert.Equal(t, e, now)
+		})
+	}
+}
