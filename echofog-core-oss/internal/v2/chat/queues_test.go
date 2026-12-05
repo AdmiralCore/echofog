@@ -173,10 +173,10 @@ func TestAnUnknownQueueAsksTheRecoveryQueueAndThenTheSpaces(t *testing.T) {
 	if len(b.ctrl) != 1 || b.ctrl[0].GetAddressRequest() == nil {
 		t.Fatalf("b was asked %v", b.ctrl)
 	}
-	if m.reached != 0 || status(a, id) == StateStale {
-		t.Fatal("given up before the answer to the request")
+	if m.reached != 0 || status(a, id) != StateStale {
+		t.Fatalf("before the answer to the request: %v, spaces asked %d times, want stale and none", status(a, id), m.reached)
 	}
-	// the recovery queue is gone too: the spaces are asked, and the address is stale
+	// the recovery queue is gone too: the spaces are asked, and the address stays stale
 	m.set(func() { m.refuse[9] = ErrNoQueue })
 	w.later(a, 25*time.Hour)
 	w.later(a, time.Minute)
