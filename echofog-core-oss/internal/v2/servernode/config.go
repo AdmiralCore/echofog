@@ -104,6 +104,9 @@ type Config struct {
 	// CoverACME configures the certificate when CoverCert is empty (T2.6e).
 	CoverACME *CoverACMESpec `json:"cover_acme,omitempty"`
 	Operator  OperatorSpec   `json:"operator"`
+	// WS2Proxy says how a ws2 listener learns the address of a caller behind its CDN; nil: it
+	// does not, and the node takes no address for such a caller.
+	WS2Proxy *WS2ProxySpec `json:"ws2_proxy,omitempty"`
 	// Bootstrap are the entry nodes this server joins the network through, one T5.5 line each
 	// (T5.6): a card link or reality2-*/noise3 address. The server does not trust a line until the
 	// runtime verifies it.
@@ -111,6 +114,36 @@ type Config struct {
 	// AnchorList is a signed anchor list (base64 in the file) beside the one of the build: its
 	// anchors have a larger quota on this server's mailbox.
 	AnchorList []byte `json:"anchor_list,omitempty"`
+}
+
+// WS2ProxySpec names the header of the CDN in front of ws2 and the networks it connects from.
+type WS2ProxySpec struct {
+	// ClientIPHeader holds one IP address, the caller's (Cloudflare: CF-Connecting-IP).
+	ClientIPHeader string `json:"client_ip_header"`
+	// TrustedProxies are CIDR networks; the header of a connection from elsewhere is not read.
+	TrustedProxies []string `json:"trusted_proxies"`
+}
+
+// prefixes are the trusted networks; the whole setting is checked on the way.
+func (p *WS2ProxySpec) prefixes() ([]netip.Prefix, error) {
+	h := p.ClientIPHeader
+	if h == "" || len(h) > 64 || strings.ContainsFunc(h, func(r rune) bool {
+		return r != '-' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+	}) {
+		return nil, fmt.Errorf("client_ip_header %q: want a header name of letters, digits and \"-\"", h)
+	}
+	if len(p.TrustedProxies) == 0 {
+		return nil, errors.New("trusted_proxies: name the networks of the CDN; without them its header would be anybody's word")
+	}
+	out := make([]netip.Prefix, 0, len(p.TrustedProxies))
+	for _, s := range p.TrustedProxies {
+		n, err := netip.ParsePrefix(s)
+		if err != nil || n.Bits() == 0 || n.Addr().Is4In6() {
+			return nil, fmt.Errorf("trusted_proxies %q: want a network in CIDR form, not all addresses", s)
+		}
+		out = append(out, n.Masked())
+	}
+	return out, nil
 }
 
 var allRoles = map[string]bool{"relay": true, "exit": true, "mailbox": true, "dht-server": true}
@@ -313,6 +346,11 @@ func (c *Config) Validate() error {
 	}
 	if c.Cover != "" && c.SiteDir == "" {
 		return bad("cover %q: site_dir is required (T2.6e): a foreign cover must not be served before T2.6b-3", c.Cover)
+	}
+	if c.WS2Proxy != nil {
+		if _, err := c.WS2Proxy.prefixes(); err != nil {
+			return bad("ws2_proxy: %v", err)
+		}
 	}
 	ap, err := netip.ParseAddrPort(c.Operator.Addr)
 	if err != nil || !ap.Addr().IsLoopback() || ap.Addr().Is4In6() {

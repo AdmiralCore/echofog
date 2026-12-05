@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -149,9 +150,12 @@ type WS2Listener struct {
 	MaxPreToken        int
 	MaxPerAddr         int
 	FirstRecordTimeout time.Duration
-	// ClientIPHeader names the CDN client-address header (Cloudflare: CF-Connecting-IP).
-	ClientIPHeader string
-	MaxConns       int
+	// ClientIPHeader names the CDN client-address header (Cloudflare: CF-Connecting-IP); it is
+	// believed from TrustedProxies only (ws2.Config).
+	ClientIPHeader  string
+	TrustedProxies  []netip.Prefix
+	OnBadClientAddr func(reason string)
+	MaxConns        int
 	// Delay is the wait before a refusal; nil is uniform(0.05, 0.5) s.
 	Delay func() time.Duration
 	// Now is the injectable clock; nil means time.Now.
@@ -221,7 +225,7 @@ func (w WS2Listener) Listen(ctx context.Context) (carrier.Listener, error) {
 		Path: w.Path, ServerTLS: tlsCfg, Masks: w.Masks, Addrs: w.Addrs, Replay: replay,
 		Shape: prof, MaxPreToken: w.MaxPreToken, MaxPerAddr: w.MaxPerAddr,
 		FirstRecordTimeout: w.FirstRecordTimeout, Site: site,
-		ClientIPHeader: w.ClientIPHeader, MaxConns: w.MaxConns, Delay: w.Delay, Now: now,
+		ClientIPHeader: w.ClientIPHeader, TrustedProxies: w.TrustedProxies, OnBadClientAddr: w.OnBadClientAddr, MaxConns: w.MaxConns, Delay: w.Delay, Now: now,
 	})
 	if err != nil {
 		_ = ln.Close()

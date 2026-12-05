@@ -356,6 +356,10 @@ func (l *TCPListener) admit(c net.Conn) {
 func (l *TCPListener) reserve(c net.Conn) func() {
 	max := l.cfg.MaxPerAddr
 	ta, ok := c.RemoteAddr().(*net.TCPAddr)
+	if p, is := c.RemoteAddr().(interface{ LimitAddr() *net.TCPAddr }); is {
+		// not the caller's address (ws2 behind a proxy), and still what is counted here
+		ta, ok = p.LimitAddr(), true
+	}
 	if max < 0 || !ok {
 		return func() {}
 	}

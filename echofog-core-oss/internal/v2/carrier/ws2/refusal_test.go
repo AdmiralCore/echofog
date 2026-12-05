@@ -3,6 +3,7 @@ package ws2
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -116,7 +117,7 @@ func TestMaxConnsServesTheSite(t *testing.T) {
 // TestClientAddrFromHeader: only a header with one valid address counts (F3): a list such as
 // X-Forwarded-For, whose left part the client writes, is not trusted.
 func TestClientAddrFromHeader(t *testing.T) {
-	l := &Listener{cfg: Config{ClientIPHeader: "CF-Connecting-IP"}}
+	l := &Listener{cfg: Config{ClientIPHeader: "CF-Connecting-IP", TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}}
 	for _, tc := range []struct{ header, want string }{
 		{"203.0.113.7", "203.0.113.7"},
 		{"2001:db8::1", "2001:db8::1"},
@@ -129,7 +130,11 @@ func TestClientAddrFromHeader(t *testing.T) {
 		if tc.header != "" {
 			r.Header.Set("CF-Connecting-IP", tc.header)
 		}
-		if got := l.clientAddr(r).(*net.TCPAddr).IP.String(); got != tc.want {
+		a := l.clientAddr(r)
+		if p, ok := a.(ProxyAddr); ok {
+			a = p.LimitAddr()
+		}
+		if got := a.(*net.TCPAddr).IP.String(); got != tc.want {
 			t.Errorf("header %q: %s, want %s", tc.header, got, tc.want)
 		}
 	}
