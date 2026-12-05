@@ -34,7 +34,8 @@ type heldUnit struct {
 
 type unitRange struct{ from, to uint32 }
 
-// shiftMark is how far numbers were moved back for units before seq from.
+// shiftMark is how far numbers were moved back for units before seq from, the first unit after
+// some left out.
 type shiftMark struct {
 	from   uint32
 	before uint16
@@ -51,10 +52,9 @@ type wholeGate struct {
 	held      []heldUnit
 	skipUpper bool // a middle frame was left out: nothing above the base until the next base frame
 
-	shift   uint16 // numbers moved back by the packets left out so far
-	removed uint16 // packets left out since the last unit given
-	shifts  []shiftMark
-	gone    []unitRange // units left out: a late copy is not given
+	shift  uint16 // numbers moved back by the packets left out so far
+	shifts []shiftMark
+	gone   []unitRange // units left out: a late copy is not given
 
 	timer *time.Timer
 	due   time.Time
@@ -120,7 +120,7 @@ func (d *MediaDispatcher) throughGate(unit MediaPacket, lay unitLayer) {
 	defer g.mu.Unlock()
 	h := heldUnit{p: unit, lay: lay, at: time.Now()}
 	if delta := int32(unit.Seq - g.lastSeq); g.started && (delta > maxUnitJump || delta < -maxUnitJump) {
-		g.started, g.held, g.gone, g.skipUpper = false, nil, nil, false
+		g.started, g.held, g.gone, g.shifts, g.skipUpper = false, nil, nil, nil, false
 	}
 	switch {
 	case !g.started:
@@ -159,13 +159,19 @@ func (d *MediaDispatcher) advance(g *wholeGate, k sourceKey) {
 				d.arm(g, k, h.at.Add(wait))
 				return
 			}
+			before := h.p.Seq - 1
 			if cut {
 				if middleMissing(g.last, h.lay) {
 					g.skipUpper = true
 				}
-				g.leaveOut(g.lastSeq+1, h.p.Seq-1, uint16(missing))
+				g.leaveOut(g.lastSeq+1, before, uint16(missing))
+			} else if upper && int32(h.lay.frame-g.lastSeq) > 0 {
+				// the missing units of h's own frame are left out with it, those before stay a hole
+				before = h.lay.frame - 1
 			}
-			g.lastSeq = h.p.Seq - 1
+			g.lastSeq = before
+		} else {
+			g.lastSeq = h.p.Seq - 1 // whatever lies between was not for us: it takes no number
 		}
 		if !upper {
 			g.skipUpper = false
@@ -193,20 +199,14 @@ func (d *MediaDispatcher) advance(g *wholeGate, k sourceKey) {
 // release gives the first n held units; g.mu must be held.
 func (d *MediaDispatcher) release(g *wholeGate, k sourceKey, n int) {
 	for _, h := range g.held[:n] {
-		if g.removed != 0 {
-			g.shifts = append(g.shifts, shiftMark{h.p.Seq, g.shift})
-			if len(g.shifts) > maxGoneKept {
-				g.shifts = g.shifts[1:]
-			}
-			g.shift, g.removed = g.shift+g.removed, 0
-		}
 		g.lastSeq, g.last = h.p.Seq, h.lay
 		d.give(g, k, h, g.shift)
 	}
 	g.held = slices.Delete(g.held, 0, n)
 }
 
-// cutFrame leaves out the frame of the first held unit, from that unit to its last; g.mu must be held.
+// cutFrame leaves out the frame of the first held unit, from the unit after the last one given or
+// left out to the frame's last; g.mu must be held.
 func (d *MediaDispatcher) cutFrame(g *wholeGate, k sourceKey) {
 	h := g.held[0]
 	end := h.lay.frame + uint32(h.lay.mark.Count) - 1
@@ -215,7 +215,7 @@ func (d *MediaDispatcher) cutFrame(g *wholeGate, k sourceKey) {
 		n++
 	}
 	g.held = slices.Delete(g.held, 0, n)
-	g.leaveOut(h.lay.frame, end, uint16(end-h.p.Seq+1))
+	g.leaveOut(g.lastSeq+1, end, uint16(end-g.lastSeq))
 	// the counts as they would stand at the frame's last unit, for what is measured against it
 	m, rest := h.lay.mark, h.lay.mark.Count-1-h.lay.mark.Index
 	middle := m.Class() == capMid
@@ -245,9 +245,15 @@ func (d *MediaDispatcher) cutFrame(g *wholeGate, k sourceKey) {
 		"stream", k.streamID, "broadcaster", calllog.Peer(k.broadcaster), "middle_total", mid, "top_total", top)
 }
 
-// leaveOut notes units that will not be given: n numbers close up, and late copies are dropped.
+// leaveOut notes units that will not be given: late copies are dropped, and the n numbers they
+// would have had close up for every unit after them, one that comes late to fill an earlier hole
+// among them.
 func (g *wholeGate) leaveOut(from, to uint32, n uint16) {
-	g.removed += n
+	g.shifts = append(g.shifts, shiftMark{to + 1, g.shift})
+	if len(g.shifts) > maxGoneKept {
+		g.shifts = g.shifts[1:]
+	}
+	g.shift += n
 	g.gone = append(g.gone, unitRange{from, to})
 	if len(g.gone) > maxGoneKept {
 		g.gone = g.gone[1:]
