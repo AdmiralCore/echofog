@@ -52,6 +52,7 @@ type relayClient struct {
 	early       map[*mux.Session][]frame.Frame // F1: PUNCH frames that beat the session into the table
 	lastRelay   map[[32]byte][32]byte          // peer device → relay device that carried the last session
 	dialSecrets map[[16]byte][]byte            // session → the secret it was dialed with through a relay
+	directAsks  atomic.Int64                   // circuits opened for the exchange of addresses alone
 
 	kick    chan struct{}                      // register now: a pass is new or gone
 	changed chan struct{}                      // closed and replaced when held changes
@@ -438,7 +439,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	// conditions that are this node's own (services.md §6.4).
 	punching := r.punchEnabled()
 	co := route.opt
-	co.WantAddr = !opt.space && !opt.sharedSecret && !meet && r.directOwn() && r.mayAskAddress(card, local.AccessSecret)
+	co.WantAddr = !opt.space && !opt.sharedSecret && !meet && r.directOwn() && r.mayAskAddress(card, local.AccessSecret, len(opt.AccessSecret) > 0)
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)

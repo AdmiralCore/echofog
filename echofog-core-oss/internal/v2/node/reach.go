@@ -570,7 +570,7 @@ func (r *Runtime) RevokeReachLink(ctx context.Context) error {
 
 // mayAskAddress says whether a dial through a relay may ask for the address exchange
 // (CONNECT{want_addr}).
-func (r *Runtime) mayAskAddress(card *objects.Card, secret []byte) bool {
+func (r *Runtime) mayAskAddress(card *objects.Card, secret []byte, link bool) bool {
 	// Asking gives ours too: a node without a listener asks accepted contacts only, not a redeemer
 	// it answers.
 	if r.hidesAddress() && !r.directContact(card.NodeID) {

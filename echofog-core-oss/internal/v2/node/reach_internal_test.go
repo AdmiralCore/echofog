@@ -157,20 +157,28 @@ func TestReachNoAddressExchangeWithAStranger(t *testing.T) {
 	r := reachTestRuntime(t)
 	peerCard := &objects.Card{Scope: objects.ScopePeer, NodeID: [32]byte{3}}
 	secretOfPeer := bytes.Repeat([]byte{1}, 16)
-	if !r.mayAskAddress(peerCard, secretOfPeer) {
+	if !r.mayAskAddress(peerCard, secretOfPeer, false) {
 		t.Fatal("a node with a listener asks as before")
 	}
 	reachOnly(t, r, nil)
-	if r.mayAskAddress(peerCard, secretOfPeer) {
+	if r.mayAskAddress(peerCard, secretOfPeer, false) {
 		t.Fatal("asked for the address of a stranger, giving it ours")
 	}
 	keeps := func(n [32]byte) bool { return n == [32]byte{3} }
 	r.protectFn.Store(&keeps)
-	if !r.mayAskAddress(peerCard, secretOfPeer) {
+	if !r.mayAskAddress(peerCard, secretOfPeer, false) {
 		t.Fatal("an accepted contact")
 	}
-	if r.mayAskAddress(&objects.Card{Scope: objects.ScopeInvite, NodeID: [32]byte{3}}, secretOfPeer) {
+	invite := &objects.Card{Scope: objects.ScopeInvite, NodeID: [32]byte{3}}
+	if r.mayAskAddress(invite, secretOfPeer, true) {
 		t.Fatal("asked while dialing with a link")
+	}
+	// the card of the link stays in the book: a dial by the pass the contact gave is none by the link
+	if !r.mayAskAddress(invite, secretOfPeer, false) {
+		t.Fatal("not asked of a contact dialed by its pass, with the card of its link")
+	}
+	if r.mayAskAddress(&objects.Card{Scope: objects.ScopeInvite, NodeID: [32]byte{4}}, secretOfPeer, false) {
+		t.Fatal("asked with the card of a link of somebody who is no contact")
 	}
 }
 
