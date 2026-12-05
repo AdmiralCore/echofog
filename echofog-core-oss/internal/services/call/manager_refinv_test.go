@@ -338,3 +338,62 @@ func TestRefInvalidate_AnEncoderThatNoLongerCanIsAnnounced(t *testing.T) {
 	enc.setOff(false)
 	require.Eventually(t, can, 2*time.Second, 10*time.Millisecond)
 }
+
+// rttPort is a mesh port that knows the round trip to every peer.
+type rttPort struct {
+	meshPort
+	rtt time.Duration
+}
+
+func (p rttPort) PathRTT(types.PeerID) (time.Duration, bool) { return p.rtt, true }
+
+// A relay passes a ref_invalidate up only when the recovery frame can come back within the
+// encoder's window, by what the child has seen and the two round trips; else it asks for a keyframe.
+func TestRefInvalidate_ARelayChecksTheWindowItself(t *testing.T) {
+	for name, c := range map[string]struct {
+		frames int // between after_ts and seen_ts
+		rtt    time.Duration
+		goesUp bool
+	}{
+		"within":                       {10, 0, true},
+		"already past":                 {20, 0, false},
+		"past once the trips are made": {10, 100 * time.Millisecond, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nodes, _, m := signedRoom(t, 3)
+			relayChain(t, nodes)
+			r := nodes[1].cm
+			clk := &rwClock{t: time.Now().Add(10 * time.Second)}
+			r.mu.Lock()
+			r.now = clk.now
+			r.sender = rttPort{meshPort{m, nodes[1].id}, c.rtt}
+			r.mu.Unlock()
+			refAsk(r, nodes[2].id, 90000, 90000+uint32(c.frames)*1500, clk.now())
+			r.mu.RLock()
+			keyframe := !r.activeRoom.keyframeSent["s1"].IsZero()
+			r.mu.RUnlock()
+			assert.Equal(t, c.goesUp, refUpOf(r).sends == 1, "passed up")
+			assert.Equal(t, !c.goesUp, keyframe, "a keyframe asked for instead")
+		})
+	}
+}
+
+// A viewer knows from the stream's tree whether it is behind a relay.
+func TestRefInvalidate_AViewerBehindARelayKnowsIt(t *testing.T) {
+	nodes, _, _ := signedRoom(t, 3)
+	for _, nd := range nodes[1:] {
+		relayChainOn(t, nodes, nd.cm)
+		nd.cm.mu.Lock()
+		nd.cm.activeRoom.announces["s1"] = signaling.StreamAnnouncePayload{StreamID: "s1", Broadcaster: nodes[0].id,
+			Width: 1920, Height: 1080, FPS: 60, RefRecovery: true}
+		nd.cm.mu.Unlock()
+	}
+	behind := func(i int) bool {
+		cm := nodes[i].cm
+		cm.mu.RLock()
+		defer cm.mu.RUnlock()
+		return cm.activeRoom.Dispatcher.RefBehindRelay("s1")
+	}
+	require.Eventually(t, func() bool { return behind(2) }, 2*time.Second, 10*time.Millisecond)
+	assert.False(t, behind(1), "the relay itself is fed by the broadcaster")
+}

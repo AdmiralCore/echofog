@@ -1857,6 +1857,12 @@ func (d *MediaDispatcher) refWindowLocked(streamID string) int {
 	return refFrames
 }
 
+// SetRefBehindRelay says whether this node gets a stream through a relay, not from its broadcaster.
+func (d *MediaDispatcher) SetRefBehindRelay(string, bool) {}
+
+// RefBehindRelay reports what SetRefBehindRelay was told of a stream.
+func (d *MediaDispatcher) RefBehindRelay(string) bool { return false }
+
 // RefRecovery reports what SetRefRecovery was told of a stream.
 func (d *MediaDispatcher) RefRecovery(streamID string) bool {
 	d.mu.RLock()

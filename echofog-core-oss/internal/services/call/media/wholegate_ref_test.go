@@ -342,3 +342,73 @@ func TestRefGate_TheWindowOfTheStreamCounts(t *testing.T) {
 	require.Eventually(t, func() bool { return g.losses.Load() == 1 }, 200*time.Millisecond, 2*time.Millisecond)
 	assert.Zero(t, a.count())
 }
+
+// A viewer behind a relay does not see the second hop: it keeps a margin of a round trip and a half
+// and a frame, and past it neither asks nor hurries the keyframe — the loss goes the way it went
+// before there was a recovery.
+func TestRefGate_BehindARelayAMarginIsKept(t *testing.T) {
+	for _, frames := range []int{18, 40} {
+		g, a := refViewer(t, layeredFrames(t, frames))
+		g.v.SetRefBehindRelay("s1", true)
+		g.feed(t, frameLost(4))
+		time.Sleep(200 * time.Millisecond)
+		assert.Zero(t, a.count(), "%d frames", frames)
+		assert.Zero(t, g.losses.Load(), "%d frames: no keyframe before the NACKs had their time", frames)
+		time.Sleep(pastLossWait)
+		assert.Zero(t, a.count(), "%d frames", frames)
+		assert.Equal(t, int32(1), g.losses.Load(), "%d frames", frames)
+	}
+}
+
+func TestRefGate_BehindARelayAnAskWithinTheMarginIsMade(t *testing.T) {
+	g, a := refViewer(t, layeredFrames(t, 16))
+	g.v.SetRefBehindRelay("s1", true)
+	g.feed(t, frameLost(4))
+	require.Eventually(t, func() bool { return a.count() > 0 }, 250*time.Millisecond, 2*time.Millisecond)
+}
+
+// keyAt marks a frame as a keyframe.
+func keyAt(t *testing.T, pkts [][]byte, frame int) [][]byte {
+	return remade(t, pkts, frame, func(_ *rtp.Packet, m *videolayer.Mark) { m.Key = true })
+}
+
+func framesBetween(from, to, lost int) func(gateUnitRaw) bool {
+	return func(u gateUnitRaw) bool { return u.frame >= from && u.frame < to && u.frame != lost }
+}
+
+// Two waits in a row that were asked for and ended in a keyframe stop the asks for a while.
+func TestRefGate_TwoRefusalsInARowPauseTheAsks(t *testing.T) {
+	g, a := refViewer(t, keyAt(t, keyAt(t, layeredFrames(t, 24), 8), 16))
+	g.feed(t, framesBetween(0, 8, 4))
+	require.Eventually(t, func() bool { return a.count() == 1 }, time.Second, 2*time.Millisecond)
+	g.feed(t, framesBetween(8, 16, 12))
+	require.Eventually(t, func() bool { return a.count() == 2 }, time.Second, 2*time.Millisecond)
+	g.feed(t, framesBetween(16, 24, 20))
+	time.Sleep(pastLossWait)
+	assert.Equal(t, 2, a.count(), "paused")
+	assert.Equal(t, int32(1), g.losses.Load(), "the third loss went the old way")
+}
+
+// A recovery frame between them starts the count again.
+func TestRefGate_ARecoveryBetweenRefusalsKeepsTheAsks(t *testing.T) {
+	pkts := keyAt(t, keyAt(t, layeredFrames(t, 32), 8), 24)
+	g, a := refViewer(t, recoveryAt(t, pkts, 16, 11))
+	for i, from := range []int{0, 8, 16, 24} {
+		g.feed(t, framesBetween(from, from+8, from+4))
+		require.Eventually(t, func() bool { return a.count() == i+1 }, time.Second, 2*time.Millisecond, "loss %d", i)
+	}
+}
+
+// On a long path the wait goes on well past the keyframe asked for in place of an ask past the
+// window: its end does not ask for a second one.
+func TestRefGate_OnALongPathTheEarlyKeyframeIsTheOnlyOne(t *testing.T) {
+	g, a := refViewer(t, layeredFrames(t, 40))
+	g.v.mu.Lock()
+	g.v.sampleRTTLocked("s1", 300*time.Millisecond)
+	g.v.mu.Unlock()
+	g.feed(t, frameLost(4))
+	require.Eventually(t, func() bool { return g.losses.Load() == 1 }, time.Second, 5*time.Millisecond)
+	time.Sleep(900 * time.Millisecond)
+	assert.Zero(t, a.count())
+	assert.Equal(t, int32(1), g.losses.Load())
+}
