@@ -2,7 +2,7 @@
 
 This is `github.com/apernet/quic-go` at
 `v0.63.1-0.20261004180939-a10df75c260c`, the version EchoFog already depended on,
-with four numbered patches (§1–§4) and two earlier local changes that predate the
+with five numbered patches (§1–§4, §6) and two earlier local changes that predate the
 numbering (§5). `go.mod` in `echofog-core-oss` points at this copy with a `replace`
 directive. Test files (`*_test.go`), mocks, and the `integrationtests/`, `interop/`,
 `example/`, `testutils/` and `metrics/` trees were dropped to keep the copy reviewable;
@@ -178,6 +178,23 @@ bytes, so the inner Initial cannot be padded to RFC 9000's 1200. Two `quic.Confi
 
 Both are off by default, so no other user of the fork changes behaviour. Both ends of a noise3 flow are
 EchoFog, which is why the RFC 9000 §14.1 minimum can be waived there (wire.md §2.4).
+
+## 6. Stream receive windows out of a budget (ANCHOR-WINDOW-2)
+
+`interface.go`, `config.go`, `connection.go`
+
+Upstream asks the application before it grows a connection window, but not a stream window. A relay
+holds what the far ends of its circuits do not read, so it starts its streams small and lets the ones
+that are read grow only while a process-wide budget lasts. Two `quic.Config` fields:
+
+- `AllowStreamWindowIncrease`: called when auto-tuning wants to grow the receive window of a stream; a
+  false answer keeps the window.
+- `StreamCompleted`: called when a stream is done both ways and dropped, so the application returns
+  what the stream grew by. Streams still open at a close are not reported; the application watches
+  `Conn.Context`.
+
+Both are off by default, and neither changes the wire format: only the offsets of MAX_STREAM_DATA
+differ. Tests: `internal/v2/carrier/quicx/window_test.go` in the core module.
 
 ## 5. Earlier local changes (present before patches 1-4)
 

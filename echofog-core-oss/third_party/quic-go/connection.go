@@ -3003,7 +3003,7 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 			initialSendWindow = c.peerParams.InitialMaxStreamDataBidiLocal
 		}
 	}
-	return newStreamFlowController(
+	fc := newStreamFlowController(
 		id,
 		c.connFlowController,
 		protocol.ByteCount(c.config.InitialStreamReceiveWindow),
@@ -3012,6 +3012,10 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 		c.rttStats,
 		c.logger,
 	)
+	if allow := c.config.AllowStreamWindowIncrease; allow != nil {
+		fc.allowWindowIncrease = func(delta protocol.ByteCount) bool { return allow(c, id, uint64(delta)) }
+	}
+	return fc
 }
 
 // scheduleSending signals that we have data for sending
@@ -3084,6 +3088,9 @@ func (c *Conn) onStreamCompleted(id protocol.StreamID) {
 		c.closeLocal(err)
 	}
 	c.framer.RemoveActiveStream(id)
+	if c.config.StreamCompleted != nil {
+		c.config.StreamCompleted(c, id)
+	}
 }
 
 func (c *Conn) updateStreamPriority(id protocol.StreamID) {
