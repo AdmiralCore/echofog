@@ -62,6 +62,9 @@ func (b *WindowBudget) take(c *quic.Conn, id quic.StreamID, delta uint64) bool {
 		return false
 	}
 	streams := b.held[c]
+	if _, grown := streams[id]; !grown && len(streams) >= RelayGrownStreams {
+		return false
+	}
 	if streams == nil {
 		streams = make(map[quic.StreamID]uint64)
 		b.held[c] = streams
@@ -98,5 +101,6 @@ func BoundStreamWindows(c *quic.Config, b *WindowBudget) {
 	c.AllowStreamWindowIncrease, c.StreamCompleted = b.take, b.completed
 }
 
-// RelayGrownStreams is how many streams of one connection may be above their first window.
+// RelayGrownStreams is how many streams of one connection may be above their first window, so that
+// one session cannot take the whole budget.
 const RelayGrownStreams = 8
