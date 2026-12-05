@@ -65,14 +65,17 @@ function groupDataOK(data) {
   }
 }
 
-/** The app's own form of a group invitation from its data. */
-const groupLink = (data) => GROUP_LINK + data;
+// marks the data of a :3 invitation in the web form (the core's groupWeb3); the data of a :2 one begins "eyJ"
+const WEB_V3 = 'v3_';
+
+/** The app's own form of a group invitation from the data of its web form. */
+const groupLink = (data) => (data.startsWith(WEB_V3) ? 'echofog-group:3:' + data.slice(WEB_V3.length) : GROUP_LINK + data);
 
 /**
  * The EchoFog link a text holds, in the app's own form: echofog://join… and echofog://relay/…,
  * fogcontact1:… for a contact, echofog-group:2:… for a group (the v1 fogroup1:/fogroup2:… stay as
  * they are). A group invitation comes as echofog://group/… and as the https page …/join/#group/…
- * (also …/#g/…): both are turned into echofog-group:2:…. It takes the https form from any page (a
+ * (also …/#g/…): both are turned into echofog-group:2:…, or :3:… when the data is marked v3_. It takes the https form from any page (a
  * fork has its own), a link that was percent-encoded on the way, a link with words around it, and
  * the line breaks a terminal put into a pasted link. Other text comes back as it is.
  */
@@ -95,7 +98,7 @@ export function fromWebLink(text) {
   // a browser or the OS may hand the app echofog://join/?… (a "/" before the "?"): the same link
   t = t.replace(/^(echofog:\/\/join)\/\?/i, '$1?');
   const app = /^echofog:\/\/(group|g|contact)\/([A-Za-z0-9_-]+)\/?$/i.exec(t);
-  if (app) return (app[1].toLowerCase() === 'contact' ? 'fogcontact1:' : GROUP_LINK) + app[2];
+  if (app) return app[1].toLowerCase() === 'contact' ? 'fogcontact1:' + app[2] : groupLink(app[2]);
   return t;
 }
 
@@ -104,6 +107,7 @@ export function webLinkOf(link) {
   const t = fromWebLink((link || '').trim()).trim();
   let m;
   if ((m = /^echofog-group:2:([A-Za-z0-9_-]+)$/.exec(t)) || (m = /^fogroup2:([A-Za-z0-9_-]+)$/.exec(t))) return WEB_LINK_BASE + 'group/' + m[1];
+  if ((m = /^echofog-group:3:([A-Za-z0-9_-]+)$/.exec(t))) return WEB_LINK_BASE + 'group/' + WEB_V3 + m[1];
   if ((m = /^fogcontact1:([A-Za-z0-9_-]+)$/.exec(t))) return WEB_LINK_BASE + 'contact/' + m[1];
   if ((m = /^echofog:\/\/(.+)$/i.exec(t))) return WEB_LINK_BASE + m[1];
   return '';

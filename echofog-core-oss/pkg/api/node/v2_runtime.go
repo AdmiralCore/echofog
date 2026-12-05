@@ -732,6 +732,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			// the Storage screen: the conversation log lives inside the database folder
 			StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
 			HistoryKV:   s.st.Store("v2/app/convs"),
+			// the https form of space invitations: the page the contact links use too
+			JoinHost: objects.DefaultJoinPage,
 		},
 		FetchFiles: true,
 		OnIngest:   func() { s.ingested.Add(1) },
