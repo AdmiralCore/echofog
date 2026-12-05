@@ -19,6 +19,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -508,6 +509,13 @@ func (r *Runtime) endPersonalLink(name string) {
 	}
 }
 
-// AnchorCard is the card of the anchor of node ID node that a record of a member may carry. (Stub:
-// the red commit.)
-func (r *Runtime) AnchorCard(node [32]byte) []byte { return nil }
+// AnchorCard is the card of the anchor of node ID node that a record of a member may carry: the
+// public card of a server that keeps mail, within the bound of a record; nil when the node holds none.
+func (r *Runtime) AnchorCard(node [32]byte) []byte {
+	for _, c := range r.cardBook.LatestCards(0) {
+		if c.NodeID == node && anchorCard(c) && len(c.Env.Raw) <= convlog.MaxAnchorCard {
+			return bytes.Clone(c.Env.Raw)
+		}
+	}
+	return nil
+}

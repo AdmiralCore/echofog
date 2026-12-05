@@ -231,7 +231,8 @@ sizes only, so that its rules do not depend on the time). Conditions of the deci
 3. A dial by `S_g` always carries `CONNECT.expect` for the node ID of the card, and goes only through a
    relay that offers `bound-rendezvous` (W3, fail closed).
 4. One record per author counts: the latest one; the body of every other one is stripped from the log
-   (its signature still verifies over the body hash), the body is at most 1152 bytes, and at most 1000
+   (its signature still verifies over the body hash), the body is at most 1152 bytes (4232 with the
+   cards of anchors, 7.5), and at most 1000
    record events per author are taken.
 
 Two rules of today's documents stand against W4 and have to be amended or avoided: invitation cards
@@ -336,7 +337,7 @@ sync keeps at most 8 member sessions at once (proposed).
   repeated ReachAnchor anchors = 5;  // ≤ 2, different nodes
   ReachQueue space_queue = 6;        // the author's queue for this space
   bytes seal_key = 7;                // X25519 key, 32 bytes
-message ReachAnchor { bytes node = 1; bytes hs = 2; }                       // 32 and 32 bytes
+message ReachAnchor { bytes node = 1; bytes hs = 2; bytes card = 3; }       // 32, 32 and <= 1536 bytes
 message ReachQueue  { bytes anchor = 1; bytes queue = 2; uint64 not_after = 3; }
 ```
 
@@ -344,6 +345,14 @@ Each part may be absent; a record without them reads as before. A record is refu
 1152 bytes, has more than 2 anchors or the same twice, a node or key of a wrong length, a queue that is
 not 16 bytes, has no end or lies on a node that is not among the anchors, or a sealing key that is not
 32 bytes. The queue has the same ID on both anchors.
+
+**Cards of the anchors** (2026-12-05). `card` is optional: the signed public node card of the anchor.
+The bound of a body grows from 1152 to **4232** bytes: 1152 without the cards, which add the rest; a
+card above 1536 bytes refuses the record. The log checks lengths only. A reader takes the card when it
+holds none for the anchor, and only if its signature and term hold, its node ID and handshake key are
+those of the `ReachAnchor`, its scope is public, its role server and it keeps mail; else the card is
+dropped and the record stays. The author writes the record again when a card in it ends within 48 h and
+it holds another one, or gains a card the record lacks, at most once in 6 h in a space.
 
 **Member keys** (group log kind **18**, body `MemberKeysBody { bytes kem = 1; }`) carries the author's
 ML-KEM-768 encapsulation key, exactly **1184** bytes; it does not fit a reach record. It is signed like

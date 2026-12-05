@@ -20,7 +20,7 @@ const (
 	MaxReachCard = 1024
 	// ReachSecretLen is the length of the secret of a group pass.
 	ReachSecretLen = 16
-	// MaxReachBody bounds an encoded ReachBody.
+	// MaxReachBody bounds an encoded ReachBody without the cards of its anchors (ReachBodyFits).
 	MaxReachBody = MaxReachCard + 128
 	// MaxReachPerAuthor bounds the reach events one author may have in one group, as events of an
 	// unknown kind are bounded: an older record is stripped of its body when a newer one comes, so
@@ -90,7 +90,7 @@ type reachRecord struct {
 // depend on the time: whether the card is good now is for the reader.
 func checkReachBody(body []byte) (*ReachBody, error) {
 	var b ReachBody
-	if len(body) > MaxReachBody || proto.Unmarshal(body, &b) != nil || b.NotAfter == 0 || !validReachMail(&b) {
+	if !ReachBodyFits(body) || proto.Unmarshal(body, &b) != nil || b.NotAfter == 0 || !validReachMail(&b) {
 		return nil, ErrBadBody
 	}
 	way := len(b.Card) > 0 && len(b.Card) <= MaxReachCard && len(b.Secret) == ReachSecretLen && len(b.Relay) == 32
@@ -119,7 +119,7 @@ func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMo
 		}
 		next.Card, next.Secret, next.Relay, next.NotAfter = b.Card, b.Secret, b.Relay, b.NotAfter
 		for _, a := range b.Anchors {
-			next.Anchors = append(next.Anchors, ReachMail{Node: a.Node, HS: a.Hs})
+			next.Anchors = append(next.Anchors, ReachMail{Node: a.Node, HS: a.Hs, Card: a.Card})
 		}
 		if q := b.SpaceQueue; q != nil {
 			next.Queue = &ReachBox{Anchor: q.Anchor, Queue: q.Queue, NotAfter: q.NotAfter}

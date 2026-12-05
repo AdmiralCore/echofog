@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -26,6 +27,10 @@ import (
 )
 
 const (
+	// cardMargin is how long before the end of the card of an anchor a record is written again with a
+	// newer one; cardAgain the least time between two such writings in one space.
+	cardMargin = 48 * time.Hour
+	cardAgain  = 6 * time.Hour
 	// spaceTick is how often the records are looked at when nothing else asks.
 	spaceTick = 30 * time.Second
 	// spaceGap is the least time between two passes of the worker: a busy chat changes often.
@@ -65,6 +70,8 @@ type spaceWay struct {
 
 type spaceState struct {
 	pub sync.Mutex // one publication at a time: a record is written once
+	// carded is when a record of a space was last written again for the cards in it; under pub
+	carded map[string]time.Time
 
 	mu   sync.Mutex
 	ways map[[32]byte][]spaceWay // device: one per shared space
@@ -442,7 +449,7 @@ func (a *App) publishReach(ctx context.Context, rt spaceRuntime, c convlog.Conv,
 	ext, kem := spaceMailOf(rt, c.Group)
 	a.publishMemberKeys(ctx, c, self, kem)
 	body := reachBody(way, ext)
-	if cur, ok := l.Reaches(c)[self]; ok && bytes.Equal(cur.Secret, way.Secret) && cur.NotAfter == way.NotAfter && sameMail(cur, body, a.staleCard) {
+	if cur, ok := l.Reaches(c)[self]; ok && bytes.Equal(cur.Secret, way.Secret) && cur.NotAfter == way.NotAfter && a.keepRecord(c, cur, body) {
 		return true
 	}
 	raw, _, err := l.AppendReach(c, body)
@@ -470,7 +477,7 @@ func (a *App) publishMail(ctx context.Context, rt spaceRuntime, c convlog.Conv, 
 	}
 	a.publishMemberKeys(ctx, c, self, kem)
 	body := convlog.EncodeReachBodyExt(nil, nil, nil, ext.Queue.NotAfter, ext)
-	if cur, ok := l.Reaches(c)[self]; ok && len(cur.Card) == 0 && sameMail(cur, body, a.staleCard) {
+	if cur, ok := l.Reaches(c)[self]; ok && len(cur.Card) == 0 && a.keepRecord(c, cur, body) {
 		return
 	}
 	raw, _, err := l.AppendReach(c, body)
@@ -494,8 +501,15 @@ func spaceMailOf(rt spaceRuntime, group string) (convlog.ReachExt, []byte) {
 		return ext, nil
 	}
 	anchors, q, sealKey, kem := m.SpaceMail(group)
+	cards, _ := rt.(interface{ AnchorCard([32]byte) []byte })
 	for _, an := range anchors {
-		ext.Anchors = append(ext.Anchors, &convlog.ReachAnchor{Node: bytes.Clone(an.Node[:]), Hs: bytes.Clone(an.HS[:])})
+		reach := &convlog.ReachAnchor{Node: bytes.Clone(an.Node[:]), Hs: bytes.Clone(an.HS[:])}
+		if cards != nil && len(ext.Anchors) < convlog.MaxReachAnchors {
+			if card := cards.AnchorCard(an.Node); len(card) <= convlog.MaxAnchorCard {
+				reach.Card = card
+			}
+		}
+		ext.Anchors = append(ext.Anchors, reach)
 	}
 	if q != nil {
 		ext.Queue = &convlog.ReachQueue{Anchor: q.GetAnchor(), Queue: q.GetQueue(), NotAfter: q.GetNotAfter()}
@@ -504,17 +518,88 @@ func spaceMailOf(rt spaceRuntime, group string) (convlog.ReachExt, []byte) {
 	return ext, kem
 }
 
-// reachBody is the record of a way with its mail part; one that does not fit the bound of a record
-// goes without it.
+// reachBody is the record of a way with its mail part; one that does not fit the bounds of a record
+// goes without the cards of the anchors, and else without the mail part.
 func reachBody(way node.GroupWay, ext convlog.ReachExt) []byte {
-	if b := convlog.EncodeReachBodyExt(way.Card, way.Secret, way.Relay[:], way.NotAfter, ext); len(b) <= convlog.MaxReachBody {
+	encode := func(ext convlog.ReachExt) []byte {
+		return convlog.EncodeReachBodyExt(way.Card, way.Secret, way.Relay[:], way.NotAfter, ext)
+	}
+	if b := fitReach(ext, encode); b != nil {
 		return b
 	}
 	return convlog.EncodeReachBody(way.Card, way.Secret, way.Relay[:], way.NotAfter)
 }
 
-// sameMail says whether the record kept names the mail part that body does.
+// fitReach is the record encode makes of the mail part, without the cards of its anchors when only
+// so it fits; nil when it does not.
+func fitReach(ext convlog.ReachExt, encode func(convlog.ReachExt) []byte) []byte {
+	if b := encode(ext); convlog.ReachBodyFits(b) {
+		return b
+	}
+	bare := ext
+	bare.Anchors = nil
+	for _, an := range ext.Anchors {
+		bare.Anchors = append(bare.Anchors, &convlog.ReachAnchor{Node: an.Node, Hs: an.Hs})
+	}
+	if b := encode(bare); convlog.ReachBodyFits(b) {
+		return b
+	}
+	return nil
+}
+
+// sameMail says whether the record kept says what body does: the same mail part, and no card that
+// body brings anew or in place of one close to its end.
 func sameMail(cur convlog.Reach, body []byte, stale func(card []byte) bool) bool {
+	return sameWays(cur, body) && !cardsDue(cur, body, stale)
+}
+
+// cardsDue says whether body, of the same anchors as cur, has a card cur lacks, or another one in
+// place of a card of cur that is close to its end.
+func cardsDue(cur convlog.Reach, body []byte, stale func(card []byte) bool) bool {
+	var next convlog.ReachBody
+	if proto.Unmarshal(body, &next) != nil {
+		return false
+	}
+	for i, an := range next.Anchors {
+		if i < len(cur.Anchors) && len(an.GetCard()) > 0 && !bytes.Equal(an.GetCard(), cur.Anchors[i].Card) &&
+			(len(cur.Anchors[i].Card) == 0 || stale(cur.Anchors[i].Card)) {
+			return true
+		}
+	}
+	return false
+}
+
+// keepRecord says whether the record the log holds stays: it names the mail part that body does, and
+// its cards are good enough, or it was written again for them less than cardAgain ago. a.spc.pub is
+// held.
+func (a *App) keepRecord(c convlog.Conv, cur convlog.Reach, body []byte) bool {
+	if !sameWays(cur, body) {
+		return false
+	}
+	if !cardsDue(cur, body, a.staleCard) {
+		return true
+	}
+	now := a.cfg.Clock.Now()
+	if t, ok := a.spc.carded[c.Group]; ok && now.Sub(t) < cardAgain {
+		return true
+	}
+	if a.spc.carded == nil {
+		a.spc.carded = map[string]time.Time{}
+	}
+	a.spc.carded[c.Group] = now
+	chat.Journal(nil, "reach record written again", "space", chat.ShortID(c.ID[:]), "cause", "anchor-card")
+	return false
+}
+
+// staleCard says whether a card kept in a record ends within cardMargin, or is no card at all.
+func (a *App) staleCard(card []byte) bool {
+	_, err := objects.VerifyCard(card, a.cfg.Clock.Now().Add(cardMargin))
+	return err != nil
+}
+
+// sameWays says whether the record kept names the mail part that body does, the cards of the anchors
+// aside.
+func sameWays(cur convlog.Reach, body []byte) bool {
 	var next convlog.ReachBody
 	if proto.Unmarshal(body, &next) != nil || len(next.Anchors) != len(cur.Anchors) || !bytes.Equal(next.SealKey, cur.SealKey) {
 		return false
@@ -695,6 +780,3 @@ func (a *App) AddByKey(ctx context.Context, key string) (Contact, error) {
 }
 
 var _ node.SpaceWays = (*App)(nil)
-
-// staleCard says whether a card kept in a record is close to its end. (Stub: the red commit.)
-func (a *App) staleCard([]byte) bool { return false }

@@ -48,6 +48,25 @@ func EncodeReachBodyExt(card, secret, relay []byte, notAfter uint64, ext ReachEx
 	return b
 }
 
+// withoutCards is the length of the encoded record without the cards of its anchors.
+func withoutCards(b *ReachBody) int {
+	bare := proto.Clone(b).(*ReachBody)
+	for _, a := range bare.Anchors {
+		a.Card = nil
+	}
+	return proto.Size(bare)
+}
+
+// ReachBodyFits says whether an encoded record is within the bounds of its length: MaxReachBody
+// without the cards of its anchors, MaxReachBodyWithCards with them.
+func ReachBodyFits(body []byte) bool {
+	var b ReachBody
+	if len(body) > MaxReachBodyWithCards || proto.Unmarshal(body, &b) != nil {
+		return false
+	}
+	return len(body) <= MaxReachBody || withoutCards(&b) <= MaxReachBody
+}
+
 // validReachMail checks the mail part of a reach record: each part may be absent; a queue lies on
 // one of the anchors.
 func validReachMail(b *ReachBody) bool {
@@ -55,7 +74,8 @@ func validReachMail(b *ReachBody) bool {
 		return false
 	}
 	for i, a := range b.Anchors {
-		if len(a.GetNode()) != reachNodeLen || len(a.GetHs()) != reachNodeLen || i > 0 && bytes.Equal(a.Node, b.Anchors[0].Node) {
+		if len(a.GetNode()) != reachNodeLen || len(a.GetHs()) != reachNodeLen || len(a.GetCard()) > MaxAnchorCard ||
+			i > 0 && bytes.Equal(a.Node, b.Anchors[0].Node) {
 			return false
 		}
 	}
