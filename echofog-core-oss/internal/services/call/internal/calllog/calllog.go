@@ -8,6 +8,8 @@ package calllog
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
 	"sync"
 	"time"
@@ -82,11 +84,12 @@ func Peer(id types.PeerID) string {
 	return id.String()[:12]
 }
 
-// Call shortens a call or room ID for logs. Room IDs are public (they appear in signaling), but
-// the full 29 characters only make lines harder to read.
+// Call is what a log line holds of a call or room ID. The ID of a call is its secret: the line gets
+// the first eight characters of its SHA-256, the same the delivery journal and the window write.
 func Call(id string) string {
-	if len(id) > 16 {
-		return id[:16]
+	if id == "" {
+		return ""
 	}
-	return id
+	h := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(h[:4])
 }
