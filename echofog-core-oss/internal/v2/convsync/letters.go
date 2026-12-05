@@ -58,7 +58,7 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 		first := chat.MailTarget{Relay: [32]byte(q.Anchor), Queue: [16]byte(q.Queue), NotAfter: unixTime(q.NotAfter)}
 		for _, m := range r.Anchors {
 			if bytes.Equal(m.Node, q.Anchor) {
-				first.HS = m.HS
+				first.HS, first.Offered = m.HS, m.Card
 			}
 		}
 		a.Queues = []chat.MailTarget{first}
@@ -66,7 +66,7 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 		for _, m := range r.Anchors {
 			if len(m.Node) == 32 && [32]byte(m.Node) != first.Relay {
 				second := first
-				second.Relay, second.HS = [32]byte(m.Node), m.HS
+				second.Relay, second.HS, second.Offered = [32]byte(m.Node), m.HS, m.Card
 				a.Queues = append(a.Queues, second)
 			}
 		}

@@ -2403,6 +2403,7 @@ type ReachAnchor struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Node          []byte                 `protobuf:"bytes,1,opt,name=node,proto3" json:"node,omitempty"` // node ID (32 bytes)
 	Hs            []byte                 `protobuf:"bytes,2,opt,name=hs,proto3" json:"hs,omitempty"`     // Noise static key (32 bytes)
+	Card          []byte                 `protobuf:"bytes,3,opt,name=card,proto3" json:"card,omitempty"` // optional: the signed public card (envelope) of the anchor, at most 1536 bytes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2447,6 +2448,13 @@ func (x *ReachAnchor) GetNode() []byte {
 func (x *ReachAnchor) GetHs() []byte {
 	if x != nil {
 		return x.Hs
+	}
+	return nil
+}
+
+func (x *ReachAnchor) GetCard() []byte {
+	if x != nil {
+		return x.Card
 	}
 	return nil
 }
@@ -2733,10 +2741,11 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\aanchors\x18\x05 \x03(\v2\x14.convlog.ReachAnchorR\aanchors\x124\n" +
 	"\vspace_queue\x18\x06 \x01(\v2\x13.convlog.ReachQueueR\n" +
 	"spaceQueue\x12\x19\n" +
-	"\bseal_key\x18\a \x01(\fR\asealKey\"1\n" +
+	"\bseal_key\x18\a \x01(\fR\asealKey\"E\n" +
 	"\vReachAnchor\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\fR\x04node\x12\x0e\n" +
-	"\x02hs\x18\x02 \x01(\fR\x02hs\"W\n" +
+	"\x02hs\x18\x02 \x01(\fR\x02hs\x12\x12\n" +
+	"\x04card\x18\x03 \x01(\fR\x04card\"W\n" +
 	"\n" +
 	"ReachQueue\x12\x16\n" +
 	"\x06anchor\x18\x01 \x01(\fR\x06anchor\x12\x14\n" +

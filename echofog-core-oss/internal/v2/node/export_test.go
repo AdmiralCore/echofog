@@ -440,6 +440,6 @@ func LinkFetched(r *Runtime, name string, blob []byte) { r.linkFetched(mailbox.R
 func LinkIntroduced(r *Runtime, account [32]byte, blob []byte) { r.linkIntroduced(account, blob) }
 
 // NamedRelay is the lookup of the relay a member record names.
-func NamedRelay(r *Runtime, node [32]byte, hs []byte) ([32]byte, []byte, bool) {
-	return r.namedRelay(node, hs)
+func NamedRelay(r *Runtime, node [32]byte, hs, offered []byte) ([32]byte, []byte, bool) {
+	return r.namedRelay(node, hs, offered)
 }

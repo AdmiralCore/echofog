@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
@@ -395,15 +396,24 @@ func (r *Runtime) relayHandshakeKey(relay [32]byte, card []byte) ([]byte, error)
 	return nil, unknownAnchor(relay)
 }
 
-// namedRelay is the mailbox relay that the record of a member names by node ID and handshake key,
-// when the node holds its card: the way the anchors of a contact are found (targets).
-func (r *Runtime) namedRelay(node [32]byte, hs []byte) ([32]byte, []byte, bool) {
+// namedRelay is the mailbox relay that the record of a member names by node ID and handshake key:
+// by the card the node holds, the way the anchors of a contact are found (targets), and else by the
+// card the record offers, which is verified and kept.
+func (r *Runtime) namedRelay(node [32]byte, hs, offered []byte) ([32]byte, []byte, bool) {
 	if len(hs) != 32 {
 		return [32]byte{}, nil, false
 	}
-	c := cardOfListed(r.cardBook.LatestCards(0), SignedAnchor{Node: node, HS: [32]byte(hs)})
+	named := SignedAnchor{Node: node, HS: [32]byte(hs)}
+	c := cardOfListed(r.cardBook.LatestCards(0), named)
 	if c == nil {
-		return [32]byte{}, nil, false
+		if len(offered) == 0 || len(offered) > convlog.MaxAnchorCard {
+			return [32]byte{}, nil, false
+		}
+		got, err := objects.VerifyCard(offered, r.clock.Now()) // the signature and the term
+		if err != nil || !anchorCard(got) || cardOfListed([]*objects.Card{got}, named) == nil || !r.keepMailboxCard(got) {
+			return [32]byte{}, nil, false
+		}
+		c = got
 	}
 	return c.DeviceID, c.Env.Raw, true
 }

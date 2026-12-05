@@ -34,37 +34,58 @@ type joinWait struct {
 	at  time.Time
 }
 
-// handedLocked says whether the history of group went to pub less than handOverEvery ago. a.hmu is
+// handedRec is when the history of a group went to a key last, and how many times it did so before that
+// with less than handOverEvery between.
+type handedRec struct {
+	at    time.Time
+	again int
+}
+
+// handedLocked says whether the history of group went to pub too lately to go again: less than
+// handOverEvery ago. A key that is not in the group may have lost it on the way, so its first repeats
+// (joinEarly) are answered, each no sooner than half of the time a newcomer leaves before it. a.hmu is
 // held.
-func (a *App) handedLocked(group string, pub [32]byte, now time.Time) bool {
-	t, ok := a.handed[group+"/"+hex.EncodeToString(pub[:])]
-	return ok && now.Sub(t) < handOverEvery
+func (a *App) handedLocked(group string, pub [32]byte, member bool, now time.Time) bool {
+	r, ok := a.handed[group+"/"+hex.EncodeToString(pub[:])]
+	gap := handOverEvery
+	if !member && r.again < len(joinEarly) {
+		gap = joinEarly[r.again] / 2
+	}
+	return ok && now.Sub(r.at) < gap
 }
 
 // noteHandedLocked notes that the history goes to pub now; the table is bounded. a.hmu is held.
 func (a *App) noteHandedLocked(group string, pub [32]byte, now time.Time) {
 	if a.handed == nil || len(a.handed) >= maxHanded {
-		for key, t := range a.handed {
-			if now.Sub(t) >= handOverEvery {
+		for key, r := range a.handed {
+			if now.Sub(r.at) >= handOverEvery {
 				delete(a.handed, key)
 			}
 		}
 		if a.handed == nil || len(a.handed) >= maxHanded {
-			a.handed = map[string]time.Time{}
+			a.handed = map[string]handedRec{}
 		}
 	}
-	a.handed[group+"/"+hex.EncodeToString(pub[:])] = now
+	key := group + "/" + hex.EncodeToString(pub[:])
+	r, ok := a.handed[key]
+	if ok && now.Sub(r.at) < handOverEvery {
+		r.again++
+	} else {
+		r.again = 0
+	}
+	r.at = now
+	a.handed[key] = r
 }
 
-// handOrQueue tells whether the history of a group may go to a key now: once per handOverEvery, so
-// that a repeated message costs nothing, and handOversPerMinute for the whole group, so that new keys,
+// handOrQueue tells whether the history of a group may go to a key now: as often as handedLocked lets
+// it, so that a repeated message costs little, and handOversPerMinute for the whole group, so that new keys,
 // which cost nothing to make, do not turn small messages into large answers. A request over that limit
 // waits for its turn (serveJoinQueue), one place for each key.
-func (a *App) handOrQueue(m joinMsg, pub [32]byte) bool {
+func (a *App) handOrQueue(m joinMsg, pub [32]byte, member bool) bool {
 	now := a.cfg.Clock.Now()
 	a.hmu.Lock()
 	defer a.hmu.Unlock()
-	if a.handedLocked(m.Group, pub, now) {
+	if a.handedLocked(m.Group, pub, member, now) {
 		return false
 	}
 	a.expireJoinsLocked(m.Group, now)
@@ -85,6 +106,7 @@ func (a *App) handOrQueue(m joinMsg, pub [32]byte) bool {
 		a.handQueue = map[string][]joinWait{}
 	}
 	a.handQueue[m.Group] = append(q, joinWait{m: m, pub: pub, at: now})
+	dlJoinQueued(m.Group, pub, len(q)+1)
 	return false
 }
 
@@ -133,6 +155,7 @@ func (a *App) serveJoin(ctx context.Context, group string) bool {
 	// things may have changed while it waited: it is weighed as a request that has just come
 	cv, c, inv, ok := a.joinAllowed(w.m, w.pub)
 	approval := ok && needsApproval(cv, c, inv, w.pub) // a member removed meanwhile
+	member := ok && isMember(cv, c, w.pub)
 	a.hmu.Lock()
 	q = a.handQueue[group]
 	if len(q) == 0 || q[0].pub != w.pub {
@@ -140,7 +163,7 @@ func (a *App) serveJoin(ctx context.Context, group string) bool {
 		return true // another took it
 	}
 	now := a.cfg.Clock.Now()
-	ok = ok && !approval && !a.handedLocked(group, w.pub, now)
+	ok = ok && !approval && !a.handedLocked(group, w.pub, member, now)
 	if ok && !a.takeHandOverLocked(group, now) {
 		a.hmu.Unlock()
 		return false
@@ -161,6 +184,13 @@ func (a *App) serveJoin(ctx context.Context, group string) bool {
 		a.handOver(ctx, cv, c, w.pub)
 	}
 	return true
+}
+
+// dlJoinQueued writes a line about a join request that is put to wait, with the length of the queue.
+func dlJoinQueued(group string, pub [32]byte, waiting int) {
+	c := convlog.Group(group)
+	node := convsync.NodeOf(pub)
+	chat.Journal(nil, "join request queued", "space", chat.ShortID(c.ID[:]), "from", chat.ShortID(node[:]), "waiting", waiting)
 }
 
 // dlJoinDropped writes a line about a join request that is not answered (chat/deliverylog.go).

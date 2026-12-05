@@ -110,13 +110,14 @@ func (s *Sender) Deposit(ctx context.Context, via [32]byte, t Target, blob []byt
 // minePow finds a proof of work of bits leading zero bits for a deposit (services.md 5.2). The cost is
 // about 2^bits hashes; ctx is looked at every few thousand.
 func minePow(ctx context.Context, queue, blob []byte, bits uint32) (uint64, error) {
+	blobHash := hashBlob(blob)
 	for pow := uint64(0); ; pow++ {
 		if pow&0xfff == 0 {
 			if err := ctx.Err(); err != nil {
 				return 0, err
 			}
 		}
-		if ValidPow(queue, blob, pow, bits) {
+		if h := powHash(queue, blobHash, pow); LeadingZeroBits(h[:]) >= int(bits) {
 			return pow, nil
 		}
 	}

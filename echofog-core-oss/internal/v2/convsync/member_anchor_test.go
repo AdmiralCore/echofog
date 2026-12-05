@@ -19,7 +19,7 @@ func TestTheAddressOfAMemberNamesTheKeyOfEachAnchor(t *testing.T) {
 	q := bytes.Repeat([]byte{3}, 16)
 	reach, _, err := b.eng.Log().AppendReach(w.group, convlog.EncodeReachBodyExt([]byte("card"), make([]byte, convlog.ReachSecretLen),
 		make([]byte, 32), uint64(w.now.Add(24*time.Hour).Unix()), convlog.ReachExt{
-			Anchors: []*convlog.ReachAnchor{{Node: first, Hs: hs1}, {Node: second, Hs: hs2}},
+			Anchors: []*convlog.ReachAnchor{{Node: first, Hs: hs1, Card: []byte("card one")}, {Node: second, Hs: hs2}},
 			Queue:   &convlog.ReachQueue{Anchor: second, Queue: q, NotAfter: uint64(w.now.Add(30 * 24 * time.Hour).Unix())},
 			SealKey: seal,
 		}))
@@ -31,7 +31,7 @@ func TestTheAddressOfAMemberNamesTheKeyOfEachAnchor(t *testing.T) {
 	}
 	got := w.ms[0].eng.addresses(w.group)[b.pub].Queues
 	if len(got) != 2 || got[0].Relay != [32]byte(second) || !bytes.Equal(got[0].HS, hs2) ||
-		got[1].Relay != [32]byte(first) || !bytes.Equal(got[1].HS, hs1) {
+		got[1].Relay != [32]byte(first) || !bytes.Equal(got[1].HS, hs1) || len(got[0].Offered) != 0 || string(got[1].Offered) != "card one" {
 		t.Fatalf("queues %+v", got)
 	}
 }
