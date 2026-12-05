@@ -460,7 +460,6 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		a.SubscribeChats(func(c app.ConvChange) {
 			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer)})
 		}),
-		c.States.Watch(func(id, state string) { i.ev.emit(messageStateEvent(v2api.MessageStateDTO{ID: id, State: state})) }),
 		i.watchPresence(),
 	)
 	i.msgs = v2api.NewMsgBackend(a)
@@ -469,6 +468,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			i.ev.emit(j)
 		}
 	})
+	i.msgs.OnMessageState(func(d v2api.MessageStateDTO) { i.ev.emit(messageStateEvent(d)) })
+	i.cancels = append(i.cancels, func() { i.msgs.OnMessageState(nil) })
 	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) }, i.watchFiles(a))
 	i.cancels = append(i.cancels, func() { i.msgs.SubscribeGroupEvents(nil) })
 	// who may call a phone is the contacts, until the phone has the setting
