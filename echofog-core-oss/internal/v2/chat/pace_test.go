@@ -182,6 +182,27 @@ func TestNewsOnTheOrdinaryWayIsStillAPage(t *testing.T) {
 	}
 }
 
+// A receipt is no letter of a person: it keeps its place behind the news, while the letter queued after it goes ahead.
+func TestAReceiptIsNotTakenAheadOfNews(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	n := len(l.marked(0))
+	if _, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, ConvEvent: []byte("news")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000,
+		Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{make([]byte, 16)}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.send(a, b, "a letter")
+	w.pass(a, 10*time.Second)
+	a.svc.Wait()
+	// the letter, the news, then the receipt
+	if m := l.marked(n); m != "lpl" {
+		t.Fatalf("sent %q", m)
+	}
+}
+
 // byHand is a clock that moves when told to.
 type byHand struct {
 	at     time.Time
