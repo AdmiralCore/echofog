@@ -118,7 +118,7 @@ func TestStrangerManifestAndHeartbeatAtEpochPlusOneAreRefused(t *testing.T) {
 // is taken: it is the log that refuses the first.
 func TestDoorHeartbeatFromAnAccountTheLogDropsIsRefused(t *testing.T) {
 	h := newDoorHarness(t)
-	_, nodes := doorRoom(t, h, 3)
+	m, nodes := doorRoom(t, h, 3)
 	starter, a, b := nodes[0], nodes[1], nodes[2]
 	joinAsStarter(t, h, starter)
 	h.seat(t, starter, a)
@@ -137,6 +137,8 @@ func TestDoorHeartbeatFromAnAccountTheLogDropsIsRefused(t *testing.T) {
 	h.log.mu.Lock()
 	delete(h.log.members, bacc.node) // b's account left the group; the call layer has not heard yet
 	h.log.mu.Unlock()
+	holdTicks(t, m, nodes...)
+	silentFor(a, time.Minute)
 	bs := b.cm.signer.(*testSigner)
 	heartbeat := func(e uint64) {
 		env, err := signaling.EncodeSignedSignal(bs, signaling.ActionCoordinatorHeartbeat, h.callID, b.id, e, signaling.CoordinatorHeartbeatPayload{})

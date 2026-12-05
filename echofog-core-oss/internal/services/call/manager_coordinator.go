@@ -194,8 +194,10 @@ func (m *CallManager) becomeCoordinatorLocked(room *ActiveRoomState, now time.Ti
 	}
 
 	room.memberSeen = make(map[types.PeerID]time.Time, len(room.ConnectedPeers))
+	room.takenOver = map[types.PeerID]bool{}
 	for p := range room.ConnectedPeers {
 		if room.suspects[p] || p == old {
+			room.takenOver[p] = true
 			delete(room.ConnectedPeers, p)
 			continue
 		}
@@ -249,6 +251,9 @@ func (m *CallManager) becomeCoordinatorLocked(room *ActiveRoomState, now time.Ti
 func (m *CallManager) setCoordinatorLocked(room *ActiveRoomState, leader types.PeerID, epoch uint64, now time.Time) {
 	changed := leader != room.Coordinator
 	wasCoordinator := room.IsCoordinator
+	if changed && wasCoordinator && leader != m.selfID {
+		m.handOverLocked(room, leader, max(epoch, 1))
+	}
 	room.Coordinator = leader
 	room.IsCoordinator = leader == m.selfID
 	if epoch > room.Epoch {
@@ -790,7 +795,9 @@ func (m *CallManager) memberTickLocked(room *ActiveRoomState, now time.Time) {
 		// it: give it time to hear the join before leading the call alone again
 		coordWait *= rejoinGrace
 	}
-	if silent > coordWait/2 && now.Sub(room.lastPing) >= pingInterval {
+	// probe well before a claim of somebody else would be taken (maySucceedLocked): floods may be lost on the way
+	// while the coordinator itself answers
+	if silent > coordWait/4 && now.Sub(room.lastPing) >= pingInterval {
 		room.lastPing = now
 		m.debugOnce("ping", "Coordinator quiet, probing it", "coordinator", calllog.Peer(room.Coordinator), "silent", silent.Round(time.Millisecond).String())
 		m.sendLocked(room, room.Coordinator, signaling.ActionPing, nil)

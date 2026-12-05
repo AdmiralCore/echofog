@@ -99,8 +99,10 @@ func TestCoordinatorRoomSyncAtAHigherEpochIsTaken(t *testing.T) {
 // A member of the call that claims the lead with an epoch far ahead of ours is refused: one signal would put the
 // lead out of everybody's reach. A claim within the bound is taken (a takeover the others did not hear yet).
 func TestRoomSyncFarAheadIsRefused(t *testing.T) {
-	nodes, signers, _ := signedRoom(t, 3)
+	nodes, signers, m := signedRoom(t, 3)
+	holdTicks(t, m, nodes...)
 	member := nodes[1]
+	silentFor(member, time.Minute) // a claim is judged at all only with our coordinator silent (SEC-CALL-3)
 	_, epoch := roomEpoch(member)
 	far := epoch + maxEpochLead + 1
 	sendSigned(t, member.cm, signers[2], nodes[2].id, signaling.ActionRoomSync, far, forgedRoomSync(nodes[2].id, far, member.id))
@@ -119,7 +121,7 @@ func TestRoomSyncFarAheadIsRefused(t *testing.T) {
 // room_sync, although the call layer has not dropped it yet.
 func TestDoorRoomSyncFromAnAccountTheLogDropsIsRefused(t *testing.T) {
 	h := newDoorHarness(t)
-	_, nodes := doorRoom(t, h, 3)
+	m, nodes := doorRoom(t, h, 3)
 	starter, a, b := nodes[0], nodes[1], nodes[2]
 	joinAsStarter(t, h, starter)
 	h.seat(t, starter, a)
@@ -138,6 +140,8 @@ func TestDoorRoomSyncFromAnAccountTheLogDropsIsRefused(t *testing.T) {
 	h.log.mu.Lock()
 	delete(h.log.members, bacc.node) // b's account left the group; the call layer has not heard yet
 	h.log.mu.Unlock()
+	holdTicks(t, m, nodes...)
+	silentFor(a, time.Minute)
 	bs := b.cm.signer.(*testSigner)
 	_, epoch := roomEpoch(a)
 	env, err := signaling.EncodeSignedSignal(bs, signaling.ActionRoomSync, h.callID, b.id, epoch+1, forgedDoorSync(h.callID, b.id, epoch+1, a.id))
@@ -304,8 +308,10 @@ func TestLateJoinerSpeaksTheRoomsKeyAtOnce(t *testing.T) {
 // sender the coordinator too. A member that claims it with an epoch far ahead is refused by each of them, or the bound on
 // room_sync would only move the attack to another signal.
 func TestLeadClaimsFarAheadAreRefusedOnEverySignal(t *testing.T) {
-	nodes, signers, _ := signedRoom(t, 3)
+	nodes, signers, m := signedRoom(t, 3)
+	holdTicks(t, m, nodes...)
 	member := nodes[1]
+	silentFor(member, time.Minute)
 	claimant, cs := nodes[2].id, signers[2]
 	_, epoch := roomEpoch(member)
 	far := epoch + maxEpochLead + 1

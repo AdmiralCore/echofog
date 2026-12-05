@@ -160,8 +160,14 @@ func (m *CallManager) mayLeadLocked(room *ActiveRoomState, id types.PeerID) bool
 	if !m.knownInCallLocked(room, id) {
 		return false
 	}
-	if id == room.Coordinator || !isDoorCall(room) || m.doors.env == nil {
-		return true // the coordinator we follow is not judged again by a log replica that may lag behind its seats
+	// the coordinator we follow is not judged again by a log replica that may lag behind its seats
+	return id == room.Coordinator || m.logLetsLeadLocked(room, id)
+}
+
+// logLetsLeadLocked says whether the group log of a call with a door, if this node holds it, lets id speak.
+func (m *CallManager) logLetsLeadLocked(room *ActiveRoomState, id types.PeerID) bool {
+	if !isDoorCall(room) || m.doors.env == nil {
+		return true
 	}
 	cfg, ok := m.doors.env.Door(room.CallID)
 	if !ok || cfg.CallID != room.CallID || cfg.Log == nil || !cfg.Log.HasLog() {
@@ -196,8 +202,8 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		if m.tooFarAheadLocked(room, env.Sender, manifest.Epoch) {
 			return m.rejectLocked(room, env, "epoch too far ahead", true)
 		}
-		if !m.authorityLocked(room, env.Sender, manifest.Epoch) {
-			return m.rejectLocked(room, env, "stale epoch", false)
+		if why, ok := m.takesClaimLocked(room, env.Sender, manifest.Epoch, len(manifest.Profiles), now); !ok {
+			return m.rejectLocked(room, env, why, false)
 		}
 		m.applyVoiceManifestLocked(room, &manifest, now)
 		return true
@@ -219,6 +225,19 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			var other signaling.CoordinatorHeartbeatPayload
 			read := decodePayload(env.Payload, &other) == nil
 			switch {
+			case room.IsCoordinator && !m.aloneLocked(room):
+				// we have members: the sender's half is only as large as what we lost
+				if !m.halfLocked(room, env.Sender, env.Epoch, other.Members) {
+					if read && other.Members > 0 {
+						// answer with our own heartbeat, which reaches the half it leads: floods do not
+						// cross a split, but this one is sent to the claimant directly
+						m.sendLocked(room, env.Sender, signaling.ActionCoordinatorHeartbeat, m.coordinatorHeartbeatLocked(room))
+					}
+					return m.rejectLocked(room, env, "a half no larger than what we lost yields to us", false)
+				}
+				m.yieldLocked(room, env.Sender, env.Epoch, now)
+			case !room.IsCoordinator && !m.maySucceedLocked(room, env.Sender, now):
+				return m.rejectLocked(room, env, "our coordinator is still heard", false)
 			case m.aloneLocked(room) && other.Members == 1 && !m.authorityLocked(room, env.Sender, env.Epoch):
 				// two coordinators, each alone (a blackout split the call): the one with the
 				// higher epoch, or the lower ID on a tie, keeps it; that one is us, and the other
@@ -230,22 +249,12 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 			case read && other.Members > 0 && other.Members < len(room.ConnectedPeers):
 				// an election ran on a node cut off from the call: its half is smaller than the
 				// one we kept. The smaller half yields; taking its claim would make the two
-				// halves swap the lead and the call would not become one room again. Answer with
-				// our own heartbeat, which reaches the half it leads: floods do not cross the
-				// split, but this one is sent to the claimant directly.
-				if room.IsCoordinator {
-					m.sendLocked(room, env.Sender, signaling.ActionCoordinatorHeartbeat, m.coordinatorHeartbeatLocked(room))
-				}
+				// halves swap the lead and the call would not become one room again.
 				return m.rejectLocked(room, env, "a smaller half yields to us", false)
 			case read && other.Members > len(room.ConnectedPeers):
 				// the sender kept strictly more members: its half is the call, ours is the
-				// splinter. A member follows the larger half; a coordinator of the smaller one
-				// yields to it and asks to be taken in, whatever its epoch.
-				if room.IsCoordinator {
-					m.yieldLocked(room, env.Sender, env.Epoch, now)
-				} else {
-					m.setCoordinatorLocked(room, env.Sender, env.Epoch, now)
-				}
+				// splinter, whatever the epochs.
+				m.setCoordinatorLocked(room, env.Sender, env.Epoch, now)
 			case !m.authorityLocked(room, env.Sender, env.Epoch):
 				return m.rejectLocked(room, env, "heartbeat from a superseded coordinator", false)
 			default:
@@ -270,8 +279,11 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 
 	case signaling.ActionCoordinatorElection:
 		var leader types.PeerID
-		if decodePayload(env.Payload, &leader) != nil || leader != env.Sender {
-			return m.rejectLocked(room, env, "election not announced by its winner", true) // only the winner may announce its own election
+		if decodePayload(env.Payload, &leader) != nil {
+			return m.rejectLocked(room, env, "malformed", true)
+		}
+		if leader != env.Sender {
+			return m.handedOverLocked(room, env, leader, now)
 		}
 		if !m.mayLeadLocked(room, leader) {
 			return m.rejectLocked(room, env, "election won outside the call", true)
@@ -279,8 +291,9 @@ func (m *CallManager) applyFloodLocked(room *ActiveRoomState, env *signaling.Cal
 		if m.tooFarAheadLocked(room, leader, env.Epoch) {
 			return m.rejectLocked(room, env, "epoch too far ahead", true)
 		}
-		if !m.authorityLocked(room, leader, env.Epoch) {
-			return m.rejectLocked(room, env, "stale epoch", false)
+		// an election says nothing of the half behind it: a coordinator with members waits for the heartbeat
+		if why, ok := m.takesClaimLocked(room, leader, env.Epoch, 0, now); !ok {
+			return m.rejectLocked(room, env, why, false)
 		}
 		m.setCoordinatorLocked(room, leader, env.Epoch, now)
 		return true
@@ -567,12 +580,12 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			m.rejectLocked(room, env, "epoch too far ahead", true)
 			return
 		}
-		if !m.authorityLocked(room, sender, rs.Voice.Epoch) {
+		if why, ok := m.takesClaimLocked(room, sender, rs.Voice.Epoch, len(rs.Voice.Profiles), m.now()); !ok {
 			// A coordinator cut off with nobody left counted its members down on its own, so it
 			// comes back at a higher epoch. The half that kept the others is the call: the lone
 			// half takes its sync even at the older epoch, as it yields to a live heartbeat.
 			if !m.aloneLocked(room) || !m.knownInCallLocked(room, sender) || len(rs.Voice.Profiles) <= len(room.ConnectedPeers) {
-				m.rejectLocked(room, env, "stale epoch", false)
+				m.rejectLocked(room, env, why, false)
 				return
 			}
 		}
