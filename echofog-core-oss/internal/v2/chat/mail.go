@@ -22,6 +22,9 @@ type MailTarget struct {
 	Queue     [16]byte
 	NotAfter  time.Time
 	RelayCard []byte
+	// HS is set where Relay is the node ID of the relay and not its device ID, as in the record of a
+	// member of a space: the handshake key that record names it by. Not kept in a directory.
+	HS []byte
 }
 
 // MailDirectory remembers the queue each contact announced.
@@ -258,7 +261,7 @@ func (d *KVMailDirectory) Get(node [32]byte) (MailTarget, bool) {
 	if json.Unmarshal(raw, &kt) != nil {
 		return MailTarget{}, false
 	}
-	return MailTarget{kt.Relay, kt.Queue, time.Unix(kt.NotAfter, 0), kt.RelayCard}, true
+	return MailTarget{Relay: kt.Relay, Queue: kt.Queue, NotAfter: time.Unix(kt.NotAfter, 0), RelayCard: kt.RelayCard}, true
 }
 
 func (d *KVMailDirectory) Delete(node [32]byte) {
