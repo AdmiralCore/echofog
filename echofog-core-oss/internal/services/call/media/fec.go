@@ -18,7 +18,8 @@ import (
 // rebuilt fragment is the sealed one, and it is authenticated like any other before it is relayed or played.
 
 const (
-	// rsShare is the parity a stream goes out with, a share of its fragments; every block gets one parity at least.
+	// rsShare is the parity a stream goes out with until one is set for it (SetParityShare), a share of its fragments;
+	// at any share above none every block gets one parity at least.
 	rsShare = 0.10
 
 	fecClasses     = 3                      // layer classes of a layered stream, each its own blocks

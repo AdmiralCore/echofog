@@ -286,10 +286,37 @@ type rsSender struct {
 	mu      sync.Mutex
 	blocks  map[fecKey]*rsOpen
 	layered map[string]bool
+	shares  map[string]float64 // the share set for a stream, instead of the one asked with
 }
 
 func newRSSender() *rsSender {
-	return &rsSender{blocks: map[fecKey]*rsOpen{}, layered: map[string]bool{}}
+	return &rsSender{blocks: map[fecKey]*rsOpen{}, layered: map[string]bool{}, shares: map[string]float64{}}
+}
+
+func (s *rsSender) setShare(streamID string, share float64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shares[streamID] = share
+}
+
+// share is the share set for a stream, def with none.
+func (s *rsSender) share(streamID string, def float64) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.shareLocked(streamID, def)
+}
+
+func (s *rsSender) shareLocked(streamID string, def float64) float64 {
+	if v, ok := s.shares[streamID]; ok {
+		return v
+	}
+	return def
+}
+
+func (s *rsSender) forget(streamID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.shares, streamID)
 }
 
 // closeLocked ends a block and returns its parities at share.
@@ -299,7 +326,7 @@ func (s *rsSender) closeLocked(k fecKey, share float64) (out []rsOut) {
 	if b == nil {
 		return nil
 	}
-	m := rsCount(len(b.members), share)
+	m := rsCount(len(b.members), s.shareLocked(k.streamID, share))
 	if m == 0 {
 		return nil
 	}
