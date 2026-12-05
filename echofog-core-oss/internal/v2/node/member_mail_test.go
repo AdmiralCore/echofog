@@ -22,7 +22,7 @@ func (spaceOf) Member([32]byte) bool { return true }
 func (s spaceOf) TakeMember(_ context.Context, _ [32]byte, m *chatpb.PersonalMessageProto) error {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
-	s.n.texts = append(s.n.texts, m.GetText())
+	s.n.texts = append(s.n.texts, string(m.GetConvEvent()))
 	return nil
 }
 
@@ -80,7 +80,7 @@ func TestALetterToAnAbsentMemberLiesDownOnTheAnchorItsRecordNames(t *testing.T) 
 	waitFor(t, 20*time.Second, "the letter in the mailbox", func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err = a.rt.Chat().SendMember(ctx, to, &chatpb.PersonalMessageProto{Text: "to a member"}); err != nil {
+		if err = a.rt.Chat().SendMember(ctx, to, &chatpb.PersonalMessageProto{ConvEvent: []byte("to a member")}); err != nil {
 			t.Log(err)
 		}
 		return err == nil
