@@ -1510,6 +1510,18 @@ function logArrived(k, m) {
   logChanged(k, m, ...(root ? [root] : []));
 }
 // a seeded reaction carries the time of each person, so the dev preview can show a combo
+// the totals of a mock poll, as the core's Render makes them
+const tallyPoll = (m, self) => {
+  const d = m.pollDef;
+  const options = d.options.map((text) => ({ text, count: 0, by: [] }));
+  let voters = 0;
+  for (const [who, ch] of Object.entries(d.votes)) {
+    if (!ch.length) continue;
+    voters++;
+    for (const i of ch) { options[i].count++; options[i].by.push(who); }
+  }
+  return { question: d.question, options, multi: d.multi, closed: d.closed, voters, mine: d.votes[self] || undefined };
+};
 const reactWith = (m, emoji, ...by) => {
   const at = {};
   const t0 = Date.now() - by.length * 5000;
@@ -1817,6 +1829,34 @@ Object.assign(impl, {
     meta.fwd ||= { from: m.mine ? 'me' : String(m.author || '').slice(0, 8) };
     return impl.ChatSend(dst, { text: m.text, replyTo: '', thread: '', metadata: JSON.stringify(meta) });
   },
+  // polls: the mock tallies like the core (the latest vote of a person, none after the close)
+  ChatPollSend: (ref, req) => {
+    const c = chatOf(ref);
+    const k = keyOf(ref);
+    if (!req.question || (req.options || []).length < 2 || req.options.length > 10) throw new Error('bad poll');
+    const m = lmsg(k, { text: req.question, channel: ref.channel || undefined });
+    m.pollDef = { question: req.question, options: req.options, multi: !!req.multi, votes: {}, closed: false };
+    m.poll = tallyPoll(m, SELF);
+    c.msgs.push(m);
+    logChanged(k, m);
+    return shown(c, m);
+  },
+  ChatPollVote: (ref, id, choices) => {
+    const m = find(chatOf(ref), id);
+    if (!m.pollDef || m.pollDef.closed) return null;
+    m.pollDef.votes[SELF] = choices;
+    m.poll = tallyPoll(m, SELF);
+    logChanged(keyOf(ref), m);
+    return null;
+  },
+  ChatPollClose: (ref, id) => {
+    const m = find(chatOf(ref), id);
+    if (!m.mine || !m.pollDef) throw new Error('not allowed');
+    m.pollDef.closed = true;
+    m.poll = tallyPoll(m, SELF);
+    logChanged(keyOf(ref), m);
+    return null;
+  },
   ChatPin: (ref, id, on) => {
     const c = chatOf(ref);
     if (!c.upgraded && ref.kind === 'group') throw new Error(NOT_UPGRADED);
@@ -2012,7 +2052,7 @@ if (BRIDGE) {
   const base = 'http://127.0.0.1:' + BRIDGE;
   const BRIDGED = ['GetMyID', 'GetMyPubKey', 'GetContacts', 'GetBlockedPeers', 'GetMessageRequests', 'AcceptMessageRequest',
     'DismissMessageRequest', 'DismissAllMessageRequests', 'BlockPeer', 'UnblockPeer', 'ListGroups', 'ListGroupMembers', 'GetGroupInvite', 'SetGroupRole',
-    'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatSendVoice', 'ChatVoiceClip', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatForward', 'ChatMarkRead',
+    'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatSendVoice', 'ChatVoiceClip', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatPollSend', 'ChatPollVote', 'ChatPollClose', 'ChatForward', 'ChatMarkRead',
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
     'InviteToCall', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',

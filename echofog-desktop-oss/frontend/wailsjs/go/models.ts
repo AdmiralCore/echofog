@@ -2500,6 +2500,28 @@ export namespace node {
 	        this.city = source["city"];
 	    }
 	}
+	export class PollRequest {
+	    question: string;
+	    options: string[];
+	    multi: boolean;
+	    closesAt?: number;
+	    replyTo?: string;
+	    thread?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PollRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.question = source["question"];
+	        this.options = source["options"];
+	        this.multi = source["multi"];
+	        this.closesAt = source["closesAt"];
+	        this.replyTo = source["replyTo"];
+	        this.thread = source["thread"];
+	    }
+	}
 	export class SendRequest {
 	    text: string;
 	    replyTo?: string;

@@ -59,6 +59,18 @@ func (n *NodeApi) ChatPin(ref ChatRef, id string, on bool) error {
 	return n.chatDomain().ChatPin(ref, id, on)
 }
 
+func (n *NodeApi) ChatPollSend(ref ChatRef, req PollRequest) (ChatMessage, error) {
+	return n.chatDomain().ChatPollSend(ref, req)
+}
+
+func (n *NodeApi) ChatPollVote(ref ChatRef, id string, choices []int) error {
+	return n.chatDomain().ChatPollVote(ref, id, choices)
+}
+
+func (n *NodeApi) ChatPollClose(ref ChatRef, id string) error {
+	return n.chatDomain().ChatPollClose(ref, id)
+}
+
 func (n *NodeApi) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	return n.chatDomain().ChatPins(ref)
 }

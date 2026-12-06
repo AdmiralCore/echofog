@@ -216,7 +216,7 @@ func check(e *Event) error {
 		return errors.New("bad signature size")
 	}
 	switch e.Kind {
-	case KindEdit, KindDelete, KindReact, KindPin:
+	case KindEdit, KindDelete, KindReact, KindPin, KindPollVote, KindPollClose:
 		if len(e.Target) == 0 {
 			return errors.New("operation without a target")
 		}
@@ -230,7 +230,7 @@ func check(e *Event) error {
 // KnownKind reports whether this build has a view of events of kind k.
 func KnownKind(k uint32) bool {
 	switch k {
-	case KindMsg, KindEdit, KindDelete, KindReact, KindPin, KindMember, KindChannel, KindThread, KindProfile, KindClose, KindPixel, KindAvatar, KindSound, KindReach, KindMemberKeys, KindGroupMeta, KindMemberProfile, KindGroupLook:
+	case KindMsg, KindEdit, KindDelete, KindReact, KindPin, KindMember, KindChannel, KindThread, KindProfile, KindClose, KindPixel, KindAvatar, KindSound, KindReach, KindMemberKeys, KindGroupMeta, KindMemberProfile, KindGroupLook, KindPollVote, KindPollClose:
 		return true
 	}
 	return false
