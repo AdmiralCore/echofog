@@ -1541,8 +1541,8 @@ node writes the first kind to its journal. While nothing cuts the author, both c
 
 **What a removal saw.** A removal, a ban and a role change carry `MemberBody.seen`: the **heads of the
 target's chains** the actor holds as full hashes (events of the target no held event of theirs names as `prev`), at
-most 16, the highest numbers first when there are more. An empty `seen` means the actor held nothing
-of the target. A body with more than 16 is refused. (`upto_seq` is no longer used by removals and
+most 64 (one for each lane, §10.1), the highest numbers first when there are more. An empty `seen` means the actor held nothing
+of the target. A body with more than 64 is refused. (`upto_seq` is no longer used by removals and
 bans; a timeout still uses it.)
 
 **The causal past** of `seen` is every event reached from its hashes by following `prev` through events of
@@ -1567,8 +1567,8 @@ not count. It cannot be placed back where the lost right was still held.
 saw. The same holds for a removal by somebody who holds nothing of the target (everything of theirs
 falls, on every copy) and for a leaving signed by a device that lost its older chains. While a copy lacks
 a link, it does not count what lies behind it, so copies agree once they hold the same events.
-A member let in again more than 16 times has more chains than `seen` holds, and a later removal
-keeps the newest 16. A role definition that takes rights from a role carries no `seen`. Events signed
+A member with more than 64 chains (lanes, and times let in again) has more than `seen` holds, and a later removal
+keeps the newest 64. A role definition that takes rights from a role carries no `seen`. Events signed
 by a build without `prev` are in no chain: after a cut of their author they do not count.
 
 **Ownership does not move.** In a group with a start, an event that gives the role `owner` (a role

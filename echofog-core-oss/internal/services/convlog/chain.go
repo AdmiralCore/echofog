@@ -17,8 +17,8 @@ import (
 // (MemberBody.seen), so what the remover saw is told apart from whatever the removed one signs
 // afterwards, wherever they place it and however they number it.
 
-// maxSeen bounds the heads a removal names.
-const maxSeen = 16
+// maxSeen bounds the heads a removal names: one for every lane an author can have.
+const maxSeen = maxLane + 1
 
 // link is one step of a chain: what the event with full hash names as the one before it.
 type link struct {
