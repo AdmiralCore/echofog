@@ -109,6 +109,7 @@ type Engine struct {
 	wide *ratelimit.Keyed[[32]byte]
 
 	mu      sync.Mutex
+	told    sync.Mutex                // orders Waits before Waited (waiting.go)
 	byNode  map[[32]byte][32]byte     // node ID -> public key, as far as learned
 	byID    map[types.PeerID][32]byte // peer id -> public key
 	passed  map[string]bool           // events already passed on, bounded

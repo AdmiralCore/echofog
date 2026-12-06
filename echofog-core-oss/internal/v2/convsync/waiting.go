@@ -54,11 +54,20 @@ func (e *Engine) WaitingLetters() int {
 	return len(e.parked.list)
 }
 
+// WaitHooks are the Waits and Waited the engine was composed with.
+func (e *Engine) WaitHooks() (func([32]byte, string), func([32]byte, string, bool)) {
+	return e.cfg.Waits, e.cfg.Waited
+}
+
 // park keeps a letter that found no card; false: too many wait already.
 func (e *Engine) park(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageProto, unsent func()) bool {
+	// told is held from before the letter can be seen by a round until the owner knows that it waits, so that the
+	// end of the wait is never told before its beginning. It is taken before e.mu, never under it.
+	e.told.Lock()
 	e.mu.Lock()
 	if e.stopped || len(e.parked.list) >= maxParked {
 		e.mu.Unlock()
+		e.told.Unlock()
 		return false
 	}
 	event := eventOf(pm)
@@ -73,6 +82,7 @@ func (e *Engine) park(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageP
 	if event != "" && e.cfg.Waits != nil {
 		e.cfg.Waits(node, event)
 	}
+	e.told.Unlock()
 	if first {
 		e.after(retryFirst, e.retryTimer)
 	}
@@ -180,7 +190,9 @@ func (e *Engine) tryParked(list []*parkedLetter) (keep []*parkedLetter) {
 // waited is the end of the wait of a letter: it went, or it is let go.
 func (e *Engine) waited(p *parkedLetter, sent bool) {
 	if p.event != "" && e.cfg.Waited != nil {
+		e.told.Lock() // after the Waits of this letter (park)
 		e.cfg.Waited(p.node, p.event, sent)
+		e.told.Unlock()
 	}
 	if !sent && p.unsent != nil {
 		p.unsent()
