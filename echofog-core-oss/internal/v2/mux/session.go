@@ -287,6 +287,9 @@ type Session struct {
 	// and the instant the next padding-only frame is due.
 	idlePadGap time.Duration
 	idlePadAt  time.Time
+	// the background (SetBackgroundKeepalive): adaptive keepalive, no idle padding
+	bgOn bool
+	bgKA bgKeepalive
 	// The quiet window of the padding train: while the session carries no data, padding stops
 	// for a random while, then resumes (wire.md §6.4, §9).
 	idlePadPauseUntil time.Time
@@ -466,7 +469,7 @@ func (s *Session) attachPath(id uint64, kind PathKind, g *Guard, control RawStre
 	// native streams (QUIC) seals each stream as its own pipe (wire.md §8.5).
 	rc, carrierSeals := g.c.(interface{ StartSealing(*Sealer, uint64) })
 	p.pipeSeal = p.sealed && !carrierSeals
-	p.keepalive = s.drawKeepalive()
+	p.keepalive = s.drawKeepalive() // the background interval is taken at the first tick
 	p.touchRecv()
 	p.ctrl = s.newStream(p, control, true, true)
 	p.ctrl.wmu.Lock()
@@ -545,6 +548,15 @@ func (s *Session) trimStandby() {
 			return
 		}
 	}
+}
+
+// keepaliveGapLocked (s.mu held) is the idle gap of the next keepalive PING: the adaptive one in
+// the background, else a draw of the spec range.
+func (s *Session) keepaliveGapLocked() time.Duration {
+	if s.bgOn {
+		return s.bgKA.next()
+	}
+	return s.drawKeepalive()
 }
 
 func (s *Session) drawKeepalive() time.Duration {
@@ -1499,8 +1511,12 @@ func (s *Session) tick(now time.Time) {
 		if ls := now.Sub(lastSend); ls < idle {
 			idle = ls
 		}
+		bgGap := time.Duration(0) // the idle gap of a keepalive PING in the background: what it teaches
 		if idle >= p.keepalive {
-			p.keepalive = s.drawKeepalive()
+			if s.bgOn && !calling {
+				bgGap = p.keepalive
+			}
+			p.keepalive = s.keepaliveGapLocked()
 			probe = true
 		}
 		s.mu.Unlock()
@@ -1518,7 +1534,10 @@ func (s *Session) tick(now time.Time) {
 			go func(p *path) {
 				ctx, cancel := context.WithTimeout(context.Background(), tm.PathDead)
 				defer cancel()
-				s.ping(ctx, p)
+				_, err := s.ping(ctx, p)
+				if bgGap > 0 {
+					s.bgLearn(bgGap, err == nil)
+				}
 			}(p)
 		}
 	}
@@ -1535,7 +1554,7 @@ func (s *Session) tick(now time.Time) {
 func (s *Session) idlePaddingDue(now time.Time) (bool, *path, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.goingAway || s.cfg.IdlePad == nil ||
+	if s.closed || s.goingAway || s.cfg.IdlePad == nil || s.bgOn ||
 		!s.features[frame.FeatureIdlePadding] || s.active == nil {
 		return false, nil, 0
 	}

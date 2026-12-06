@@ -650,3 +650,60 @@ func eventually(d time.Duration, cond func() bool) bool {
 	}
 	return cond()
 }
+
+// TestRuntimeBackgroundStandbyKeepsMailboxRelaysAndSlowsTheirKeepalive: standby keeps every mailbox
+// relay session (not just one), closes the others, and puts the kept ones on the background
+// keepalive; back in the foreground they are on the normal one again.
+func TestRuntimeBackgroundStandbyKeepsMailboxRelaysAndSlowsTheirKeepalive(t *testing.T) {
+	qMail1, qMail2, qPlain := newCarrierQueue(), newCarrierQueue(), newCarrierQueue()
+	mailbox := func(c *cards.Config) { c.Flags = objects.FlagMailbox }
+	bMail1 := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qMail1}, nil, mailbox, nil)
+	bMail2 := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qMail2}, nil, mailbox, nil)
+	bPlain := newTestNode(t, cards.Visible, true, []carrier.Listener{qPlain}, nil)
+	events := &captureEvents{}
+	a := newTestNode(t, cards.Hidden, false, nil, events)
+	bMail1.start(t)
+	bMail2.start(t)
+	bPlain.start(t)
+	a.start(t)
+	mail1, _ := dialTo(t, a, bMail1, qMail1)
+	mail2, _ := dialTo(t, a, bMail2, qMail2)
+	plain, _ := dialTo(t, a, bPlain, qPlain)
+
+	if err := a.rt.SetBackground(node.BackgroundStandby); err != nil {
+		t.Fatalf("SetBackground: %v", err)
+	}
+	waitClosed(t, plain)
+	if closedWithinS(mail1, time.Second) || closedWithinS(mail2, time.Second) {
+		t.Fatal("standby closed a mailbox relay session")
+	}
+	if !mail1.BackgroundKeepalive() || !mail2.BackgroundKeepalive() {
+		t.Fatal("the kept sessions are not on the background keepalive")
+	}
+	if e, ok := events.last(node.EventBackground); !ok || e.Background != node.BackgroundStandby || e.Closed != 1 {
+		t.Fatalf("background event payload %+v, want standby with 1 closed session", e)
+	}
+	if err := a.rt.SetBackground(node.BackgroundForeground); err != nil {
+		t.Fatal(err)
+	}
+	if mail1.BackgroundKeepalive() || mail2.BackgroundKeepalive() {
+		t.Fatal("the foreground left a session on the background keepalive")
+	}
+}
+
+// A session that is dialled while the node is in standby (the anchor after a network change) starts
+// on the background keepalive.
+func TestRuntimeBackgroundStandbyTakesNewSessions(t *testing.T) {
+	q := newCarrierQueue()
+	b := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{q}, nil, func(c *cards.Config) { c.Flags = objects.FlagMailbox }, nil)
+	a := newTestNode(t, cards.Hidden, false, nil, nil)
+	b.start(t)
+	a.start(t)
+	if err := a.rt.SetBackground(node.BackgroundStandby); err != nil {
+		t.Fatalf("SetBackground: %v", err)
+	}
+	s, _ := dialTo(t, a, b, q)
+	if !s.BackgroundKeepalive() {
+		t.Fatal("a session dialled in standby is not on the background keepalive")
+	}
+}
