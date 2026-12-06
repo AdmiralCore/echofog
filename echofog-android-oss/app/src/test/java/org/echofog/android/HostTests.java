@@ -1042,11 +1042,17 @@ public final class HostTests {
             });
             final boolean[] up = {false};
             final java.util.List<String> done = new java.util.ArrayList<>();
+            final boolean[] refuses = {false};
             NoticeQueue.Core core = new NoticeQueue.Core() {
                 @Override
+                public boolean running() {
+                    return up[0];
+                }
+
+                @Override
                 public void reply(String kind, String chat, String channel, String thread, String text) throws Exception {
-                    if (!up[0]) {
-                        throw new Exception("not started");
+                    if (!up[0] || refuses[0]) {
+                        throw new Exception("not done");
                     }
                     done.add("reply " + kind + " " + chat + " " + text);
                 }
@@ -1059,14 +1065,20 @@ public final class HostTests {
                     done.add("read " + chat + " " + msg);
                 }
             };
-            check(!queue.run(new NoticeQueue.Action(true, "dm", "c1", "", "", "a,b\nsecond"), core), "kept");
-            check(!queue.run(new NoticeQueue.Action(false, "dm", "c1", "", "m9", ""), core), "kept too");
+            same(queue.run(new NoticeQueue.Action(true, "dm", "c1", "", "", "a,b\nsecond"), core), NoticeQueue.Done.LATER, "kept");
+            same(queue.run(new NoticeQueue.Action(false, "dm", "c1", "", "m9", ""), core), NoticeQueue.Done.LATER, "kept too");
             queue.flush(core);
             check(done.isEmpty() && !kept[0].isEmpty(), "still waits");
             up[0] = true;
             queue.flush(core);
             queue.flush(core);
             same(done, java.util.Arrays.asList("reply dm c1 a,b\nsecond", "read c1 m9"), "once, in order, the text whole");
+            refuses[0] = true;
+            same(queue.run(new NoticeQueue.Action(true, "dm", "c1", "", "", "no right"), core), NoticeQueue.Done.FAILED, "refused");
+            check(kept[0].isEmpty(), "a refusal of a running core is not kept");
+            queue.add(new NoticeQueue.Action(true, "dm", "c1", "", "", "waited"));
+            same(queue.flush(core).get(0).text, "waited", "a refusal at the flush is told");
+            check(kept[0].isEmpty(), "and not repeated at every start");
         });
     }
 

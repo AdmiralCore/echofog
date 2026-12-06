@@ -11,7 +11,6 @@ import android.graphics.drawable.Icon;
 import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
-import android.service.notification.StatusBarNotification;
 
 /**
  * One notification per chat, with "Read". Unless the user chose names and text it says "New message"
@@ -67,6 +66,26 @@ final class MessageNotice {
             return;
         }
         post(context, chat, Notification.FLAG_ONLY_ALERT_ONCE);
+    }
+
+    /** The core refused a reply: its words stay in the notification, so that they are not lost. */
+    static void notSent(Context context, String key, String text) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = messages(context);
+        manager.createNotificationChannel(channel);
+        manager.notify(ChatNotices.idOf(key), new Notification.Builder(context, channel.getId())
+                .setSmallIcon(R.drawable.ic_stat)
+                .setContentTitle(context.getString(R.string.notice_not_sent))
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(new Notification.Builder(context, channel.getId())
+                        .setSmallIcon(R.drawable.ic_stat)
+                        .setContentTitle(context.getString(R.string.notice_not_sent))
+                        .build())
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(true)
+                .build());
     }
 
     private static NotificationChannel messages(Context context) {
@@ -190,11 +209,5 @@ final class MessageNotice {
         manager.cancel(MESSAGE_ID);
         manager.cancel(REQUEST_ID);
         manager.cancel(MENTION_ID);
-        CHATS.clear();
-        for (StatusBarNotification shown : manager.getActiveNotifications()) {
-            if (shown.getId() >= ChatNotices.FIRST_ID) {
-                manager.cancel(shown.getId());
-            }
-        }
     }
 }

@@ -100,4 +100,5 @@
     <string name="notice_read">Read</string>
     <string name="notice_me">Me</string>
     <string name="notice_send_later">Will be sent when the app starts</string>
+    <string name="notice_not_sent">Not sent</string>
 </resources>

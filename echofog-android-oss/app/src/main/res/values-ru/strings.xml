@@ -100,4 +100,5 @@
     <string name="notice_read">Прочитано</string>
     <string name="notice_me">Я</string>
     <string name="notice_send_later">Отправка после запуска</string>
+    <string name="notice_not_sent">Не отправлено</string>
 </resources>

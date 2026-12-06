@@ -16,6 +16,11 @@ public class NoticeReceiver extends BroadcastReceiver {
 
     static final NoticeQueue.Core CORE = new NoticeQueue.Core() {
         @Override
+        public boolean running() {
+            return CoreHost.get().running();
+        }
+
+        @Override
         public void reply(String kind, String chat, String channel, String thread, String text) throws Exception {
             Mobile.notifyReply(kind, chat, channel, thread, text);
         }
@@ -26,7 +31,17 @@ public class NoticeReceiver extends BroadcastReceiver {
         }
     };
 
-    static NoticeQueue queue(Context context) {
+    /** Sends what waited for the start; what the core refuses is said in its chat's notification. */
+    static void flush(Context context) {
+        for (NoticeQueue.Action refused : queue(context).flush(CORE)) {
+            if (refused.reply) {
+                MessageNotice.notSent(context, refused.kind + "|" + refused.chat + "|" + refused.channel, refused.text);
+            }
+        }
+    }
+
+    /** One for the process: two over the same preferences would lose or repeat an answer. */
+    static synchronized NoticeQueue queue(Context context) {
         SharedPreferences kept = context.getApplicationContext().getSharedPreferences("notice-queue", Context.MODE_PRIVATE);
         return SHARED != null ? SHARED : (SHARED = new NoticeQueue(new NoticeQueue.Kept() {
             @Override
@@ -64,11 +79,15 @@ public class NoticeReceiver extends BroadcastReceiver {
         PendingResult done = goAsync();
         new Thread(() -> {
             try {
-                boolean sent = queue(app).run(action, CORE);
+                NoticeQueue.Done result = queue(app).run(action, CORE);
                 if (!reply) {
-                    MessageNotice.forget(app, key);
+                    if (result != NoticeQueue.Done.FAILED) {
+                        MessageNotice.forget(app, key);
+                    }
+                } else if (result == NoticeQueue.Done.FAILED) {
+                    MessageNotice.notSent(app, key, action.text);
                 } else {
-                    MessageNotice.answered(app, key, action.text, sent);
+                    MessageNotice.answered(app, key, action.text, result == NoticeQueue.Done.SENT);
                 }
             } finally {
                 done.finish();

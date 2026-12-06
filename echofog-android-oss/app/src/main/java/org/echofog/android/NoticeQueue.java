@@ -17,11 +17,22 @@ final class NoticeQueue {
         void write(String value);
     }
 
-    /** What one action does with the core; it throws while the core cannot. */
+    /** What one action does with the core; it throws when it was not done. */
     interface Core {
+        /** Whether the core runs: what fails while it does will fail again. */
+        boolean running();
+
         void reply(String kind, String chat, String channel, String thread, String text) throws Exception;
 
         void markRead(String kind, String chat, String channel, String msg) throws Exception;
+    }
+
+    enum Done {
+        SENT,
+        /** The core does not run yet: kept until it does. */
+        LATER,
+        /** The core runs and refused (no right to write, a chat that is gone): not kept, the user is told. */
+        FAILED
     }
 
     static final class Action {
@@ -57,14 +68,20 @@ final class NoticeQueue {
         this.kept = kept;
     }
 
-    /** Does the action now; keeps it when the core cannot. Returns whether it was done. */
-    boolean run(Action action, Core core) {
+    /** Does the action now; keeps it only when the core does not run. */
+    Done run(Action action, Core core) {
         try {
             action.run(core);
-            return true;
+            return Done.SENT;
         } catch (Exception e) {
+            if (core.running()) {
+                return Done.FAILED;
+            }
             add(action);
-            return false;
+            if (core.running()) {
+                flush(core); // it came up in between, and its own flush may be over
+            }
+            return Done.LATER;
         }
     }
 
@@ -74,11 +91,15 @@ final class NoticeQueue {
         kept.write(before == null || before.isEmpty() ? line : before + "\n" + line);
     }
 
-    /** Does what waits, in its order; what fails stays, for the next start. */
-    synchronized void flush(Core core) {
+    /**
+     * Does what waits, in its order. What fails while the core runs is dropped and returned, so that the
+     * user is told; otherwise it stays for the next start.
+     */
+    synchronized List<Action> flush(Core core) {
+        List<Action> refused = new ArrayList<>();
         String all = kept.read();
         if (all == null || all.isEmpty()) {
-            return;
+            return refused;
         }
         List<String> left = new ArrayList<>();
         for (String line : all.split("\n")) {
@@ -86,13 +107,19 @@ final class NoticeQueue {
             if (f.length != 6) {
                 continue;
             }
+            Action action = new Action("r".equals(f[0]), unpack(f[1]), unpack(f[2]), unpack(f[3]), unpack(f[4]), unpack(f[5]));
             try {
-                new Action("r".equals(f[0]), unpack(f[1]), unpack(f[2]), unpack(f[3]), unpack(f[4]), unpack(f[5])).run(core);
+                action.run(core);
             } catch (Exception e) {
-                left.add(line);
+                if (core.running()) {
+                    refused.add(action);
+                } else {
+                    left.add(line);
+                }
             }
         }
         kept.write(String.join("\n", left));
+        return refused;
     }
 
     private static String pack(String s) {
