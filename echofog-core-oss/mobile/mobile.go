@@ -101,6 +101,8 @@ type instance struct {
 	cancels []func()
 	// outbox is where the host puts the copies of the files to send (files_outbox.go).
 	outbox string
+	// files is where the received files are kept; the host may be told of one of them (files_save.go).
+	files string
 	// privacy is the choice of who may write and call (screens_privacy.go).
 	privacy *privacySetting
 	// msgs is the shared backend of chats and spaces.
@@ -450,6 +452,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
 	i.outbox = filepath.Join(cfg.DataDir, "outbox")
+	i.files = filepath.Join(cfg.DataDir, "files")
 	kv := i.store.Store(mobileNS)
 	i.privacy = openPrivacy(kv)
 	a.SetMessagePolicy(i.privacy.writers)
