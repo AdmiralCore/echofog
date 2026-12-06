@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -23,6 +25,19 @@ var (
 	// ErrInvite is the one refusal of an invitation: a bad link, a forged one, one that ran out, was
 	// revoked or never existed, the group's ban, all look the same (AD20).
 	ErrInvite = errors.New("app: the invitation does not work")
+	// The refusals below are what is known on this device alone (the form, the term, the way to the
+	// maker); each is an ErrInvite too. What the group's members decide later stays silent (AD20).
+	// ErrInviteBroken: the link is damaged, cut short or not an invitation.
+	ErrInviteBroken = fmt.Errorf("%w: the link is damaged", ErrInvite)
+	// ErrInviteOld: the link is of a group made by an older version, whose id does not commit to the start
+	// of its history (fog_grp_…, not fog_grp2_…); only the one who made it can help, by updating.
+	ErrInviteOld = fmt.Errorf("%w: the group is of an older version", ErrInvite)
+	// ErrInviteExpired: the term of the link is over.
+	ErrInviteExpired = fmt.Errorf("%w: the term is over", ErrInvite)
+	// ErrInviteWay: the way to the maker that the link carries was not taken.
+	ErrInviteWay = fmt.Errorf("%w: the way to the maker was not taken", ErrInvite)
+	// ErrInviteClock: this device's clock and the maker's differ so much that the link's way is refused.
+	ErrInviteClock = fmt.Errorf("%w: the clocks differ", ErrInvite)
 	// ErrNoGroup reports a group this node is not in. A group that does not exist and one this
 	// node never joined look the same.
 	ErrNoGroup = errors.New("app: unknown group")
@@ -433,23 +448,74 @@ func (b *GroupBook) signInvite(g *groups.GroupGenesisManifest, nonce string, exp
 // parseInvite checks a link: its form, the group's genesis and the maker's signature. Whether it
 // has run out is for the caller; every failure is the same ErrInvite.
 func (b *GroupBook) parseInvite(link string) (*invitePayload, error) {
-	link = unwebInvite(strings.TrimSpace(link))
+	var err error = ErrInviteBroken
+	for _, l := range inviteCandidates(link) {
+		var p *invitePayload
+		if p, err = b.parseOne(l); err == nil {
+			return p, nil
+		}
+	}
+	return nil, err
+}
+
+// inviteCandidates are the readings of a pasted text: the link whole (a copy from a bubble or a terminal
+// may carry breaks and spaces inside it), and the first word that starts the link (words may follow it).
+func inviteCandidates(text string) []string {
+	text = strings.TrimSpace(text)
+	if i := strings.Index(text, "echofog-group:"); i > 0 {
+		text = text[i:] // words before the link
+	}
+	fields := strings.Fields(text)
+	if len(fields) < 2 || invitePrefix(fields[0]) == "" && !strings.HasPrefix(fields[0], "https://") {
+		return []string{unwebInvite(text)}
+	}
+	joined := fields[0]
+	for _, f := range fields[1:] {
+		if !isBase64URL(f) {
+			break
+		}
+		joined += f
+	}
+	out := []string{unwebInvite(joined)}
+	if joined != fields[0] {
+		out = append(out, unwebInvite(fields[0]))
+	}
+	return out
+}
+
+func isBase64URL(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// parseOne checks one reading of a link.
+func (b *GroupBook) parseOne(link string) (*invitePayload, error) {
 	prefix := invitePrefix(link)
 	if len(link) > maxInviteLink || prefix == "" {
-		return nil, ErrInvite
+		return nil, ErrInviteBroken
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(link[len(prefix):])
 	if err != nil {
-		return nil, ErrInvite
+		return nil, ErrInviteBroken
 	}
 	var p invitePayload
 	// a group of protocol 2 names the start of its history in its id (services.md §10)
-	if json.Unmarshal(raw, &p) != nil || p.Genesis == nil || len(p.Genesis.Start) == 0 || groups.VerifyGenesis(p.Genesis) != nil {
-		return nil, ErrInvite
+	if json.Unmarshal(raw, &p) != nil || p.Genesis == nil {
+		return nil, ErrInviteBroken
+	}
+	if len(p.Genesis.Start) == 0 && strings.HasPrefix(p.Genesis.GroupID, "fog_grp_") {
+		return nil, ErrInviteOld // a group of an older version: it is read, but not let in
+	}
+	if len(p.Genesis.Start) == 0 || groups.VerifyGenesis(p.Genesis) != nil {
+		return nil, ErrInviteBroken
 	}
 	key, ok := keyOfHex(p.Issuer)
 	if !ok || len(p.Nonce) != 32 || !verifyInvite(prefix, &p, key) {
-		return nil, ErrInvite
+		return nil, ErrInviteBroken
 	}
 	return &p, nil
 }
@@ -475,9 +541,7 @@ func (a *App) webInvite(link string) string {
 
 // joinPageOK reports whether the text names a join page: a host, with the path of the page if it has one
 // (objects.DefaultJoinPage); no scheme, query, user part or fragment.
-func joinPageOK(page string) bool {
-	return page != "" && !strings.HasPrefix(page, "/") && !strings.Contains(page, "://") && !strings.ContainsAny(page, "?#@\\ ")
-}
+func joinPageOK(page string) bool { return objects.JoinPageOK(page) }
 
 // groupWeb3 marks the data of a :3 link in the web form. The join page takes the same characters
 // either way, and the data of a :2 link always begins with "eyJ" (a JSON object).

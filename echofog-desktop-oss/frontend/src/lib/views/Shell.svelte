@@ -1,4 +1,5 @@
 <script>
+  import { onPhone } from '../platform.js';
   import { backLayer } from '../back.js';
   import { entryBanner } from '../entrywait.js';
   import { onMount, onDestroy } from 'svelte';
@@ -71,7 +72,7 @@
     else if (e.detail === 'theme') toggleTheme();
   }
   $: avatarMenu = [
-    { id: 'settings', label: $t('shell.settings'), icon: 'settings', hint: 'Ctrl+,' },
+    { id: 'settings', label: $t('shell.settings'), icon: 'settings', hint: onPhone() ? '' : 'Ctrl+,' },
     { id: 'diag', label: $t('shell.diagnostics'), icon: 'terminal' },
     { separator: true },
     { id: 'theme', label: $resolvedTheme === 'dark' ? $t('shell.lightTheme') : $t('shell.darkTheme'), icon: $resolvedTheme === 'dark' ? 'sun' : 'moon' },

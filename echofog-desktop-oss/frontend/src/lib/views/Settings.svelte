@@ -514,6 +514,12 @@
     .side nav { flex-direction: row; flex-wrap: wrap; }
   }
 
+  /* a narrow screen (a phone): a setting is a column, the text over the control of the width of the row */
+  @media (max-width: 599px) {
+    .field-row > .grow { flex: 1 1 100%; }
+    .field-row > :global(button) { width: 100%; justify-content: center; }
+  }
+
   .idrow { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
   .lbl { color: var(--muted); font-size: var(--fs-sm); font-weight: var(--fw-medium); margin-bottom: 6px; }
   .copybox { display: flex; align-items: center; gap: var(--sp-1); padding: 4px 4px 4px var(--sp-3); border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); }

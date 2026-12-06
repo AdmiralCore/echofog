@@ -23,6 +23,7 @@ type spaceFake struct {
 	closed  [][32]byte
 	links   int
 	linkErr error
+	addErr  error // what AddLinkWay answers
 	forgot  [][32]byte
 	ways    node.SpaceWays
 }
@@ -88,7 +89,7 @@ func (f *spaceFake) LinkWay(context.Context, uint32, time.Duration) ([]byte, []b
 	}
 	return append([]byte("card of "), f.self[:]...), bytes.Repeat([]byte{f.self[0]}, 16), nil
 }
-func (f *spaceFake) AddLinkWay([]byte, []byte, node.NodeID) error { return nil }
+func (f *spaceFake) AddLinkWay([]byte, []byte, node.NodeID) error { return f.addErr }
 func (f *spaceFake) RevokeLinkWay(context.Context, []byte) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

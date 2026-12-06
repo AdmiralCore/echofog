@@ -325,8 +325,18 @@ func UserMessage(err error) string {
 		return "Сообщение слишком большое для пересылки"
 	case errors.Is(err, ErrBadMode):
 		return "Неизвестный режим уведомлений"
+	case errors.Is(err, ErrInviteBroken):
+		return "Ссылка повреждена или скопирована не целиком: скопируйте её ещё раз"
+	case errors.Is(err, ErrInviteOld):
+		return "Ссылка из старой версии EchoFog: пусть пригласивший обновит приложение"
+	case errors.Is(err, ErrInviteExpired):
+		return "Срок действия ссылки вышел: попросите новую"
+	case errors.Is(err, ErrInviteClock):
+		return "Время на этом устройстве сильно расходится со временем пригласившего: проверьте дату и время и повторите"
+	case errors.Is(err, ErrInviteWay):
+		return "Не удалось принять адрес пригласившего из ссылки: попросите новую ссылку"
 	case errors.Is(err, ErrInvite):
-		return "Ссылка-приглашение не подходит" // one text for every reason the link does not work
+		return "Ссылка-приглашение не подходит" // a refusal that is none of the above
 	case errors.Is(err, ErrNotAGame):
 		return "Это не игра, или игра в этом чате не засчитана"
 	case errors.Is(err, ErrPhoneBad):

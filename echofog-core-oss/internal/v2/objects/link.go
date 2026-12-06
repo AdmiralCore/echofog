@@ -149,6 +149,21 @@ func WebLink(joinHost, link string) string {
 	return "https://" + joinHost + "/join/#" + strings.TrimPrefix(link, "echofog://")
 }
 
+// JoinPageOK reports whether the text names a join page: a host, with the path of the page if it has
+// one (DefaultJoinPage); no scheme, query, user part or fragment, and it does not start with "/".
+func JoinPageOK(page string) bool {
+	return page != "" && !strings.HasPrefix(page, "/") && !strings.Contains(page, "://") && !strings.ContainsAny(page, "?#@\\ ")
+}
+
+// JoinPageOf is the join page of a profile: the one it chose, if it names a page, else the built-in
+// one (SPACE-WEBLINK-3). The https form of a space invitation is made on it.
+func JoinPageOf(chosen string) string {
+	if JoinPageOK(chosen) {
+		return chosen
+	}
+	return DefaultJoinPage
+}
+
 // WebForm returns the https form of a link: web when the core has a page host of its own, the
 // built-in join page otherwise, so the link stays tappable in messengers (EXIT-SHARE-1 H1). Every
 // place that hands out the link builds it here, so the card and the copy never differ.
