@@ -127,7 +127,7 @@ func (a *App) SetDoorCalls(c DoorCalls) {
 	}
 	a.dr.mu.Unlock()
 	if g, ok := c.(memberGated); ok {
-		g.SetMemberGate(a.callGate)
+		g.SetMemberGate(a.callGate, a.callGone)
 	}
 	if first {
 		// when a group's members or rights change, the coordinator's seats are read against the log again

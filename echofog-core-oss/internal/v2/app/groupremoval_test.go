@@ -75,6 +75,12 @@ func TestARemovedMemberIsNotLetIntoTheCallOfTheGroup(t *testing.T) {
 	if !calls.gate("another-call", doorPeerOf(carol)) {
 		t.Fatal("a call that is no group's is not the group's to refuse")
 	}
+	if !calls.gone(room, doorPeerOf(carol)) || calls.gone(room, doorPeerOf(bob)) {
+		t.Fatal("the banned member alone is known to be gone")
+	}
+	if calls.gone(room, types.PeerID{9}) || calls.gone("another-call", doorPeerOf(carol)) {
+		t.Fatal("what is not known is not said to be gone")
+	}
 	calls.mu.Lock()
 	defer calls.mu.Unlock()
 	for _, r := range calls.evicted {

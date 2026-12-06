@@ -137,8 +137,8 @@ func (c *Calls) DoorCoordinator(callID string) (types.PeerID, bool) {
 }
 
 // SetMemberGate and EvictOutsiders keep the members of a group's call in step with the group.
-func (c *Calls) SetMemberGate(gate func(roomID string, peer types.PeerID) bool) {
-	c.cm.SetMemberGate(gate)
+func (c *Calls) SetMemberGate(gate, gone func(roomID string, peer types.PeerID) bool) {
+	c.cm.SetMemberGate(gate, gone)
 }
 
 // EvictOutsiders takes out of the call of roomID those the gate does not allow now.

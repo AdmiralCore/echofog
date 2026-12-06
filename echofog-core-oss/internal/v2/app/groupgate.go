@@ -11,11 +11,14 @@ import (
 
 // memberGated is the call layer that takes the gate of members.
 type memberGated interface {
-	SetMemberGate(gate func(roomID string, peer types.PeerID) bool)
+	SetMemberGate(gate, gone func(roomID string, peer types.PeerID) bool)
 	EvictOutsiders(roomID string)
 }
 
 type groupRoom struct{ group, room, id string }
+
+// callGone says whether a call peer is known to be out of the group of roomID.
+func (a *App) callGone(string, types.PeerID) bool { return false }
 
 // openGroupCalls lists the live calls of the groups that have no door, by the id the call layer knows.
 func (a *App) openGroupCalls() []groupRoom {

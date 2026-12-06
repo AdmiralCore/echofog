@@ -21,6 +21,7 @@ import (
 
 type fakeDoorCalls struct {
 	gate    func(string, types.PeerID) bool
+	gone    func(string, types.PeerID) bool
 	evicted []string
 	mu      sync.Mutex
 	asked   [][]types.PeerID
@@ -30,9 +31,9 @@ type fakeDoorCalls struct {
 	left    [][32]byte
 }
 
-func (f *fakeDoorCalls) SetMemberGate(g func(string, types.PeerID) bool) {
+func (f *fakeDoorCalls) SetMemberGate(g, gone func(string, types.PeerID) bool) {
 	f.mu.Lock()
-	f.gate = g
+	f.gate, f.gone = g, gone
 	f.mu.Unlock()
 }
 
