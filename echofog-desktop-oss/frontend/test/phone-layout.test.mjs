@@ -50,3 +50,8 @@ test('a segmented control fits the card on a narrow screen, and the head of a ca
   const head = css.match(/@media \(max-width: 599px\) \{\s*\.card-head \{[^}]*flex-wrap:\s*wrap[^}]*\}\s*\.card-head > \.grow \{[^}]*flex:\s*1 1 12rem[^}]*min-width:\s*0/);
   assert.ok(head, 'the head of a card does not wrap on a narrow screen');
 });
+
+test('the head of the logs lets the button drop under the text on a narrow screen', () => {
+  const css = src('views/Logs.svelte');
+  assert.match(css, /@media \(max-width: 599px\) \{\s*\.head \{[^}]*flex-wrap:\s*wrap/);
+});
