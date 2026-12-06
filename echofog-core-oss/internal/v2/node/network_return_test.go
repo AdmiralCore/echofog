@@ -100,12 +100,11 @@ type returnPair struct {
 
 	mu  sync.Mutex
 	got map[string]time.Time
-	n   map[string]int // how many times each text came
 }
 
 func newReturnPair(t *testing.T) *returnPair {
 	t.Helper()
-	p := &returnPair{network: &fakeNetwork{}, got: map[string]time.Time{}, n: map[string]int{}}
+	p := &returnPair{network: &fakeNetwork{}, got: map[string]time.Time{}}
 	port := uint16(freeUDPPort(t))
 	p.b = newTestNodeFull(t, cards.Visible, false, nil, nil, func(c *cards.Config) {
 		c.Listeners = []cards.Listener{{Suite: objects.SuiteNoise3, Host: "127.0.0.1", Port: uint32(port),
@@ -143,7 +142,6 @@ func (p *returnPair) hear(in chat.Incoming) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.got[in.Message.Text] = time.Now()
-	p.n[in.Message.Text]++
 	return nil
 }
 
