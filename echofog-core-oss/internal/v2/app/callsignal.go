@@ -75,6 +75,8 @@ type RingConfig struct {
 	Coordinator [32]byte
 	Now         func() time.Time
 	After       func(time.Duration) <-chan time.Time
+	// RingAfter times how long a call rings here (nil: time.After).
+	RingAfter func(time.Duration) <-chan time.Time
 	// Mutual says whether the account is a contact of this node that has it as one too: only those
 	// ring. Blocked accounts are not heard at all.
 	Mutual, Blocked func(node [32]byte) bool
