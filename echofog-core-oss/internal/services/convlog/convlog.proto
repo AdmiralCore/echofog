@@ -224,7 +224,25 @@ message Sync {
     Want       want   = 2;
     Events     events = 3;
     IHave      ihave  = 4;
+    CardAsk    card_ask    = 5;
+    CardAnswer card_answer = 6;
   }
+}
+
+// CardAsk asks a member of the space conv for the signed card of an anchor that a member of that space names in its
+// record (docs/protocol/v2/services.md §11.3). Sent only over a session, to at most 3 members at a time.
+message CardAsk {
+  bytes conv = 1; // the space, 16 bytes
+  bytes node = 2; // node ID of the anchor, 32 bytes
+  bytes hs   = 3; // its handshake key, 32 bytes
+}
+
+// CardAnswer is the card as its owner signed it, unchanged: the one who asked checks the signature. No answer is silence.
+message CardAnswer {
+  bytes conv = 1;
+  bytes node = 2; // the anchor it is the card of
+  bytes hs   = 3;
+  bytes card = 4; // the card envelope, at most MaxCardLen bytes
 }
 
 // IHave announces, in a big group, the newest events a member holds of some authors: those an

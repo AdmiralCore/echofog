@@ -10,7 +10,7 @@ import (
 func (e *Engine) SendRoom(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageProto, unsent func()) bool {
 	for _, to := range e.addresses(c) {
 		if to.Node == node {
-			e.letter(to, pm, unsent)
+			e.letter(c, to, pm, unsent)
 			return true
 		}
 	}

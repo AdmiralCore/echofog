@@ -39,6 +39,7 @@ const (
 	StateDelivered = "delivered" // the recipient's device confirmed it
 	StateExpired   = "expired"   // given up
 	StateStale     = "stale"     // no known address of the recipient takes it
+	StateAwaiting  = "awaiting"  // a letter waits until the address of a recipient is known
 )
 
 // Chat kinds of a ChatRef.
@@ -142,6 +143,8 @@ type ChatStates struct {
 	// Why, when set, tells why a chat/2 message is stale or given up.
 	Why func(msg [16]byte) string
 	why map[string]string // event id -> why it is stale or given up
+	// awaiting: event id -> how many of its letters wait for the address of a recipient
+	awaiting map[string]int
 
 	mu    sync.Mutex
 	byMsg map[[16]byte]string   // chat/2 message id -> event id
@@ -283,6 +286,7 @@ func (s *ChatStates) addLocked(event, state string) {
 		delete(s.msgs, old)
 		delete(s.state, old)
 		delete(s.why, old)
+		delete(s.awaiting, old)
 		s.forgetLocked(old)
 	}
 }
@@ -370,7 +374,7 @@ func (s *ChatStates) statusLocked(id [16]byte, st chat.State) (ev, v string, cha
 		return
 	}
 	cur := s.state[ev]
-	if cur == v || cur == StateDelivered || cur == StateRead || cur == StateRelayed && v == StateOffline {
+	if cur == v || cur == StateDelivered || cur == StateRead || (cur == StateRelayed || cur == StateAwaiting) && v == StateOffline {
 		return // delivered does not go back; a message in a mailbox does not go back to waiting
 	}
 	s.state[ev] = v
@@ -1072,4 +1076,52 @@ func (a *App) resolveGroup(cv Convs, ref ChatRef) (convlog.Conv, error) {
 		return convlog.Conv{}, ErrNoChat
 	}
 	return c, nil
+}
+
+// Awaits notes that a letter with the event waits for the address of peer. A message that got further for somebody else
+// keeps its state.
+func (s *ChatStates) Awaits(peer [32]byte, event string) {
+	s.mu.Lock()
+	if s.awaiting == nil {
+		s.awaiting = map[string]int{}
+	}
+	cur, seen := s.state[event]
+	if !seen {
+		s.addLocked(event, StateOffline)
+		cur = StateOffline
+	}
+	s.awaiting[event]++
+	if cur != StateOffline {
+		s.mu.Unlock()
+		return
+	}
+	s.state[event] = StateAwaiting
+	tell := s.tellLocked(peer, event, StateAwaiting)
+	s.mu.Unlock()
+	tell()
+}
+
+// Awaited notes the end of such a wait: sent, a mailbox took the letter; not sent, the message is queued again once no
+// other letter of it waits.
+func (s *ChatStates) Awaited(peer [32]byte, event string, sent bool) {
+	s.mu.Lock()
+	if s.awaiting[event]--; s.awaiting[event] <= 0 {
+		delete(s.awaiting, event)
+	}
+	cur := s.state[event]
+	v := ""
+	switch {
+	case sent && (cur == StateAwaiting || cur == StateOffline):
+		v = StateRelayed
+	case !sent && cur == StateAwaiting && s.awaiting[event] == 0:
+		v = StateOffline
+	}
+	if v == "" {
+		s.mu.Unlock()
+		return
+	}
+	s.state[event] = v
+	tell := s.tellLocked(peer, event, v)
+	s.mu.Unlock()
+	tell()
 }

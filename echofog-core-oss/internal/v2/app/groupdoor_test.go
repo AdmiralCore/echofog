@@ -20,12 +20,27 @@ import (
 // the openers only, the ticket is the opener's and for the knocker's own challenge.
 
 type fakeDoorCalls struct {
+	gate    func(string, types.PeerID) bool
+	gone    func(string, types.PeerID) bool
+	evicted []string
 	mu      sync.Mutex
 	asked   [][]types.PeerID
 	tickets [][]byte
 	seats   [][32]byte
 	coord   *types.PeerID
 	left    [][32]byte
+}
+
+func (f *fakeDoorCalls) SetMemberGate(g, gone func(string, types.PeerID) bool) {
+	f.mu.Lock()
+	f.gate, f.gone = g, gone
+	f.mu.Unlock()
+}
+
+func (f *fakeDoorCalls) EvictOutsiders(room string) {
+	f.mu.Lock()
+	f.evicted = append(f.evicted, room)
+	f.mu.Unlock()
 }
 
 func (f *fakeDoorCalls) DoorAsk(_ string, to []types.PeerID) error {
