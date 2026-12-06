@@ -13,11 +13,11 @@ test('the banner shows only when the core says this device is read-only', () => 
   assert.equal(showDeviceBanner(null), false, 'no answer yet: no flash');
 });
 
-test('the chat list carries the banner; its button asks the core to make this device the main one', () => {
+test('the chat list carries the banner; it has no button until the history of the main device can be taken', () => {
   assert.match(read('views/Chats.svelte'), /<DeviceBanner/);
   const banner = read('components/DeviceBanner.svelte');
   assert.match(banner, /App\.GetDeviceState/);
-  assert.match(banner, /App\.MakeDevicePrimary/);
+  assert.doesNotMatch(banner, /MakeDevicePrimary|<button/, 'switching before the history is here would fork the log');
 });
 
 test('the texts are the agreed ones', () => {
