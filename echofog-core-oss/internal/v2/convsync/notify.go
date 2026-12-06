@@ -87,6 +87,49 @@ func (p *Prefs) Mode(conv convlog.ConvID, channel string) Mode {
 	return Mode(b[0])
 }
 
+// SpaceScope is the "channel" that holds the rule of a whole space: it is no channel id (those are a-z, 0-9 and -).
+const SpaceScope = "*"
+
+// SetModeExplicit sets a rule that stays a rule when it says "all": a channel that says all is not a channel
+// that takes its category's or its space's word.
+func (p *Prefs) SetModeExplicit(conv convlog.ConvID, channel string, m Mode) error {
+	if m > ModeNone {
+		return errors.New("convsync: unknown notification mode")
+	}
+	return p.kv.Put(modeKey(conv, channel), []byte{byte(m)})
+}
+
+// ClearMode takes a rule away: the channel follows its category, then its space.
+func (p *Prefs) ClearMode(conv convlog.ConvID, channel string) error {
+	return p.kv.Delete(modeKey(conv, channel))
+}
+
+// Rule is the rule set for channel, and whether one was set.
+func (p *Prefs) Rule(conv convlog.ConvID, channel string) (Mode, bool) {
+	b, err := p.kv.Get(modeKey(conv, channel))
+	if err != nil || len(b) != 1 || Mode(b[0]) > ModeNone {
+		return ModeAll, false
+	}
+	return Mode(b[0]), true
+}
+
+// Effective is the rule a channel lives by: its own, else its category's (parent, "" for none), else its
+// space's, else all.
+func (p *Prefs) Effective(conv convlog.ConvID, channel, parent string) Mode {
+	if m, ok := p.Rule(conv, channel); ok {
+		return m
+	}
+	if parent != "" {
+		if m, ok := p.Rule(conv, parent); ok {
+			return m
+		}
+	}
+	if m, ok := p.Rule(conv, SpaceScope); ok {
+		return m
+	}
+	return ModeAll
+}
+
 // Follow subscribes to the thread under message root, or leaves it.
 func (p *Prefs) Follow(conv convlog.ConvID, root convlog.EventID, on bool) error {
 	k := followKey(conv.String(), root.String())
@@ -109,7 +152,11 @@ func (p *Prefs) followingHex(conv, root string) bool {
 // Alert says how loud a new message is for this user. A message that names the user, and a reply in a
 // thread the user follows, is important whatever the mode; the rest follows the channel's mode. The
 // user's own messages are no news.
-func (p *Prefs) Alert(m convlog.Message) Alert {
+func (p *Prefs) Alert(m convlog.Message) Alert { return p.AlertIn(m, "") }
+
+// AlertIn is Alert for a message of a channel whose category is parent: the rule is the channel's, the
+// category's or the space's, the nearest that was set.
+func (p *Prefs) AlertIn(m convlog.Message, parent string) Alert {
 	if m.Mine {
 		return AlertNone
 	}
@@ -117,7 +164,7 @@ func (p *Prefs) Alert(m convlog.Message) Alert {
 		return AlertLoud
 	}
 	var conv convlog.ConvID
-	if !parseConv(m.Conv, &conv) || p.Mode(conv, m.Channel) != ModeAll {
+	if !parseConv(m.Conv, &conv) || p.Effective(conv, m.Channel, parent) != ModeAll {
 		return AlertNone
 	}
 	return AlertQuiet

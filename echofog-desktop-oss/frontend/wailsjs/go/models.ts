@@ -1348,6 +1348,7 @@ export namespace node {
 	    voice: boolean;
 	    topic?: string;
 	    readOnly: boolean;
+	    broadcast?: boolean;
 	    position: number;
 	    parent?: string;
 	    category?: boolean;
@@ -1373,6 +1374,7 @@ export namespace node {
 	        this.voice = source["voice"];
 	        this.topic = source["topic"];
 	        this.readOnly = source["readOnly"];
+	        this.broadcast = source["broadcast"];
 	        this.position = source["position"];
 	        this.parent = source["parent"];
 	        this.category = source["category"];
@@ -1430,6 +1432,7 @@ export namespace node {
 	    voice: boolean;
 	    topic: string;
 	    readOnly: boolean;
+	    broadcast?: boolean;
 	    position: number;
 	    parent: string;
 	    category: boolean;
@@ -1448,6 +1451,7 @@ export namespace node {
 	        this.voice = source["voice"];
 	        this.topic = source["topic"];
 	        this.readOnly = source["readOnly"];
+	        this.broadcast = source["broadcast"];
 	        this.position = source["position"];
 	        this.parent = source["parent"];
 	        this.category = source["category"];
@@ -2516,6 +2520,28 @@ export namespace node {
 	        this.active = source["active"];
 	        this.countryCode = source["countryCode"];
 	        this.city = source["city"];
+	    }
+	}
+	export class PollRequest {
+	    question: string;
+	    options: string[];
+	    multi: boolean;
+	    closesAt?: number;
+	    replyTo?: string;
+	    thread?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PollRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.question = source["question"];
+	        this.options = source["options"];
+	        this.multi = source["multi"];
+	        this.closesAt = source["closesAt"];
+	        this.replyTo = source["replyTo"];
+	        this.thread = source["thread"];
 	    }
 	}
 	export class SendRequest {

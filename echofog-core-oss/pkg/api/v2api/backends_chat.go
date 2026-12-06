@@ -59,6 +59,15 @@ func (p *peerNames) list(in []string) []string {
 func (p *peerNames) msg(m convlog.Message) ChatMessage {
 	m.Author, m.DeletedBy, m.PinnedBy = p.of(m.Author), p.of(m.DeletedBy), p.of(m.PinnedBy)
 	m.Mentions = p.list(m.Mentions)
+	if m.Poll != nil {
+		pv := *m.Poll
+		pv.Options = make([]convlog.PollOption, len(m.Poll.Options))
+		for i, o := range m.Poll.Options {
+			o.By = p.list(o.By)
+			pv.Options[i] = o
+		}
+		m.Poll = &pv
+	}
 	if m.Reactions != nil {
 		rs := make([]convlog.Reaction, len(m.Reactions))
 		for i, r := range m.Reactions {
@@ -181,6 +190,41 @@ func (b *MsgBackend) ChatPin(ref ChatRef, id string, on bool) error {
 	ctx, cancel := Ctx()
 	defer cancel()
 	return Err(b.app.ChatPin(ctx, AppRef(ref), id, on))
+}
+
+// PollRequest is a new poll.
+type PollRequest struct {
+	Question string   `json:"question"`
+	Options  []string `json:"options"`
+	Multi    bool     `json:"multi"`
+	ClosesAt int64    `json:"closesAt,omitempty"`
+	ReplyTo  string   `json:"replyTo,omitempty"`
+	Thread   string   `json:"thread,omitempty"`
+}
+
+func (b *MsgBackend) ChatPollSend(ref ChatRef, req PollRequest) (ChatMessage, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	m, err := b.app.ChatPollSend(ctx, AppRef(ref), app.PollReq{Question: req.Question, Options: req.Options, Multi: req.Multi, ClosesAt: req.ClosesAt, ReplyTo: req.ReplyTo, Thread: req.Thread})
+	if err != nil {
+		if m.ID != "" {
+			return b.one(AppRef(ref), m), Err(err)
+		}
+		return ChatMessage{}, Err(err)
+	}
+	return b.one(AppRef(ref), m), nil
+}
+
+func (b *MsgBackend) ChatPollVote(ref ChatRef, id string, choices []int) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.ChatPollVote(ctx, AppRef(ref), id, choices))
+}
+
+func (b *MsgBackend) ChatPollClose(ref ChatRef, id string) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.ChatPollClose(ctx, AppRef(ref), id))
 }
 
 func (b *MsgBackend) ChatMarkRead(ref ChatRef, id string) error {

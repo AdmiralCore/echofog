@@ -24,7 +24,7 @@ export const SPACE_TEMPLATES = {
   // lets that role write.
   broadcast: {
     channels: [
-      { nameKey: 'chats.space.channel.announcements', readOnly: true },
+      { nameKey: 'chats.space.channel.announcements', readOnly: true, broadcast: true },
       { nameKey: 'chats.space.channel.discussion', overrides: [{ role: 'subscriber', allow: WRITER }] },
     ],
     inviteRole: 'subscriber',
@@ -43,7 +43,8 @@ export function spaceChannelSpecs(template, nameOf = (key) => key) {
     name: nameOf(c.nameKey),
     voice: !!c.voice,
     topic: '',
-    readOnly: !!c.readOnly,
+    readOnly: !!c.readOnly || !!c.broadcast,
+    broadcast: !!c.broadcast,
     position: 0,
     parent: '',
     category: false,

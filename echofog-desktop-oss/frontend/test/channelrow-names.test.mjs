@@ -36,6 +36,7 @@ const stubs = {
   '../i18n/index.js': { lang: writable('ru'), tr: (k) => k },
   '../../i18n/index.js': { t: writable((k) => k) },
   '../../platform.js': { offers: () => true },
+  '../../notifychoices.js': { badgeLabels: () => ({ n: '', at: '' }) },
   '../../stores/chats.js': { activeChannel: writable(''), openChannel() {}, voiceRoster: writable({}) },
   '../../stores/session.js': { me: writable({ id: ME }) },
   '../../services/call.service.js': { callState: writable({ self: MY_DEV, members: [MY_DEV, ANN_DEV, BOB_DEV, LOST] }) },

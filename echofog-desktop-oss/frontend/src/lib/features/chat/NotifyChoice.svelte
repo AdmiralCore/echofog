@@ -4,11 +4,17 @@
   import { onMount } from 'svelte';
   import { App, errText } from '../../api.js';
   import { t } from '../../i18n/index.js';
-  import { NOTIFY_MODES, MUTE_CHOICES } from '../../notifychoices.js';
+  import { NOTIFY_MODES, SCOPE_MODES, MUTE_CHOICES } from '../../notifychoices.js';
   import { setChatNotify, muteChat } from '../../chatnotify.js';
 
   /** the chat in view (its ref is what the node keys the settings by) */
   export let conv;
+  /** the part of a space it is for: '' the main channel (or a direct chat), a channel's or category's id, '*' the whole space;
+   *  a part of a space may follow the one above it (CHANNEL-UNREAD-NOTIFY-1) */
+  export let channel = '';
+
+  $: ref = channel ? { ...conv.ref, channel } : conv.ref;
+  $: modes = conv.kind === 'group' && channel !== '*' ? SCOPE_MODES : NOTIFY_MODES;
 
   let mode = 'all';
   let mutedUntil = 0;
@@ -19,8 +25,8 @@
 
   onMount(async () => {
     try {
-      mode = (await App.ChatNotify(conv.ref)) || 'all';
-      mutedUntil = (await App.ChatMutedUntil(conv.ref)) || 0;
+      mode = (await App.ChatNotify(ref)) || 'all';
+      mutedUntil = (await App.ChatMutedUntil(ref)) || 0;
     } catch (e) {
       err = errText(e);
     }
@@ -29,7 +35,7 @@
   async function pickMode(m) {
     err = '';
     try {
-      await setChatNotify(conv.ref, m);
+      await setChatNotify(ref, m);
       mode = m;
     } catch (e) {
       err = errText(e);
@@ -39,8 +45,8 @@
   async function mute(choice) {
     err = '';
     try {
-      await muteChat(conv.ref, choice);
-      mutedUntil = await App.ChatMutedUntil(conv.ref);
+      await muteChat(ref, choice);
+      mutedUntil = await App.ChatMutedUntil(ref);
     } catch (e) {
       err = errText(e);
     }
@@ -50,7 +56,7 @@
 <div class="notify">
   <p class="small faint">{$t('chatnotify.title')}</p>
   <div class="row" role="radiogroup" aria-label={$t('chatnotify.title')}>
-    {#each NOTIFY_MODES as m}
+    {#each modes as m}
       <button type="button" class="ghost small" class:on={mode === m} role="radio" aria-checked={mode === m} on:click={() => pickMode(m)}>{$t('chatnotify.' + m)}</button>
     {/each}
   </div>

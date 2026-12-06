@@ -47,6 +47,7 @@ type gNode struct {
 	hold      *holder // the files this node shares
 	fileDir   string
 	bookStore *memKV
+	prefs     *convsync.Prefs // this device's notification choices: they outlive a restart
 	world     *gWorld
 	sent      int // letters sent to the node
 }
@@ -192,12 +193,13 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 			t.Fatal(err)
 		}
 		g.eng = eng
+		g.prefs = convsync.NewPrefs(newKV())
 		cfg := app.Config{
 			Runtime: rg.rt, Links: rg.ln, Store: rg.kv, Clock: w.clk, Self: g.node, CallPeer: types.PeerPubKeyToID(types.PeerPublicKey(g.pub)),
 			Mode: app.ModePublic, Version: "0.3.0",
 			Convs: eng, Groups: book, Chat: port, DoorSign: sign, DoorPub: g.pub,
 			Files: g.hold, FileNet: &fakeFiles{w: w.fw, self: g.node, confirm: true}, FileDir: g.fileDir,
-			Prefs:        convsync.NewPrefs(newKV()),
+			Prefs:        g.prefs,
 			PubOf:        func(ctx context.Context, n [32]byte) ([32]byte, error) { return w.Pub(ctx, n) },
 			ProfileAfter: w.timers.after,
 		}

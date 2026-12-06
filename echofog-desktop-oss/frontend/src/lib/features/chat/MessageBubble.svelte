@@ -16,6 +16,7 @@
   import Doodle from './Doodle.svelte';
   import PhoneCard from './PhoneCard.svelte';
   import VoiceNote from './VoiceNote.svelte';
+  import PollCard from './PollCard.svelte';
   import { parseVoice } from '../../voice.js';
   import { parsePhone } from '../../telephone.js';
   import { encodeDoodle, parseDoodle, doodleIsRef } from '../../doodles.js';
@@ -199,6 +200,8 @@
     <span class="text gone-text"><Icon name="trash" size={13} /> {$t('chats.deletedMsg')}</span>
   {:else if m.withheld}
     <span class="text gone-text">{$t('chats.withheld')}</span>
+  {:else if m.poll}
+    <PollCard {m} />
   {:else if parseVoice(m)}
     <VoiceNote {m} {conv} />
   {:else if m.file}

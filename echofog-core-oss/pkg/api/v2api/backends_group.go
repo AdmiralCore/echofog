@@ -560,7 +560,7 @@ func (b *MsgBackend) ChatChannels(ref ChatRef) ([]ChannelDTO, error) {
 }
 
 func specToApp(s ChannelSpec) convlog.ChannelSpec {
-	return convlog.ChannelSpec{ID: s.ID, Name: s.Name, Topic: s.Topic, Parent: s.Parent, Open: s.Open, Voice: s.Voice, ReadOnly: s.ReadOnly,
+	return convlog.ChannelSpec{ID: s.ID, Name: s.Name, Topic: s.Topic, Parent: s.Parent, Open: s.Open, Voice: s.Voice, ReadOnly: s.ReadOnly, Broadcast: s.Broadcast,
 		Category: s.Category, Position: s.Position, SlowSecs: s.SlowSecs, Overrides: s.Overrides}
 }
 

@@ -2,11 +2,12 @@
   import { createEventDispatcher, onMount, tick } from 'svelte';
   import { watchWidth } from '../../autogrow.js';
   import { slide } from 'svelte/transition';
-  import { activeChannel, preview, send, thread as threadStore } from '../../stores/chats.js';
+  import { activeChannel, preview, send, sendPoll, thread as threadStore } from '../../stores/chats.js';
   import { t, tr } from '../../i18n/index.js';
   import Icon from '../../components/ui/Icon.svelte';
   import Menu from '../../components/ui/Menu.svelte';
   import Doodle from './Doodle.svelte';
+  import PollCompose from './PollCompose.svelte';
   import VoiceButton from './VoiceButton.svelte';
   import { encodeDoodle } from '../../doodles.js';
   import { TONES, drawingCaption, outgoing, toneMetadata, withTone } from '../../tones.js';
@@ -34,9 +35,12 @@
   let input;
   let drawing = false;
   let doodleError = '';
+  let polling = false; // the form of a new poll is open
+  let pollBusy = false;
+  let pollError = '';
   let tone = ''; // the tone of the next message ('' ordinary), docs/protocol/v2/tones.md
 
-  $: if (editing) drawing = false;
+  $: if (editing) { drawing = false; polling = false; }
   $: if (editing) tone = '';
   // two presses: the tone button opens this list, a pick chooses one
   $: toneItems = [
@@ -122,6 +126,19 @@
       drawing = false;
       text = '';
       tone = '';
+    }
+  }
+
+  /** Sends a poll: the form closes when it is out. */
+  async function sendThePoll(e) {
+    pollBusy = true;
+    pollError = '';
+    const why = await sendPoll(e.detail, { replyTo: replyTo ? replyTo.id : '' });
+    pollBusy = false;
+    if (why) pollError = why;
+    else {
+      polling = false;
+      if (replyTo) dispatch('cancel');
     }
   }
 
@@ -229,6 +246,9 @@
     <Doodle width={480} on:send={sendDoodle} on:close={() => { drawing = false; doodleError = ''; }} />
     {#if doodleError}<p class="error small">{doodleError}</p>{/if}
   {/if}
+  {#if polling && !thread && !editing}
+    <PollCompose busy={pollBusy} error={pollError} on:send={sendThePoll} on:close={() => { polling = false; pollError = ''; }} />
+  {/if}
   {#if rows.length}
     <!-- the field keeps the focus: a press on a row does not take it -->
     <div class="at-list" role="listbox" aria-label={$t('chats.at.list')}>
@@ -244,6 +264,9 @@
   <div class="field" class:withattach={(files || !editing) && !editing}>
     {#if !editing}
       <button type="button" class="attach" title={$t('chats.doodle')} aria-label={$t('chats.doodle')} on:click={() => { drawing = !drawing; doodleError = ''; }}><Icon name="palette" size={18} /></button>
+    {/if}
+    {#if $isV2 && !thread && !editing}
+      <button type="button" class="attach" class:on={polling} title={$t('chats.poll.new')} aria-label={$t('chats.poll.new')} aria-pressed={polling} on:click={() => { polling = !polling; pollError = ''; }}><Icon name="poll" size={18} /></button>
     {/if}
     {#if files && !editing}
       <button type="button" class="attach" title={$t('files.attach')} aria-label={$t('files.attach')} on:click={() => dispatch('attach')}><Icon name="paperclip" size={18} /></button>

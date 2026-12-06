@@ -3,7 +3,6 @@
 export const NOT_ON_PHONE = [
   'videoCall', // a call with the camera
   'fileStore', // keeping a received file out of the clean-up
-  'notify', // the notification settings of a chat
   'sounds', // the sound pack of a space
   'wall', // the pixel wall
   'phoneGame', // starting a telephone game
@@ -50,8 +49,6 @@ export const NAMES_NOT_ON_PHONE = split({
     'StopScreenShare StreamRewindStatus UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream',
   fileStore:
     'PinFile',
-  notify:
-    'ChatMutedUntil ChatNotify SetChatMutedUntil SetChatNotify',
   sounds:
     'ChatSoundSet ChatSounds',
   wall:

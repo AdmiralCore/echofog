@@ -40,6 +40,22 @@ message MsgBody {
   // counts nowhere (no unread, no last message, no notice). Honoured only on a message with an attachment whose
   // author may publish the group's look; from anybody else it is ignored and the message is an ordinary one.
   bool silent = 7;
+  // A poll (docs/protocol/v2/polls.md): the message asks a question with 2..MaxPollOptions answers; its text is the question.
+  PollDef poll = 8;
+}
+
+// PollDef is the poll a message carries.
+message PollDef {
+  string          question  = 1; // at most MaxPollQuestion runes
+  repeated string options   = 2; // MinPollOptions..MaxPollOptions, each at most MaxPollOption runes
+  bool            multi     = 3; // a vote may name several options
+  int64           closes_at = 4; // unix ms, 0 = open until the author closes it
+}
+
+// PollVoteBody is a member's vote (kind poll.vote, target = the poll message): the option indices chosen, ascending
+// and without repeats. The latest vote of a member replaces the one before; an empty list withdraws the vote.
+message PollVoteBody {
+  repeated uint32 choices = 1;
 }
 
 // Attachment is a file in a MSG event: its bytes come over files/2 from the author and from holders.
@@ -146,6 +162,9 @@ message ChannelBody {
   // member's own role; only the channel's permissions (writing, files, links, comments, reactions,
   // pins, voice, streams, deleting others' messages) can be changed here
   repeated RoleOverride overrides = 12;
+  // a broadcast channel (docs/protocol/v2/broadcast-channel.md): read-only with a feed look; a text channel only. Older readers
+  // skip the field and still keep it read-only (their read_only is set with it).
+  bool broadcast = 13;
 }
 
 message RoleOverride {

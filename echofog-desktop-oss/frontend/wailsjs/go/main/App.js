@@ -146,6 +146,18 @@ export function ChatMessage(arg1, arg2) {
   return window['go']['main']['App']['ChatMessage'](arg1, arg2);
 }
 
+export function ChatPollClose(arg1, arg2) {
+  return window['go']['main']['App']['ChatPollClose'](arg1, arg2);
+}
+
+export function ChatPollSend(arg1, arg2) {
+  return window['go']['main']['App']['ChatPollSend'](arg1, arg2);
+}
+
+export function ChatPollVote(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ChatPollVote'](arg1, arg2, arg3);
+}
+
 export function ChatPin(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChatPin'](arg1, arg2, arg3);
 }

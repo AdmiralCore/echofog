@@ -1,5 +1,6 @@
 <script>
   import { onPhone, keyHint } from '../../platform.js';
+  import { badgeLabels } from '../../notifychoices.js';
   import { chats, listedChats, activeId, openChat, activeGroupCalls } from '../../stores/chats.js';
   import { view, chatsAction } from '../../stores/nav.js';
   import { openLinkDialog } from '../../links.js';
@@ -111,7 +112,8 @@
         on:drop={(e) => drop(e, c)} on:dragend={() => (dragged = over = '')}>
         <span class="av">
           <Avatar id={c.id} name={c.name} src={c.avatar} size={36} />
-          {#if c.unread}<span class="cnt" class:ment={c.mentions} in:badgeIn out:badgeOut use:bump={c.unread}>{c.unread > 99 ? '99+' : c.unread}</span>{/if}
+          {#if c.unread}<span class="cnt" class:ment={c.mentions} in:badgeIn out:badgeOut use:bump={c.unread}>{badgeLabels(c.unread, 0).n}</span>{/if}
+          {#if c.mentions}<span class="cnt at" title={$t('chats.mentionsTitle', { n: c.mentions })}>{badgeLabels(0, c.mentions).at}</span>{/if}
           {#if $activeGroupCalls[c.id]}<span class="call" title={$t('chats.callActive')}></span>{/if}
         </span>
         {#if wide}<span class="nm" class:unread={c.unread}>{c.name}</span>{#if i < 9 && !onPhone()}<kbd class="small faint">Ctrl+Alt+{i + 1}</kbd>{/if}{/if}
@@ -169,6 +171,7 @@
     box-shadow: 0 0 0 2px var(--surface-1);
   }
   .cnt.ment { background: var(--danger); color: var(--danger-ink); }
+  .cnt.at { top: auto; bottom: -4px; background: var(--danger); color: var(--danger-ink); }
   .call { position: absolute; bottom: -1px; right: -3px; width: 10px; height: 10px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--surface-1); animation: sp-live 1.8s infinite; }
   @keyframes sp-live { 50% { opacity: 0.45; } }
   .sep { width: 24px; height: 1px; background: var(--border); margin: 2px 0; }

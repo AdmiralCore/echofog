@@ -3,7 +3,7 @@ import { dropDrafts, reviveDrafts } from './drafts.js';
 import { messageThumb } from '../thumb.js';
 import { App, on, errText } from '../api.js';
 import { playEvent } from '../sounds.js';
-import { soundFor, toggleBell } from '../notifychoices.js';
+import { soundFor, toggleBell, resolveMode } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
 import { tr } from '../i18n/index.js';
@@ -152,6 +152,8 @@ export function norm(m) {
     withheld: !!m.withheld,
     pinned: !!m.pinned,
     reactions: m.reactions || [],
+    // a poll with its totals as the core counted them (docs/protocol/v2/polls.md); null for any other message
+    poll: m.deleted ? null : m.poll || null,
     replies: m.replies || 0,
     threadTitle: m.threadTitle || '',
   };
@@ -241,8 +243,17 @@ export async function loadChats() {
 // a change of one chat: its row in the list and, when it is open, its messages
 /** The node's choice for a chat: its mode and the unix time it is silenced until (WIRE-CHAT-NOTIFY-1c). */
 async function chatNotifyState(ref) {
-  const [mode, mutedUntil] = await Promise.all([App.ChatNotify(ref), App.ChatMutedUntil(ref)]);
-  return { mode: mode || 'all', mutedUntil: mutedUntil || 0 };
+  const [own, mutedUntil] = await Promise.all([App.ChatNotify(ref), App.ChatMutedUntil(ref)]);
+  let mode = own || 'all';
+  if (mode === 'inherit') {
+    // a channel follows its category, then its space ('*'); the nearest one that is set (CHANNEL-UNREAD-NOTIFY-1)
+    const parent = ref.channel ? (get(channels).find((c) => c.id === ref.channel) || {}).parent : '';
+    const above = [];
+    if (parent) above.push(await App.ChatNotify({ ...ref, channel: parent }));
+    above.push(await App.ChatNotify({ ...ref, channel: '*' }));
+    mode = resolveMode(above);
+  }
+  return { mode, mutedUntil: mutedUntil || 0 };
 }
 
 /** A new message's sound, by the user's choice for the chat (WIRE-CHAT-NOTIFY-1c/1d); a node that does not answer keeps the sound. */
@@ -580,12 +591,12 @@ export async function createCategory(name) {
   }
 }
 
-/** Creates a channel (or a voice room) in the open group, in a category (parent) or none. */
-export async function createChannel(name, voice, parent = '') {
+/** Creates a channel (or a voice room) in the open group, in a category (parent) or none; broadcast: a read-only feed of posts. */
+export async function createChannel(name, voice, parent = '', broadcast = false) {
   const conv = openConv();
   if (!conv || !name.trim()) return null;
   try {
-    const ch = await App.ChatChannelSave(conv.ref, { id: '', name: name.trim(), voice: !!voice, topic: '', readOnly: false, position: 0, parent, category: false, slowSecs: 0, open: '' });
+    const ch = await App.ChatChannelSave(conv.ref, { id: '', name: name.trim(), voice: !!voice, topic: '', readOnly: !!broadcast, broadcast: !!broadcast && !voice, position: 0, parent, category: false, slowSecs: 0, open: '' });
     await loadChannels();
     return ch;
   } catch (err) {
@@ -599,7 +610,7 @@ export async function saveChannel(ch) {
   const conv = openConv();
   if (!conv) return false;
   try {
-    await App.ChatChannelSave(conv.ref, { id: ch.id, name: ch.name.trim(), voice: !!ch.voice, topic: (ch.topic || '').trim(), readOnly: !!ch.readOnly,
+    await App.ChatChannelSave(conv.ref, { id: ch.id, name: ch.name.trim(), voice: !!ch.voice, topic: (ch.topic || '').trim(), readOnly: !!ch.readOnly || !!ch.broadcast, broadcast: !!ch.broadcast,
       position: ch.position || 0, parent: ch.parent || '', category: !!ch.category, slowSecs: ch.slowSecs || 0, open: '', overrides: ch.overrides || [] });
     await loadChannels();
     return true;
@@ -859,6 +870,29 @@ export const react = (id, emoji, on) => {
   }
   return op((ref) => App.ChatReact(ref, id, emoji, on), 'chats.err.notReacted');
 };
+/** Sends a poll ({ question, options, multi }, already within the limits) to the open chat; '' when done, else why not. */
+export async function sendPoll(poll, { replyTo = '', threadRoot = '' } = {}) {
+  const conv = openConv();
+  if (!conv || !poll) return tr('chats.err.notSent');
+  chatError.set('');
+  try {
+    const m = norm(await App.ChatPollSend(openRef(conv), { ...poll, replyTo, thread: threadRoot }));
+    if (get(activeId) === conv.id && m.id) {
+      if (m.thread) thread.update((th) => (th && th.root === m.thread ? { ...th, messages: upsert(th.messages, m, beforeInThread, false) } : th));
+      else messages.update((list) => upsert(list, m, before, false));
+    }
+    playEvent('chat.send', { quiet: inCall() });
+    return '';
+  } catch (err) {
+    const why = opError(err, 'chats.err.notSent');
+    chatError.set(why);
+    return why;
+  }
+}
+/** Sets my vote on a poll: the option numbers, none to withdraw. */
+export const votePoll = (id, choices) => op((ref) => App.ChatPollVote(ref, id, choices), 'chats.poll.notVoted');
+/** Closes a poll of mine. */
+export const closePoll = (id) => op((ref) => App.ChatPollClose(ref, id), 'chats.poll.notClosed');
 export const pinMessage = (id, on) => op((ref) => App.ChatPin(ref, id, on), 'chats.err.notPinned');
 
 /** Forwards a message of the open chat to the chat `to`; '' when done, else why not, in the user's words. */

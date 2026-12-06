@@ -46,7 +46,7 @@ func ThumbOK(s string) string {
 }
 
 func ChannelFrom(ch convlog.Channel) ChannelDTO {
-	return ChannelDTO{ID: ch.ID, Name: ch.Name, Voice: ch.Voice, Topic: ch.Topic, ReadOnly: ch.ReadOnly, Position: ch.Position,
+	return ChannelDTO{ID: ch.ID, Name: ch.Name, Voice: ch.Voice, Topic: ch.Topic, ReadOnly: ch.ReadOnly, Broadcast: ch.Broadcast, Position: ch.Position,
 		Parent: ch.Parent, Category: ch.Category, SlowSecs: ch.SlowSecs, Open: ch.Open, Overrides: ch.Overrides}
 }
 

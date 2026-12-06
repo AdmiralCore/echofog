@@ -28,11 +28,13 @@ type ChannelDTO struct {
 	Voice    bool   `json:"voice"`
 	Topic    string `json:"topic,omitempty"`
 	ReadOnly bool   `json:"readOnly"` // only managers post (an announcements channel)
-	Position int32  `json:"position"`
-	Parent   string `json:"parent,omitempty"`   // the category it is in
-	Category bool   `json:"category,omitempty"` // a category: a heading for the channels in it
-	SlowSecs uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
-	Open     string `json:"open,omitempty"`     // the main channel: the channel the group opens on
+	// Broadcast: a read-only channel shown as a feed of posts (readers react and comment, nothing else)
+	Broadcast bool   `json:"broadcast,omitempty"`
+	Position  int32  `json:"position"`
+	Parent    string `json:"parent,omitempty"`   // the category it is in
+	Category  bool   `json:"category,omitempty"` // a category: a heading for the channels in it
+	SlowSecs  uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
+	Open      string `json:"open,omitempty"`     // the main channel: the channel the group opens on
 	// Overrides are what roles may do in it otherwise than in the group (role "*": everyone)
 	Overrides []convlog.Override `json:"overrides,omitempty"`
 	Unread    int                `json:"unread"`
@@ -55,11 +57,13 @@ type ChannelSpec struct {
 	Voice    bool   `json:"voice"`
 	Topic    string `json:"topic"`
 	ReadOnly bool   `json:"readOnly"`
-	Position int32  `json:"position"`
-	Parent   string `json:"parent"`
-	Category bool   `json:"category"`
-	SlowSecs uint32 `json:"slowSecs"`
-	Open     string `json:"open"`
+	// Broadcast makes it a broadcast channel (read-only as well)
+	Broadcast bool   `json:"broadcast"`
+	Position  int32  `json:"position"`
+	Parent    string `json:"parent"`
+	Category  bool   `json:"category"`
+	SlowSecs  uint32 `json:"slowSecs"`
+	Open      string `json:"open"`
 	// Overrides: per role, the channel's permissions granted (allow) or taken (deny) in it
 	Overrides []convlog.Override `json:"overrides"`
 }

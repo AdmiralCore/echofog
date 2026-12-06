@@ -26,6 +26,9 @@ type Messenger interface {
 	ChatDelete(ctx context.Context, ref app.ChatRef, id string) error
 	ChatReact(ctx context.Context, ref app.ChatRef, id, emoji string, on bool) error
 	ChatPin(ctx context.Context, ref app.ChatRef, id string, on bool) error
+	ChatPollSend(ctx context.Context, ref app.ChatRef, req app.PollReq) (convlog.Message, error)
+	ChatPollVote(ctx context.Context, ref app.ChatRef, id string, choices []int) error
+	ChatPollClose(ctx context.Context, ref app.ChatRef, id string) error
 	ChatMarkRead(ctx context.Context, ref app.ChatRef, id string) error
 	SubscribeChats(fn func(app.ConvChange)) (cancel func())
 	SubscribeStates(fn func(app.MessageState)) (cancel func())

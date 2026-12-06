@@ -117,6 +117,33 @@ func (a *App) ChatReact(ref api.ChatRef, id, emoji string, on bool) error {
 	return n.ChatReact(ref, id, emoji, on)
 }
 
+// ChatPollSend posts a poll in a chat.
+func (a *App) ChatPollSend(ref api.ChatRef, req api.PollRequest) (api.ChatMessage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatMessage{}, errNodeNotStarted
+	}
+	return n.ChatPollSend(ref, req)
+}
+
+// ChatPollVote sets my vote on a poll: the numbers of the options, none withdraws it.
+func (a *App) ChatPollVote(ref api.ChatRef, id string, choices []int) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.ChatPollVote(ref, id, choices)
+}
+
+// ChatPollClose closes a poll of mine.
+func (a *App) ChatPollClose(ref api.ChatRef, id string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.ChatPollClose(ref, id)
+}
+
 // ChatPin pins (on) or unpins a message for the whole chat.
 func (a *App) ChatPin(ref api.ChatRef, id string, on bool) error {
 	n := a.getAPI()

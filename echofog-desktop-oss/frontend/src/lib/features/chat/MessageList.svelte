@@ -21,6 +21,7 @@
   export let q = ''; // the search
   export let matches = []; // ids that match it
   export let currentMatch = '';
+  export let broadcast = false; // a broadcast channel: a feed of posts, each one on its own
 
   let scroller;
   // an album is drawn as one message (docs/protocol/v2/album.md)
@@ -225,7 +226,7 @@
   }
 </script>
 
-<div class="messages" data-feed={feedMode($feedPref, conv.kind === 'group' ? conv.members || 0 : 0)} bind:this={scroller} on:scroll={onScroll}>
+<div class="messages" data-feed={feedMode($feedPref, conv.kind === 'group' ? conv.members || 0 : 0)} data-broadcast={broadcast ? '' : undefined} bind:this={scroller} on:scroll={onScroll}>
   {#if $hasOlder}<div class="older small faint">{$t('chats.loadingOlder')}</div>{/if}
   {#each rows as m, i (m.id)}
     {#if i === 0 || dayKey(rows[i - 1].ts) !== dayKey(m.ts)}
@@ -235,8 +236,8 @@
       <div class="system small" data-mid={m.id}>{m.text} · {time(m.ts, $lang)}</div>
     {:else}
       <MessageBubble {m} {conv} {q}
-        first={!sameGroup(rows[i - 1], m) || dayKey(rows[i - 1].ts) !== dayKey(m.ts)}
-        last={!sameGroup(m, rows[i + 1]) || dayKey(rows[i + 1].ts) !== dayKey(m.ts)}
+        first={broadcast || !sameGroup(rows[i - 1], m) || dayKey(rows[i - 1].ts) !== dayKey(m.ts)}
+        last={broadcast || !sameGroup(m, rows[i + 1]) || dayKey(rows[i + 1].ts) !== dayKey(m.ts)}
         hit={!!q && matches.some((id) => (feed.shownAs[id] || id) === m.id)} current={m.id === (feed.shownAs[currentMatch] || currentMatch)} flash={m.id === flashId}
         enter={plan.get(m.id) || null} collapsing={collapsing.has(m.id)} />
     {/if}

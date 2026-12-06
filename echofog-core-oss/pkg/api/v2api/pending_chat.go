@@ -44,6 +44,18 @@ func (PendingChat) ChatPin(ref ChatRef, id string, on bool) error {
 	return ErrNotBuilt
 }
 
+func (PendingChat) ChatPollSend(ref ChatRef, req PollRequest) (ChatMessage, error) {
+	return ChatMessage{}, ErrNotBuilt
+}
+
+func (PendingChat) ChatPollVote(ref ChatRef, id string, choices []int) error {
+	return ErrNotBuilt
+}
+
+func (PendingChat) ChatPollClose(ref ChatRef, id string) error {
+	return ErrNotBuilt
+}
+
 func (PendingChat) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	return nil, ErrNotBuilt
 }
