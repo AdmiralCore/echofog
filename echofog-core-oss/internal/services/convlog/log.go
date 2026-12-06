@@ -81,7 +81,8 @@ type Log struct {
 	selfPub []byte
 	sign    func([]byte) ([]byte, error)
 	now     func() time.Time
-	guard   atomic.Pointer[func() error] // see SetWriteGuard
+	guard   atomic.Pointer[func() error]  // see SetWriteGuard
+	lane    atomic.Pointer[func() []byte] // see SetLane
 
 	mu sync.Mutex
 	// views is held for writing while a rebuild writes a conversation's views again. Readers

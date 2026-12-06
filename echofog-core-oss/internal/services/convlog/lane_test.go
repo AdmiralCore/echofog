@@ -1,0 +1,215 @@
+package convlog
+
+import (
+	"bytes"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// device is one device of an account that writes in its own lane.
+func device(t *testing.T, a account, rules testRules, n byte) *Log {
+	l := groupReplica(t, a, rules)
+	l.SetLane(func() []byte { return bytes.Repeat([]byte{n}, laneLen) })
+	return l
+}
+
+// catchUp lets to pull everything it lacks of c from what from holds.
+func catchUp(t *testing.T, from, to *Log, fromID, toID account, c Conv) {
+	t.Helper()
+	groups := func(id ConvID) (Conv, bool) { return c, id == c.ID }
+	queue := []*Sync{to.Want(c)}
+	for i := 0; len(queue) > 0; i++ {
+		if i > 15 {
+			t.Fatal("the comparison does not end")
+		}
+		replies := from.HandleSync(toID.id, queue[0], groups)
+		queue = queue[1:]
+		for _, r := range replies {
+			queue = append(queue, to.HandleSync(fromID.id, r, groups)...)
+		}
+	}
+}
+
+func noForks(t *testing.T, name string, l *Log, c Conv) {
+	t.Helper()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	m := l.loadMeta(l.bc(c.ID), c)
+	if len(m.Forks) != 0 || len(m.ChainForks) != 0 {
+		t.Fatalf("%s sees a fork: %v %v", name, m.Forks, m.ChainForks)
+	}
+}
+
+// Two devices of one account write at once, 50 events each: the third node and both devices end up
+// with the same log, with no forks.
+func twoDevicesWriteAtOnce(t *testing.T, c Conv, one, two, third *Log, x, y account, first [][]byte) {
+	t.Helper()
+	for _, l := range []*Log{one, two, third} {
+		ingestAll(l, c, first)
+	}
+	var a, b [][]byte
+	for i := 0; i < 50; i++ {
+		r, _ := say(t, one, c, fmt.Sprintf("one %d", i))
+		a = append(a, r)
+		r, _ = say(t, two, c, fmt.Sprintf("two %d", i))
+		b = append(b, r)
+	}
+	if e := decoded(t, a[0]); e.Seq != 1 || len(e.Lane) != laneLen {
+		t.Fatalf("the first event of a lane: seq %d, lane %x", e.Seq, e.Lane)
+	}
+	for i := range a {
+		ingest(t, third, c, a[i], b[i])
+	}
+	catchUp(t, third, one, y, x, c)
+	catchUp(t, third, two, y, x, c)
+	for name, l := range map[string]*Log{"the first device": one, "the second device": two, "the third node": third} {
+		got := texts(t, l, c)
+		for i := 0; i < 50; i++ {
+			if !got[fmt.Sprintf("one %d", i)] || !got[fmt.Sprintf("two %d", i)] {
+				t.Fatalf("%s lacks message %d", name, i)
+			}
+		}
+		noForks(t, name, l, c)
+		if !bytes.Equal(l.Digest(c), third.Digest(c)) {
+			t.Fatalf("%s: the version vectors differ", name)
+		}
+		if n := l.AuthorSeq(c, x.id); n < 50 {
+			t.Fatalf("%s: the account's sequence is %d", name, n)
+		}
+	}
+}
+
+func TestTwoDevicesWriteAGroupAtOnce(t *testing.T) {
+	f, x := newAccount(t), newAccount(t)
+	rules := testRules{founder: f.id}
+	c := Group("lanes")
+	lf := groupReplica(t, f, rules)
+	first := [][]byte{member(t, lf, c, roster(f, "owner", x, "member"))}
+	twoDevicesWriteAtOnce(t, c, device(t, x, rules, 1), device(t, x, rules, 2), lf, x, f, first)
+}
+
+func TestTwoDevicesWriteADirectChatAtOnce(t *testing.T) {
+	x, p := newAccount(t), newAccount(t)
+	c := DM(x.id, p.id)
+	one, two, third := device(t, x, testRules{}, 1), device(t, x, testRules{}, 2), replica(t, p)
+	for i, l := range []*Log{one, two} {
+		for j := 0; j < 50; j++ {
+			r, _ := say(t, l, c, fmt.Sprintf("%d %d", i, j))
+			ingest(t, third, DM(p.id, x.id), r)
+		}
+	}
+	pump(t, one, third, x.id, p.id, c)
+	pump(t, two, third, x.id, p.id, c)
+	pump(t, one, third, x.id, p.id, c)
+	for _, l := range []*Log{one, two} {
+		if len(texts(t, l, c)) != 100 || !bytes.Equal(l.Digest(c), third.Digest(DM(p.id, x.id))) {
+			t.Fatalf("the replicas differ: %d messages", len(texts(t, l, c)))
+		}
+		noForks(t, "a device", l, c)
+	}
+	noForks(t, "the peer", third, DM(p.id, x.id))
+}
+
+// An account that gets its second device goes on in a lane: what it wrote without one stays and is
+// read, and the new lane continues the chain.
+func TestALaneContinuesAChainWrittenWithoutOne(t *testing.T) {
+	f, x := newAccount(t), newAccount(t)
+	rules := testRules{founder: f.id}
+	c := Group("lanes-after")
+	lf, lx := groupReplica(t, f, rules), groupReplica(t, x, rules)
+	ingest(t, lx, c, member(t, lf, c, roster(f, "owner", x, "member")))
+	old, _ := say(t, lx, c, "before")
+	lx.SetLane(func() []byte { return bytes.Repeat([]byte{1}, laneLen) })
+	now, _ := say(t, lx, c, "after")
+	e, o := decoded(t, now), decoded(t, old)
+	h := hashOf(o)
+	if len(o.Lane) != 0 || e.Seq != 1 || !bytes.Equal(e.Prev, h[:]) {
+		t.Fatalf("lane %x, seq %d, prev %x", o.Lane, e.Seq, e.Prev)
+	}
+	ingest(t, lf, c, old, now)
+	if got := texts(t, lf, c); !got["before"] || !got["after"] {
+		t.Fatalf("read %v", got)
+	}
+	noForks(t, "the reader", lf, c)
+
+	e.Lane = bytes.Repeat([]byte{9}, laneLen)
+	forged, err := Encode(e)
+	if err == nil {
+		if _, _, err = Decode(forged); err == nil {
+			t.Fatal("the lane is not signed")
+		}
+	}
+}
+
+// What a moderator saw of a member covers every lane of theirs: a removal keeps what was written
+// before it on both devices, and a timeout and a closing do the same.
+func TestWhatWasSeenCoversEveryLane(t *testing.T) {
+	for _, how := range []string{"remove", "timeout", "close"} {
+		t.Run(how, func(t *testing.T) {
+			f, x := newAccount(t), newAccount(t)
+			rules := testRules{founder: f.id}
+			c := Group("lanes-" + how)
+			lf := groupReplica(t, f, rules)
+			all := [][]byte{member(t, lf, c, roster(f, "owner", x, "member"))}
+			one, two := device(t, x, rules, 1), device(t, x, rules, 2)
+			ingestAll(one, c, all)
+			ingestAll(two, c, all)
+			for i, l := range []*Log{one, two} {
+				for j := 0; j <= i; j++ {
+					r, _ := say(t, l, c, fmt.Sprintf("seen %d %d", i, j))
+					ingest(t, lf, c, r)
+					all = append(all, r)
+				}
+			}
+			var act []byte
+			var err error
+			switch how {
+			case "remove":
+				act = member(t, lf, c, &MemberBody{Action: MemberRemove, Member: x.pub})
+			case "timeout":
+				act, _, err = lf.AppendTimeout(c, x.pub, time.Now().Unix()+3600, lf.AuthorSeq(c, x.id))
+			case "close":
+				act, _, err = lf.AppendClose(c)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			late1, _ := say(t, one, c, "late one")
+			late2, _ := say(t, two, c, "late two")
+			fresh := groupReplica(t, newAccount(t), rules)
+			ingestAll(fresh, c, append(append(all, act), late1, late2))
+			fresh.RebuildIfNeeded(c)
+			got := texts(t, fresh, c)
+			if !got["seen 0 0"] || !got["seen 1 0"] || !got["seen 1 1"] || got["late one"] || got["late two"] {
+				t.Fatalf("%s: %v", how, got)
+			}
+		})
+	}
+}
+
+// A message written on the second device is deleted like any other, and its body goes.
+func TestDeletingAMessageOfALane(t *testing.T) {
+	x, p := newAccount(t), newAccount(t)
+	c := DM(x.id, p.id)
+	one, two := device(t, x, testRules{}, 1), device(t, x, testRules{}, 2)
+	m1, _ := say(t, one, c, "from the first")
+	m2, id := say(t, two, c, "from the second")
+	ingest(t, one, c, m2)
+	ingest(t, two, c, m1)
+	del, _, err := one.AppendDelete(c, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, two, c, del)
+	for _, l := range []*Log{one, two} {
+		if got := texts(t, l, c); got["from the second"] || !got["from the first"] {
+			t.Fatalf("%v", got)
+		}
+		for _, raw := range mustFind(t, l, bs(pfxEvent+l.bc(c.ID)+"/")) {
+			if bytes.Contains(raw, []byte("from the second")) {
+				t.Fatal("the body of the deleted message is still stored")
+			}
+		}
+	}
+}
