@@ -215,3 +215,7 @@ func (n *NodeApi) StopLocalDiscovery() {
 func (n *NodeApi) UnpinGuard(entry string) error {
 	return n.netDomain().UnpinGuard(entry)
 }
+
+func (n *NodeApi) RevokeDevice(id string) error {
+	return n.netDomain().RevokeDevice(id)
+}

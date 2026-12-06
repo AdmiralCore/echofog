@@ -2400,6 +2400,8 @@ export namespace node {
 	    primary: boolean;
 	    readOnly: boolean;
 	    banner?: string;
+	    revoked?: boolean;
+	    erase?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new DeviceStateDTO(source);
@@ -2411,9 +2413,12 @@ export namespace node {
 	        this.primary = source["primary"];
 	        this.readOnly = source["readOnly"];
 	        this.banner = source["banner"];
+	        this.revoked = source["revoked"];
+	        this.erase = source["erase"];
 	    }
 	}
 	export class DeviceDTO {
+	    id?: string;
 	    label?: string;
 	    primary: boolean;
 	    this: boolean;
@@ -2425,6 +2430,7 @@ export namespace node {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
 	        this.label = source["label"];
 	        this.primary = source["primary"];
 	        this.this = source["this"];

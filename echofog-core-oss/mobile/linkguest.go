@@ -217,6 +217,9 @@ func applyLinkSeed(dataDir string, ss SecretStore, st *store.Store) error {
 	if err := st.Store(node.PublishNamespace).Put([]byte(node.DeviceListKey), seed.List); err != nil {
 		return err
 	}
+	if err := st.Store(node.PublishNamespace).Put([]byte(node.LinkedKey), []byte{1}); err != nil {
+		return err
+	}
 	if len(seed.Copy) > 0 {
 		if err := dev.Put([]byte(linkCopyKey), seed.Copy); err != nil {
 			return err

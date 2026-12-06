@@ -40,6 +40,7 @@
   import IconButton from '../components/ui/IconButton.svelte';
   import StayBanner from '../components/StayBanner.svelte';
   import DeviceBanner from '../components/DeviceBanner.svelte';
+  import DeviceRevoked from '../components/DeviceRevoked.svelte';
   import ThemeLayers from '../components/ThemeLayers.svelte';
   import { chatsLayout, initialChatsWidth, clampList, LIST_DEFAULT } from '../layout/chats.js';
 
@@ -465,6 +466,7 @@
 
     {#if onPhone()}<StayBanner />{/if}
     <DeviceBanner />
+    <DeviceRevoked />
 
     {#if $restoredNote}
       <div class="restored" role="status">

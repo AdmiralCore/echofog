@@ -102,6 +102,8 @@ type instance struct {
 	cancels []func()
 	// outbox is where the host puts the copies of the files to send (files_outbox.go).
 	outbox string
+	// dataDir is the directory of the profile (revoked.go).
+	dataDir string
 	// files is where the received files are kept; the host may be told of one of them (files_save.go).
 	files string
 	// privacy is the choice of who may write and call (screens_privacy.go).
@@ -462,6 +464,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
+	i.dataDir = cfg.DataDir
 	i.outbox = filepath.Join(cfg.DataDir, "outbox")
 	i.files = filepath.Join(cfg.DataDir, "files")
 	kv := i.store.Store(mobileNS)
