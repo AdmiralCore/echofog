@@ -344,7 +344,9 @@ func TestInvitedMembersJoinAndTalk(t *testing.T) {
 	}
 }
 
-func TestLocalInviteFailuresAreOneRefusal(t *testing.T) {
+// A refusal that this device can tell (PHONE-JOIN-LINK-1) says what it is; it is an ErrInvite still, and
+// join and inspect say the same of one link. What the members decide later stays silent (AD20).
+func TestLocalInviteFailuresAreRefusalsOfTheirOwnKind(t *testing.T) {
 	w, ns := newGroupWorld(t, 2)
 	alice, bob := ns[0], ns[1]
 	ctx := context.Background()
@@ -361,23 +363,16 @@ func TestLocalInviteFailuresAreOneRefusal(t *testing.T) {
 		"forged":  forged,
 		"long":    "echofog-group:2:" + string(make([]byte, 9000)),
 	}
-	var want string
 	for name, l := range links {
 		_, jerr := bob.app.JoinGroup(ctx, l)
 		_, ierr := bob.app.InspectGroupInvite(l)
-		if !errors.Is(jerr, app.ErrInvite) || !errors.Is(ierr, app.ErrInvite) {
-			t.Errorf("%s: join %v, inspect %v, want ErrInvite", name, jerr, ierr)
-			continue
-		}
-		if want == "" {
-			want = jerr.Error()
-		} else if jerr.Error() != want || ierr.Error() != want {
-			t.Errorf("%s: the refusals differ: %q, %q, %q", name, jerr, ierr, want)
+		if !errors.Is(jerr, app.ErrInviteBroken) || !errors.Is(ierr, app.ErrInviteBroken) || !errors.Is(jerr, app.ErrInvite) {
+			t.Errorf("%s: join %v, inspect %v, want ErrInviteBroken", name, jerr, ierr)
 		}
 	}
-	// a term that ran out is refused the same way
+	// a term that ran out is told apart from a damaged link
 	w.clk.off.Store(int64(2 * time.Minute))
-	if _, err := bob.app.JoinGroup(ctx, good.Link); !errors.Is(err, app.ErrInvite) || err.Error() != want {
+	if _, err := bob.app.JoinGroup(ctx, good.Link); !errors.Is(err, app.ErrInviteExpired) || errors.Is(err, app.ErrInviteBroken) {
 		t.Errorf("expired: %v", err)
 	}
 }
