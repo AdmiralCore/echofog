@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -15,29 +14,6 @@ type memberView struct {
 	Name          string `json:"name"`
 	Avatar        string `json:"avatar"`
 	CanAddContact bool   `json:"canAddContact"`
-}
-
-// hostCall calls a screen name on the node that stands for the computer.
-func hostCall[T any](t *testing.T, host *instance, name string, args ...any) T {
-	t.Helper()
-	if args == nil {
-		args = []any{}
-	}
-	raw, err := json.Marshal(args)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	res, err := host.methods.Call(ctx, name, raw)
-	if err != nil {
-		t.Fatalf("%s on the computer: %v", name, err)
-	}
-	var out T
-	if err := json.Unmarshal(res, &out); err != nil {
-		t.Fatalf("%s on the computer answered %q: %v", name, res, err)
-	}
-	return out
 }
 
 // The name and the picture the phone's screens save reach the people of a common space; the setting that lets them add this account, and the adding itself, work from the phone.
