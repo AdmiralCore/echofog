@@ -132,6 +132,14 @@ func (PendingNet) RevokePass(id string) (PassView, error) {
 	return PassView{}, ErrNotBuilt
 }
 
+func (PendingNet) GetDeviceState() (DeviceStateDTO, error) {
+	return DeviceStateDTO{}, ErrNotBuilt
+}
+
+func (PendingNet) MakeDevicePrimary() error {
+	return ErrNotBuilt
+}
+
 func (PendingNet) RotateAccessSecret() (string, error) {
 	return "", ErrNotBuilt
 }

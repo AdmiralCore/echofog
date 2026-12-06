@@ -478,37 +478,16 @@ func releaseConfig(set releaseSetting, hook []keys.AKey) ([]keys.AKey, []string,
 	return ks, sites, nil
 }
 
-// v2DeviceListRaw is the signed device list this profile hands out, kept so that a restart reuses it.
-const v2DeviceListRaw = "devlist"
+// v2DeviceListRaw is the record of the signed device list this profile hands out, in the store of node.PublishNamespace:
+// the runtime keeps its own list under the same key, so the list in the card and the one in the DHT are one.
+const v2DeviceListRaw = "devices"
 
-// v2DeviceListRenewBefore is how long before the end of its lifetime a kept device list is replaced.
-const v2DeviceListRenewBefore = 10 * 24 * time.Hour
-
-// ownDeviceList returns the device list of this profile: the one kept from an earlier start while it
-// is valid, lists this account and device and has time left; otherwise a new one, numbered by
-// v2api.NextDeviceListSeq. A restart that sealed a new list every time pushed the number ahead of the
-// clock by one for each restart, so a profile restored on an empty directory, which takes the time
-// of its start, came out equal to or below the lost one and readers kept the old list.
+// ownDeviceList returns the device list of this profile: the one kept from an earlier start while it lists this device
+// and has time left, signed again with the same devices when it is about to end, and otherwise a list that holds this
+// device beside the devices of the account it knows (MULTIDEVICE-1): a second device with the same phrase is added, it does
+// not replace the first. The number is above that of the list read (identity.IssueDeviceList).
 func ownDeviceList(kv store.KV, account *identity.Account, device *identity.Device, now time.Time) ([]byte, error) {
-	if raw, err := kv.Get([]byte(v2DeviceListRaw)); err == nil {
-		dl, err := objects.VerifyDeviceList(raw, now)
-		if err == nil && dl.NodeID == [32]byte(account.NodeID()) && dl.Contains(device.Public()) &&
-			time.Unix(int64(dl.Env.NotAfter), 0).Sub(now) >= v2DeviceListRenewBefore {
-			return raw, nil
-		}
-	}
-	seq, err := v2api.NextDeviceListSeq(kv, v2DeviceListSeq, now) // one instant for the number and the list (identity.NextDeviceListSeq)
-	if err != nil {
-		return nil, err
-	}
-	raw, err := account.SealSingleDeviceList(device, seq, now)
-	if err != nil {
-		return nil, fmt.Errorf("device list: %w", err)
-	}
-	if err := kv.Put([]byte(v2DeviceListRaw), raw); err != nil {
-		return nil, err
-	}
-	return raw, nil
+	return node.StartupDeviceList(kv, account, device, now)
 }
 
 func zero(b []byte) {
@@ -573,7 +552,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if s.device, err = v2api.DeviceKeys(s.st.Store(v2DeviceNS), v2DeviceKey, false); err != nil {
 		return nil, fmt.Errorf("device keys: %w", err)
 	}
-	devices, err := ownDeviceList(s.st.Store(v2DeviceNS), account, s.device, time.Now())
+	devices, err := ownDeviceList(s.st.Store(node.PublishNamespace), account, s.device, time.Now())
 	if err != nil {
 		return nil, err
 	}

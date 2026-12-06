@@ -229,6 +229,15 @@ type RelaySettingsDTO struct {
 	ListenPort int `json:"listenPort"`
 }
 
+// DeviceStateDTO is the role of this device in the account's device list (MULTIDEVICE-1). A device that only
+// reads shows Banner and the button "make this device the main one".
+type DeviceStateDTO struct {
+	Devices  int    `json:"devices"`
+	Primary  bool   `json:"primary"`
+	ReadOnly bool   `json:"readOnly"`
+	Banner   string `json:"banner,omitempty"`
+}
+
 // RelayStatus is the relay settings together with what they produce right now.
 type RelayStatus struct {
 	Settings RelaySettingsDTO `json:"settings"`

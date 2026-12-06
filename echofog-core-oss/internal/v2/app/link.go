@@ -205,6 +205,9 @@ func timeoutEnd(until int64) string {
 	return end.Format("02.01 15:04")
 }
 
+// ReadOnlyDeviceText is the banner of a device that only reads while the account is open on another one (MULTIDEVICE-1).
+const ReadOnlyDeviceText = "Этот аккаунт уже открыт на другом устройстве: здесь пока только чтение. Полная работа на нескольких устройствах — скоро"
+
 // UserMessage is the Russian text of an error for the UI, in a neutral form. It never repeats the
 // internal error text.
 func UserMessage(err error) string {
@@ -213,6 +216,10 @@ func UserMessage(err error) string {
 	}
 	var timeout *convlog.TimeoutError
 	switch {
+	case errors.Is(err, node.ErrNotCaughtUp):
+		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
+	case errors.Is(err, convlog.ErrReadOnlyDevice):
+		return ReadOnlyDeviceText
 	case errors.Is(err, ErrBadProfile):
 		return "Имя или картинка не подходят: имя до 64 знаков, картинка JPEG или WebP не больше 16 КБ"
 	case errors.Is(err, ErrNoPermit):

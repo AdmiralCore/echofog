@@ -1,11 +1,14 @@
 package node
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -65,15 +68,20 @@ func (r *Runtime) PublishOwn(raw []byte) error {
 	return cl.Publish(raw)
 }
 
-// currentDeviceList returns the account's device list for the DHT: the one kept in the store while
-// at least 10 days of its life remain, otherwise a new one. Its seq follows the clock (never below
-// the previous one plus one), so a lost store cannot make a later list older than one that readers
-// have already seen.
+// currentDeviceList returns the account's device list for the DHT and the cards. It is never signed over the devices of
+// others (MULTIDEVICE-1): the newest list this node knows of the account (its kept one, or one the card book learned) is
+// read first, and this device is added to it; a list that holds the device already is used as it is, and signed again
+// with the same devices only when less than 10 days of its life remain. The number goes above that of the list read
+// (identity.IssueDeviceList), so a second device with the same phrase neither replaces the first nor goes unseen.
 func (r *Runtime) currentDeviceList(now time.Time) ([]byte, error) {
 	d := &r.devList
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	return r.deviceListLocked(now, false)
+}
 
+func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error) {
+	d := &r.devList
 	var kv KV
 	if r.cfg.Store != nil {
 		kv = r.cfg.Store.Store(PublishNamespace)
@@ -85,31 +93,113 @@ func (r *Runtime) currentDeviceList(now time.Time) ([]byte, error) {
 			return nil, err
 		}
 	}
-	var prev uint64
+	self := [32]byte(r.identity.NodeID)
+	var known *objects.DeviceList
 	if d.raw != nil {
-		dl, err := objects.VerifyDeviceList(d.raw, now)
-		if err == nil && dl.NodeID == [32]byte(r.identity.NodeID) && dl.Contains(r.cfg.Device.Public()) {
-			prev = dl.Env.Seq
-			if time.Unix(int64(dl.Env.NotAfter), 0).Sub(now) >= deviceListRenewBefore {
-				return d.raw, nil
+		if dl, err := objects.VerifyDeviceList(d.raw, now); err == nil && dl.NodeID == self {
+			known = dl
+		}
+	}
+	if r.cardBook != nil {
+		if bl := r.cardBook.DeviceList(self); bl != nil && (known == nil || bl.Env.Seq > known.Env.Seq) {
+			if dl, err := objects.VerifyDeviceList(bl.Env.Raw, now); err == nil {
+				known = dl
 			}
 		}
 	}
-	seq := uint64(now.Unix())
-	if seq <= prev {
-		seq = prev + 1
-	}
-	raw, err := r.cfg.Account.SealSingleDeviceList(r.cfg.Device, seq, now)
+	raw, err := chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver)
 	if err != nil {
 		return nil, err
 	}
-	if kv != nil {
-		if err := kv.Put([]byte(devicesKey), raw); err != nil {
-			return nil, err
+	if !bytes.Equal(raw, d.raw) {
+		if kv != nil {
+			if err := kv.Put([]byte(devicesKey), raw); err != nil {
+				return nil, err
+			}
+		}
+		d.raw = raw
+		if r.cardBook != nil {
+			if dl, err := objects.VerifyDeviceList(raw, now); err == nil {
+				_ = r.cardBook.AddDeviceList(dl)
+			}
 		}
 	}
-	d.raw = raw
 	return raw, nil
+}
+
+// DeviceRole is what this device may do with the account (identity.Role): the primary device writes to the logs, a
+// second one with the same phrase only reads until it is made the primary one.
+func (r *Runtime) DeviceRole() identity.Role {
+	now := r.clock.Now()
+	raw, err := r.currentDeviceList(now)
+	if err != nil {
+		return identity.Role{Primary: true, Writer: true, Listed: true, Devices: 1}
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return identity.Role{Primary: true, Writer: true, Listed: true, Devices: 1}
+	}
+	return identity.DeviceRole(dl, r.cfg.Device.Public())
+}
+
+// MakeDevicePrimary signs the device list anew with this device as the only primary one; the others stay listed.
+//
+// It refuses (ErrNotCaughtUp) while another device holds the primary role and this one cannot show that its copy of the log
+// has reached the head of that device: two devices that wrote under one account key would make two events of one
+// (author, seq). Nothing tells the head of another device before the sync of MULTIDEVICE-SPEC-1 steps 4–5, so until a check is
+// set (SetCaughtUpCheck) the switch is refused whenever the list names another primary device.
+func (r *Runtime) MakeDevicePrimary() error {
+	if role := r.DeviceRole(); role.Devices > 1 && !role.Primary {
+		if f := r.caughtUp.Load(); f == nil || !(*f)() {
+			return ErrNotCaughtUp
+		}
+	}
+	d := &r.devList
+	d.mu.Lock()
+	_, err := r.deviceListLocked(r.clock.Now(), true)
+	d.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if cl := r.DHT(); cl != nil && r.listed() {
+		cl.PublishNow()
+	}
+	return nil
+}
+
+// AdoptOwnDeviceList fetches the account's list from the DHT (another device of the account may have published a newer
+// one) and hands it to the card book, then issues this device's own list over it. It reports whether the list changed.
+func (r *Runtime) AdoptOwnDeviceList(ctx context.Context) (bool, error) {
+	cl := r.DHT()
+	if cl == nil || r.cardBook == nil {
+		return false, errors.New("node: the DHT client is not running")
+	}
+	env, err := cl.Get(ctx, objects.LabelDevices, [32]byte(r.identity.NodeID))
+	if err != nil {
+		return false, err
+	}
+	now := r.clock.Now()
+	dl, err := objects.VerifyDeviceList(env.Raw, now)
+	if err != nil || dl.NodeID != [32]byte(r.identity.NodeID) {
+		return false, errors.New("node: not a list of this account")
+	}
+	d := &r.devList
+	d.mu.Lock()
+	before := d.raw
+	err = r.cardBook.AddDeviceList(dl)
+	raw, ierr := r.deviceListLocked(now, false)
+	d.mu.Unlock()
+	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
+		return false, err
+	}
+	if ierr != nil {
+		return false, ierr
+	}
+	changed := !bytes.Equal(before, raw)
+	if changed && r.listed() {
+		cl.PublishNow()
+	}
+	return changed, nil
 }
 
 // listed reports whether the node has a public listing: a visible node with a public card.
@@ -123,4 +213,54 @@ func (r *Runtime) listed() bool {
 	}
 	_, ok := r.cards.Own(objects.ScopePublic)
 	return ok
+}
+
+// chooseDeviceList is the list a device hands out given the newest list of its account it knows (nil: none): that list
+// itself while it holds the device and has time left, signed again with the same devices when it is about to end, and
+// otherwise (or when the device takes over as the primary one) a list that holds the device beside the others.
+func chooseDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
+	if known != nil && known.Contains(device.Public()) && !takeOver {
+		if time.Unix(int64(known.Env.NotAfter), 0).Sub(now) >= deviceListRenewBefore {
+			return known.Env.Raw, nil
+		}
+		return account.RenewDeviceList(known, now)
+	}
+	return account.IssueDeviceList(known, device, now, takeOver)
+}
+
+// StartupDeviceList is the list a profile hands out at its start (it goes into the card before the runtime exists): the one
+// kept in kv, which is the store of PublishNamespace the runtime keeps its own in, read and extended in the same way.
+func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device, now time.Time) ([]byte, error) {
+	var known *objects.DeviceList
+	var kept []byte
+	if b, err := kv.Get([]byte(devicesKey)); err == nil {
+		kept = b
+		if dl, err := objects.VerifyDeviceList(b, now); err == nil && dl.NodeID == [32]byte(account.NodeID()) {
+			known = dl
+		}
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	raw, err := chooseDeviceList(known, account, device, now, false)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(raw, kept) {
+		if err := kv.Put([]byte(devicesKey), raw); err != nil {
+			return nil, err
+		}
+	}
+	return raw, nil
+}
+
+// ErrNotCaughtUp refuses to make this device the primary one before its log has reached the head of the primary device.
+var ErrNotCaughtUp = errors.New("node: this device has not caught up with the primary device")
+
+// SetCaughtUpCheck sets the answer to "has this device's log reached the head of the primary device?"; nil removes it.
+func (r *Runtime) SetCaughtUpCheck(f func() bool) {
+	if f == nil {
+		r.caughtUp.Store(nil)
+		return
+	}
+	r.caughtUp.Store(&f)
 }

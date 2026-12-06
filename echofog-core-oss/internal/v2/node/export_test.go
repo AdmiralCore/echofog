@@ -443,3 +443,15 @@ func LinkIntroduced(r *Runtime, account [32]byte, blob []byte) { r.linkIntroduce
 func NamedRelay(r *Runtime, node [32]byte, hs, offered []byte) ([32]byte, []byte, bool) {
 	return r.namedRelay(node, hs, offered)
 }
+
+// AddOwnDeviceListForTest hands the runtime a device list of its own account the way the DHT or a card would.
+func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
+	dl, err := objects.VerifyDeviceList(raw, r.clock.Now())
+	if err != nil {
+		return err
+	}
+	return r.cardBook.AddDeviceList(dl)
+}
+
+// CurrentDeviceListForTest is the device list the runtime would publish now.
+func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDeviceList(r.clock.Now()) }

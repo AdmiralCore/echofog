@@ -22,6 +22,8 @@ type AppLayer interface {
 	ExtendPass(ctx context.Context, id string, days float64) (app.PassView, error)
 	RevokePass(ctx context.Context, id string) (app.PassView, error)
 	RotateAccessKeys(ctx context.Context) error
+	DeviceState() app.DeviceState
+	MakeDevicePrimary() error
 	Preview(text string) (app.LinkInfo, error)
 	AddByLink(ctx context.Context, text string) (app.Contact, error)
 	Contacts() ([]app.Contact, error)
@@ -303,6 +305,15 @@ func (b *NetBackend) RemoveJoinedPeer(peerID string) error {
 	_, err := b.app.RevokePass(ctx, peerID)
 	return Err(err)
 }
+
+// GetDeviceState tells whether this device may write to chats or only reads (MULTIDEVICE-1).
+func (b *NetBackend) GetDeviceState() (DeviceStateDTO, error) {
+	s := b.app.DeviceState()
+	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner}, nil
+}
+
+// MakeDevicePrimary makes this device the main one of the account: the others stay listed and only read.
+func (b *NetBackend) MakeDevicePrimary() error { return Err(b.app.MakeDevicePrimary()) }
 
 // RotateAccessSecret rotates the masking keys. Nothing secret is returned to the UI.
 func (b *NetBackend) RotateAccessSecret() (string, error) {

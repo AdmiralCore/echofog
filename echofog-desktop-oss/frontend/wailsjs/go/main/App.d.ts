@@ -428,6 +428,10 @@ export function ReportCallMember(arg1:string,arg2:string):Promise<void>;
 
 export function RequestRelayChange(arg1:string):Promise<void>;
 
+export function GetDeviceState():Promise<node.DeviceStateDTO>;
+
+export function MakeDevicePrimary():Promise<void>;
+
 export function RotateAccessSecret():Promise<string>;
 
 export function RollDice(arg1:string,arg2:string,arg3:string,arg4:number):Promise<void>;

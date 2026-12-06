@@ -339,12 +339,8 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 			return nil, err
 		}
 	}
-	issued := time.Now() // one instant for the number and the list (identity.NextDeviceListSeq)
-	seq, err := v2api.NextDeviceListSeq(inst.store.Store(deviceNS), deviceSeqKey, issued)
-	if err != nil {
-		return nil, err
-	}
-	devices, err := inst.account.SealSingleDeviceList(inst.device, seq, issued)
+	// the list holds this device beside the others the profile knows of (MULTIDEVICE-1); the runtime keeps the same record
+	devices, err := node.StartupDeviceList(inst.store.Store(node.PublishNamespace), inst.account, inst.device, time.Now())
 	if err != nil {
 		return nil, fmt.Errorf("mobile: device list: %w", err)
 	}

@@ -799,6 +799,8 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     accessMock.nextMode = mode === accessMock.mode ? '' : mode;
     return null;
   },
+  GetDeviceState: () => ({ devices: 1, primary: true, readOnly: false }),
+  MakeDevicePrimary: () => null,
   RotateAccessSecret: () => { accessMock.secret = randomSecret(); return accessLink(); },
   RemoveJoinedPeer: (id) => { accessMock.joined = accessMock.joined.filter((j) => j.peerId !== id); return null; },
   ParseInvite: (link) => {

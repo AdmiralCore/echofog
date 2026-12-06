@@ -62,7 +62,9 @@ type netBackend interface {
 	GetPass(id string) (PassView, error)
 	GetPeers() []dto.PeerDTO
 	GetProxySettings() (ProxyStatus, error)
+	GetDeviceState() (DeviceStateDTO, error)
 	GetRelaySettings() (RelaySettingsDTO, error)
+	MakeDevicePrimary() error
 	GetRelayStatus() (RelayStatus, error)
 	JoinInvite(link string) (string, error)
 	ListPasses() ([]PassView, error)
