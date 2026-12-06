@@ -340,6 +340,20 @@
             </div>
             <Toggle label={$t('soundreact.setting')} bind:checked={$reactionSoundSettings.reactions} disabled={!$soundSettings.enabled} />
           </div>
+          <div class="row wrap">
+            <div class="grow">
+              <h2>{$t('settings.soundClicks')}</h2>
+              <p class="small muted">{$t('settings.soundClicksHint')}</p>
+            </div>
+            <Toggle label={$t('settings.soundClicks')} bind:checked={$soundSettings.clicks} disabled={!$soundSettings.enabled} />
+          </div>
+          <div class="row wrap">
+            <div class="grow">
+              <h2>{$t('settings.soundRing')}</h2>
+              <p class="small muted">{$t('settings.soundRingHint')}</p>
+            </div>
+            <Toggle label={$t('settings.soundRing')} bind:checked={$soundSettings.ringtone} disabled={!$soundSettings.enabled} />
+          </div>
           <div class="vol row" class:off={!$soundSettings.enabled}>
             <Icon name="volumeOff" size={16} />
             <input class="grow" type="range" min="0" max="100" step="5" aria-label={$t('settings.volume')} disabled={!$soundSettings.enabled}
@@ -351,7 +365,7 @@
           </div>
           <div class="row wrap">
             <span class="small muted">{$t('settings.listen')}</span>
-            {#each [['receive', 'settings.sndMessage'], ['send', 'settings.sndSent'], ['ring', 'settings.sndRing'], ['join', 'settings.sndJoin'], ['leave', 'settings.sndLeave'], ['error', 'settings.sndError']] as [name, title]}
+            {#each [['receive', 'settings.sndMessage'], ['send', 'settings.sndSent'], ['ring', 'settings.sndRing'], ['join', 'settings.sndJoin'], ['leave', 'settings.sndLeave'], ['error', 'settings.sndError'], ['mention', 'settings.sndMention'], ['reaction', 'settings.sndReaction'], ['fileIn', 'settings.sndFile'], ['ringback', 'settings.sndRingback'], ['busy', 'settings.sndBusy'], ['invite', 'settings.sndInvite']] as [name, title]}
               <Button size="sm" data-silent disabled={!$soundSettings.enabled} on:click={() => play(name)}>{$t(title)}</Button>
             {/each}
           </div>

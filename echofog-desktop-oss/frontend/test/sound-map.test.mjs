@@ -105,3 +105,23 @@ test('the settings carry the switches of clicks and of the ring, and the player 
   assert.match(i18n, /'settings\.soundClicks'/);
   assert.match(i18n, /'settings\.soundRing'/);
 });
+
+test('the events of a call between two looks at its state', async () => {
+  const { callEvents } = await import('../src/lib/soundMap.js');
+  const idle = { inCall: false, connecting: false, error: null, members: [], self: 'me' };
+  const ringing = { ...idle, connecting: true };
+  const live = { ...idle, inCall: true, members: ['me', 'a'] };
+  assert.deepEqual(callEvents(idle, ringing), ['call.outgoing']);
+  assert.deepEqual(callEvents(ringing, live), ['call.connected']);
+  assert.deepEqual(callEvents(ringing, idle), ['call.busy']);
+  assert.deepEqual(callEvents(ringing, { ...idle, error: 'x' }), ['error']);
+  assert.deepEqual(callEvents(live, idle), ['call.ended']);
+  assert.deepEqual(callEvents(live, { ...live, members: ['me', 'a', 'b'] }), ['call.peer.join']);
+  assert.deepEqual(callEvents(live, { ...live, members: ['me'] }), ['call.peer.leave']);
+  assert.deepEqual(callEvents(live, { ...live, isMicMuted: true }), ['call.mic.off']);
+  assert.deepEqual(callEvents({ ...live, isMicMuted: true }, live), ['call.mic.on']);
+  assert.deepEqual(callEvents(live, { ...live, isScreenSharing: true }), ['call.screen.start']);
+  assert.deepEqual(callEvents({ ...live, isScreenSharing: true }, live), ['call.screen.stop']);
+  assert.deepEqual(callEvents(live, { ...live, bridgeRecovering: true }), ['call.reconnect']);
+  assert.deepEqual(callEvents(live, live), []);
+});

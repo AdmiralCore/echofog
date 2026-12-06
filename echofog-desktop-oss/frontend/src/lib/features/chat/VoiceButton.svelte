@@ -4,6 +4,7 @@
   import { t } from '../../i18n/index.js';
   import Icon from '../../components/ui/Icon.svelte';
   import { MIN_MS, clockText, micError, startRecording } from '../../voice.js';
+  import { playEvent } from '../../sounds.js';
 
   /** The microphone of the composer: hold to record, let go to send, slide away to cancel. */
   export let replyTo = '';
@@ -48,6 +49,7 @@
       }
       recording = r;
       state = 'rec';
+      playEvent('voice.rec.start');
     } catch (err) {
       if (press !== presses) return;
       state = 'idle';
@@ -63,6 +65,7 @@
   }
 
   function drop() {
+    if (recording) playEvent('voice.rec.cancel');
     if (recording) recording.cancel();
     recording = null;
     if (state !== 'sending') state = 'idle';
@@ -79,6 +82,7 @@
     const r = recording;
     recording = null;
     state = 'sending';
+    playEvent('voice.rec.stop');
     try {
       const clip = await r.stop();
       if (await sendVoice({ ...to, ...clip })) dispatch('sent');
@@ -120,7 +124,7 @@
   {:else if note}
     <span class="rec-line" role="alert">{$t(note)}</span>
   {/if}
-  <button type="button" class="send mic" class:ready={state === 'rec'} disabled={disabled || state === 'sending'}
+  <button type="button" class="send mic" data-silent class:ready={state === 'rec'} disabled={disabled || state === 'sending'}
     title={$t('chats.voice.record')} aria-label={$t('chats.voice.record')} aria-pressed={state === 'rec'}
     on:pointerdown={down} on:pointermove={move} on:pointerup={finish} on:pointercancel={drop} on:lostpointercapture={drop} on:keydown={key}
     on:contextmenu|preventDefault><Icon name="mic" size={18} /></button>

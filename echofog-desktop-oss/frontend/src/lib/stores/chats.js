@@ -2,7 +2,7 @@ import { writable, get, derived } from 'svelte/store';
 import { dropDrafts, reviveDrafts } from './drafts.js';
 import { messageThumb } from '../thumb.js';
 import { App, on, errText } from '../api.js';
-import { play } from '../sounds.js';
+import { playEvent } from '../sounds.js';
 import { soundFor, toggleBell } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
@@ -244,12 +244,14 @@ async function chatNotifyState(ref) {
 }
 
 /** A new message's sound, by the user's choice for the chat (WIRE-CHAT-NOTIFY-1c/1d); a node that does not answer keeps the sound. */
-async function playIfAllowed(ref, mention) {
+async function playIfAllowed(ref, mention, open = false) {
+  // a mention has its own sound; a message in the chat that is open is a short soft one, in another chat the full one
+  const event = mention ? 'chat.mention' : open ? 'chat.receive.open' : 'chat.receive';
   try {
     const st = await chatNotifyState(ref);
-    if (soundFor({ ...st, nowSec: Math.floor(Date.now() / 1000), mention })) play('receive', { quiet: inCall() });
+    if (soundFor({ ...st, nowSec: Math.floor(Date.now() / 1000), mention })) playEvent(event, { quiet: inCall() });
   } catch (_) {
-    play('receive', { quiet: inCall() });
+    playEvent(event, { quiet: inCall() });
   }
 }
 
@@ -281,7 +283,7 @@ async function changed(ev) {
   const arrived = d.last && !d.last.mine && (fresh || d.last.id !== row.lastId);
   if (arrived && !get(muted).has(id) && msgs.some((m) => m.id === d.last.id && !m.system)) {
     // the message's own flag says it names the user (WIRE-CHAT-NOTIFY-1d: there is no count on the conversation)
-    playIfAllowed(ev.ref, !!d.last.mentioned);
+    playIfAllowed(ev.ref, !!d.last.mentioned, open && get(focused));
   }
   // a reply in a thread the user follows sounds too (WIRE-CHAT-NOTIFY-1d): follow is what the user asked for
   const replies = msgs.filter((m) => m.thread && !m.mine && !m.system && !(arrived && m.id === d.last.id));
@@ -759,7 +761,7 @@ export async function send(text, { replyTo = '', threadRoot = '', metadata = '',
       if (m.thread) thread.update((th) => (th && th.root === m.thread ? { ...th, messages: upsert(th.messages, m, beforeInThread, false) } : th));
       else messages.update((list) => upsert(list, m, before, false));
     }
-    play('send', { quiet: inCall() });
+    playEvent('chat.send', { quiet: inCall() });
     return true;
   } catch (err) {
     chatError.set(opError(err, 'chats.err.notSent'));
@@ -803,7 +805,7 @@ export async function sendVoice({ chat, audio, levels, replyTo = '', thread: roo
       if (m.thread) thread.update((th) => (th && th.root === m.thread ? { ...th, messages: upsert(th.messages, m, beforeInThread, false) } : th));
       else messages.update((list) => upsert(list, m, before, false));
     }
-    play('send', { quiet: inCall() });
+    playEvent('chat.send', { quiet: inCall() });
     return true;
   } catch (err) {
     chatError.set(opError(err, 'chats.err.notSent'));
@@ -886,7 +888,7 @@ export async function markRead(id) {
 onGroupPost(async (_conv, m) => {
   if (m.queued > 0) chatNote.set(tr('chats.note.queued', { n: m.queued }));
   if (m.failed > 0) chatError.set(tr('chats.err.failed', { n: m.failed }));
-  play('send', { quiet: inCall() });
+  playEvent('chat.send', { quiet: inCall() });
 });
 
 /** Adds a contact from a pasted/scanned link or key; name overrides the one in the link. */
@@ -951,6 +953,7 @@ export async function createGroup(title, kind) {
   const g = await App.CreateGroup(title, '', kind);
   await loadChats();
   await openChat('g:' + g.id);
+  playEvent('invite.accepted');
 }
 
 export async function joinGroup(invite) {
