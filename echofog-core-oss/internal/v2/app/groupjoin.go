@@ -29,7 +29,7 @@ type joinState struct {
 // wait for an admission: our own, and one we were let into once (a removed member does not ask again,
 // or the link would bring them back by itself).
 func (r groupRec) pendingUntil() int64 {
-	if r.Via == "" || r.Added {
+	if r.Via == "" || r.Added || r.Ended == "refused" {
 		return 0
 	}
 	end := r.Joined/1000 + int64(requestTTL/time.Second)
