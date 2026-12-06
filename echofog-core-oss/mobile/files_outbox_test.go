@@ -141,6 +141,14 @@ func TestTheHostSendsACopyFromTheOutbox(t *testing.T) {
 // is refused before anything is offered.
 func TestTheHostSendsAnAlbumFromTheOutbox(t *testing.T) {
 	_, hostHex, _, dir, _ := pairForFiles(t)
+	// Windows cannot delete a file that is open: the album's sources are given back before the folder is removed
+	t.Cleanup(func() {
+		ts, _ := page[[]dto.FileTransferDTO](t, "ListFileTransfers", "")
+		for _, tr := range ts {
+			_, _ = page[struct{}](t, "CancelFile", tr.ID)
+		}
+		_ = Stop()
+	})
 	pic := bytes.Repeat([]byte{0xff, 0xd8, 0xff, 0xe0}, 2048)
 	var rels []string
 	for _, n := range []string{"a1", "a2", "a3"} {
