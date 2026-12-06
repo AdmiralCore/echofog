@@ -750,6 +750,23 @@ export namespace logging {
 
 export namespace main {
 	
+	export class LinkGuestDTO {
+	    code: string;
+	    done: boolean;
+	    copy?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LinkGuestDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.done = source["done"];
+	        this.copy = source["copy"];
+	    }
+	}
+	
 	export class AutoUnlockDTO {
 	    profile: string;
 	    unlocked: boolean;

@@ -10,7 +10,9 @@ import (
 
 // MULTIDEVICE-2B-4: the guest part of a new device: invitation, letters in, package out.
 
-func (f *fakeRuntime) LinkIntro(string, time.Time, bool) ([]byte, error) { return []byte("the link of the guest"), nil }
+func (f *fakeRuntime) LinkIntro(string, time.Time, bool) ([]byte, error) {
+	return []byte("the link of the guest"), nil
+}
 
 // A guest node takes the letters of a main device, shows the code, and gives the package out with the device key of its
 // invitation: the same key the main device put into the list.

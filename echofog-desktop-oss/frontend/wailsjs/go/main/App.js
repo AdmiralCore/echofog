@@ -1305,3 +1305,19 @@ export function LinkDeviceScan(arg1) {
 export function LinkDeviceConfirm(arg1) {
   return window['go']['main']['App']['LinkDeviceConfirm'](arg1);
 }
+
+export function LinkGuestStart(arg1) {
+  return window['go']['main']['App']['LinkGuestStart'](arg1);
+}
+
+export function LinkGuestMatched(arg1) {
+  return window['go']['main']['App']['LinkGuestMatched'](arg1);
+}
+
+export function LinkGuestState() {
+  return window['go']['main']['App']['LinkGuestState']();
+}
+
+export function LinkGuestCancel() {
+  return window['go']['main']['App']['LinkGuestCancel']();
+}

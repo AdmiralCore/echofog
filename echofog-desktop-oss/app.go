@@ -24,10 +24,11 @@ type App struct {
 	api            *api.NodeApi
 	activeProfile  string
 	profileService ProfileService
-	unlock         unlockState  // "remember on this computer" (app_unlock.go)
-	screen         nativeScreen // the app's own screen capture, while it runs
-	files          *fileTickets // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
-	pw             pwThrottle   // wrong passwords slow down (app_devguard.go)
+	unlock         unlockState    // "remember on this computer" (app_unlock.go)
+	screen         nativeScreen   // the app's own screen capture, while it runs
+	files          *fileTickets   // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
+	pw             pwThrottle     // wrong passwords slow down (app_devguard.go)
+	linkGuest      linkGuestState // the first-run screen "Sign in from another device" (app_linkguest.go)
 }
 
 // NewApp creates a new App facade instance.

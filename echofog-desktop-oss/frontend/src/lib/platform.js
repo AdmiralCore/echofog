@@ -16,6 +16,7 @@ export const NOT_ON_PHONE = [
   'volunteer', // a mail server for others: a phone holds none
   'signOut', // signing out: the phone has one account, opened by the host
   'achievements', // the count of achievements and the recap of a group
+  'linkGuest', // the first-run screen "Sign in from another device": the phone's guest node is not wired yet (MULTIDEVICE-2B-4)
 ];
 
 /** True in the Android app. */
@@ -57,6 +58,8 @@ export const NAMES_NOT_ON_PHONE = split({
     'PhoneGame',
   deleteSpace:
     'DeleteGroup',
+  linkGuest:
+    'LinkGuestCancel LinkGuestMatched LinkGuestStart LinkGuestState',
   inviteFile:
     'GroupFileSave',
   saveCard:

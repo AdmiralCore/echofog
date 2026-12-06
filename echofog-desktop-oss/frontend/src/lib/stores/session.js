@@ -97,6 +97,11 @@ export async function restore(phrase, password, passphrase = '') {
   restoredNote.set(true);
 }
 
+/** The profile was made from a link of another device (MULTIDEVICE-2B-4): the node starts like after a recovery. */
+export async function enterLinked() {
+  await start();
+}
+
 async function start() {
   await App.StartNode();
   // the protocol is asked once, before the app screen: the screens draw prices, the deposit and
