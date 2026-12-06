@@ -3,8 +3,8 @@
   // The region of the system is only a suggestion; what the person confirms is saved as their own
   // choice. "Later" closes it for this profile and leaves the banner on the main screen.
   import { App, errText } from '../api.js';
-  import { COUNTRY_CODES, regionHint } from '../country.js';
-  import { needCountry, refreshCountry } from '../stores/country.js';
+  import { COUNTRY_CODES, askPreselect } from '../country.js';
+  import { needCountry, countryStatus, refreshCountry } from '../stores/country.js';
   import { profile } from '../stores/session.js';
   import { t, lang } from '../i18n/index.js';
   import Sheet from './ui/Sheet.svelte';
@@ -21,10 +21,14 @@
 
   let closed = false;
   let value = '';
+  let picked = false; // the person chose: the node's later answers no longer move the field
   let busy = false;
   let error = '';
-  const suggested = regionHint(typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : []);
-  value = suggested;
+  const locales = typeof navigator !== 'undefined' ? navigator.languages || [navigator.language] : [];
+
+  // the suggestion of the node may arrive after the question is open
+  $: pre = askPreselect($countryStatus, locales);
+  $: if (!picked) value = pre.value;
 
   $: open = $needCountry && !closed && !askedFor($profile);
   $: names = new Intl.DisplayNames([$lang || 'en'], { type: 'region' });
@@ -56,8 +60,9 @@
 
 {#if open}
   <Sheet title={$t('country.ask.title')} hint={$t('country.ask.text')} width={460} on:close={later}>
-    <Select label={$t('country.ask.label')} bind:value {options} />
-    {#if suggested && value === suggested}<p class="small muted">{$t('country.ask.hint')}</p>{/if}
+    <Select label={$t('country.ask.label')} bind:value {options} on:change={() => { picked = true; }} />
+    {#if pre.from === 'core' && value === pre.value}<p class="small muted">{$t('country.ask.hintCore')}</p>
+    {:else if pre.from === 'system' && value === pre.value}<p class="small muted">{$t('country.ask.hint')}</p>{/if}
     {#if error}<p class="small error" role="alert">{error}</p>{/if}
     <svelte:fragment slot="footer">
       <span class="grow"></span>
