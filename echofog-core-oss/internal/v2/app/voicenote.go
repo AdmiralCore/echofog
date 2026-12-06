@@ -272,10 +272,12 @@ func (a *App) SendVoiceNote(ctx context.Context, ref ChatRef, ogg, levels []byte
 	if ms > voice.MaxDurationMS {
 		return none, voice.ErrTooLong
 	}
-	if err := a.answerRequest(ref); err != nil {
-		return none, err
-	}
-	if _, err := a.resolve(ctx, ref, true); err != nil {
+	if ref.Kind == KindDM {
+		// one who wrote a message request is answered after the clip is made (takeReply), not before
+		if _, err := a.contactNode(ref.ID); err != nil {
+			return none, err
+		}
+	} else if _, err := a.resolve(ctx, ref, true); err != nil {
 		return none, err
 	}
 	reply, err := parseEvent(replyTo)
@@ -324,6 +326,11 @@ func (a *App) SendVoiceNote(ctx context.Context, ref ChatRef, ogg, levels []byte
 	a.sweep()
 	sh, src, err := a.prepare(path, voice.MIME, [][32]byte{peer})
 	if err != nil {
+		drop()
+		return none, err
+	}
+	if err := a.takeReply(peer, ref.ID); err != nil {
+		_ = src.Close()
 		drop()
 		return none, err
 	}

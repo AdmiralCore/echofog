@@ -595,11 +595,24 @@ func (a *App) contactNode(peerHex string) ([32]byte, error) {
 	if !ok {
 		return peer, ErrNoContact
 	}
-	// the answer to a message request makes the contact, whatever it is made of (profile.go answerRequest)
-	if err := a.answerRequest(ChatRef{Kind: KindDM, ID: strings.ToLower(peerHex)}); err != nil && !errors.Is(err, ErrChatOff) {
-		return peer, err // with no chat there is no request to answer: the contact check below says so
+	err := a.contactOK(peer)
+	if errors.Is(err, ErrNoContact) {
+		// one who wrote a message request may be answered: takeReply makes the contact once what is sent holds
+		if _, rerr := a.request(strings.ToLower(peerHex)); rerr == nil {
+			return peer, nil
+		}
 	}
-	return peer, a.contactOK(peer)
+	return peer, err
+}
+
+// takeReply makes the one who is answered a contact when the answer is to a message request, as the answer by text does
+// (profile.go answerRequest). It comes after what is sent has been checked: an attachment that cannot be sent answers
+// nothing. A contact is a contact already.
+func (a *App) takeReply(peer [32]byte, peerHex string) error {
+	if err := a.answerRequest(ChatRef{Kind: KindDM, ID: strings.ToLower(peerHex)}); err != nil && !errors.Is(err, ErrChatOff) {
+		return err // with no chat there is no request to answer: the contact check below says so
+	}
+	return a.contactOK(peer)
 }
 
 // SendFile offers the file at path to a contact. The transfer stays "offered" until the contact has
@@ -615,6 +628,10 @@ func (a *App) SendFile(ctx context.Context, peerHex, path string) (Transfer, err
 	a.sweep()
 	sh, src, err := a.prepare(path, "", [][32]byte{peer})
 	if err != nil {
+		return Transfer{}, err
+	}
+	if err := a.takeReply(peer, peerHex); err != nil {
+		_ = src.Close()
 		return Transfer{}, err
 	}
 	return a.publish(ctx, sh, src, path, strings.ToLower(peerHex), "", false, sh.Offer.Message())
@@ -1133,6 +1150,9 @@ func (a *App) SendVoice(ctx context.Context, peerHex string, rec voice.Recording
 	}
 	d, err := voice.Compose(rec, a.cfg.Self, [][32]byte{peer})
 	if err != nil {
+		return VoiceSent{}, err
+	}
+	if err := a.takeReply(peer, peerHex); err != nil {
 		return VoiceSent{}, err
 	}
 	if d.Share == nil {
