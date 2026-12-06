@@ -3,7 +3,7 @@ import { dropDrafts, reviveDrafts } from './drafts.js';
 import { messageThumb } from '../thumb.js';
 import { App, on, errText } from '../api.js';
 import { play } from '../sounds.js';
-import { soundFor } from '../notifychoices.js';
+import { soundFor, bellMuteUntil } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
 import { tr } from '../i18n/index.js';
@@ -61,12 +61,14 @@ async function refreshGroupCalls() {
 export const muted = writable(new Set((() => {
   try { return JSON.parse(localStorage.getItem('echofog.muted') || '[]'); } catch (_) { return []; }
 })()));
-export function toggleMuted(id) {
+/** Silences or unsilences a chat in this window and, with its ref, at the node: the phone's notification is the node's. */
+export function toggleMuted(id, ref) {
   muted.update((s) => {
     const next = new Set(s);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     try { localStorage.setItem('echofog.muted', JSON.stringify([...next])); } catch (_) { /* private mode */ }
+    if (ref) Promise.resolve(App.SetChatMutedUntil(ref, bellMuteUntil(next.has(id)))).catch(() => { /* node not started */ });
     return next;
   });
 }
