@@ -47,3 +47,11 @@ test('the words exist in both languages', async () => {
   const mod = await import('../src/lib/i18n/ns/chatnotify.js');
   for (const lang of ['en', 'ru']) assert.ok(mod.default[lang]['chatnotify.inherit'], lang);
 });
+
+test('the phone offers the notification rules of a channel, and its core answers the names', async () => {
+  globalThis.window = { __efandroid: {} };
+  const { offers, NOT_ON_PHONE, NAMES_NOT_ON_PHONE } = await import('../src/lib/platform.js?notify=phone');
+  assert.equal(offers('notify'), true);
+  assert.ok(!NOT_ON_PHONE.includes('notify') && !NAMES_NOT_ON_PHONE.notify);
+  delete globalThis.window;
+});
