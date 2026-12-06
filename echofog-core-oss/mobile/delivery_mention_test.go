@@ -39,3 +39,18 @@ func TestANamedMessageHasItsOwnEvent(t *testing.T) {
 		}
 	}
 }
+
+// A later message of the same change that names the user is not hidden by an earlier plain one.
+func TestALaterMentionInTheSameChangeIsHeard(t *testing.T) {
+	alert := func(m convlog.Message) string {
+		if m.Text == "named" {
+			return app.AlertLoud
+		}
+		return app.AlertQuiet
+	}
+	c := change([]string{"1", "2"},
+		convlog.Message{ID: "1", Text: "hi", Kind: "text"}, convlog.Message{ID: "2", Text: "named", Kind: "text"})
+	if got := signalOf(c, rules(alert)); got != newMentionEvent {
+		t.Fatalf("signal %q, want the mention", got)
+	}
+}
