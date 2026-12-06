@@ -20,7 +20,10 @@ import (
 // device list under the key "devices".
 const PublishNamespace = "v2/publish"
 
-const devicesKey = "devices"
+const devicesKey = DeviceListKey
+
+// DeviceListKey is the record of the signed device list in the store of PublishNamespace.
+const DeviceListKey = "devices"
 
 // deviceListRenewBefore is how long before the end of its lifetime the device list is issued
 // again (objects.md §6: republished when less than 10 days remain).

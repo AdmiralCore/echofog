@@ -266,6 +266,7 @@ func (n *NodeApi) startV2Locked() error {
 	}
 	// The call transport exists only after Runtime.Start registered the services, so the call
 	// layer is built here, not while the stack is assembled (V2-FIELD-1: "v2 calls are off").
+	n.applyLinkCopy(ctx, s) // the copy that came with a device link, once
 	s.startCalls(ctx, n.Logger)
 	n.startLAN(s)
 	n.v2s = s

@@ -246,8 +246,9 @@ type App struct {
 	drmu      sync.Mutex                      // the drafts (drafts.go)
 	svn       int
 	svCounted bool
-	seen      seenSet   // messages already told as new
-	lk        linkState // the device being linked (devicelink.go)
+	seen      seenSet    // messages already told as new
+	lk        linkState  // the device being linked (devicelink.go)
+	gu        guestState // the invitation of this node as a new device (guestlink.go)
 }
 
 // New creates an App.

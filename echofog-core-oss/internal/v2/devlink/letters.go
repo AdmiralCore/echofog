@@ -29,6 +29,9 @@ type Outbox struct {
 	Send func(text string) error
 }
 
+// IsLetter reports whether a text is a letter of this channel: such a text is a service letter, never an ordinary message.
+func IsLetter(text string) bool { return strings.HasPrefix(text, letterTag+"|") }
+
 // Put sends the blob as letters "fogl1|name|i/n|base64".
 func (o *Outbox) Put(name string, blob []byte) error {
 	if len(blob) > MaxBlob {

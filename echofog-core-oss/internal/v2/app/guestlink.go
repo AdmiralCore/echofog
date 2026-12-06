@@ -1,0 +1,149 @@
+package app
+
+import (
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/devlink"
+	"github.com/echofog/echofog-core/internal/v2/identity"
+)
+
+// The new device before it has an account (MULTIDEVICE-2B-4). The host starts a guest node, a throwaway account kept for a few
+// minutes, and this part of its app makes the invitation, takes the letters of the main device in and hands the package out.
+// The guest node is not an account anyone writes to: its letters are service letters, never journaled, never shown.
+
+var (
+	// ErrNoGuest reports a guest call on a node that cannot be a guest (no link for letters) or that has no invitation yet.
+	ErrNoGuest = errors.New("app: this node is not waiting for a link")
+)
+
+// guestIntroRuntime is what of the runtime a guest node needs: a link of its own, to put into the invitation.
+type guestIntroRuntime interface {
+	LinkIntro(name string, until time.Time, public bool) ([]byte, error)
+}
+
+type guestState struct {
+	mu    sync.Mutex
+	pend  *devlink.Pending
+	dev   *identity.Device
+	inbox devlink.Inbox
+	until time.Time
+}
+
+// LinkPackage is what the new device got from the main one. Every slice is the caller's to wipe.
+type LinkPackage struct {
+	Root   []byte // the root of the key tree (64 bytes)
+	Copy   []byte // the copy of the account (nil when it did not fit)
+	List   []byte // the signed device list that names this device
+	Device []byte // the secrets of the device key of the invitation (96 bytes, the layout of the host's device record)
+}
+
+// TakeLinkLetter takes a service letter of a device link in. It reports whether the text was one: such a text is never an
+// ordinary message, on a guest node or on any other.
+func (a *App) TakeLinkLetter(text string) bool {
+	if !devlink.IsLetter(text) {
+		return false
+	}
+	a.gu.mu.Lock()
+	defer a.gu.mu.Unlock()
+	if a.gu.pend != nil {
+		a.gu.inbox.Take(text)
+	}
+	return true
+}
+
+// GuestBegin makes the invitation of a new device: its key, a link of this guest node to write to, and the text to show as a QR
+// or to paste. A second call replaces the first.
+func (a *App) GuestBegin() (string, error) {
+	rt, ok := a.cfg.Runtime.(guestIntroRuntime)
+	if !ok {
+		return "", ErrNoGuest
+	}
+	now := a.cfg.Clock.Now()
+	raw, err := rt.LinkIntro("devlink", now.Add(devlink.GuestLife), false)
+	if err != nil {
+		return "", err
+	}
+	dev, err := identity.NewDevice()
+	if err != nil {
+		return "", err
+	}
+	pend, err := devlink.Begin(dev.Public(), now)
+	if err != nil {
+		dev.Destroy()
+		return "", err
+	}
+	pend.SetGuest(a.cfg.Self[:], raw)
+	a.gu.mu.Lock()
+	defer a.gu.mu.Unlock()
+	if a.gu.dev != nil {
+		a.gu.dev.Destroy()
+	}
+	a.gu.pend, a.gu.dev, a.gu.inbox, a.gu.until = pend, dev, devlink.Inbox{}, now.Add(devlink.GuestLife)
+	return pend.Invitation().String(), nil
+}
+
+// GuestCode returns the six digits once the main device has answered ("" before that).
+func (a *App) GuestCode() (string, error) {
+	a.gu.mu.Lock()
+	defer a.gu.mu.Unlock()
+	if a.gu.pend == nil {
+		return "", ErrNoGuest
+	}
+	return a.gu.pend.Poll(&a.gu.inbox, a.cfg.Clock.Now())
+}
+
+// GuestMatched records what the person said about the two codes. A "no" ends the linking.
+func (a *App) GuestMatched(yes bool) error {
+	a.gu.mu.Lock()
+	defer a.gu.mu.Unlock()
+	if a.gu.pend == nil {
+		return ErrNoGuest
+	}
+	a.gu.pend.Matched(yes)
+	if !yes {
+		a.guestWipeLocked()
+	}
+	return nil
+}
+
+// GuestReceive returns the package once it has come (and the codes were confirmed); the guest is wiped then.
+func (a *App) GuestReceive() (*LinkPackage, bool, error) {
+	a.gu.mu.Lock()
+	defer a.gu.mu.Unlock()
+	if a.gu.pend == nil {
+		return nil, false, ErrNoGuest
+	}
+	pk, ok, err := a.gu.pend.Receive(&a.gu.inbox, a.cfg.Clock.Now())
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	out := &LinkPackage{Root: pk.Root, Copy: pk.Copy, List: pk.List}
+	err = a.gu.dev.WithSeed(func(b []byte) error { out.Device = append(out.Device, b...); return nil })
+	if err == nil {
+		err = a.gu.dev.Handshake().WithPrivate(func(b []byte) error { out.Device = append(out.Device, b...); return nil })
+	}
+	if err == nil {
+		err = a.gu.dev.Masking().WithPrivate(func(b []byte) error { out.Device = append(out.Device, b...); return nil })
+	}
+	a.guestWipeLocked()
+	if err != nil {
+		return nil, false, err
+	}
+	return out, true, nil
+}
+
+// GuestEnd ends the guest part: the key of the invitation is wiped.
+func (a *App) GuestEnd() {
+	a.gu.mu.Lock()
+	defer a.gu.mu.Unlock()
+	a.guestWipeLocked()
+}
+
+func (a *App) guestWipeLocked() {
+	if a.gu.dev != nil {
+		a.gu.dev.Destroy()
+	}
+	a.gu.pend, a.gu.dev, a.gu.inbox = nil, nil, devlink.Inbox{}
+}

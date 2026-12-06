@@ -16,6 +16,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -228,6 +229,11 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 				// a call rings or is missed by the time the relay got it
 				if a != nil {
 					a.OnCallSignal(in.From, s, in.Stored)
+				}
+			} else if devlink.IsLetter(in.Message.GetText()) {
+				// a service letter of a device link: kept for the link when this node waits for one, never written down or shown
+				if a != nil {
+					a.TakeLinkLetter(in.Message.GetText())
 				}
 			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
