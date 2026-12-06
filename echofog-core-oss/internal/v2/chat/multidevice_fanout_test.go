@@ -76,8 +76,8 @@ func TestAMessageReachesEveryDeviceOfTheAccount(t *testing.T) {
 	w, a, b1, b2, m, _ := twoDeviceWorld(t)
 	w.down[b2.self.Device] = true
 	id := w.send(a, b1, "to both")
-	w.tick(a)
-	a.svc.Wait()
+	w.later(a, 0)
+	w.later(a, 0) // the copy for the other device is made in the first pass and due in the next
 	if got := b1.texts(); len(got) != 1 || got[0] != "to both" {
 		t.Fatalf("the online device got %v", got)
 	}
@@ -109,6 +109,7 @@ func TestEachDeviceQueueHoldsTheEnvelopeOfItsDevice(t *testing.T) {
 	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
 	id := w.send(a, b1, "per device")
 	w.later(a, 0)
+	w.later(a, 0)
 	if len(m.at(1)) != 1 || len(m.at(2)) != 1 {
 		t.Fatalf("queues hold %d and %d envelopes, want one each", len(m.at(1)), len(m.at(2)))
 	}
@@ -134,6 +135,7 @@ func TestADeviceWithoutAQueueIsNotGivenTheQueueOfAnother(t *testing.T) {
 	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
 	w.send(a, b1, "no address for the second")
 	w.later(a, 0)
+	w.later(a, 0)
 	if len(m.at(1)) != 1 {
 		t.Fatalf("%d envelopes for the first device", len(m.at(1)))
 	}
@@ -146,6 +148,7 @@ func TestADeviceWithoutAQueueIsNotGivenTheQueueOfAnother(t *testing.T) {
 func TestAnAnnouncedQueueIsKeptPerDevice(t *testing.T) {
 	w, a, b1, b2, _, dir := twoDeviceWorld(t)
 	exp := w.clock.Now().Add(48 * time.Hour)
+	_ = dir.Put(MailDeviceKey(b1.self.Node, b2.self.Device), MailTarget{Relay: [32]byte{2}, Queue: [16]byte{2}, NotAfter: w.clock.Now().Add(24 * time.Hour)})
 	if err := b2.svc.AnnounceQueue(a.self.Node, mailbox.QueueRef{Relay: [32]byte{7}, Queue: [16]byte{7}, Expires: exp}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -160,5 +163,25 @@ func TestAnAnnouncedQueueIsKeptPerDevice(t *testing.T) {
 	}
 	if acct, ok := dir.Get(b2.self.Node); !ok || acct.Queue != [16]byte{7} {
 		t.Fatalf("the queue of the account: %v %v", acct, ok)
+	}
+}
+
+// A book that knows queues of accounts only: the copy for another device is not put into the queue of
+// the account, where the first device would take it and drop it.
+func TestACopyIsNotPutIntoTheQueueOfTheAccount(t *testing.T) {
+	w := newWorld(t)
+	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{},
+		book: PeerAddresses{Private: []MailTarget{queue(1)}}}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.Addresses, sc.Reach = m, m, m }
+	a := w.newPeer()
+	w.tune = nil
+	b1 := w.newPeer()
+	b2 := w.secondDevice(b1)
+	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
+	w.send(a, b1, "one queue")
+	w.later(a, 0)
+	w.later(a, 0)
+	if n := len(m.at(1)); n != 1 {
+		t.Fatalf("%d envelopes in the queue of the account, want that of the first device only", n)
 	}
 }
