@@ -89,8 +89,8 @@ export const NAMES_NOT_ON_PHONE = split({
   host:
     'ChangePassword CheckRecoveryPhrase DeleteProfile ForgetUnlock GetRememberedUnlock Lock Login ' +
     'Logout Recover Register RememberUnlock TriggerPanicButton ' +
-    // choosing, opening and saving a file: the host's own dialogs (E19-PHONE-FILES-1b)
-    'OpenTransferFile PickAndSendFile PickAndSendGroupFile ShowTransferFile',
+    // opening a received file in another program: the phone only keeps it (ShowTransferFile)
+    'OpenTransferFile',
   desktop:
     'AppVersion CheckForUpdate ForgetLastCrash GetAutostart GetDeviceGuard GroupFileOpen GroupFilePick ' +
     'LastCrash OpenDownloadDir OpenLogFolder SaveCrashReport SetAutostart SetDeviceGuard SetWindowOpen ' +
@@ -109,6 +109,12 @@ export const NAMES_NOT_ON_PHONE = split({
     'SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
     'TransferPicture WrappedHidden',
 });
+
+/**
+ * Names the Android host answers itself, in its own dialogs, before the call reaches the core (Bridge.java): choosing
+ * a file to send, and keeping a received one where the user chooses (E19-PHONE-FILES-1b). The core has no such name.
+ */
+export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile'];
 
 function split(groups) {
   return Object.fromEntries(Object.entries(groups).map(([key, names]) => [key, names.split(' ')]));

@@ -49,6 +49,18 @@ final class Bridge {
         void no(String text);
     }
 
+    /** The result of the user's choice of a file; it counts once. */
+    interface Pick {
+        /** The copy of the file in the outbox, "folder/name". */
+        void file(String rel);
+
+        /** Nothing was chosen, or the user said no: nothing goes. */
+        void none();
+
+        /** Refuses the call with a text for the page. */
+        void no(String text);
+    }
+
     /** What the page may ask of the host itself, and what the host confirms for it. */
     interface Host {
         void request(String name, Reply reply);
@@ -76,6 +88,22 @@ final class Bridge {
 
         /** The page leaves its call. */
         default void callLeft() {}
+
+        /**
+         * The page wants to send a file to a contact (group false, id its node) or to a space. The host lets the
+         * user choose, copies, asks, and answers the pick. A host without a file dialog refuses.
+         */
+        default void pickFile(boolean group, String id, Pick pick) {
+            pick.no("files are not here");
+        }
+
+        /**
+         * The page wants to keep a received file where the user chooses (the transfer id). The host asks the core
+         * where the file lies, lets the user choose the place and copies; none() means done or cancelled.
+         */
+        default void saveFile(String id, Pick pick) {
+            pick.no("files are not here");
+        }
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
@@ -88,6 +116,10 @@ final class Bridge {
     private static final Pattern ONE_STRING = Pattern.compile("\\s*\\[\\s*\"[^\"\\\\]+\"\\s*]\\s*");
     private static final Pattern JOIN =
             Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"[^\"\\\\]*\"\\s*]\\s*");
+    // the chat a file is chosen for: a contact, or a space with its channel and thread (plain strings, as above)
+    private static final Pattern PICK_CONTACT = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*]\\s*");
+    private static final Pattern PICK_SPACE =
+            Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*]\\s*");
     private static final String UNREAD = "the call is not named plainly";
     private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
     private static final String OPEN = "open\n";
@@ -207,6 +239,40 @@ final class Bridge {
             host.callJoin(join.group(1), once(page, id, method, args, result -> host.callJoined(result != null)));
             return;
         }
+        if ("PickAndSendFile".equals(method) || "PickAndSendGroupFile".equals(method)) {
+            pickFile("PickAndSendGroupFile".equals(method), page, id, args);
+            return;
+        }
+        if ("ShowTransferFile".equals(method)) {
+            // keeping a received file is the host's: its path never reaches the page, the user chooses the place
+            Matcher one = PICK_CONTACT.matcher(args);
+            if (!one.matches()) {
+                err(page, id, UNREAD);
+                return;
+            }
+            AtomicBoolean answered = new AtomicBoolean();
+            host.saveFile(one.group(1), new Pick() {
+                @Override
+                public void file(String rel) {
+                    no("not a file to send");
+                }
+
+                @Override
+                public void none() {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, "null");
+                    }
+                }
+
+                @Override
+                public void no(String text) {
+                    if (answered.compareAndSet(false, true)) {
+                        err(page, id, text);
+                    }
+                }
+            });
+            return;
+        }
         if ("LeaveRoom".equals(method)) {
             host.callLeft(); // whatever the core answers, the page's call is over
         }
@@ -216,6 +282,50 @@ final class Bridge {
             return;
         }
         host.confirm(method, args, once(page, id, method, args, result -> {}));
+    }
+
+    /**
+     * The page wants to send a file: the host lets the user choose and copies it; only the name of the copy is told
+     * to the core, by the command the page cannot call.
+     */
+    private void pickFile(boolean group, Page page, String id, String args) {
+        Matcher m = (group ? PICK_SPACE : PICK_CONTACT).matcher(args);
+        if (!m.matches()) {
+            err(page, id, UNREAD);
+            return;
+        }
+        String chat = m.group(1);
+        String target = group
+                ? "\"group\":\"" + chat + "\",\"channel\":\"" + m.group(2) + "\",\"thread\":\"" + m.group(3) + "\""
+                : "\"contact\":\"" + chat + "\"";
+        AtomicBoolean answered = new AtomicBoolean();
+        host.pickFile(group, chat, new Pick() {
+            @Override
+            public void file(String rel) {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
+                if (!OutboxCopy.isCopyName(rel)) {
+                    err(page, id, "the file is not a copy of the app");
+                    return;
+                }
+                submit(page, id, "file_send", "{" + target + ",\"file\":\"" + rel + "\"}", result -> {});
+            }
+
+            @Override
+            public void none() {
+                if (answered.compareAndSet(false, true)) {
+                    ok(page, id, "null");
+                }
+            }
+
+            @Override
+            public void no(String text) {
+                if (answered.compareAndSet(false, true)) {
+                    err(page, id, text);
+                }
+            }
+        });
     }
 
     /** The host's answer about a call of the page: it counts once. */

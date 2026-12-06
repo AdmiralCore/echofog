@@ -77,4 +77,13 @@
     <string name="call_do">Call</string>
     <string name="call_start">Join</string>
     <string name="call_declined">The call was not started.</string>
+    <string name="file_send_ask">Send %1$s to %2$s?</string>
+    <string name="file_this_chat">this chat</string>
+    <string name="file_this_space">this space</string>
+    <string name="file_risky">The file %1$s is a kind that can run code. Keep it anyway?</string>
+    <string name="file_busy">Another file is being handled. Try again in a moment.</string>
+    <string name="file_no_picker">This device has no way to choose a file.</string>
+    <string name="file_too_big">The file is too large to send from a phone.</string>
+    <string name="file_failed">The file could not be copied.</string>
+    <string name="file_gone">The file is no longer on this device.</string>
 </resources>
