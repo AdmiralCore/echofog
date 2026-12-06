@@ -17,6 +17,7 @@ type Messenger interface {
 	ChatHistory(ctx context.Context, ref app.ChatRef, cursor string, limit int) (app.ChatPage, error)
 	ChatThread(ctx context.Context, ref app.ChatRef, root, cursor string, limit int) (app.ChatPage, error)
 	ChatPins(ctx context.Context, ref app.ChatRef) ([]convlog.Message, error)
+	ChatSearch(ctx context.Context, ref *app.ChatRef, query, cursor string, limit int) (app.SearchPage, error)
 	ChatMessage(ctx context.Context, ref app.ChatRef, id string) (convlog.Message, error)
 	ChatSend(ctx context.Context, ref app.ChatRef, req app.SendReq) (convlog.Message, error)
 	SendVoiceNote(ctx context.Context, ref app.ChatRef, ogg, levels []byte, replyTo, thread string) (convlog.Message, error)

@@ -1744,6 +1744,33 @@ Object.assign(impl, {
     const c = chatOf(ref);
     return { messages: c.msgs.filter((m) => m.thread === root).sort((a, b) => a.lamport - b.lamport).map((m) => shown(c, m)), next: '' };
   },
+  // CHAT-SEARCH-1: the preview plays the core: whole words and word beginnings, no case, "ё" is "е"; the newest first
+  ChatSearch: (ref, query, cursor, limit) => {
+    const fold = (x) => (x || '').toLowerCase().replace(/ё/g, 'е');
+    const terms = fold(query).split(/[^\p{L}\p{N}_]+/u).filter(Boolean).slice(0, 8);
+    if (!terms.length) return { hits: [], next: '' };
+    const hit = [];
+    for (const c of Object.values(clog)) {
+      if (ref && ref.kind && (keyOf(c.ref) !== keyOf(ref) || (ref.channel || '') !== '' && false)) continue;
+      for (const m of c.msgs) {
+        if (m.deleted || m.thread || m.type === 100 || (ref && ref.kind && (m.channel || '') !== (ref.channel || ''))) continue;
+        const words = fold(m.text).split(/[^\p{L}\p{N}_]+/u).filter(Boolean);
+        if (!terms.every((t) => words.some((w) => w.startsWith(t)))) continue;
+        const marks = [];
+        const chars = Array.from(fold(m.text));
+        const re = /[\p{L}\p{N}_]+/gu;
+        let w;
+        const plain = chars.join('');
+        while ((w = re.exec(plain))) if (terms.some((t) => w[0].startsWith(t))) { const from = Array.from(plain.slice(0, w.index)).length; marks.push([from, from + Array.from(w[0]).length]); }
+        hit.push({ ref: { kind: c.ref.kind, id: c.ref.id, ...(m.channel ? { channel: m.channel } : {}) }, message: shown(c, m), snippet: m.text, marks, at: m.lamport });
+      }
+    }
+    hit.sort((a, b) => b.at - a.at);
+    const from = cursor ? Number(cursor) : 0;
+    const n = limit || 30;
+    const page = hit.slice(from, from + n).map(({ at, ...h }) => h);
+    return { hits: page, next: from + n < hit.length ? String(from + n) : '' };
+  },
   ChatPins: (ref) => {
     const c = chatOf(ref);
     return c.msgs.filter((m) => m.pinned && !m.deleted).sort((a, b) => b.pinnedAt - a.pinnedAt).map((m) => shown(c, m));

@@ -110,6 +110,7 @@ func (i *instance) chatMethods() map[string]any {
 		"ChatPollSend":          chats.ChatPollSend,
 		"ChatPollVote":          chats.ChatPollVote,
 		"ChatPollClose":         chats.ChatPollClose,
+		"ChatSearch":            chats.ChatSearch,
 		"ChatForward":           chats.ChatForward,
 		"ChatDraftPut":          chats.ChatDraftPut,
 		"ChatDrafts":            chats.ChatDrafts,

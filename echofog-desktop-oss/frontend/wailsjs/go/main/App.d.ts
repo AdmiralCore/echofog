@@ -64,6 +64,8 @@ export function ChatDrafts():Promise<Array<dto.DraftDTO>>;
 
 export function ChatEdit(arg1:node.ChatRef,arg2:string,arg3:string):Promise<void>;
 
+export function ChatSearch(arg1:node.ChatRef,arg2:string,arg3:string,arg4:number):Promise<node.ChatSearchPage>;
+
 export function ChatForward(arg1:node.ChatRef,arg2:string,arg3:node.ChatRef):Promise<node.ChatMessage>;
 
 export function ChatGroupPhoto(arg1:node.ChatRef,arg2:string):Promise<void>;

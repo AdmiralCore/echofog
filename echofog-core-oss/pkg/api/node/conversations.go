@@ -28,6 +28,10 @@ type ConversationDTO = v2api.ConversationDTO
 
 type ChatPage = v2api.ChatPage
 
+type ChatSearchPage = v2api.ChatSearchPage
+
+type ChatSearchHit = v2api.ChatSearchHit
+
 type SendRequest = v2api.SendRequest
 type PollRequest = v2api.PollRequest
 
@@ -695,6 +699,11 @@ func (n *v1ChatBackend) ChatEdit(ref ChatRef, id, text string) error {
 	return n.chatOp(ref, id, convlog.KindEdit, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, convlog.EventID, error) {
 		return l.AppendEdit(c, t, text)
 	})
+}
+
+// ChatSearch is not part of the first version of the chats.
+func (n *v1ChatBackend) ChatSearch(ref ChatRef, query, cursor string, limit int) (ChatSearchPage, error) {
+	return ChatSearchPage{}, ErrV2NotBuilt
 }
 
 // ChatForward is not part of the first version of the chats.

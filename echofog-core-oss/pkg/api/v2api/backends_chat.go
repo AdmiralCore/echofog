@@ -118,6 +118,29 @@ func (b *MsgBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	return b.fillCan(AppRef(ref), b.names().msgs(ms)), nil
 }
 
+// ChatSearch looks for words in the text of one chat (ref) or of every chat (ref with no Kind).
+func (b *MsgBackend) ChatSearch(ref ChatRef, query, cursor string, limit int) (ChatSearchPage, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	var r *app.ChatRef
+	if ref.Kind != "" {
+		ar := AppRef(ref)
+		r = &ar
+	}
+	p, err := b.app.ChatSearch(ctx, r, query, cursor, limit)
+	if err != nil {
+		return ChatSearchPage{}, Err(err)
+	}
+	names := b.names()
+	out := ChatSearchPage{Hits: make([]ChatSearchHit, 0, len(p.Hits)), Next: p.Next}
+	for _, h := range p.Hits {
+		hr := chatRef(h.Ref)
+		m := b.fillCan(h.Ref, []ChatMessage{names.msg(h.Message)})[0]
+		out.Hits = append(out.Hits, ChatSearchHit{Ref: hr, Message: m, Snippet: h.Snippet, Marks: h.Marks})
+	}
+	return out, nil
+}
+
 func (b *MsgBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
 	ctx, cancel := Ctx()
 	defer cancel()

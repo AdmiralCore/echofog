@@ -7,8 +7,10 @@
   import { refreshLook } from '../stores/look.js';
   import { App, errText, openURL } from '../api.js';
   import { classifyLink, fromWebLink, openLinkDialog } from '../links.js';
-  import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel, loadChannels } from '../stores/chats.js';
-  import { searchText, submitDetail } from '../tones.js';
+  import { chats, messages, chatError, chatNote, activeGroupCalls, send, quotes, thread, fetchQuote, openThread, closeThread, editMessage, channels, activeChannel, mainChannel, loadChannels, refOf } from '../stores/chats.js';
+  import { submitDetail } from '../tones.js';
+  import { searchChats } from '../stores/search.js';
+  import { searchWanted } from '../searchhit.js';
   import { muteCountdown, muteWhen, watchTimeout } from '../timeout.js';
   import { loadChats } from '../stores/chats.js';
   import { offers } from '../platform.js';
@@ -321,12 +323,36 @@
   let cur = -1; // index into matches (oldest first); a new search starts at the newest
   let lastQ = '';
   $: q = searching ? query.trim().toLowerCase() : '';
-  const haystack = (m) => searchText(m);
-  $: matches = q ? $messages.filter((m) => !m.system && haystack(m).includes(q)).map((m) => m.id) : [];
-  $: if (q !== lastQ) {
-    lastQ = q;
+  // the matches come from the core, which looks through the whole log of the chat (or channel), not only the loaded
+  // part; a match that is not loaded yet is paged to when the reader steps to it
+  let matches = []; // message ids, oldest first
+  let findTimer;
+  let findSeq = 0;
+  $: scheduleFind(q, conv.id, $activeChannel);
+  function scheduleFind(word) {
+    clearTimeout(findTimer);
+    lastQ = word;
+    findSeq++;
+    if (!searchWanted(word)) { matches = []; cur = -1; return; }
+    findTimer = setTimeout(runFind, 180);
+  }
+  async function runFind() {
+    const mine = findSeq;
+    const ref = { ...refOf(conv), channel: $activeChannel || '' };
+    const ids = [];
+    try {
+      let cursor = '';
+      for (let i = 0; i < 5; i++) { // up to 500 matches: more are not stepped through
+        const page = await searchChats(ref, query, cursor, 100);
+        ids.push(...page.hits.map((h) => h.msg.id));
+        cursor = page.next;
+        if (!cursor) break;
+      }
+    } catch (_) { /* the core could not be asked: no matches */ }
+    if (mine !== findSeq) return; // the query changed meanwhile
+    matches = ids.reverse();
     cur = matches.length - 1;
-    if (cur >= 0) list?.reveal(matches[cur], false);
+    if (cur >= 0) list?.goTo(matches[cur]);
   }
   $: currentMatch = cur >= 0 ? matches[cur] : '';
   async function openSearch() {
@@ -335,6 +361,9 @@
     await tick();
   }
   function closeSearch() {
+    clearTimeout(findTimer);
+    findSeq++;
+    matches = [];
     searching = false;
     query = '';
     cur = -1;
@@ -342,7 +371,7 @@
   function step(dir) {
     if (!matches.length) return;
     cur = (cur + dir + matches.length) % matches.length;
-    list?.reveal(matches[cur], false);
+    list?.goTo(matches[cur]);
   }
   function windowKey(e) {
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); }

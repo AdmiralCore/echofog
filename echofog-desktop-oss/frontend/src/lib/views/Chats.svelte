@@ -32,6 +32,7 @@
   import Popover from '../components/ui/Popover.svelte';
   import Skeleton from '../components/ui/Skeleton.svelte';
   import SelfCard from '../features/chat/SelfCard.svelte';
+  import SearchHits from '../features/chat/SearchHits.svelte';
   import DismissAllBar from '../features/chat/DismissAllBar.svelte';
   import { chatsAction, view } from '../stores/nav.js';
   import { panelHidden, togglePanel, setSelfCard, personalCardOnScreen } from '../stores/panels.js';
@@ -548,6 +549,7 @@
         </div>
         {/if}
       {/each}
+      <SearchHits {query} />
     </div>
     <SelfCard />
     {#if !narrow}
