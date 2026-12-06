@@ -256,7 +256,8 @@ public final class HostTests {
 
         test("only a file the picker lends is read", () -> {
             for (String bad : new String[] {"file:///data/data/org.echofog.android/files/secret",
-                    "content://org.echofog.android.files/secret", "content://10%40org.echofog.android/secret",
+                    "content://org.echofog.android.files/secret", "content://10%40org.echofog.android/secret", "content://org%2Eechofog.android.files/secret",
+                    "content://ORG.ECHOFOG.ANDROID.files/secret", "content://user@org.echofog.android/secret",
                     "/data/secret", "content:secret"}) {
                 AvatarPick pick = new AvatarPick(new FakeChooser(), "org.echofog.android");
                 List<String> got = new ArrayList<>();
