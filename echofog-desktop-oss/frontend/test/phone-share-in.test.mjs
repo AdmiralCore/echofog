@@ -50,7 +50,7 @@ test('the dialog sends files by the host\'s own call, puts text in the field and
   const dialog = read('components/ShareIn.svelte');
   assert.match(dialog, /sendShared\(/);
   assert.match(dialog, /keepDraft\(/);
-  assert.match(dialog, /DropShare\(\)/);
+  assert.equal((dialog.match(/DropShare\(\)/g) || []).length, 2, 'dropped on cancel and after the send: the host keeps no address after');
   const files = read('stores/files.js');
   assert.match(files, /App\.SendSharedGroupFile\(/);
   assert.match(files, /App\.SendSharedFile\(/);
