@@ -327,6 +327,8 @@ func UserMessage(err error) string {
 		return "Неизвестный режим уведомлений"
 	case errors.Is(err, ErrInviteBroken):
 		return "Ссылка повреждена или скопирована не целиком: скопируйте её ещё раз"
+	case errors.Is(err, ErrInviteOld):
+		return "Ссылка из старой версии EchoFog: пусть пригласивший обновит приложение"
 	case errors.Is(err, ErrInviteExpired):
 		return "Срок действия ссылки вышел: попросите новую"
 	case errors.Is(err, ErrInviteClock):

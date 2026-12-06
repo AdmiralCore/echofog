@@ -28,6 +28,9 @@ var (
 	// maker); each is an ErrInvite too. What the group's members decide later stays silent (AD20).
 	// ErrInviteBroken: the link is damaged, cut short or not an invitation.
 	ErrInviteBroken = fmt.Errorf("%w: the link is damaged", ErrInvite)
+	// ErrInviteOld: the link is of a group made by an older version, whose id does not commit to the start
+	// of its history (fog_grp_…, not fog_grp2_…); only the one who made it can help, by updating.
+	ErrInviteOld = fmt.Errorf("%w: the group is of an older version", ErrInvite)
 	// ErrInviteExpired: the term of the link is over.
 	ErrInviteExpired = fmt.Errorf("%w: the term is over", ErrInvite)
 	// ErrInviteWay: the way to the maker that the link carries was not taken.
@@ -500,7 +503,13 @@ func (b *GroupBook) parseOne(link string) (*invitePayload, error) {
 	}
 	var p invitePayload
 	// a group of protocol 2 names the start of its history in its id (services.md §10)
-	if json.Unmarshal(raw, &p) != nil || p.Genesis == nil || len(p.Genesis.Start) == 0 || groups.VerifyGenesis(p.Genesis) != nil {
+	if json.Unmarshal(raw, &p) != nil || p.Genesis == nil {
+		return nil, ErrInviteBroken
+	}
+	if len(p.Genesis.Start) == 0 && strings.HasPrefix(p.Genesis.GroupID, "fog_grp_") {
+		return nil, ErrInviteOld // a group of an older version: it is read, but not let in
+	}
+	if len(p.Genesis.Start) == 0 || groups.VerifyGenesis(p.Genesis) != nil {
 		return nil, ErrInviteBroken
 	}
 	key, ok := keyOfHex(p.Issuer)

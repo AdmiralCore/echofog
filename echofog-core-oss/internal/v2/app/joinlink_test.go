@@ -2,6 +2,8 @@ package app_test
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -94,6 +96,38 @@ func TestInviteRefusalsSayWhatIsWrong(t *testing.T) {
 		seen[texts[k]] = k
 		if texts[k] == "" || strings.Contains(texts[k], "echofog-group") {
 			t.Errorf("%s: text %q", k, texts[k])
+		}
+	}
+}
+
+// A link of a group made by an older version (id fog_grp_…, no start of history) is told apart: only the
+// maker can mend it, by updating.
+func TestInviteOfAnOlderGroupSaysSo(t *testing.T) {
+	_, ns, id := team(t, 2)
+	inv, err := ns[0].app.GroupInviteCreate(context.Background(), id, app.InviteSpec{TTL: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(inv.Link, "echofog-group:2:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	g := m["g"].(map[string]any)
+	g["group_id"] = "fog_grp_fbb925329be0_ed3fe83b"
+	delete(g, "start")
+	raw, _ = json.Marshal(m)
+	old := "echofog-group:2:" + base64.RawURLEncoding.EncodeToString(raw)
+	for name, call := range map[string]func() error{
+		"inspect": func() error { _, err := ns[1].app.InspectGroupInvite(old); return err },
+		"join":    func() error { _, err := ns[1].app.JoinGroup(context.Background(), old); return err },
+	} {
+		err := call()
+		if !errors.Is(err, app.ErrInviteOld) || !errors.Is(err, app.ErrInvite) || !strings.Contains(app.UserMessage(err), "старой версии") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
