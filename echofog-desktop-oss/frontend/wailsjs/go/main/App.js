@@ -1293,3 +1293,15 @@ export function AccountCopySave(arg1) {
 export function AddContactFromSpace(arg1, arg2) {
   return window['go']['main']['App']['AddContactFromSpace'](arg1, arg2);
 }
+
+export function GetDevices() {
+  return window['go']['main']['App']['GetDevices']();
+}
+
+export function LinkDeviceScan(arg1) {
+  return window['go']['main']['App']['LinkDeviceScan'](arg1);
+}
+
+export function LinkDeviceConfirm(arg1) {
+  return window['go']['main']['App']['LinkDeviceConfirm'](arg1);
+}

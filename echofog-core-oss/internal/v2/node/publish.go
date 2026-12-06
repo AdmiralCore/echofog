@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -315,4 +316,38 @@ func (r *Runtime) SetCaughtUpCheck(f func() bool) {
 		return
 	}
 	r.caughtUp.Store(&f)
+}
+
+// DeviceInfo is a device of the account as the list names it.
+type DeviceInfo struct {
+	Key     []byte
+	Label   string
+	Added   time.Time
+	Primary bool
+	This    bool
+}
+
+// AccountDevices lists the devices of the account by the newest list this node knows, this one first.
+func (r *Runtime) AccountDevices() []DeviceInfo {
+	now := r.clock.Now()
+	raw, err := r.currentDeviceList(now)
+	if err != nil {
+		return nil
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return nil
+	}
+	me := r.cfg.Device.Public()
+	var out []DeviceInfo
+	for _, d := range dl.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil {
+			continue
+		}
+		out = append(out, DeviceInfo{Key: k, Label: d.GetLabel(), Added: time.Unix(int64(d.GetAdded()), 0),
+			Primary: d.GetFlags()&objects.DevicePrimary != 0, This: k.Equal(me)})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].This && !out[j].This })
+	return out
 }

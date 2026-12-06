@@ -23,6 +23,9 @@ type AppLayer interface {
 	RevokePass(ctx context.Context, id string) (app.PassView, error)
 	RotateAccessKeys(ctx context.Context) error
 	DeviceState() app.DeviceState
+	Devices() []app.DeviceView
+	LinkScan(text string) (string, error)
+	LinkConfirm(ctx context.Context, yes bool) error
 	MakeDevicePrimary() error
 	Preview(text string) (app.LinkInfo, error)
 	AddByLink(ctx context.Context, text string) (app.Contact, error)
@@ -310,6 +313,29 @@ func (b *NetBackend) RemoveJoinedPeer(peerID string) error {
 func (b *NetBackend) GetDeviceState() (DeviceStateDTO, error) {
 	s := b.app.DeviceState()
 	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner}, nil
+}
+
+// GetDevices lists the devices of the account, this one first.
+func (b *NetBackend) GetDevices() ([]DeviceDTO, error) {
+	list := b.app.Devices()
+	out := make([]DeviceDTO, 0, len(list))
+	for _, d := range list {
+		out = append(out, DeviceDTO{Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added})
+	}
+	return out, nil
+}
+
+// LinkDeviceScan takes the text a new device shows in and returns the six digits to compare with its screen.
+func (b *NetBackend) LinkDeviceScan(text string) (string, error) {
+	code, err := b.app.LinkScan(text)
+	return code, Err(err)
+}
+
+// LinkDeviceConfirm is the person's answer to "do the digits match, is this your device?".
+func (b *NetBackend) LinkDeviceConfirm(yes bool) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.LinkConfirm(ctx, yes))
 }
 
 // MakeDevicePrimary makes this device the main one of the account: the others stay listed and only read.

@@ -800,6 +800,9 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return null;
   },
   GetDeviceState: () => ({ devices: 1, primary: true, readOnly: false }),
+  GetDevices: () => [{ label: 'Desktop', primary: true, this: true, added: Date.now() - 86400000 }, { label: 'Phone', primary: false, this: false, added: Date.now() - 3600000 }],
+  LinkDeviceScan: (text) => { if (!String(text).trim().startsWith('echofog://link/1')) throw new Error('not a link from a device'); return '482 913'; },
+  LinkDeviceConfirm: () => null,
   MakeDevicePrimary: () => null,
   RotateAccessSecret: () => { accessMock.secret = randomSecret(); return accessLink(); },
   RemoveJoinedPeer: (id) => { accessMock.joined = accessMock.joined.filter((j) => j.peerId !== id); return null; },

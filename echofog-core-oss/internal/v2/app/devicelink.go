@@ -77,20 +77,32 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 	if !yes {
 		return nil
 	}
+	// a failure before the package is on the channel leaves the linking as it was, so that "yes" can be said again: the device
+	// is in the list (listing it twice changes nothing), and the invitation is not used up for nothing
+	retry := func(err error) error {
+		if err != nil {
+			a.lk.mu.Lock()
+			if a.lk.cur == nil {
+				a.lk.cur, a.lk.ch = ap, ch
+			}
+			a.lk.mu.Unlock()
+		}
+		return err
+	}
 	rt, ok := a.cfg.Runtime.(deviceLinkRuntime)
 	if !ok {
 		return ErrLinkOff
 	}
 	copyBytes, err := a.AccountCopyPlain(ctx)
 	if err != nil {
-		return err
+		return retry(err)
 	}
 	if a.cfg.LinkRoot == nil {
 		return ErrLinkOff
 	}
 	root, err := a.cfg.LinkRoot()
 	if err != nil {
-		return err
+		return retry(err)
 	}
 	defer func() {
 		for i := range root {
@@ -99,7 +111,7 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 	}()
 	list, err := rt.AddLinkedDevice(ap.Device())
 	if err != nil {
-		return err
+		return retry(err)
 	}
 	pk := &devlink.Package{Root: root, Copy: copyBytes, List: list}
 	err = ap.Send(ch, pk, true, a.cfg.Clock.Now())
@@ -108,7 +120,10 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 		pk.Copy = nil
 		err = ap.Send(ch, pk, true, a.cfg.Clock.Now())
 	}
-	return err
+	if errors.Is(err, devlink.ErrReplay) {
+		return err // the package went already
+	}
+	return retry(err)
 }
 
 // linkChannel is where this linking talks to the new device: the channel the host gave (a direct link), or, when the

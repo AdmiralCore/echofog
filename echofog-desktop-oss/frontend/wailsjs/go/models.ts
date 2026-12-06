@@ -2396,6 +2396,24 @@ export namespace node {
 	        this.banner = source["banner"];
 	    }
 	}
+	export class DeviceDTO {
+	    label?: string;
+	    primary: boolean;
+	    this: boolean;
+	    added: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DeviceDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.primary = source["primary"];
+	        this.this = source["this"];
+	        this.added = source["added"];
+	    }
+	}
 	export class RelaySettingsDTO {
 	    server: boolean;
 	    private: boolean;

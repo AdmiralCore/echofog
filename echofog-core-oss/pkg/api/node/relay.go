@@ -29,6 +29,9 @@ const (
 
 type RelaySettingsDTO = v2api.RelaySettingsDTO
 
+// DeviceDTO is a device of the account.
+type DeviceDTO = v2api.DeviceDTO
+
 // DeviceStateDTO is the role of this device in the account (MULTIDEVICE-1).
 type DeviceStateDTO = v2api.DeviceStateDTO
 

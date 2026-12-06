@@ -649,3 +649,9 @@ export function AccountCopyPick():Promise<string>;
 export function AccountCopySave(arg1:string):Promise<string>;
 
 export function AddContactFromSpace(arg1:string,arg2:string):Promise<void>;
+
+export function GetDevices():Promise<Array<node.DeviceDTO>>;
+
+export function LinkDeviceScan(arg1:string):Promise<string>;
+
+export function LinkDeviceConfirm(arg1:boolean):Promise<void>;

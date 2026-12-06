@@ -63,6 +63,9 @@ type netBackend interface {
 	GetPeers() []dto.PeerDTO
 	GetProxySettings() (ProxyStatus, error)
 	GetDeviceState() (DeviceStateDTO, error)
+	GetDevices() ([]DeviceDTO, error)
+	LinkDeviceScan(text string) (string, error)
+	LinkDeviceConfirm(yes bool) error
 	GetRelaySettings() (RelaySettingsDTO, error)
 	MakeDevicePrimary() error
 	GetRelayStatus() (RelayStatus, error)

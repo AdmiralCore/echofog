@@ -1,0 +1,45 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { LINK_SCHEME, codeText, deviceRows, looksLikeInvitation } from '../src/lib/devices.js';
+
+// MULTIDEVICE-2B3: Settings → Devices.
+const read = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
+
+test('only text that starts like an invitation is sent to the core', () => {
+  assert.equal(looksLikeInvitation(' ' + LINK_SCHEME + '?d=x'), true);
+  assert.equal(looksLikeInvitation('hello'), false);
+  assert.equal(looksLikeInvitation(null), false);
+});
+
+test('six digits are read in two groups', () => {
+  assert.equal(codeText('482913'), '482 913');
+  assert.equal(codeText('482 913'), '482 913');
+  assert.equal(codeText(''), '');
+});
+
+test('this device comes first, then the one that writes, then the others in order of arrival', () => {
+  const rows = deviceRows([
+    { label: 'old', added: 1 },
+    { label: 'me', this: true, added: 5 },
+    { label: 'writer', primary: true, added: 3 },
+    { label: 'new', added: 9 },
+  ]);
+  assert.deepEqual(rows.map((r) => r.label), ['me', 'writer', 'old', 'new']);
+  assert.deepEqual(deviceRows(null), []);
+});
+
+test('the card asks the node for the list, the code and the yes, and says what the new device gets', () => {
+  const card = read('components/DevicesCard.svelte');
+  assert.match(card, /App\.GetDevices\(/);
+  assert.match(card, /App\.LinkDeviceScan\(/);
+  assert.match(card, /App\.LinkDeviceConfirm\(/);
+  assert.match(card, /devices\.warn/);
+  assert.match(read('views/Settings.svelte'), /shown\('devices'\)/);
+});
+
+test('every text of the card exists in both languages', () => {
+  const ns = read('i18n/ns/devices.js');
+  const used = [...read('components/DevicesCard.svelte').matchAll(/'(devices\.[a-zA-Z]+)'/g)].map((m) => m[1]);
+  for (const key of new Set(used)) assert.equal(ns.split(`'${key}'`).length - 1, 2, key);
+});

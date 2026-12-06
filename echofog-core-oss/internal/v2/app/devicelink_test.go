@@ -182,3 +182,82 @@ func TestAGuestInvitationWithABadLinkIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// a channel that fails a number of writes, and refuses a blob over a size
+type flakyChan struct {
+	linkChan
+	fail  int
+	limit int
+}
+
+func (c *flakyChan) Put(n string, b []byte) error {
+	if c.fail > 0 && len(b) > 40 { // not the offer: the package
+		c.fail--
+		return errors.New("the relay is away")
+	}
+	if c.limit > 0 && len(b) > c.limit {
+		return devlink.ErrTooLarge
+	}
+	return c.linkChan.Put(n, b)
+}
+
+func link(t *testing.T, alice *gNode, ch devlink.Channel) (*devlink.Pending, time.Time) {
+	t.Helper()
+	alice.app.SetLinkChannelForTest(ch)
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { return []byte("the root of the tree"), nil })
+	now := alice.world.clk.Now()
+	pending, _ := devlink.Begin([]byte("the new key"), now)
+	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pending.Poll(ch, now); err != nil {
+		t.Fatal(err)
+	}
+	pending.Matched(true)
+	return pending, now
+}
+
+// A package that could not be sent does not use the linking up: the person says yes again and it goes.
+func TestAFailedSendCanBeTriedAgain(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	ch := &flakyChan{fail: 1}
+	pending, now := link(t, alice, ch)
+	if err := alice.app.LinkConfirm(context.Background(), true); err == nil {
+		t.Fatal("a failed send said nothing")
+	}
+	if _, ok, _ := pending.Receive(ch, now); ok {
+		t.Fatal("a package arrived from a failed send")
+	}
+	if err := alice.app.LinkConfirm(context.Background(), true); err != nil {
+		t.Fatalf("the second yes: %v", err)
+	}
+	pk, ok, err := pending.Receive(ch, now)
+	if err != nil || !ok || string(pk.Root) != "the root of the tree" {
+		t.Fatalf("package after the retry: %v %v", ok, err)
+	}
+	if got := len(alice.rig.rt.linked); got != 2 {
+		t.Fatalf("the device was listed %d times (the list itself keeps one entry)", got)
+	}
+	if err := alice.app.LinkConfirm(context.Background(), true); !errors.Is(err, app.ErrNoLinking) {
+		t.Fatalf("a third yes after the package went: %v", err)
+	}
+}
+
+// A copy of the account that is too big for the channel is left out: the root and the list still go.
+func TestACopyTooBigForTheChannelIsLeftOut(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	ch := &flakyChan{limit: 600} // the sealed package of a copy of this account is larger
+	pending, now := link(t, alice, ch)
+	if err := alice.app.LinkConfirm(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	pk, ok, err := pending.Receive(ch, now)
+	if err != nil || !ok {
+		t.Fatalf("package: %v %v", ok, err)
+	}
+	if len(pk.Copy) != 0 || string(pk.Root) != "the root of the tree" || string(pk.List) != "the new list" {
+		t.Fatalf("the package: copy %d bytes, root %q, list %q", len(pk.Copy), pk.Root, pk.List)
+	}
+}
