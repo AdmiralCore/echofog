@@ -500,3 +500,8 @@ html[data-look-outink] .chat-screen .messages:not([data-feed="compact"]) .mrow.m
 @keyframes send-kick { from { transform: scale(0.9); } to { transform: none; } }
 @keyframes send-turn { 40% { transform: rotate(-12deg); } to { transform: none; } }
 /* end motion-1a */
+
+/* a broadcast channel: every post stands on its own, larger, in one column */
+.chat-screen .messages[data-broadcast] .mrow { padding: 4px 12px; }
+.chat-screen .messages[data-broadcast] .mrow.first { margin-top: 12px; }
+.chat-screen .messages[data-broadcast] .msg { max-width: min(680px, 100%); font-size: 1.06em; padding: 12px 16px; }

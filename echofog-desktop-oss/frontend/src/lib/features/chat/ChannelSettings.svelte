@@ -67,7 +67,8 @@
           <Input label={$t('chats.channelTopic')} bind:value={ed.topic} error={topicBad ? $t('chats.channelLimits') : ''} />
           {#if !isCat}
             <Select label={$t('chats.slowMode')} options={slowOptions} value={ed.slowSecs} on:change={slowSet} />
-            <Toggle label={$t('cset.onlyAdmins')} hint={$t('chats.readOnlyHint')} bind:checked={ed.readOnly} />
+            <Toggle label={$t('cset.onlyAdmins')} hint={$t('chats.readOnlyHint')} bind:checked={ed.readOnly} disabled={!!ed.broadcast} />
+            {#if !ed.main}<Toggle label={$t('chats.broadcastType')} hint={$t('chats.broadcastHint')} bind:checked={ed.broadcast} on:change={(e) => e.detail && (ed.readOnly = true)} />{/if}
           {/if}
         {/if}
         {#if !isCat && cats.length}

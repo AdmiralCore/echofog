@@ -130,7 +130,7 @@
     if (a.kind === 'category') return createCategory(n);
     const parent = await categoryOf(a.sec);
     if (parent === null) return;
-    const ch = await createChannel(n, a.kind === 'voice' || a.kind === 'closedvoice', parent);
+    const ch = await createChannel(n, a.kind === 'voice' || a.kind === 'closedvoice', parent, a.kind === 'broadcast');
     if (ch && a.kind === 'closedvoice') setClosedDefault(conv.groupId, ch.id, true);
     if (ch && !ch.voice) openChannel(ch.id);
   }
@@ -151,7 +151,7 @@
     if (sec) return (editing = { sec, ch: sec.cat || { category: true }, name: sec.name });
     const main = !!ch.main;
     const src = main ? $mainChannel : ch;
-    editing = { ch, main, name: main ? src.name || '' : src.name, topic: src.topic || '', readOnly: !!src.readOnly,
+    editing = { ch, main, name: main ? src.name || '' : src.name, topic: src.topic || '', readOnly: !!src.readOnly, broadcast: !!src.broadcast,
       slowSecs: src.slowSecs || 0, parent: parentOf(ch), open: main ? src.open || '' : '', overrides: [...(src.overrides || [])] };
     loadRoles();
   }
@@ -170,7 +170,7 @@
       if (ed.parent !== parentOf(MAIN)) await placeChannel('', ed.parent);
       return;
     }
-    await saveChannel({ ...ed.ch, name: ed.name, topic: ed.topic, readOnly: ed.readOnly, slowSecs: ed.slowSecs, parent: ed.parent, overrides: ed.overrides });
+    await saveChannel({ ...ed.ch, name: ed.name, topic: ed.topic, readOnly: ed.readOnly || ed.broadcast, broadcast: !!ed.broadcast, slowSecs: ed.slowSecs, parent: ed.parent, overrides: ed.overrides });
   }
   // channels are ordered among their kind; up and down move past the neighbour shown above or below
   function move(dir) {
@@ -266,7 +266,7 @@
           <Icon name={folded.has(sec.key) ? 'chevronRight' : 'chevronDown'} size={12} /><span class="nm">{sec.name}</span>
         </button>
         {#if manage}
-          <Menu width={200} label={$t('chats.newChannel')} items={[{ id: 'text', label: $t('chats.newChannel'), icon: 'hash' }, { id: 'voice', label: $t('chats.newRoom'), icon: 'volume' }, { id: 'closedvoice', label: $t('chats.newClosedRoom'), icon: 'lock' }]} on:select={(e) => startAdd(e.detail, sec)}>
+          <Menu width={200} label={$t('chats.newChannel')} items={[{ id: 'text', label: $t('chats.newChannel'), icon: 'hash' }, { id: 'broadcast', label: $t('chats.newBroadcast'), icon: 'bell' }, { id: 'voice', label: $t('chats.newRoom'), icon: 'volume' }, { id: 'closedvoice', label: $t('chats.newClosedRoom'), icon: 'lock' }]} on:select={(e) => startAdd(e.detail, sec)}>
             <button slot="trigger" let:toggle class="icon tiny" title={$t('chats.newChannel')} aria-label={$t('chats.newChannel')} aria-haspopup="menu" on:click={toggle}><Icon name="plus" size={14} /></button>
           </Menu>
           <button class="icon tiny" title={$t('chats.categorySettings')} aria-label={$t('chats.categorySettings')} on:click={(e) => edit(e, null, sec)}><Icon name="settings" size={13} /></button>

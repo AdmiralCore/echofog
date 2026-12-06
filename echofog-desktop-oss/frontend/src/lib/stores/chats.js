@@ -582,12 +582,12 @@ export async function createCategory(name) {
   }
 }
 
-/** Creates a channel (or a voice room) in the open group, in a category (parent) or none. */
-export async function createChannel(name, voice, parent = '') {
+/** Creates a channel (or a voice room) in the open group, in a category (parent) or none; broadcast: a read-only feed of posts. */
+export async function createChannel(name, voice, parent = '', broadcast = false) {
   const conv = openConv();
   if (!conv || !name.trim()) return null;
   try {
-    const ch = await App.ChatChannelSave(conv.ref, { id: '', name: name.trim(), voice: !!voice, topic: '', readOnly: false, position: 0, parent, category: false, slowSecs: 0, open: '' });
+    const ch = await App.ChatChannelSave(conv.ref, { id: '', name: name.trim(), voice: !!voice, topic: '', readOnly: !!broadcast, broadcast: !!broadcast && !voice, position: 0, parent, category: false, slowSecs: 0, open: '' });
     await loadChannels();
     return ch;
   } catch (err) {
@@ -601,7 +601,7 @@ export async function saveChannel(ch) {
   const conv = openConv();
   if (!conv) return false;
   try {
-    await App.ChatChannelSave(conv.ref, { id: ch.id, name: ch.name.trim(), voice: !!ch.voice, topic: (ch.topic || '').trim(), readOnly: !!ch.readOnly,
+    await App.ChatChannelSave(conv.ref, { id: ch.id, name: ch.name.trim(), voice: !!ch.voice, topic: (ch.topic || '').trim(), readOnly: !!ch.readOnly || !!ch.broadcast, broadcast: !!ch.broadcast,
       position: ch.position || 0, parent: ch.parent || '', category: !!ch.category, slowSecs: ch.slowSecs || 0, open: '', overrides: ch.overrides || [] });
     await loadChannels();
     return true;
