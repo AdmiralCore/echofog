@@ -79,6 +79,8 @@ type Meta struct {
 	HeldLamport uint64 `json:"held_lamport,omitempty"`
 	// FutureDue is the time (unix ms) when the first event kept back for its date (ErrFuture) may count; 0 when none waits.
 	FutureDue int64 `json:"future_due,omitempty"`
+	// Bare notes the tombstones whose replacement is not held (tombtrust.go): key author/kind/subject, the newest seq.
+	Bare map[string]uint64 `json:"bare,omitempty"`
 
 	// Unknown counts, per author, the events of kinds this build does not know that were taken.
 	Unknown map[string]uint32 `json:"unknown,omitempty"`

@@ -449,12 +449,31 @@ func (t *txn) strip(k []byte) {
 }
 
 func (t *txn) stripEdits(v *View) {
-	for _, r := range v.EditRefs {
+	for _, r := range v.EditRefs { // views written before the edits were thinned out
 		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S))
 	}
 	for k, r := range v.Edits {
+		t.strip(eventKey(t.bc, t.l.ba(r.A+r.N), r.S)) // every author's newest: the older ones are tombstones already
 		r.Text = ""
 		v.Edits[k] = r
+	}
+}
+
+// supersede keeps one body per (author, subject): a register that replaces cur (the author's earlier one)
+// takes the body of that event away (a tombstone: header and body hash stay, so the chain and the signature still
+// check); one that loses to cur is stored as a tombstone itself. The verdict is not touched, only what is stored.
+func (t *txn) supersede(had bool, cur, r Reg, e *Event, store *[]byte) {
+	if !had {
+		return
+	}
+	if r.after(cur) {
+		t.strip(eventKey(t.bc, t.l.ba(cur.A+cur.N), cur.S))
+		return
+	}
+	if !Stripped(e) {
+		if out, err := Encode(Strip(e)); err == nil {
+			*store = out
+		}
 	}
 }
 
@@ -556,12 +575,12 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			if !rights.React {
 				return ErrForbidden
 			}
-			err = t.applyReact(e, author)
+			err = t.applyReact(e, author, &store)
 		case KindPollVote:
 			if !rights.Send {
 				return ErrForbidden
 			}
-			err = t.applyPollVote(e, author)
+			err = t.applyPollVote(e, author, &store)
 		case KindPollClose:
 			if !rights.Send {
 				return ErrForbidden
@@ -946,9 +965,14 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 		return ErrForbidden
 	}
 	if Stripped(e) {
+		t.noteBare(e, author)
 		return nil // it says nothing: an edit of a deleted message, or one whose full copy is to come
 	}
-	v.applyEdit(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Text: body.Text}, evRef{A: writerOf(e), S: e.Seq})
+	cur, had := v.Edits[author]
+	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Text: body.Text}
+	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e)
+	v.applyEdit(nr, evRef{A: writerOf(e), S: e.Seq})
 	if del, _ := v.deleted(); del {
 		if !Stripped(e) {
 			if out, err := Encode(Strip(e)); err == nil {
@@ -979,6 +1003,10 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 		mod = true
 	}
 	v.applyDelete(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Mod: mod})
+	t.dropBare(author, target)
+	if del, _ := v.deleted(); del {
+		t.confirmDeleted(target)
+	}
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
 		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 		t.strip(eventKey(t.bc, t.l.ba(v.Author+v.Lane), v.Seq))
@@ -993,7 +1021,11 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	return nil
 }
 
-func (t *txn) applyReact(e *Event, author string) error {
+func (t *txn) applyReact(e *Event, author string, store *[]byte) error {
+	if Stripped(e) {
+		t.noteBare(e, author)
+		return nil // a tombstone of a reaction its author has replaced
+	}
 	var body ReactBody
 	if err := proto.Unmarshal(e.Body, &body); err != nil || !validEmoji(body.Emoji) {
 		return ErrBadBody
@@ -1003,7 +1035,11 @@ func (t *txn) applyReact(e *Event, author string) error {
 	if _, ok := v.Reacts[body.Emoji]; !ok && len(v.Reacts) >= maxEmojiPerMessage {
 		return ErrForbidden
 	}
-	v.applyReact(body.Emoji, Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, On: body.On})
+	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, On: body.On}
+	cur, had := v.Reacts[body.Emoji][author]
+	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e)
+	v.applyReact(body.Emoji, nr)
 	t.touch(target)
 	return nil
 }
@@ -1172,7 +1208,7 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 	if (e.Kind == KindReach || e.Kind == KindMemberKeys) && !Stripped(e) && len(e.Body) != 0 {
 		return l.upgradeRecord(c, bc, e, raw)
 	}
-	if (e.Kind != KindMsg && e.Kind != KindEdit) || Stripped(e) {
+	if (e.Kind != KindMsg && e.Kind != KindEdit && e.Kind != KindPollVote && e.Kind != KindReact) || Stripped(e) {
 		return nil
 	}
 	key, ok := l.strippedAt(bc, e, id)
@@ -1180,7 +1216,7 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 		return nil
 	}
 	target := id.String()
-	if e.Kind == KindEdit {
+	if e.Kind != KindMsg {
 		target = hexRef(e.Target)
 	}
 	meta := l.loadMeta(bc, c)
