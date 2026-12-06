@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pollWorld: an owner f and members x, y of one group, and a reader s (who may react but not write).
@@ -238,5 +239,40 @@ func TestPollLimits(t *testing.T) {
 	forged, _, _ := w.lx.AppendKept(w.c, Draft{Kind: KindMsg, Body: encodeBody(&MsgBody{Text: "q", Poll: &PollDef{Question: "q", Options: []string{"only"}}})})
 	if _, _, err := w.lf.Ingest(w.c, forged); err == nil {
 		t.Fatal("a poll with one option was taken")
+	}
+}
+
+// A vote dated at or after the poll's closes_at counts for nothing, whoever got it first; one dated before it counts
+// (POLISH-2: the deadline was not under any test).
+func TestPollVoteAfterTheDeadlineIsDropped(t *testing.T) {
+	w := newPollWorld(t, "poll-deadline")
+	at := time.Now()
+	for _, l := range []*Log{w.lf, w.lx, w.ly, w.ls} {
+		l.SetClock(func() time.Time { return at })
+	}
+	closes := at.Add(10 * time.Minute).UnixMilli()
+	raw, id, err := w.lf.AppendPoll(w.c, "", PollSpec{Question: "Where do we meet?", Options: []string{"Mon", "Tue", "Wed"}, ClosesAt: closes}, EventID{}, EventID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []*Log{w.lx, w.ly, w.ls} {
+		ingest(t, l, w.c, raw)
+	}
+	at = at.Add(5 * time.Minute)
+	early, _, err := w.lx.AppendPollVote(w.c, id, []uint32{0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at = at.Add(6 * time.Minute) // 11 minutes after the poll: past the deadline
+	late, _, err := w.ly.AppendPollVote(w.c, id, []uint32{2})
+	if err != nil {
+		t.Fatal(err) // the vote is written; it just does not count
+	}
+	for name, l := range map[string]*Log{"f": w.lf, "x": w.lx, "y": w.ly, "s": w.ls} {
+		ingestAll(l, w.c, [][]byte{late, early})
+		m, _ := l.Message(w.c, id)
+		if !eq(counts(t, l, w.c, id), 1, 0, 0) || m.Poll.Voters != 1 {
+			t.Fatalf("%s: %+v", name, m.Poll)
+		}
 	}
 }
