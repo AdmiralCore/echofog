@@ -90,13 +90,12 @@ func (a *App) sourcesOf(cv Convs, c convlog.Conv, ref ChatRef) []searchSource {
 	if c.Kind != KindGroup {
 		return []searchSource{{ref: ref, conv: c}}
 	}
-	self := cv.Log().Self()
-	if !cv.Log().Participant(c, self) {
+	if !cv.Log().Participant(c, cv.Log().Self()) {
 		return nil
 	}
 	out := []searchSource{{ref: ref, conv: c}}
 	for _, ch := range cv.Log().Channels(c) {
-		if ch.Voice || ch.Category || !cv.Log().RightsIn(c, self, ch.ID).Member {
+		if ch.Voice || ch.Category { // every participant reads every text channel: rights only limit writing
 			continue
 		}
 		r := ref
