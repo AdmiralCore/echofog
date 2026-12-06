@@ -20,7 +20,8 @@ type StreamLink struct {
 	OpenExisting func(ctx context.Context, device [32]byte) (Stream, error)
 	// After is the timer (AD13); nil means time.After.
 	After func(d time.Duration) <-chan time.Time
-	// Now and PaceAfter are the clock of the pace of DELIVERs; nil: the time of the machine.
+	// Now and PaceAfter are the clock of the pace of DELIVERs (a rate of DeliverRate a second to a device); nil: the
+	// time of the machine.
 	Now       func() time.Time
 	PaceAfter func(d time.Duration) <-chan time.Time
 
@@ -46,19 +47,16 @@ func (l *StreamLink) DeliverOpen(ctx context.Context, device [32]byte, envelope 
 
 func (l *StreamLink) deliver(ctx context.Context, open func(context.Context, [32]byte) (Stream, error), device [32]byte, envelope []byte) (uint32, error) {
 	// the turn comes before the stream: one opened does not stand idle
-	at, ok := l.pace.take(ctx, device, time.Now())
-	if !ok {
-		return 0, ErrNotConnected // no time to wait for it: nothing is tried
+	now, sleep := l.Now, l.PaceAfter
+	if now == nil {
+		now = time.Now
 	}
-	if d := time.Until(at); d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			l.pace.giveBack(device, at)
-			return 0, ctx.Err()
-		}
+	if sleep == nil {
+		sleep = time.After
+	}
+	at, err := l.pace.take(ctx, device, now, sleep)
+	if err != nil {
+		return 0, err // no time to wait for it, or too many wait: nothing is tried
 	}
 	st, err := open(ctx, device)
 	if err != nil {
