@@ -45,7 +45,7 @@ func (a *App) TakeIncoming(ctx context.Context, from [32]byte, pm *chatpb.Person
 		return false, nil
 	}
 	if isOwnWire(pm) {
-		return true, nil // taken only from our own account with the device named (ChatEvents); never from anybody else
+		return true, nil // taken only from our own account with the device named (TakeFromOwnDevice); never from anybody else
 	}
 	if s := pm.GetCall(); s != nil {
 		// a call signal that came without the time of its relay: it can be a missed call only
@@ -175,8 +175,8 @@ func (a *App) ChatEvents(st *ChatStates) chat.Events {
 	a.WatchLinks()
 	return chat.Events{
 		Message: func(in chat.Incoming) error {
-			if a.ownNode(in.From) && isOwnWire(in.Message) {
-				return a.takeOwn(context.Background(), in.Device, in.Message)
+			if own, err := a.TakeFromOwnDevice(context.Background(), in); own {
+				return err
 			}
 			_, err := a.TakeIncoming(context.Background(), in.From, in.Message)
 			return err

@@ -224,6 +224,12 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
 			a := getApp()
+			if a != nil {
+				// a copy or a word of another device of this account: the app's own business, nobody else's
+				if own, err := a.TakeFromOwnDevice(context.Background(), in); own {
+					return err
+				}
+			}
 			noteHeard(a, in.From, in.Stored) // before the chat changes: its row carries the time
 			if s := in.Message.GetCall(); s != nil {
 				// a call rings or is missed by the time the relay got it

@@ -10,6 +10,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/ratelimit"
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -210,6 +211,15 @@ func (a *App) applySync(ctx context.Context, m syncMsg) {
 func isOwnWire(pm *chatpb.PersonalMessageProto) bool {
 	md := pm.GetMetadata()
 	return strings.HasPrefix(md, syncPrefix) || strings.HasPrefix(md, convsync.OwnCopyPrefix)
+}
+
+// TakeFromOwnDevice takes a copy or a word that another device of this account wrote, and reports whether the letter was
+// one: every path that hands incoming letters to the app asks it first. An error: the letter is to come again.
+func (a *App) TakeFromOwnDevice(ctx context.Context, in chat.Incoming) (bool, error) {
+	if !a.ownNode(in.From) || !isOwnWire(in.Message) {
+		return false, nil
+	}
+	return true, a.takeOwn(ctx, in.Device, in.Message)
 }
 
 // ownNode reports whether node is this account's own.
