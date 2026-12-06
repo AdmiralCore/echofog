@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"encoding/hex"
+	"errors"
 	"sort"
 	"strconv"
 	"strings"
@@ -181,3 +182,9 @@ func (v *View) setAside(kind uint32, emoji string, r Reg) {
 	r.Text = "" // only its place counts
 	v.Aside[asideKey(r.A+r.N, kind, emoji)] = r
 }
+
+// maxLanes is how many lanes of one author a conversation takes, lane 0 among them.
+const maxLanes = 16
+
+// ErrTooManyLanes is an event of a lane over the limit of its author.
+var ErrTooManyLanes = errors.New("the author has too many device lanes in this conversation")
