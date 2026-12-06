@@ -8,12 +8,17 @@ import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.MediaStore;
+import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
@@ -27,6 +32,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.TextView;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import org.json.JSONArray;
@@ -66,12 +72,20 @@ public final class MainActivity extends Activity {
     private boolean confirmPending; // a question is being prepared or shown
     private AvatarPick avatar;
     private static final int PICK_AVATAR = 2;
+    private static final int REQUEST_VOICE = 3;
+    private final Handler mainThread = new Handler(Looper.getMainLooper());
+    private VoiceGate voice; // the microphone of a voice message: a press, an indicator, the end in the background
+    private TextView voiceBar;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         calls.allowCoreThreadTimeOut(true);
         avatar = new AvatarPick(this::openPicker, getPackageName());
+        voice = new VoiceGate(new VoicePhone(), (ms, task) -> {
+            mainThread.postDelayed(task, ms);
+            return () -> mainThread.removeCallbacks(task);
+        }, SystemClock::elapsedRealtime);
         askForSettings = state == null && Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction());
 
         WebView.setWebContentsDebuggingEnabled(
@@ -88,19 +102,23 @@ public final class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
-                // the microphone, to the app's own page, for a call; nothing else, to nobody else
-                CallHost.get().gate().microphone(String.valueOf(request.getOrigin()), request.getResources(),
-                        new CallGate.Grant() {
-                            @Override
-                            public void grant(String[] resources) {
-                                request.grant(resources);
-                            }
+                // the microphone, to the app's own page: for a voice message on its own path (a press, an
+                // indicator, once), else for a call; nothing else, to nobody else
+                CallGate.Grant answer = new CallGate.Grant() {
+                    @Override
+                    public void grant(String[] resources) {
+                        request.grant(resources);
+                    }
 
-                            @Override
-                            public void deny() {
-                                request.deny();
-                            }
-                        });
+                    @Override
+                    public void deny() {
+                        request.deny();
+                    }
+                };
+                String origin = String.valueOf(request.getOrigin());
+                if (!voice.microphone(origin, request.getResources(), answer)) {
+                    CallHost.get().gate().microphone(origin, request.getResources(), answer);
+                }
             }
         });
 
@@ -232,6 +250,10 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == REQUEST_VOICE) {
+            voice.micAnswered();
+            return;
+        }
         if (code == CallHost.REQUEST_PERMISSIONS) {
             CallHost.get().gate().micAnswered();
             if (CoreHost.choice(this).granted()) {
@@ -352,6 +374,12 @@ public final class MainActivity extends Activity {
             case "avatar.pick":
                 avatar.request(reply);
                 break;
+            case "voice.arm":
+                voice.arm(reply);
+                break;
+            case "voice.done":
+                voice.done(reply);
+                break;
             default:
                 break;
         }
@@ -359,6 +387,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        voice.background(); // a recording does not go on behind another app
         CoreHost.get().window(false);
         super.onStop();
     }
@@ -386,7 +415,66 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
+    /** A finger on the window is what lets a voice message start: the page cannot make one. */
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            voice.touch(true);
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            voice.touch(false);
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    /** What the voice gate does on the phone. */
+    private final class VoicePhone implements VoiceGate.Phone {
+        @Override
+        public boolean micAllowed() {
+            return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        }
+
+        @Override
+        public void askMic() {
+            requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST_VOICE);
+        }
+
+        @Override
+        public void indicator(boolean on) {
+            if (on && voiceBar == null && root != null) {
+                voiceBar = new TextView(MainActivity.this);
+                voiceBar.setText(R.string.voice_recording);
+                voiceBar.setTextColor(Color.WHITE);
+                voiceBar.setBackgroundColor(0xFFC62828);
+                voiceBar.setGravity(Gravity.CENTER);
+                voiceBar.setPadding(16, 8, 16, 8);
+                voiceBar.setClickable(false);
+                root.addView(voiceBar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+                voiceBar.bringToFront();
+            } else if (!on && voiceBar != null) {
+                root.removeView(voiceBar);
+                voiceBar = null;
+            }
+        }
+
+        @Override
+        public void tellPage(String event) {
+            CoreHost.get().tell(event);
+        }
+
+        @Override
+        public void dropPage() {
+            if (web != null) {
+                web.reload();
+            }
+        }
+    }
+
     private void closePort() {
+        if (voice != null) {
+            voice.pageGone();
+        }
         if (avatar != null) {
             avatar.drop();
         }

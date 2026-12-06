@@ -86,4 +86,5 @@
     <string name="file_too_big">The file is too large to send from a phone.</string>
     <string name="file_failed">The file could not be copied.</string>
     <string name="file_gone">The file is no longer on this device.</string>
+    <string name="voice_recording">Recording a voice message</string>
 </resources>

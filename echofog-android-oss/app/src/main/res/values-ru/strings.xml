@@ -86,4 +86,5 @@
     <string name="file_too_big">Файл слишком велик для отправки с телефона.</string>
     <string name="file_failed">Файл не удалось скопировать.</string>
     <string name="file_gone">Файла больше нет на устройстве.</string>
+    <string name="voice_recording">Идёт запись голосового сообщения</string>
 </resources>

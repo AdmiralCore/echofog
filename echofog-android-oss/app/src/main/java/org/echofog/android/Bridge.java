@@ -136,7 +136,7 @@ final class Bridge {
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
             Arrays.asList("connection", "connection.ask", "connection.off", "call.speaker", "call.earpiece",
-                    "call.accepted", "call.route", "avatar.pick");
+                    "call.accepted", "call.route", "avatar.pick", "voice.arm", "voice.done");
 
     private final Core core;
     private final Executor executor;
