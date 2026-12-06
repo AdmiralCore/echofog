@@ -20,6 +20,7 @@ cd "$here/app/src"
   main/java/org/echofog/android/Sealing.java \
   main/java/org/echofog/android/Assets.java \
   main/java/org/echofog/android/AvatarPick.java \
+  main/java/org/echofog/android/VoiceGate.java \
   main/java/org/echofog/android/CoreLifecycle.java \
   main/java/org/echofog/android/CoreState.java \
   main/java/org/echofog/android/Alerts.java \

@@ -48,12 +48,38 @@ export const fromBase64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0)
  * Starts recording the microphone in mono Opus. Resolves to { ms(), stop(), cancel() }; stop() resolves to
  * { audio, levels } in base64. onTick runs with every level, onLimit once, just short of five minutes.
  */
-export async function startRecording({ onTick, onLimit } = {}, env = globalThis) {
+export async function startRecording({ onTick, onLimit, onAbort } = {}, env = globalThis) {
   const media = env.navigator && env.navigator.mediaDevices;
   if (!media || !env.MediaRecorder || !env.MediaRecorder.isTypeSupported(MIME)) {
     throw Object.assign(new Error('recording is not supported'), { name: 'NotSupportedError' });
   }
-  const stream = await media.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  // On the phone the host opens the microphone: on a press of the user, with its own indicator, and it ends the
+  // recording when the app leaves the front. A refusal of the host is a refusal of the microphone.
+  const host = env.__efandroid && env.__efandroid.voice;
+  let offStop = null;
+  let told = false;
+  const hostDone = () => {
+    if (offStop) offStop();
+    offStop = null;
+    if (host && !told) {
+      told = true;
+      Promise.resolve(host.done()).catch(() => {});
+    }
+  };
+  if (host) {
+    const armed = await host.arm();
+    if (!armed || armed.error || !armed.ok) {
+      throw Object.assign(new Error('the host did not open the microphone: ' + ((armed && armed.error) || 'no answer')),
+        { name: armed && armed.error === 'busy' ? 'AbortError' : 'NotAllowedError' });
+    }
+  }
+  let stream;
+  try {
+    stream = await media.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+  } catch (err) {
+    hostDone();
+    throw err;
+  }
   let ctx;
   let recorder;
   let analyser;
@@ -61,6 +87,7 @@ export async function startRecording({ onTick, onLimit } = {}, env = globalThis)
   const release = () => {
     stream.getTracks().forEach((t) => t.stop());
     if (ctx) Promise.resolve(ctx.close()).catch(() => {});
+    hostDone(); // the microphone is let go first, then the host is told
   };
   try {
     ctx = new env.AudioContext();
@@ -100,7 +127,7 @@ export async function startRecording({ onTick, onLimit } = {}, env = globalThis)
     clearInterval(sample);
     clearTimeout(limit);
   };
-  return {
+  const result = {
     ms,
     cancel() {
       if (done) return;
@@ -124,4 +151,13 @@ export async function startRecording({ onTick, onLimit } = {}, env = globalThis)
       });
     },
   };
+  // the host ends the recording when the app leaves the front: nothing is sent
+  if (host && host.onStop) {
+    offStop = host.onStop(() => {
+      if (done) return;
+      result.cancel();
+      if (onAbort) onAbort();
+    });
+  }
+  return result;
 }

@@ -39,7 +39,7 @@
     note = '';
     to = { chat: openChatId(), replyTo, thread: threadRoot };
     try {
-      const r = await startRecording({ onTick: (v) => (ms = v), onLimit: finish });
+      const r = await startRecording({ onTick: (v) => (ms = v), onLimit: finish, onAbort: abort });
       // let go while the microphone was being asked for: nothing was said yet
       if (press !== presses || state !== 'starting' || letGo) {
         r.cancel();
@@ -53,6 +53,13 @@
       state = 'idle';
       say(micError(err));
     }
+  }
+
+  // the host ended the recording (the app left the front): it is dropped, not sent
+  function abort() {
+    presses++;
+    recording = null;
+    if (state !== 'sending') state = 'idle';
   }
 
   function drop() {

@@ -132,6 +132,14 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
       },
       // the system's picker of one picture: {data} (base64 of the file), {cancelled} or {error}
       pickAvatar: () => ask('avatar.pick'),
+      // the microphone of a voice message: the host opens it on a press of the user and shows its own indicator
+      // (`arm`: {ok} or {error: gesture|denied|busy}), is told when the recording is over (`done`), and ends it when
+      // the app leaves the front (`onStop`)
+      voice: {
+        arm: () => ask('voice.arm'),
+        done: () => ask('voice.done'),
+        onStop: (callback) => win.runtime.EventsOnMultiple('voice:stop', callback, -1),
+      },
     };
   }
 
