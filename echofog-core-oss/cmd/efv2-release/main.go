@@ -52,7 +52,7 @@ func main() {
 
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("a command is required: keygen, assemble, cosign, sign, verify, bootstrap-sign, bootstrap-verify, bootstrap-overlay, install-stamp, install-fingerprint, install-record or install-rotation")
+		return errors.New("a command is required: keygen, assemble, cosign, sign, verify, bootstrap-sign, bootstrap-verify, bootstrap-overlay, anchors, install-stamp, install-fingerprint, install-record or install-rotation")
 	}
 	switch args[0] {
 	case "keygen":
@@ -71,6 +71,8 @@ func run(args []string, stdout io.Writer) error {
 		return cmdBootstrapVerify(args[1:], stdout)
 	case "bootstrap-overlay":
 		return cmdBootstrapOverlay(args[1:], stdout)
+	case "anchors":
+		return cmdAnchors(args[1:], stdout)
 	case "install-stamp":
 		return cmdInstallStamp(args[1:], stdout)
 	case "install-fingerprint":
