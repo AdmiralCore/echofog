@@ -41,6 +41,10 @@ type mailWorld struct {
 	sent, direct int
 	lose         func(to int, m *chatpb.PersonalMessageProto) bool
 	live         bool
+	// needCard: a letter leaves only when the card of the anchor is at hand (in the address or in cardKnown), as at a
+	// sender that holds no card of that anchor
+	needCard  bool
+	cardKnown map[[32]byte]bool
 	// down: nothing leaves this machine; skew: how far the clock of the anchor is from ours
 	down   bool
 	skew   time.Duration
@@ -93,6 +97,9 @@ func (p mailPost) SendMember(_ context.Context, to chat.MemberAddress, m *chatpb
 	defer p.w.mu.Unlock()
 	if p.w.down {
 		return fmt.Errorf("no network")
+	}
+	if q := to.Queues[0]; p.w.needCard && len(q.Offered) == 0 && !p.w.cardKnown[q.Relay] {
+		return fmt.Errorf("%w: no card", chat.ErrAnchorUnknown)
 	}
 	i, ok := p.w.queue[to.Queues[0].Queue]
 	if !ok {

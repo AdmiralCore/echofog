@@ -289,3 +289,6 @@ func (e *Engine) Reach(ctx context.Context, node [32]byte) {
 		}
 	}
 }
+
+// WaitingLetters is how many letters wait for the card of the anchor of their member. Stub.
+func (e *Engine) WaitingLetters() int { return 0 }
