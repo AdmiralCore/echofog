@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/voice"
 	"github.com/echofog/echofog-core/internal/v2/voice/voicetest"
 )
 
@@ -146,6 +147,41 @@ func TestAFileOrVoiceReplyKeepsTheLimitOfContacts(t *testing.T) {
 				t.Fatalf("%v, want too many contacts", err)
 			}
 			if cs := contactsOf(t, b); len(cs) != 1 || cs[0] != other {
+				t.Fatalf("contacts %v", cs)
+			}
+			if reqs, _ := b.app.Requests(); len(reqs) != 1 {
+				t.Fatalf("requests %+v", reqs)
+			}
+		})
+	}
+}
+
+// What cannot be sent does not answer the request: the attachment is checked first, and only then the one who wrote becomes
+// a contact.
+func TestABadAttachmentDoesNotAnswerTheRequest(t *testing.T) {
+	bad := map[string]func(t *testing.T, n *chatNode, to string) error{
+		"file": func(t *testing.T, n *chatNode, to string) error {
+			_, err := n.app.SendFile(context.Background(), to, filepath.Join(t.TempDir(), "nope.pdf"))
+			return err
+		},
+		"album": func(t *testing.T, n *chatNode, to string) error {
+			dir := t.TempDir()
+			_, err := n.app.SendAlbum(context.Background(), to, []string{filepath.Join(dir, "a.jpg"), filepath.Join(dir, "b.jpg")}, "")
+			return err
+		},
+		"voice message": func(t *testing.T, n *chatNode, to string) error {
+			_, err := n.app.SendVoice(context.Background(), to, voice.Recording{Ogg: []byte("not an ogg")})
+			return err
+		},
+	}
+	for name, reply := range bad {
+		t.Run(name, func(t *testing.T) {
+			filesPair(t, 0)
+			_, a, b := strangerWrites(t)
+			if err := answer(t, reply, b, a.nodeHex()); err == nil || errors.Is(err, app.ErrNoContact) {
+				t.Fatalf("%v, want the fault of the attachment", err)
+			}
+			if cs := contactsOf(t, b); len(cs) != 0 {
 				t.Fatalf("contacts %v", cs)
 			}
 			if reqs, _ := b.app.Requests(); len(reqs) != 1 {
