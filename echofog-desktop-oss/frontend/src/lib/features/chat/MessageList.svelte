@@ -11,6 +11,8 @@
   import MessageBubble from './MessageBubble.svelte';
   import { collapse } from '../../album.js';
   import { withMissed } from '../../missed.js';
+  import { withFiles } from '../../dmfiles.js';
+  import { transfers } from '../../stores/files.js';
   import { missedBook } from '../../stores/missed.js';
   import { sameGroup, dayKey } from './context.js';
 
@@ -24,8 +26,9 @@
   // an album is drawn as one message (docs/protocol/v2/album.md)
   $: feed = collapse($messages);
   // the missed calls stand among the messages; those older than the loaded page wait for it
+  // the files of a direct chat are cards of their own: the core keeps them as transfers, not as messages
   $: rows = conv.kind === 'direct'
-    ? withMissed(feed.list, $missedBook, conv.peerId, $t('chats.missedLine')).filter((m, i, all) => !$hasOlder || !m.id.startsWith('missed:') || all.slice(0, i).some((x) => !x.id.startsWith('missed:')))
+    ? withMissed(withFiles(feed.list, $transfers, conv.peerId), $missedBook, conv.peerId, $t('chats.missedLine')).filter((m, i, all) => !$hasOlder || !m.id.startsWith('missed:') || all.slice(0, i).some((x) => !x.id.startsWith('missed:')))
     : feed.list;
 
   // ---- scrolling ---------------------------------------------------------------------------------
