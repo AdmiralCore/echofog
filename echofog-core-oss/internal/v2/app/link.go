@@ -217,7 +217,6 @@ func UserMessage(err error) string {
 	}
 	var timeout *convlog.TimeoutError
 	switch {
-<<<<<<< HEAD
 	case errors.Is(err, devlink.ErrExpired):
 		return "Срок приглашения истёк: покажите новый код на устройстве, которое привязывается"
 	case errors.Is(err, devlink.ErrReplay):
@@ -225,13 +224,11 @@ func UserMessage(err error) string {
 	case errors.Is(err, devlink.ErrInvite):
 		return "Это не приглашение для привязки устройства"
 	case errors.Is(err, ErrNotPrimaryDevice):
-		return "Привязывать устройства можно только с основного: сделайте это устройство основным"
+		return "Привязывать устройства можно только с основного устройства"
 	case errors.Is(err, ErrLinkOff):
 		return "Привязка устройств здесь недоступна"
-=======
 	case errors.Is(err, node.ErrNotCaughtUp):
 		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
->>>>>>> v2-multidevice-1
 	case errors.Is(err, convlog.ErrReadOnlyDevice):
 		return ReadOnlyDeviceText
 	case errors.Is(err, ErrBadProfile):
