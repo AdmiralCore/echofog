@@ -66,6 +66,10 @@ in its own dialog first.
   `call.earpiece` answer `route` (`bluetooth`, `wired`, `earpiece`, `speaker`, or empty outside a call), the last two
   after moving the sound. There is no request that accepts or starts a call. Events of the host: `call:accept` (ask
   for `call.accepted`) and `call:hangup` (the user ended the call outside the page: leave it).
+- Own profile: `SetOwnProfile`, `AllowContactFromSpaces`, `SetAllowContactFromSpaces`* (turning it on),
+  `AddContactFromSpace`*. The picture comes through the host request `avatar.pick`: the host opens the
+  system's picker and answers `{data}` (base64 of a PNG, JPEG or WebP of at most 8 MB), `{cancelled}` or
+  `{error: badType|tooBig|unreadable}`. No address, path or name of the file reaches the page.
 
 Events: `conv:change` is a signal (`ref`, `rev`, `reload`, `ids`); `lib/android/bridge.js` reads the row with
 `ChatList` and the messages with `ChatMessage` and gives the screens the desktop's payload. `v2:link` carries

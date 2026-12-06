@@ -4,6 +4,7 @@
 import { writable } from 'svelte/store';
 import { savedName } from './contact.js';
 import { squarePicture } from './picture.js';
+import { log, errAttrs } from './uilog.js';
 
 export const AVATAR_MAX = 16 * 1024;
 const NAME_MAX = 64;
@@ -52,6 +53,19 @@ export async function pickAvatar(file, shrink = squarePicture) {
   }
 }
 
+// the words of the phone's host for a file it did not hand over (AvatarPick.java)
+const HOST_REFUSALS = { badType: 'settings.avatar.badType', tooBig: 'settings.avatar.tooLarge' };
+
+/** A picture picked through the phone's host, which hands over its bytes and nothing else: base64 of the
+ *  record's picture, made as pickAvatar makes it, or null when nothing was picked. */
+export async function avatarFromHost(host, shrink = squarePicture) {
+  const got = await host.pickAvatar();
+  if (got?.cancelled) return null;
+  if (!got?.data) throw new Error(HOST_REFUSALS[got?.error] || 'settings.avatar.unreadable');
+  const bytes = Uint8Array.from(atob(got.data), (c) => c.charCodeAt(0));
+  return pickAvatar(new Blob([bytes]), shrink);
+}
+
 /** Hands the saved name and picture of the profile to the core. Only a name the person set goes out: with
  *  nothing saved here (the name of the local profile never stands in) the core is not called and keeps what
  *  it has. */
@@ -61,19 +75,31 @@ export async function publishProfile(App, profile) {
   await App.SetOwnProfile(profileName(name), loadAvatar(profile));
 }
 
-/** Hands the profile over at the start: tick() again until the core takes it (its network part may not be
- *  up yet), at most `tries` times. */
-export function publisher(App, profileOf, tries = 24) {
+/** Hands the profile over at the start: tick(online) again until the core takes it (its network part may
+ *  not be up yet), at most `tries` times in a row. After the last one it says so in the log and begins anew
+ *  when the network comes back. */
+export function publisher(App, profileOf, tries = 24, report = (m, e) => log.warn('profile', m, errAttrs(e))) {
   let done = false;
   let busy = false;
+  let left = tries;
+  let was = false;
   return {
-    async tick() {
-      if (done || busy || tries <= 0) return;
+    async tick(online = true) {
+      if (online && !was) left = tries;
+      was = online;
+      if (done || busy || left <= 0) return;
       const p = profileOf();
       if (!p) return;
       busy = true;
-      tries--;
-      try { await publishProfile(App, p); done = true; } catch (_) { /* the next tick */ } finally { busy = false; }
+      left--;
+      try {
+        await publishProfile(App, p);
+        done = true;
+      } catch (err) {
+        if (left === 0) report(`the name and the picture were not handed to the core in ${tries} tries; the next ones are when the network is back`, err);
+      } finally {
+        busy = false;
+      }
     },
   };
 }

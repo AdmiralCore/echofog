@@ -97,11 +97,14 @@ final class Bridge {
     private static final List<String> CONFIRMED =
             Arrays.asList("SetCountry", "AddBootstrapNode", "RemoveBootstrapNode", "AddContactByKey",
                     "JoinInvite", "AcceptMessageRequest", "JoinGroup", "TransferGroupOwnership",
-                    "RevokeContactLink", "LeaveGroup", "RemoveGroupMember");
+                    "RevokeContactLink", "LeaveGroup", "RemoveGroupMember", "AddContactFromSpace");
+    // letting the members of the spaces add this account is confirmed too; closing that is not
+    private static final String LET_ADD = "SetAllowContactFromSpaces";
+    private static final Pattern SWITCH_OFF = Pattern.compile("\\s*\\[\\s*false\\s*]\\s*");
     // there is no request that grants anything: consent is given in the host's own dialog
     private static final List<String> HOST_REQUESTS =
             Arrays.asList("connection", "connection.ask", "connection.off", "call.speaker", "call.earpiece",
-                    "call.accepted", "call.route");
+                    "call.accepted", "call.route", "avatar.pick");
 
     private final Core core;
     private final Executor executor;
@@ -207,7 +210,8 @@ final class Bridge {
         if ("LeaveRoom".equals(method)) {
             host.callLeft(); // whatever the core answers, the page's call is over
         }
-        if (!CONFIRMED.contains(method)) {
+        boolean asked = CONFIRMED.contains(method) || LET_ADD.equals(method) && !SWITCH_OFF.matcher(args).matches();
+        if (!asked) {
             submit(page, id, method, args, result -> {});
             return;
         }

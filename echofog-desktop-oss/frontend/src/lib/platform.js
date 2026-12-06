@@ -17,6 +17,7 @@ export const NOT_ON_PHONE = [
   'anon', // the anonymous mode
   'proxy', // a proxy or Tor
   'volunteer', // a mail server for others: a phone holds none
+  'signOut', // signing out: the phone has one account, opened by the host
 ];
 
 /** True in the Android app. */
@@ -99,12 +100,12 @@ export const NAMES_NOT_ON_PHONE = split({
     'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
   later:
     'ChatVoiceRoster GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
-    'AchievementsHidden AddContactFromSpace AddRelay AllowContactFromSpaces BuildDevReport ' +
+    'AchievementsHidden AddRelay BuildDevReport ' +
     'ChatAchievements ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
     'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText PickFiles SendPickedAlbum ' +
     'GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
     'RotateAccessSecret SaveConnectionReport SetAccessMode SetAchievementsHidden ' +
-    'SetAllowContactFromSpaces SetAutoDownload SetBootstrapNodeEnabled SetMediaLimit SetOwnProfile ' +
+    'SetAutoDownload SetBootstrapNodeEnabled SetMediaLimit ' +
     'SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
     'TransferPicture WrappedHidden',
 });

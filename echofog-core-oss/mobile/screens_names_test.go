@@ -57,6 +57,8 @@ var screenNames = map[string]int{
 	// calls of two (E19-CALL-CORE-1)
 	"InviteToCall": 1, "JoinRoom": 2, "SubmitCallAnswer": 1, "LeaveRoom": 0, "GetCallSlots": 0, "GetCallRoster": 0,
 	"RequestCallKeyframe": 1, "RestartCallBridge": 0, "RebuildCallBridge": 0,
+	// the own profile in the spaces and who may add this account from them
+	"SetOwnProfile": 2, "AllowContactFromSpaces": 0, "SetAllowContactFromSpaces": 1, "AddContactFromSpace": 2,
 }
 
 func TestTheAllowListIsTheDesktopNames(t *testing.T) {
