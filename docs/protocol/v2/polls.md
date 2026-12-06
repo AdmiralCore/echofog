@@ -36,3 +36,14 @@ breaks a limit is refused like any bad body. Editing the text of a poll message 
 The shown poll is `{question, options[{text, count, by[]}], multi, closesAt, closed, voters, mine}`: `count` and `by` per
 option from the counted votes, `voters` the members whose vote counts, `mine` my own counted choice. Nodes that hold the same
 events show the same numbers. Anonymous votes are not part of this version.
+
+## Storage of replaced votes, reactions and edits (tombstones)
+
+A member's newer vote on a poll, reaction (per emoji) or edit (per message) replaces their earlier one in the view. The
+earlier event stays in the author's chain (its seq, prev and signature do not change), but a node keeps its body no
+longer: it is stored and synced as a tombstone, the event without its body and with the body's hash, which the
+signature covers (`signedBytes`). A node that holds a tombstone checks the chain and the signature as for any event and
+applies nothing from it. Which event is the newer one is decided by the register order (lamport, author, seq), the same
+on every node, so a late older event is stored as a tombstone at once, and a full copy that arrives for a stored
+tombstone is weighed again like any other. A deleted message loses the bodies of all its edits. One live body per
+(author, subject) remains, so a flood of events costs a header each, not a body.
