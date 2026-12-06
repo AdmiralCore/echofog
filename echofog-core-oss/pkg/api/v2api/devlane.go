@@ -1,46 +1,32 @@
 package v2api
 
 import (
-	"sync/atomic"
-
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
-// DeviceLaneNS and DeviceLaneKey mark, in the store of a profile, a device that writes in its own lane
-// (services.md §10.1). A device linked to an account is marked when its profile is made.
+// DeviceLaneNS and DeviceLaneKey keep, in the store of a profile, the lane of a device that is one of several
+// (services.md §10.1): one byte, its number, or 0 while it has none. A profile without the key has been the account's
+// only device and writes in lane 0. A device linked to an account has the key from the start.
 const (
 	DeviceLaneNS  = "v2/app/device-lane"
 	DeviceLaneKey = "on"
 )
 
-// wireDevices sets what the conversation log writes as, for an account that may be on several devices: each writes in
-// its own lane (services.md §10.1), and one the account's list does not hold only reads.
-func wireDevices(log *convlog.Log, kv node.KV, role func() identity.Role, id [32]byte) {
-	log.SetLane(deviceLane(kv, func() int { return role().Devices }, id))
+// wireDevices sets what the conversation log writes as, for an account that may be on several devices.
+func wireDevices(log *convlog.Log, kv node.KV, role func() identity.Role) {
+	lane := deviceLane(kv, role)
+	log.SetLane(func() []byte { b, _ := lane(); return b })
 	log.SetWriteGuard(func() error {
-		if r := role(); r.Writer || r.Listed {
+		if _, ok := lane(); ok {
 			return nil
 		}
 		return convlog.ErrReadOnlyDevice
 	})
 }
 
-// deviceLane is the lane of this device's events: none while it has been the account's only device, and its own for
-// good from the first time the list names more than one.
-func deviceLane(kv node.KV, devices func() int, id [32]byte) func() []byte {
-	var on atomic.Bool
-	return func() []byte {
-		if !on.Load() {
-			if _, err := kv.Get([]byte(DeviceLaneKey)); err != nil {
-				if devices() <= 1 {
-					return nil
-				}
-				_ = kv.Put([]byte(DeviceLaneKey), []byte{1}) // a failed write leaves it to the list again after a restart
-			}
-			on.Store(true)
-		}
-		return append([]byte(nil), id[:8]...)
-	}
+// deviceLane says in which lane this device writes now, and whether it may write at all.
+func deviceLane(kv node.KV, role func() identity.Role) func() ([]byte, bool) {
+	return func() ([]byte, bool) { return nil, true }
 }

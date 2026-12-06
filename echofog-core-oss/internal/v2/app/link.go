@@ -229,8 +229,6 @@ func UserMessage(err error) string {
 		return "Привязка устройств здесь недоступна"
 	case errors.Is(err, node.ErrNotCaughtUp):
 		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
-	case errors.Is(err, convlog.ErrTooManyLanes):
-		return "У этого аккаунта в беседе уже слишком много устройств: отсюда писать в неё нельзя"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):
 		return ReadOnlyDeviceText
 	case errors.Is(err, ErrBadProfile):

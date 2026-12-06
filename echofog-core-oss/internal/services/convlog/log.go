@@ -702,9 +702,6 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 	author := writerOf(e)
 	ba := l.ba(author)
 	ekey := eventKey(t.bc, ba, e.Seq)
-	if len(e.Lane) != 0 {
-		t.meta.noteLane(author, e.Lamport)
-	}
 	l.noteTips(t, e, author)
 	links, forked := l.storeLink(t.bc, e)
 	t.head = append(t.head, links...)
@@ -1110,10 +1107,6 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		l.notify(ch)
 		return id, false, nil
 	}
-	if err := l.takeLane(c, bc, e); err != nil {
-		l.mu.Unlock()
-		return id, false, err
-	}
 	t := l.newTxn(c, bc, l.loadMeta(bc, c))
 	t.synced = !live
 	if aerr := l.apply(t, e, id, raw, false, modeNew); aerr != nil {
@@ -1383,13 +1376,6 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	bc := l.bc(c.ID)
 	meta := l.loadMeta(bc, c)
 	lane := l.writeLane()
-	if lane != nil {
-		// a new event has the latest clock of all: it takes no other lane's place
-		if evict, ok := meta.laneFor(l.self, writerName(l.self, lane), meta.MaxLamport+1); !ok || evict != "" {
-			l.mu.Unlock()
-			return nil, EventID{}, ErrTooManyLanes
-		}
-	}
 	seq := max(meta.own(hex.EncodeToString(lane)).OwnSeq, meta.Max[writerName(l.self, lane)]) + 1
 	e := &Event{Conv: c.ID[:], Author: l.selfPub, Lane: lane, Seq: seq, Lamport: meta.MaxLamport + 1,
 		TsMs: l.now().UnixMilli(), Kind: d.Kind, Body: d.Body, Ext: d.Ext}

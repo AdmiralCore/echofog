@@ -30,32 +30,43 @@ func (k laneKV) Put(key, value []byte) error {
 	return nil
 }
 
-// A device that has written in its own lane never goes back to lane 0: the list of a second device may expire or fail to
-// read and then name it alone, and two devices in lane 0 would sign two events of one number.
-func TestADeviceKeepsItsLane(t *testing.T) {
+// A device writes in the lane the account's list gives it, never goes back to lane 0, drops a number the list has since
+// given to another device, and does not write while it is one of several with no number.
+func TestADevicesLane(t *testing.T) {
 	kv := laneKV{m: map[string][]byte{}}
-	devices := 1
-	id := [32]byte{1, 2, 3}
-	lane := deviceLane(kv, func() int { return devices }, id)
-	if got := lane(); got != nil {
-		t.Fatalf("a lone device writes in lane %x", got)
+	role := identity.Role{Primary: true, Writer: true, Listed: true, Devices: 1}
+	lane := deviceLane(kv, func() identity.Role { return role })
+	check := func(step string, want []byte, writes bool) {
+		t.Helper()
+		got, ok := lane()
+		if string(got) != string(want) || ok != writes {
+			t.Fatalf("%s: lane %x, writes %v", step, got, ok)
+		}
 	}
-	devices = 2
-	if got := lane(); string(got) != string(id[:8]) {
-		t.Fatalf("lane %x", got)
-	}
-	devices = 1
-	if got := lane(); string(got) != string(id[:8]) {
-		t.Fatalf("back to lane %x", got)
-	}
-	// and after a restart
-	if got := deviceLane(kv, func() int { return 1 }, id)(); string(got) != string(id[:8]) {
-		t.Fatalf("after a restart the lane is %x", got)
+	check("alone", nil, true)
+	role = identity.Role{Primary: true, Writer: true, Listed: true, Devices: 2, Lane: 1, Taken: 1 << 2}
+	check("numbered", []byte{1}, true)
+	role = identity.Role{Primary: true, Writer: true, Listed: true, Devices: 1}
+	check("the list names it alone again", []byte{1}, true)
+	lane = deviceLane(kv, func() identity.Role { return role })
+	check("after a restart", []byte{1}, true)
+	role = identity.Role{Listed: true, Devices: 2, Taken: 1 << 2}
+	check("listed without a number", []byte{1}, true)
+	role = identity.Role{Listed: true, Devices: 2, Taken: 1 << 1}
+	check("its number given to another", nil, false)
+	role = identity.Role{Listed: true, Devices: 2, Lane: 5, Taken: 1 << 1}
+	check("given a new one", []byte{5}, true)
+	role = identity.Role{Devices: 2, Taken: 1 << 1}
+	check("off the list", nil, false)
+
+	// a second device that never had a number does not write in lane 0
+	fresh := deviceLane(laneKV{m: map[string][]byte{}}, func() identity.Role { return identity.Role{Listed: true, Devices: 2} })
+	if got, ok := fresh(); got != nil || ok {
+		t.Fatalf("an unnumbered second device: %x %v", got, ok)
 	}
 }
 
-// The log writes in the device's lane, keeps it when the list comes to name this device alone, and refuses a device the
-// list does not hold.
+// The log writes in the device's lane and refuses a device the list does not hold.
 func TestTheLogWritesInTheDevicesLane(t *testing.T) {
 	db, err := badger.Open(badger.DefaultOptions("").WithInMemory(true).WithLogger(nil))
 	if err != nil {
@@ -68,9 +79,8 @@ func TestTheLogWritesInTheDevicesLane(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := convlog.New(st, pub, func(b []byte) ([]byte, error) { return ed25519.Sign(priv, b), nil })
-	role := identity.Role{Listed: true, Devices: 2} // a linked device, not the primary one
-	id := [32]byte{7}
-	wireDevices(log, laneKV{m: map[string][]byte{}}, func() identity.Role { return role }, id)
+	role := identity.Role{Listed: true, Devices: 2, Lane: 2} // a linked device, not the primary one
+	wireDevices(log, laneKV{m: map[string][]byte{}}, func() identity.Role { return role })
 	var self, peer types.PeerPublicKey
 	copy(self[:], pub)
 	peer[0] = 9
@@ -85,11 +95,11 @@ func TestTheLogWritesInTheDevicesLane(t *testing.T) {
 	}
 	for _, r := range []identity.Role{role, {Primary: true, Writer: true, Listed: true, Devices: 1}} {
 		role = r
-		if e, err := write(); err != nil || string(e.Lane) != string(id[:8]) {
+		if e, err := write(); err != nil || string(e.Lane) != "\x02" {
 			t.Fatalf("%+v: %v %v", r, e, err)
 		}
 	}
-	role = identity.Role{Devices: 2}
+	role = identity.Role{Devices: 2, Taken: 1 << 2}
 	if _, err := write(); !errors.Is(err, convlog.ErrReadOnlyDevice) {
 		t.Fatalf("a device off the list wrote: %v", err)
 	}

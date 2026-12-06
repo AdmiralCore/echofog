@@ -1626,12 +1626,6 @@ field 3), in ascending order of key then lane. A timeout says in `upto_seq` the 
 lane 0 and in `MemberBody.upto_lanes` (field 11, `lane` and `seq`, at most 16) those of the other
 lanes; a lane it does not name had nothing before it.
 
-**At most 16 lanes of an author** count in a conversation, lane 0 among them. Lanes are the author's
-to name, so the others are chosen by what every copy sees alike: of the lanes other than 0 the 15
-whose lowest clock is smallest, and on equal clocks the smaller lane. An event of any other lane is
-refused and not stored. A copy that holds a lane which a smaller one displaces drops that lane's
-events and computes the conversation again. A device whose lane would not count does not write.
-
 **Replaced votes, reactions and edits.** A copy drops the body only of an earlier one of the same
 (author, lane) on the same subject, and takes a bodyless one at its word only when a later one of that
 writer is held (for an edit, also the deletion of the message). What another lane of the author wrote,

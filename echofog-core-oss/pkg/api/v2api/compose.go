@@ -341,7 +341,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)
 	}
-	wireDevices(eng.Log(), st.Store(DeviceLaneNS), rt.DeviceRole, dev.ID())
+	wireDevices(eng.Log(), st.Store(DeviceLaneNS), rt.DeviceRole)
 	acfg := cfg.App
 	acfg.Runtime, acfg.Links, acfg.Clock = rt, ln, rt.Clock()
 	acfg.Self = acct.NodeID()

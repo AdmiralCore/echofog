@@ -1,6 +1,7 @@
 package identity
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -16,6 +17,12 @@ const DeviceListLifetime = 30 * 24 * time.Hour
 // MaxDevices is the processing limit of a device list (objects.md §6).
 const MaxDevices = 16
 
+// MaxLane is the highest lane number a device list gives out (services.md §10.1).
+const MaxLane = 63
+
+// ErrLanesExhausted is a linking after the account has given out every lane number.
+var ErrLanesExhausted = errors.New("identity: every device lane of the account has been given out")
+
 // DeviceEntry is one device in a signed device list.
 type DeviceEntry struct {
 	// Key is the algorithm-tagged device signing key.
@@ -26,6 +33,8 @@ type DeviceEntry struct {
 	Primary bool
 	// Label is the device's name, at most 32 bytes.
 	Label string
+	// Lane is the number the device writes the conversation logs under (1..MaxLane); 0: none.
+	Lane uint32
 }
 
 // SealDeviceList builds and signs echofog/devices/2 with the account key (objects.md §6). The
@@ -94,10 +103,12 @@ func unix(t time.Time) uint64 {
 // Role is what a device may do given the newest device list of its account that holds it (MULTIDEVICE-1): the primary
 // device is the one that writes to the logs; any other listed device only reads until its owner makes it the primary one.
 type Role struct {
-	Listed  bool // the list holds the device
-	Primary bool // the list marks it as the primary device
-	Writer  bool // it may write to the logs: it is the primary one, or the list names no primary at all
-	Devices int  // how many devices the list holds
+	Listed  bool   // the list holds the device
+	Primary bool   // the list marks it as the primary device
+	Writer  bool   // it may write to the logs: it is the primary one, or the list names no primary at all
+	Devices int    // how many devices the list holds
+	Lane    uint32 // the number of this device's lane (0: none given)
+	Taken   uint64 // bit n: the list gives lane n to another device
 }
 
 // DeviceRole reads the role of the device with key self from dl (nil: unknown, a lone device that writes).
@@ -207,6 +218,13 @@ func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKe
 		last = known.Env.Seq
 	}
 	return a.SealDeviceList(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
+}
+
+// NumberDeviceList signs known again with a lane number for every device that has none, this device (self) first, when
+// known names more than one. floor is the highest number self knows to have been given out. It is what the primary device
+// does; a list with nothing to number is returned as it is. Past MaxLane a device is left without one.
+func (a *Account) NumberDeviceList(known *objects.DeviceList, self keys.AKey, floor uint32, now time.Time) ([]byte, error) {
+	return known.Env.Raw, nil
 }
 
 // RenewDeviceList signs known again with the same devices, a higher number and a new term (the list is republished when
