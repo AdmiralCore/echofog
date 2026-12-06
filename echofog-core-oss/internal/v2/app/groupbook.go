@@ -468,16 +468,15 @@ func inviteCandidates(text string) []string {
 	if len(fields) < 2 || invitePrefix(fields[0]) == "" && !strings.HasPrefix(fields[0], "https://") {
 		return []string{unwebInvite(text)}
 	}
-	joined := fields[0]
-	for _, f := range fields[1:] {
-		if !isBase64URL(f) {
-			break
-		}
-		joined += f
+	// the link may be wrapped over several words and followed by words that look like its data: the
+	// longest reading that parses is taken, so the readings go from the longest to the first word
+	n := 1
+	for n < len(fields) && isBase64URL(fields[n]) {
+		n++
 	}
-	out := []string{unwebInvite(joined)}
-	if joined != fields[0] {
-		out = append(out, unwebInvite(fields[0]))
+	var out []string
+	for k := n; k >= 1; k-- {
+		out = append(out, unwebInvite(strings.Join(fields[:k], "")))
 	}
 	return out
 }
