@@ -89,6 +89,10 @@ type Config struct {
 	CardOf func(node [32]byte, hs []byte) []byte
 	// TakeCard verifies the card an answer brought for the anchor (node, hs) and keeps it; false: it is refused.
 	TakeCard func(envelope []byte, node [32]byte, hs []byte) bool
+	// Waits and Waited tell of a letter with an event that waits for the card of the anchor of the member node: that it
+	// began to, and that it stopped, sent or given up (waiting.go).
+	Waits  func(node [32]byte, event string)
+	Waited func(node [32]byte, event string, sent bool)
 }
 
 // Engine moves the events of one account's conversation log.
