@@ -1,6 +1,11 @@
 package org.echofog.android;
 
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -1537,6 +1542,135 @@ public final class HostTests {
     private static final String LINK_UP =
             "{\"data\":{\"up\":true},\"event\":\"call:media_link\",\"kind\":\"call.link\",\"source\":\"call\"}";
 
+    // E19-PHONE-FILES-1b: the file the user chose is copied into the outbox of the app, and only that copy is named
+    private static final class Picking implements Bridge.Host {
+        final List<String> asked = new ArrayList<>();
+        Bridge.Pick last;
+
+        @Override
+        public void request(String name, Bridge.Reply reply) {}
+
+        @Override
+        public void pickFile(boolean group, String id, Bridge.Pick pick) {
+            asked.add((group ? "group " : "contact ") + id);
+            last = pick;
+        }
+    }
+
+    private static String[] left(File dir) {
+        String[] names = dir.list();
+        return names == null ? new String[0] : names;
+    }
+
+    private static void fileTests() {
+        test("a file is copied into a folder of the outbox under a clean name", () -> {
+            File outbox = Files.createTempDirectory("outbox").toFile();
+            String rel = OutboxCopy.copy(outbox, "../../etc/pass\"wd.txt", new ByteArrayInputStream("hello".getBytes(StandardCharsets.UTF_8)), 100);
+            check(rel != null && rel.matches("[A-Za-z0-9_-]{1,64}/[^/\\\"\\x00-\\x1f]{1,200}"), "the name of the copy " + rel);
+            File copy = new File(outbox, rel);
+            same(new String(Files.readAllBytes(copy.toPath()), StandardCharsets.UTF_8), "hello", "the copy");
+            check(copy.getCanonicalPath().startsWith(outbox.getCanonicalPath() + File.separator), "inside the outbox");
+            check(rel.endsWith("passwd.txt") || rel.endsWith("pass_wd.txt"), "the folders of the name are gone: " + rel);
+            for (String bad : new String[] {"", ".", "..", "///", "\\", "  "}) {
+                String r = OutboxCopy.copy(outbox, bad, new ByteArrayInputStream(new byte[1]), 100);
+                check(r != null && r.matches("[A-Za-z0-9_-]+/[^/]+") && !r.endsWith("/.") && !r.endsWith("/.."), "name '" + bad + "' gave " + r);
+            }
+        });
+
+        test("a file over the limit, or one that breaks off, leaves nothing", () -> {
+            File outbox = Files.createTempDirectory("outbox").toFile();
+            try {
+                OutboxCopy.copy(outbox, "big.bin", new ByteArrayInputStream(new byte[300]), 200);
+                check(false, "a file over the limit was copied");
+            } catch (OutboxCopy.TooBig e) {
+                // expected
+            }
+            same(left(outbox).length, 0, "left after a file that was too large");
+            InputStream broken = new InputStream() {
+                int n;
+
+                @Override
+                public int read() throws IOException {
+                    if (n++ > 10) {
+                        throw new IOException("the provider went away");
+                    }
+                    return 1;
+                }
+            };
+            try {
+                OutboxCopy.copy(outbox, "x.bin", broken, 200);
+                check(false, "a broken stream was copied");
+            } catch (IOException e) {
+                // expected
+            }
+            same(left(outbox).length, 0, "left after a broken stream");
+            String rel = OutboxCopy.copy(outbox, "a.bin", new ByteArrayInputStream(new byte[5]), 200);
+            OutboxCopy.discard(outbox, rel);
+            same(left(outbox).length, 0, "left after a discard");
+            OutboxCopy.discard(outbox, "../" + outbox.getName()); // not a copy: nothing is removed
+            check(outbox.exists(), "the outbox itself");
+        });
+
+        test("the page asks to send a file; the core is told of the copy only when it is chosen", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nPickAndSendFile\n[\"abc\"]", out);
+            same(host.asked, Arrays.asList("contact abc"), "asked the host");
+            same(core.calls.size(), 0, "calls before the choice");
+            host.last.file("k1/plans.bin");
+            same(core.calls, Arrays.asList("file_send {\"contact\":\"abc\",\"file\":\"k1/plans.bin\"}"), "the core");
+            same(out.sent, Arrays.asList("ok\n5\n\"done\""), "the answer");
+            host.last.file("k1/other.bin"); // an answer counts once
+            same(core.calls.size(), 1, "a second answer");
+
+            bridge.onMessage("6\nPickAndSendGroupFile\n[\"g1\",\"c1\",\"\"]", out);
+            host.last.file("k2/pic.jpg");
+            same(core.calls.get(1), "file_send {\"group\":\"g1\",\"channel\":\"c1\",\"thread\":\"\",\"file\":\"k2/pic.jpg\"}", "a space");
+        });
+
+        test("a choice that is cancelled sends nothing", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            new Bridge(core, NOW, url -> {}, host).onMessage("5\nPickAndSendFile\n[\"abc\"]", out);
+            host.last.none();
+            same(core.calls.size(), 0, "calls");
+            same(out.sent, Arrays.asList("ok\n5\nnull"), "the answer");
+        });
+
+        test("a copy outside the outbox is not sent, whoever says so", () -> {
+            for (String rel : new String[] {"../files/secret.txt", "/data/secret.txt", "k1/../../x", "k1/a\"b", "k1\\a.bin",
+                    "a.bin", "k1/", "k1/a/b.bin", "", "k 1/a.bin", "k1/a.bin\n5"}) {
+                FakeCore core = new FakeCore();
+                Picking host = new Picking();
+                Out out = new Out();
+                new Bridge(core, NOW, url -> {}, host).onMessage("5\nPickAndSendFile\n[\"abc\"]", out);
+                host.last.file(rel);
+                same(core.calls.size(), 0, "calls for '" + rel + "'");
+                check(out.sent.size() == 1 && out.sent.get(0).startsWith("err\n5\n"), "answer for '" + rel + "': " + out.sent);
+            }
+        });
+
+        test("the calls to pick a file must be read plainly, and a host without a dialog refuses", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            for (String args : new String[] {"[\"a\\\"b\"]", "[]", "[\"a\",\"b\"]", "[1]", "[\"a\",\"b\",\"c\"]"}) {
+                bridge.onMessage("7\nPickAndSendFile\n" + args, out);
+            }
+            bridge.onMessage("8\nPickAndSendGroupFile\n[\"a\"]", out);
+            bridge.onMessage("9\nPickAndSendGroupFile\n[\"a\",\"b\\u0022\",\"\"]", out);
+            same(host.asked.size(), 0, "reached the host");
+            same(out.sent.size(), 7, "answers");
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("4\nPickAndSendFile\n[\"a\"]", out);
+            check(out.sent.get(out.sent.size() - 1).startsWith("err\n4\n"), "a host with no dialog");
+            same(core.calls.size(), 0, "calls of the core");
+        });
+    }
+
     public static void main(String[] args) {
         callTests();
         lifecycleTests();
@@ -1553,6 +1687,7 @@ public final class HostTests {
         assetTests();
         blobTests();
         backTests();
+        fileTests();
         System.out.println(failures == 0 ? "OK" : failures + " failure(s)");
         System.exit(failures == 0 ? 0 : 1);
     }

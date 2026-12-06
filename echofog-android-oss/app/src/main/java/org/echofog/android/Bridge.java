@@ -49,6 +49,18 @@ final class Bridge {
         void no(String text);
     }
 
+    /** The result of the user's choice of a file; it counts once. */
+    interface Pick {
+        /** The copy of the file in the outbox, "folder/name". */
+        void file(String rel);
+
+        /** Nothing was chosen, or the user said no: nothing goes. */
+        void none();
+
+        /** Refuses the call with a text for the page. */
+        void no(String text);
+    }
+
     /** What the page may ask of the host itself, and what the host confirms for it. */
     interface Host {
         void request(String name, Reply reply);
@@ -76,6 +88,14 @@ final class Bridge {
 
         /** The page leaves its call. */
         default void callLeft() {}
+
+        /**
+         * The page wants to send a file to a contact (group false, id its node) or to a space. The host lets the
+         * user choose, copies, asks, and answers the pick. A host without a file dialog refuses.
+         */
+        default void pickFile(boolean group, String id, Pick pick) {
+            pick.no("files are not here");
+        }
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
