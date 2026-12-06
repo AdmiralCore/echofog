@@ -220,3 +220,103 @@ func TestDeletingAMessageOfALane(t *testing.T) {
 		}
 	}
 }
+
+// lanePoll is a group with a poll and the two devices of one of its members.
+func lanePoll(t *testing.T, name string) (w *pollWorld, one, two *Log, poll EventID) {
+	t.Helper()
+	w = newPollWorld(t, name)
+	_, poll = w.post(t, false)
+	rules := testRules{founder: w.f.id}
+	one, two = device(t, w.x, rules, 1), device(t, w.x, rules, 2)
+	ingestAll(one, w.c, w.lf.Export(w.c, 1<<30))
+	ingestAll(two, w.c, w.lf.Export(w.c, 1<<30))
+	return w, one, two, poll
+}
+
+func vote(t *testing.T, l *Log, c Conv, poll EventID, option uint32) []byte {
+	t.Helper()
+	raw, _, err := l.AppendPollVote(c, poll, []uint32{option})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// Two devices of one account vote in turn: a vote takes the body only from the earlier one of its own
+// lane, and whatever the order of arrival the newest vote counts.
+func TestAVoteReplacesTheOneOfItsOwnLane(t *testing.T) {
+	w, one, two, poll := lanePoll(t, "lane-votes")
+	var votes [][]byte
+	for i, l := range []*Log{one, two, one, two} {
+		raw := vote(t, l, w.c, poll, uint32(i%3))
+		votes = append(votes, raw)
+		ingest(t, one, w.c, raw)
+		ingest(t, two, w.c, raw)
+	}
+	ingestAll(w.ly, w.c, votes)
+	ingestAll(w.ls, w.c, [][]byte{votes[3], votes[2], votes[1], votes[0]})
+	for name, l := range map[string]*Log{"one": one, "two": two, "in order": w.ly, "newest first": w.ls} {
+		if full, tomb := bodies(t, l, w.c, KindPollVote); full != 2 || tomb != 2 {
+			t.Fatalf("%s: bodies %d, tombstones %d", name, full, tomb)
+		}
+		if !eq(counts(t, l, w.c, poll), 1, 0, 0) {
+			t.Fatalf("%s: counts %v", name, counts(t, l, w.c, poll))
+		}
+		if string(l.Digest(w.c)) != string(w.ly.Digest(w.c)) {
+			t.Fatalf("%s: the digest differs", name)
+		}
+	}
+}
+
+// A higher number in another lane replaces nothing: the newest vote of a lane handed over without its
+// body is asked for again.
+func TestAnotherLaneDoesNotConfirmATombstone(t *testing.T) {
+	w, one, two, poll := lanePoll(t, "lane-bare")
+	var votes [][]byte
+	for i := 0; i < 3; i++ {
+		votes = append(votes, vote(t, two, w.c, poll, 1))
+	}
+	ingestAll(one, w.c, votes)
+	last := vote(t, one, w.c, poll, 2)
+	honest, victim := w.lf, w.ly
+	ingestAll(honest, w.c, append(append([][]byte(nil), votes...), last))
+	ingestAll(victim, w.c, append(append([][]byte(nil), votes...), tombstoneOf(t, last)))
+	if string(honest.Digest(w.c)) == string(victim.Digest(w.c)) {
+		t.Fatal("the digest says nothing is lacking")
+	}
+	catchUp(t, honest, victim, w.f, w.y, w.c)
+	if !eq(counts(t, victim, w.c, poll), 0, 0, 1) || string(honest.Digest(w.c)) != string(victim.Digest(w.c)) {
+		t.Fatalf("counts %v", counts(t, victim, w.c, poll))
+	}
+}
+
+// A deletion takes the bodies of the edits of every lane.
+func TestADeletionTakesTheEditsOfEveryLane(t *testing.T) {
+	x, p := newAccount(t), newAccount(t)
+	c := DM(x.id, p.id)
+	one, two := device(t, x, testRules{}, 1), device(t, x, testRules{}, 2)
+	msg, id := say(t, one, c, "draft")
+	ingest(t, two, c, msg)
+	e1, _, err := one.AppendEdit(c, id, "secret from one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, two, c, e1)
+	e2, _, err := two.AppendEdit(c, id, "secret from two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, one, c, e2)
+	del, _, err := two.AppendDelete(c, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, one, c, del)
+	for _, l := range []*Log{one, two} {
+		for _, raw := range mustFind(t, l, bs(pfxEvent+l.bc(c.ID)+"/")) {
+			if bytes.Contains(raw, []byte("secret")) {
+				t.Fatal("the body of an edit of a deleted message is still stored")
+			}
+		}
+	}
+}
