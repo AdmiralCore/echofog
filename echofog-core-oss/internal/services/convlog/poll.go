@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
@@ -167,8 +168,8 @@ func (v *View) pollView(self string) *PollView {
 	}
 	closeReg, closed := v.Closes[v.Author]
 	out.Closed = closed
-	if p.ClosesAt > 0 && v.TS >= p.ClosesAt {
-		out.Closed = true
+	if p.ClosesAt > 0 && time.Now().UnixMilli() >= p.ClosesAt {
+		out.Closed = true // its time is out (only the display; which votes count never depends on the clock of the reader)
 	}
 	who := make([]string, 0, len(v.Votes))
 	for w := range v.Votes {
