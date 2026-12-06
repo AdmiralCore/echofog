@@ -177,12 +177,19 @@ func TestWhatWasSeenCoversEveryLane(t *testing.T) {
 			}
 			late1, _ := say(t, one, c, "late one")
 			late2, _ := say(t, two, c, "late two")
-			fresh := groupReplica(t, newAccount(t), rules)
-			ingestAll(fresh, c, append(append(all, act), late1, late2))
-			fresh.RebuildIfNeeded(c)
-			got := texts(t, fresh, c)
-			if !got["seen 0 0"] || !got["seen 1 0"] || !got["seen 1 1"] || got["late one"] || got["late two"] {
-				t.Fatalf("%s: %v", how, got)
+			// a newcomer gets the same, whether the act comes after the events or before them
+			events := append(append([][]byte(nil), all[1:]...), late1, late2)
+			for _, order := range [][][]byte{
+				append(append([][]byte{all[0]}, events...), act),
+				append([][]byte{all[0], act}, events...),
+			} {
+				fresh := groupReplica(t, newAccount(t), rules)
+				ingestAll(fresh, c, order)
+				fresh.RebuildIfNeeded(c)
+				got := texts(t, fresh, c)
+				if !got["seen 0 0"] || !got["seen 1 0"] || !got["seen 1 1"] || got["late one"] || got["late two"] {
+					t.Fatalf("%s: %v", how, got)
+				}
 			}
 		})
 	}
