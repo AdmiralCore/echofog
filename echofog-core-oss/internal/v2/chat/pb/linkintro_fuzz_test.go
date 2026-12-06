@@ -12,9 +12,15 @@ func FuzzParseLinkIntro(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte{0x0a, 0x00})
 	f.Add(bytesRepeat(0xff, 64))
-	if raw, err := proto.Marshal(&LinkIntro{Devices: []byte{1}, Prekeys: []byte{2}, Anchors: []byte{3}}); err == nil {
-		f.Add(raw)
+	good, err := proto.Marshal(&LinkIntro{Devices: []byte{1}, Prekeys: []byte{2}, Anchors: []byte{3}, Queue: &QueueRef{
+		Role: QueueRole_QUEUE_ROLE_LINK, Anchor: bytesRepeat(1, KeyLen), Queue: bytesRepeat(2, QueueIDLen), NotAfter: 1}})
+	if err != nil {
+		f.Fatal(err)
 	}
+	if _, err := ParseLinkIntro(good); err != nil {
+		f.Fatalf("the good seed is refused: %v", err)
+	}
+	f.Add(good)
 	f.Fuzz(func(t *testing.T, b []byte) {
 		in, err := ParseLinkIntro(b)
 		if err != nil {
