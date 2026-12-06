@@ -238,8 +238,20 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int code, Intent data) {
-        if (files == null || !files.onResult(request, code, data)) {
+        if (files != null && files.onResult(request, code, data)) {
+            return;
+        }
+        if (request != PICK_AVATAR) {
             super.onActivityResult(request, code, data);
+            return;
+        }
+        Uri picked = code == RESULT_OK && data != null ? data.getData() : null;
+        AvatarPick pick = avatar;
+        try {
+            calls.execute(() -> pick.picked(picked == null ? null : picked.toString(),
+                    () -> getContentResolver().openInputStream(picked)));
+        } catch (RejectedExecutionException e) {
+            pick.picked(null, null);
         }
     }
 
@@ -322,22 +334,6 @@ public final class MainActivity extends Activity {
             return true;
         } catch (ActivityNotFoundException e) {
             return false;
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int code, int result, Intent data) {
-        super.onActivityResult(code, result, data);
-        if (code != PICK_AVATAR) {
-            return;
-        }
-        Uri picked = result == RESULT_OK && data != null ? data.getData() : null;
-        AvatarPick pick = avatar;
-        try {
-            calls.execute(() -> pick.picked(picked == null ? null : picked.toString(),
-                    () -> getContentResolver().openInputStream(picked)));
-        } catch (RejectedExecutionException e) {
-            pick.picked(null, null);
         }
     }
 
