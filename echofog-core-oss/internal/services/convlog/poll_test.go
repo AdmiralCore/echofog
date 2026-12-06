@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // pollWorld: an owner f and members x, y of one group, and a reader s (who may react but not write).
@@ -238,5 +239,27 @@ func TestPollLimits(t *testing.T) {
 	forged, _, _ := w.lx.AppendKept(w.c, Draft{Kind: KindMsg, Body: encodeBody(&MsgBody{Text: "q", Poll: &PollDef{Question: "q", Options: []string{"only"}}})})
 	if _, _, err := w.lf.Ingest(w.c, forged); err == nil {
 		t.Fatal("a poll with one option was taken")
+	}
+}
+
+// A poll with a time limit: a vote made before closes_at counts, one made after does not, and the poll shows closed.
+func TestPollClosesAtItsTime(t *testing.T) {
+	w := newPollWorld(t, "poll-time")
+	raw, id, err := w.lf.AppendPoll(w.c, "", PollSpec{Question: "q", Options: []string{"a", "b"}, ClosesAt: time.Now().Add(600 * time.Millisecond).UnixMilli()}, EventID{}, EventID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingest(t, w.lx, w.c, raw)
+	ingest(t, w.ly, w.c, raw)
+	early, _, _ := w.lx.AppendPollVote(w.c, id, []uint32{0})
+	if m, _ := w.lx.Message(w.c, id); m.Poll.Closed {
+		t.Fatal("closed before its time")
+	}
+	time.Sleep(700 * time.Millisecond)
+	late, _, _ := w.ly.AppendPollVote(w.c, id, []uint32{1})
+	ingestAll(w.lf, w.c, [][]byte{raw, late, early})
+	m, _ := w.lf.Message(w.c, id)
+	if !m.Poll.Closed || !eq(counts(t, w.lf, w.c, id), 1, 0) || m.Poll.Voters != 1 {
+		t.Fatalf("%+v", m.Poll)
 	}
 }

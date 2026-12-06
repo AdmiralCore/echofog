@@ -26,7 +26,8 @@ breaks a limit is refused like any bad body. Editing the text of a poll message 
   every other last-writer-wins register of the log. Two votes of one member in any order of arrival give the same result.
 - **Close.** Only the author's `poll.close` counts. A vote counts when it is ordered before the close, i.e. the close is
   later than it by that order, and when its own time (`ts_ms`) is before `closes_at`. The poll is shown closed once the
-  author closed it or `closes_at` passed (compared with the poll message's time on every node, so all nodes agree).
+  author closed it or `closes_at` passed by the reader's clock (a display only: which votes count never depends on it).
+  The vote's time is the voter's own claim, so a deadline is not proof against a member who back-dates a vote.
 - **Validity of a vote** is judged when tallying, against the poll: an index past the options, or several indices on a
   poll with `multi = false`, make the vote count for nothing (it still replaces the member's earlier vote).
 - **Delete.** Deleting the poll message removes the poll with it (as for any message).
