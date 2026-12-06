@@ -34,6 +34,8 @@ var screenNames = map[string]int{
 	// chats
 	"ChatList": 0, "ChatHistory": 3, "ChatMessage": 2, "ChatSend": 2, "ChatMarkRead": 2, "ChatEdit": 3,
 	"ChatDelete": 2, "ChatReact": 4, "ChatPin": 3, "ChatPins": 1,
+	// voice messages (985): the page records, the host gives it the microphone on a press
+	"ChatSendVoice": 2, "ChatVoiceClip": 2, "SetVoiceAutoDownload": 1,
 	// read receipts, the window's setting
 	"GetReadReceipts": 0, "SetReadReceipts": 1,
 	// the way into the network
