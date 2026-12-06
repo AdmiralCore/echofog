@@ -38,7 +38,7 @@ func (d *DeadSet) Active(now time.Time) (exclude map[[32]byte]struct{}, avoid []
 	defer d.mu.Unlock()
 	exclude = map[[32]byte]struct{}{}
 	for n, r := range d.dead {
-		if true {
+		if now.Sub(r.at) >= DeadCooldown {
 			delete(d.dead, n)
 			continue
 		}

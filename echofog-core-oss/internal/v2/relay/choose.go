@@ -30,26 +30,31 @@ type Candidate struct {
 // The result is a list, not one pick: a refusal is uniform (services.md §6.3) and tells A nothing
 // about which relay B uses, so A tries the next one.
 func Choose(cands []Candidate, common, exclude map[[32]byte]struct{}, rnd func(n int) int) []Candidate {
-	return ChooseAvoid(cands, common, exclude, nil, rnd)
+	kept := make([]Candidate, 0, len(cands))
+	for _, c := range cands {
+		if !IsDead(exclude, c.Node, c.Device) {
+			kept = append(kept, c)
+		}
+	}
+	return ChooseAvoid(kept, common, nil, nil, rnd)
 }
 
-// ChooseAvoid is Choose that also puts the relays in one of the avoid networks (the /16 of a relay
-// that just died) after all the others. They stay in the list: with no other relay left, a relay of
-// the same network is better than none.
-func ChooseAvoid(cands []Candidate, common, exclude map[[32]byte]struct{}, avoid []netip.Prefix, rnd func(n int) int) []Candidate {
-	var late []Candidate
+// ChooseAvoid is Choose after a relay died. The relays in one of the avoid networks (the /16 of the
+// dead one) come after all the others, and the dead ones themselves (by node or device ID) after
+// those. Nothing is dropped for it: with no other relay left, the same one, restarted, or one of
+// its network is better than none.
+func ChooseAvoid(cands []Candidate, common, dead map[[32]byte]struct{}, avoid []netip.Prefix, rnd func(n int) int) []Candidate {
+	var late, last []Candidate
 	var first, rest []Candidate
 	for _, c := range cands {
 		if c.Flags&objects.FlagRelay == 0 || !c.Connected {
 			continue
 		}
-		if _, no := exclude[c.Node]; no {
+		if IsDead(dead, c.Node, c.Device) {
+			last = append(last, c)
 			continue
 		}
-		if _, no := exclude[c.Device]; no {
-			continue
-		}
-		if false && inAny(c.Wide, avoid) {
+		if inAny(c.Wide, avoid) {
 			late = append(late, c)
 			continue
 		}
@@ -64,7 +69,15 @@ func ChooseAvoid(cands []Candidate, common, exclude map[[32]byte]struct{}, avoid
 	shuffle(first, rnd)
 	shuffle(rest, rnd)
 	shuffle(late, rnd)
-	return append(append(first, rest...), late...)
+	shuffle(last, rnd)
+	return append(append(append(first, rest...), late...), last...)
+}
+
+// IsDead says one of the IDs of a relay is in the set.
+func IsDead(dead map[[32]byte]struct{}, node, device [32]byte) bool {
+	_, byNode := dead[node]
+	_, byDev := dead[device]
+	return byNode || byDev
 }
 
 func inAny(have, avoid []netip.Prefix) bool {

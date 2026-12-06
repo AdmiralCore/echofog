@@ -25,12 +25,12 @@ func TestDeadRelayIsPenalisedAndItsNetworkComesLast(t *testing.T) {
 	common := map[[32]byte]struct{}{nid(1): {}}
 	ex, avoid := d.Active(now.Add(time.Second))
 	got := ChooseAvoid(cands, common, ex, avoid, nil)
-	if len(got) != 2 || got[0].Node != nid(3) || got[1].Node != nid(2) {
-		t.Fatalf("got %v, want relay 3 then relay 2 (same /16 as the dead one)", got)
+	if len(got) != 3 || got[0].Node != nid(3) || got[1].Node != nid(2) || got[2].Node != nid(1) {
+		t.Fatalf("got %v, want relay 3, then 2 (same /16 as the dead one), then the dead one", got)
 	}
-	// only the dead network is left: still better than none
-	got = ChooseAvoid(cands[:2], nil, ex, avoid, nil)
-	if len(got) != 1 || got[0].Node != nid(2) {
+	// the dead relay is the only one: still better than none
+	got = ChooseAvoid(cands[:1], nil, ex, avoid, nil)
+	if len(got) != 1 || got[0].Node != nid(1) {
 		t.Fatalf("with no other relay got %v", got)
 	}
 	ex, avoid = d.Active(now.Add(DeadCooldown + time.Second))
