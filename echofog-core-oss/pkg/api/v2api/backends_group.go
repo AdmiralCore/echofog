@@ -485,6 +485,24 @@ func (b *MsgBackend) GroupSnapshotImport(path, password string) (GroupSnapshotIn
 	return GroupSnapshotInfo{Group: b.groupDTO(g), Events: n}, nil
 }
 
+// AccountExport writes a copy of the account (contacts, profile, choices, ways back into spaces) sealed with the password.
+func (b *MsgBackend) AccountExport(path, password string) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.ExportAccount(ctx, path, password))
+}
+
+// AccountImport takes a copy of this account in; its spaces are joined in the background.
+func (b *MsgBackend) AccountImport(path, password string) (AccountImportInfo, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	r, err := b.app.ImportAccount(ctx, path, password)
+	if err != nil {
+		return AccountImportInfo{}, Err(err)
+	}
+	return AccountImportInfo{Contacts: r.Contacts, Rules: r.Rules, Profile: r.Profile, Spaces: len(r.Spaces)}, nil
+}
+
 func (b *MsgBackend) GroupInviteContacts(groupID string, peerIDs []string, role string) (int, error) {
 	ctx, cancel := Ctx()
 	defer cancel()

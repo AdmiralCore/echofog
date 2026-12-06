@@ -45,6 +45,18 @@ type groupSnapshot struct {
 
 type GroupSnapshotInfo = v2api.GroupSnapshotInfo
 
+// AccountImportInfo is what a copy of the account brought back.
+type AccountImportInfo = v2api.AccountImportInfo
+
+// AccountExport and AccountImport are the copy of the account of protocol 2; protocol 1 keeps its recovery phrase only.
+func (n *v1GroupBackend) AccountExport(path, password string) error { return errNoAccountCopy }
+
+func (n *v1GroupBackend) AccountImport(path, password string) (AccountImportInfo, error) {
+	return AccountImportInfo{}, errNoAccountCopy
+}
+
+var errNoAccountCopy = errors.New("a copy of the account is made by protocol 2")
+
 func snapshotKey(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, chacha20poly1305.KeySize)
 }

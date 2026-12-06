@@ -109,6 +109,8 @@ type Messenger interface {
 	GroupChannelStats(id string) (map[string]app.ChannelStat, error)
 	GroupSnapshotExport(ctx context.Context, id, path, password string) error
 	GroupSnapshotImport(ctx context.Context, path, password string) (app.GroupInfo, int, error)
+	ExportAccount(ctx context.Context, path, password string) error
+	ImportAccount(ctx context.Context, path, password string) (app.AccountImport, error)
 	SubscribeGroupEvents(fn func(app.GroupEvent)) (cancel func())
 	ActiveGroupCall(group, room string) (app.GroupCallInfo, bool)
 
