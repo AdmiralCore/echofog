@@ -51,6 +51,7 @@ type mailWorld struct {
 	wired                []wired
 	held                 map[int]map[[32]byte][]byte
 	asks, answers, takes int
+	askedTo              [][32]byte // whom the questions for a card went to, in order
 	outsider             []byte // a key that is no member but that Dir knows
 	// down: nothing leaves this machine; skew: how far the clock of the anchor is from ours
 	down   bool
@@ -138,6 +139,7 @@ func (n mailNet) Send(_ context.Context, to [32]byte, pm *chatpb.PersonalMessage
 		if s, err := convlog.DecodeSync(pm.GetConvSync()); err == nil {
 			if s.GetCardAsk() != nil {
 				n.w.asks++
+				n.w.askedTo = append(n.w.askedTo, to)
 			}
 			if s.GetCardAnswer() != nil {
 				n.w.answers++

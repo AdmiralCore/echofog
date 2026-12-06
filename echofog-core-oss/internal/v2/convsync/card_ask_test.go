@@ -179,3 +179,49 @@ func TestQuestionsFromOnePeerAreLimited(t *testing.T) {
 		t.Fatalf("the limit did not refill: %d", w.answers)
 	}
 }
+
+// six neighbours and nobody holds the card: the first two questions go to six different ones, three and three
+func TestTheQuestionsGoRoundAllTheNeighbours(t *testing.T) {
+	w, node, hs := askWorld(t, 8)
+	for j := 2; j < 8; j++ {
+		w.link(0, j)
+	}
+	w.setReach(1, node, hs, nil)
+	w.publish(0, convlog.Draft{Kind: 200, Body: []byte{1}})
+	w.deliver()
+	for i := 0; i < 20 && len(w.askedTo) < 12; i++ {
+		w.pass(time.Minute)
+		w.deliver()
+	}
+	if len(w.askedTo) < 12 {
+		t.Fatalf("questions: %d", len(w.askedTo))
+	}
+	for from := 0; from < 12; from += 6 { // each turn round the neighbours asks every one of them once
+		seen := map[[32]byte]bool{}
+		for _, p := range w.askedTo[from : from+6] {
+			seen[p] = true
+		}
+		if len(seen) != 6 {
+			t.Fatalf("questions %d..%d went to %d different neighbours", from, from+5, len(seen))
+		}
+	}
+}
+
+// the card is at the 6th neighbour of six (and at any other place): it is found by the second question
+func TestACardAtTheSixthNeighbourIsFound(t *testing.T) {
+	for holder := 2; holder < 8; holder++ {
+		w, node, hs := askWorld(t, 8)
+		for j := 2; j < 8; j++ {
+			w.link(0, j)
+		}
+		w.setReach(1, node, hs, nil)
+		w.hold(holder, node, []byte("X!"))
+		w.publish(0, convlog.Draft{Kind: 200, Body: []byte{1}})
+		w.deliver()
+		w.pass(2 * time.Minute)
+		w.deliver()
+		if w.ms[0].eng.WaitingLetters() != 0 || w.answers != 1 || w.asks > 6 {
+			t.Fatalf("holder %d: asks %d, answers %d, waiting %d", holder, w.asks, w.answers, w.ms[0].eng.WaitingLetters())
+		}
+	}
+}
