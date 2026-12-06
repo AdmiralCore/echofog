@@ -104,6 +104,21 @@ func TestAnchorsSignRefusals(t *testing.T) {
 			_ = os.Remove(out)
 		}
 	}
+	// a term that is already past, or in milliseconds, or years away is a slip
+	for name, term := range map[string]int64{
+		"a term in the past":     time.Now().Add(-time.Hour).Unix(),
+		"a term in milliseconds": time.Now().Add(time.Hour).UnixMilli(),
+		"a term of ten years":    time.Now().AddDate(10, 0, 0).Unix(),
+	} {
+		out := filepath.Join(dir, "term.bin")
+		if _, err := do(t, "anchors", "sign", "--list", good, "--key", priv, "--seq", "1", "--not-after", itoa(term), "--out", out); err == nil {
+			t.Errorf("%s: signed", name)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("%s: wrote a file", name)
+			_ = os.Remove(out)
+		}
+	}
 	// the environment variable stands in for the key file
 	seed, err := os.ReadFile(priv)
 	if err != nil {
