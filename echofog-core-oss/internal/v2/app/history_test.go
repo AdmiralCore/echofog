@@ -195,3 +195,15 @@ func TestTheHistoryIsHandedOutNoFasterThanItsRate(t *testing.T) {
 		t.Fatalf("%d batches of 2 KiB within a burst of 5 KiB", n)
 	}
 }
+
+// The history a new device gets is not news: nothing of it waits to be read.
+func TestTheHistoryOfANewDeviceIsNotUnread(t *testing.T) {
+	defer app.SetHistoryLimits(5000, 2<<10)()
+	p := newOwnPair(t)
+	oldChat(t, p, 60)
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	if e := entryOf(t, p.a2, p.b.nodeHex()); e.Unread != 0 || e.Last == nil {
+		t.Fatalf("%d unread of a history just handed over", e.Unread)
+	}
+}
