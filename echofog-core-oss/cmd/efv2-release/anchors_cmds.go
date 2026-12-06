@@ -15,6 +15,9 @@ import (
 // given: the key stays out of the command line and out of the repository.
 const releaseKeyEnv = "EFV2_RELEASE_KEY"
 
+// maxAnchorTerm is the longest term a list may be signed for.
+const maxAnchorTerm = 2 * 366 * 24 * time.Hour
+
 // cmdAnchors is `efv2-release anchors sign`: it signs the anchor list of a release.
 func cmdAnchors(args []string, stdout io.Writer) error {
 	if len(args) == 0 || args[0] != "sign" {
@@ -39,6 +42,11 @@ func cmdAnchorsSign(args []string, stdout io.Writer) error {
 	}
 	if err := need(fs, "list", "seq", "not-after", "out"); err != nil {
 		return err
+	}
+	// the term is unix seconds: a past one, one in milliseconds or one years away is a slip
+	now := time.Now()
+	if *notAfter <= uint64(now.Unix()) || *notAfter > uint64(now.Add(maxAnchorTerm).Unix()) {
+		return fmt.Errorf("--not-after %d is not within the next %d days (unix seconds)", *notAfter, int(maxAnchorTerm.Hours()/24))
 	}
 	info, err := os.Stat(*list)
 	if err != nil {
