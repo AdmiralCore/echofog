@@ -837,6 +837,69 @@ func (a *App) ChatReact(ctx context.Context, ref ChatRef, id, emoji string, on b
 	})
 }
 
+// PollReq is a new poll (docs/protocol/v2/polls.md).
+type PollReq struct {
+	Question string
+	Options  []string
+	Multi    bool
+	ClosesAt int64 // unix ms, 0 = open until its author closes it
+	ReplyTo  string
+	Thread   string
+}
+
+// ChatPollSend posts a poll.
+func (a *App) ChatPollSend(ctx context.Context, ref ChatRef, req PollReq) (convlog.Message, error) {
+	c, err := a.resolve(ctx, ref, true)
+	if err != nil {
+		return convlog.Message{}, err
+	}
+	reply, err := parseEvent(req.ReplyTo)
+	if err != nil {
+		return convlog.Message{}, err
+	}
+	thread, err := parseEvent(req.Thread)
+	if err != nil {
+		return convlog.Message{}, err
+	}
+	cv, _ := a.convs()
+	if thread.IsZero() {
+		if err := a.slowWait(cv, c, ref.Channel); err != nil {
+			return convlog.Message{}, err
+		}
+	}
+	raw, id, err := cv.Log().AppendPoll(c, ref.Channel, convlog.PollSpec{Question: req.Question, Options: req.Options, Multi: req.Multi, ClosesAt: req.ClosesAt}, reply, thread)
+	if err != nil {
+		return convlog.Message{}, err
+	}
+	a.reachFirst(ctx, c, raw)
+	sendErr := cv.Publish(ctx, c, raw)
+	m, _ := cv.Log().Message(c, id)
+	return a.dress([]convlog.Message{m})[0], sendErr
+}
+
+// ChatPollVote sets my vote on a poll: the indices of the options (none withdraws it).
+func (a *App) ChatPollVote(ctx context.Context, ref ChatRef, id string, choices []int) error {
+	ch := make([]uint32, 0, len(choices))
+	for _, c := range choices {
+		if c < 0 || c >= convlog.MaxPollOptions {
+			return convlog.ErrBadPoll
+		}
+		ch = append(ch, uint32(c))
+	}
+	return a.chatOp(ctx, ref, id, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, error) {
+		raw, _, err := l.AppendPollVote(c, t, ch)
+		return raw, err
+	})
+}
+
+// ChatPollClose closes a poll of mine.
+func (a *App) ChatPollClose(ctx context.Context, ref ChatRef, id string) error {
+	return a.chatOp(ctx, ref, id, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, error) {
+		raw, _, err := l.AppendPollClose(c, t)
+		return raw, err
+	})
+}
+
 // ChatPin pins or unpins a message.
 func (a *App) ChatPin(ctx context.Context, ref ChatRef, id string, on bool) error {
 	return a.chatOp(ctx, ref, id, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, error) {

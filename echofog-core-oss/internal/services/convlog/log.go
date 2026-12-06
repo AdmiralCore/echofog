@@ -542,6 +542,16 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden
 			}
 			err = t.applyReact(e, author)
+		case KindPollVote:
+			if !rights.Send {
+				return ErrForbidden
+			}
+			err = t.applyPollVote(e, author)
+		case KindPollClose:
+			if !rights.Send {
+				return ErrForbidden
+			}
+			err = t.applyPollClose(e, author)
 		case KindPin:
 			if !rights.Pin {
 				return ErrForbidden
@@ -775,6 +785,9 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 		if err := proto.Unmarshal(e.Body, &body); err != nil || !validText(body.Text) || len(body.Metadata) > MaxTextLen || !validMentions(&body) {
 			return ErrBadBody
 		}
+		if body.Poll != nil && (!validPoll(body.Poll) || body.Att != nil) {
+			return ErrBadBody
+		}
 		if body.Att != nil && (t.c.Kind != KindGroup || checkAttachment(body.Att) != nil) {
 			return ErrBadBody // a file travels as an attachment in a group only; a direct chat offers it over files/2
 		}
@@ -783,8 +796,11 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 	v.Present = true
 	v.Author, v.Seq, v.Lamport, v.TS = author, e.Seq, e.Lamport, e.TsMs
 	v.Type, v.Text, v.Metadata = body.Type, body.Text, body.Metadata
-	v.Att = nil
+	v.Att, v.Poll = nil, nil
 	if !stripped {
+		if validPoll(body.Poll) {
+			v.Poll = body.Poll
+		}
 		v.Silent = body.Silent && body.Att != nil && canInfo && t.c.Kind == KindGroup && len(e.Thread) == 0
 	}
 	quiet := v.Silent // a stripped copy keeps what the full one said
@@ -809,7 +825,7 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 			}
 			v.Stripped = true
 		}
-		v.Text, v.Metadata, v.Att = "", "", nil
+		v.Text, v.Metadata, v.Att, v.Poll = "", "", nil, nil
 		t.stripEdits(v)
 	} else if stripped {
 		v.Withheld = true

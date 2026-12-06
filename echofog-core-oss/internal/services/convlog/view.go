@@ -65,6 +65,11 @@ type View struct {
 	Deletes map[string]Reg `json:"deletes,omitempty"`
 	// Reacts: emoji -> reactor (peer id hex) -> state.
 	Reacts map[string]map[string]Reg `json:"reacts,omitempty"`
+	// Poll is the poll the message carries; Votes keeps each member's latest vote (Reg.Text = the indices), Closes who
+	// closed it (only the author's counts). See poll.go.
+	Poll   *PollDef       `json:"poll,omitempty"`
+	Votes  map[string]Reg `json:"votes,omitempty"`
+	Closes map[string]Reg `json:"closes,omitempty"`
 	// Pin is the conversation-wide pin state of this message.
 	Pin *Reg `json:"pin,omitempty"`
 
@@ -231,6 +236,8 @@ type Message struct {
 	Kind string `json:"kind"`
 	// File is the file a file message offers (nil for any other kind, and once deleted).
 	File *FileRef `json:"file,omitempty"`
+	// Poll is the poll the message carries, with its totals (nil for any other message).
+	Poll *PollView `json:"poll,omitempty"`
 	// Can is what I may do with the message, filled in by the caller.
 	Can MsgCan `json:"can"`
 }
@@ -346,6 +353,10 @@ func (v *View) Render(conv, self string) Message {
 		m.Mentions, m.MentionsAll, m.Mentioned = nil, false, false
 	} else if e, ok := v.edit(); ok {
 		m.Text, m.Edited, m.EditedAt = e.Text, true, e.TS
+	}
+	if v.Poll != nil && !m.Deleted {
+		m.Kind, m.Poll = "poll", v.pollView(self)
+		m.Text, m.Edited, m.EditedAt = v.Poll.Question, false, 0
 	}
 	if v.Pin != nil && v.Pin.On && !m.Deleted {
 		m.Pinned, m.PinnedBy, m.PinnedAt = true, v.Pin.A, v.Pin.TS

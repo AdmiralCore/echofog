@@ -34,6 +34,7 @@ var screenNames = map[string]int{
 	// chats
 	"ChatList": 0, "ChatHistory": 3, "ChatMessage": 2, "ChatSend": 2, "ChatMarkRead": 2, "ChatEdit": 3,
 	"ChatDelete": 2, "ChatReact": 4, "ChatPin": 3, "ChatPins": 1,
+	"ChatPollSend": 2, "ChatPollVote": 3, "ChatPollClose": 2,
 	// voice messages (985): the page records, the host gives it the microphone on a press
 	"ChatSendVoice": 2, "ChatVoiceClip": 2, "SetVoiceAutoDownload": 1,
 	// read receipts, the window's setting
@@ -200,6 +201,16 @@ type msgView struct {
 	Deleted bool   `json:"deleted"`
 	ReplyTo string `json:"replyTo"`
 	Pinned  bool   `json:"pinned"`
+	Kind    string `json:"kind"`
+	Poll    *struct {
+		Voters  int `json:"voters"`
+		Options []struct {
+			Count int      `json:"count"`
+			By    []string `json:"by"`
+		} `json:"options"`
+		Mine   []int `json:"mine"`
+		Closed bool  `json:"closed"`
+	} `json:"poll"`
 }
 
 type pageView struct {
@@ -298,6 +309,20 @@ func TestADirectChatThroughTheDesktopNames(t *testing.T) {
 	}
 	must[any](t, "ChatReact", ref, back.ID, "👍", true)
 	must[any](t, "ChatPin", ref, back.ID, true)
+	// a poll: made, voted on (the latest vote replaces the earlier) and closed
+	poll := must[msgView](t, "ChatPollSend", ref, map[string]any{"question": "куда?", "options": []string{"а", "б"}})
+	if poll.Kind != "poll" || poll.Poll == nil || len(poll.Poll.Options) != 2 {
+		t.Fatalf("ChatPollSend = %+v", poll)
+	}
+	must[any](t, "ChatPollVote", ref, poll.ID, []int{0})
+	must[any](t, "ChatPollVote", ref, poll.ID, []int{1})
+	if m := must[msgView](t, "ChatMessage", ref, poll.ID); m.Poll.Voters != 1 || m.Poll.Options[0].Count != 0 || m.Poll.Options[1].Count != 1 || len(m.Poll.Mine) != 1 || m.Poll.Mine[0] != 1 {
+		t.Fatalf("after the votes: %+v", m.Poll)
+	}
+	must[any](t, "ChatPollClose", ref, poll.ID)
+	if m := must[msgView](t, "ChatMessage", ref, poll.ID); !m.Poll.Closed {
+		t.Fatalf("after ChatPollClose: %+v", m.Poll)
+	}
 	if p := must[[]msgView](t, "ChatPins", ref); len(p) != 1 || p[0].ID != back.ID {
 		t.Fatalf("ChatPins = %+v", p)
 	}

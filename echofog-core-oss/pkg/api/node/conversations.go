@@ -29,6 +29,7 @@ type ConversationDTO = v2api.ConversationDTO
 type ChatPage = v2api.ChatPage
 
 type SendRequest = v2api.SendRequest
+type PollRequest = v2api.PollRequest
 
 // VoiceRequest and VoiceClipDTO: voice messages (E29-VOICE-1).
 type VoiceRequest = v2api.VoiceRequest
@@ -713,6 +714,19 @@ func (n *v1ChatBackend) ChatReact(ref ChatRef, id, emoji string, on bool) error 
 	return n.chatOp(ref, id, convlog.KindReact, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, convlog.EventID, error) {
 		return l.AppendReact(c, t, emoji, on)
 	})
+}
+
+// Polls are a protocol v2 feature: the old chats do not have them.
+func (n *v1ChatBackend) ChatPollSend(ref ChatRef, req PollRequest) (ChatMessage, error) {
+	return ChatMessage{}, v2api.ErrNotBuilt
+}
+
+func (n *v1ChatBackend) ChatPollVote(ref ChatRef, id string, choices []int) error {
+	return v2api.ErrNotBuilt
+}
+
+func (n *v1ChatBackend) ChatPollClose(ref ChatRef, id string) error {
+	return v2api.ErrNotBuilt
 }
 
 // ChatPin pins (on) or unpins a message for the whole chat.

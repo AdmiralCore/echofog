@@ -80,6 +80,12 @@ export function ChatMarkRead(arg1:node.ChatRef,arg2:string):Promise<void>;
 
 export function ChatMessage(arg1:node.ChatRef,arg2:string):Promise<convlog.Message>;
 
+export function ChatPollClose(arg1:node.ChatRef,arg2:string):Promise<void>;
+
+export function ChatPollSend(arg1:node.ChatRef,arg2:node.PollRequest):Promise<convlog.Message>;
+
+export function ChatPollVote(arg1:node.ChatRef,arg2:string,arg3:Array<number>):Promise<void>;
+
 export function ChatPin(arg1:node.ChatRef,arg2:string,arg3:boolean):Promise<void>;
 
 export function ChatPins(arg1:node.ChatRef):Promise<Array<convlog.Message>>;
