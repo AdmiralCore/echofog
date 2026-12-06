@@ -640,6 +640,10 @@ export function AllowContactFromSpaces():Promise<boolean>;
 
 export function SetAllowContactFromSpaces(arg1:boolean):Promise<void>;
 
+export function AccountInvites():Promise<number>;
+
+export function AccountInvitesRevoke():Promise<number>;
+
 export function AccountCopyOpen(arg1:string,arg2:string):Promise<node.AccountImportInfo>;
 
 export function AccountCopyPick():Promise<string>;

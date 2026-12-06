@@ -503,6 +503,20 @@ func (b *MsgBackend) AccountImport(path, password string) (AccountImportInfo, er
 	return AccountImportInfo{Contacts: r.Contacts, Rules: r.Rules, Profile: r.Profile, Spaces: len(r.Spaces)}, nil
 }
 
+// AccountInvites counts the invitations that copies of the account hold in the spaces (the note "account").
+func (b *MsgBackend) AccountInvites() (int, error) {
+	n, err := b.app.AccountInvites()
+	return n, Err(err)
+}
+
+// AccountInvitesRevoke ends all of them and tells how many it ended.
+func (b *MsgBackend) AccountInvitesRevoke() (int, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	n, err := b.app.RevokeAccountInvites(ctx)
+	return n, Err(err)
+}
+
 func (b *MsgBackend) GroupInviteContacts(groupID string, peerIDs []string, role string) (int, error) {
 	ctx, cancel := Ctx()
 	defer cancel()

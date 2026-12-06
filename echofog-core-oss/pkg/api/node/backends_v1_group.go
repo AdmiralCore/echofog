@@ -157,6 +157,10 @@ func (n *NodeApi) GroupSnapshotExport(groupID, path, password string) error {
 	return n.groupDomain().GroupSnapshotExport(groupID, path, password)
 }
 
+func (n *NodeApi) AccountInvites() (int, error) { return n.groupDomain().AccountInvites() }
+
+func (n *NodeApi) AccountInvitesRevoke() (int, error) { return n.groupDomain().AccountInvitesRevoke() }
+
 func (n *NodeApi) AccountExport(path, password string) error {
 	return n.groupDomain().AccountExport(path, password)
 }

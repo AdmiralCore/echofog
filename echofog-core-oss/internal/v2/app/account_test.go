@@ -131,17 +131,17 @@ func TestImportingACopyTwiceMakesNoDoubles(t *testing.T) {
 	w, ns, _, _ := aliceWithHerLife(t)
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "copy.fogacc")
-	if err := ns[0].app.ExportAccount(ctx, path, "пароль"); err != nil {
+	if err := ns[0].app.ExportAccount(ctx, path, "длинный пароль"); err != nil {
 		t.Fatal(err)
 	}
 	fresh := freshOf(t, ns[0])
-	res, err := fresh.ImportAccountFile(ctx, path, "пароль")
+	res, err := fresh.ImportAccountFile(ctx, path, "длинный пароль")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fresh.RejoinSpaces(ctx, res.Spaces)
 	w.drain()
-	again, err := fresh.ImportAccountFile(ctx, path, "пароль")
+	again, err := fresh.ImportAccountFile(ctx, path, "длинный пароль")
 	if err != nil || again.Contacts != 0 {
 		t.Fatalf("the second import: %+v, %v", again, err)
 	}
@@ -166,7 +166,7 @@ func TestACopyOpensOnlyWithItsPasswordAndItsOwnAccount(t *testing.T) {
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("a file was written without a password")
 	}
-	if err := alice.app.ExportAccount(ctx, path, "пароль"); err != nil {
+	if err := alice.app.ExportAccount(ctx, path, "длинный пароль"); err != nil {
 		t.Fatal(err)
 	}
 	fresh := freshOf(t, alice)
@@ -179,7 +179,7 @@ func TestACopyOpensOnlyWithItsPasswordAndItsOwnAccount(t *testing.T) {
 		t.Fatalf("a refused copy left %d contacts", len(cs))
 	}
 	// the phrase of another account: the right password, the wrong person
-	if _, err := bob.app.ImportAccountFile(ctx, path, "пароль"); !errors.Is(err, app.ErrAccountOther) {
+	if _, err := bob.app.ImportAccountFile(ctx, path, "длинный пароль"); !errors.Is(err, app.ErrAccountOther) {
 		t.Fatalf("a copy of another account: %v", err)
 	}
 	if cs, _ := bob.app.Contacts(); len(cs) != 0 && len(cs) != 1 {
@@ -192,7 +192,7 @@ func TestADamagedCopyIsRefusedAndTheFileHoldsNoSecrets(t *testing.T) {
 	ctx := context.Background()
 	alice := ns[0]
 	path := filepath.Join(t.TempDir(), "copy.fogacc")
-	if err := alice.app.ExportAccount(ctx, path, "пароль"); err != nil {
+	if err := alice.app.ExportAccount(ctx, path, "длинный пароль"); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := os.ReadFile(path)
@@ -214,5 +214,93 @@ func TestADamagedCopyIsRefusedAndTheFileHoldsNoSecrets(t *testing.T) {
 		if _, err := fresh.ImportAccountFile(ctx, p, "пароль"); !errors.Is(err, app.ErrAccountFile) {
 			t.Fatalf("%s: %v", what, err)
 		}
+	}
+}
+
+// ACCOUNT-EXPORT-HARDEN: the core keeps the password long, the copies hold few invitations, and they can be called back.
+func accountInvitesOf(t *testing.T, n *gNode, id string) []app.GroupInvite {
+	t.Helper()
+	all, err := n.app.GroupInvites(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []app.GroupInvite
+	for _, i := range all {
+		if i.Label == "account" {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func TestTheCoreRefusesAShortPasswordOfACopy(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "copy.fogacc")
+	for _, pw := range []string{"", "коротко", "123456789", "         "} {
+		if err := ns[0].app.ExportAccount(ctx, path, pw); !errors.Is(err, app.ErrAccountPassword) {
+			t.Fatalf("password %q: %v, want ErrAccountPassword", pw, err)
+		}
+		if _, err := os.Stat(path); err == nil {
+			t.Fatalf("a file was written for password %q", pw)
+		}
+	}
+	if err := ns[0].app.ExportAccount(ctx, path, "1234567890"); err != nil {
+		t.Fatalf("ten characters are enough: %v", err)
+	}
+}
+
+func TestSeveralCopiesShareOneInvitationPerSpaceWithTwoUses(t *testing.T) {
+	_, ns, id, second := aliceWithHerLife(t)
+	alice := ns[0]
+	ctx := context.Background()
+	dir := t.TempDir()
+	for i := 0; i < 3; i++ {
+		if err := alice.app.ExportAccount(ctx, filepath.Join(dir, "c.fogacc"), "длинный пароль"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, g := range []string{id, second} {
+		inv := accountInvitesOf(t, alice, g)
+		if len(inv) != 1 {
+			t.Fatalf("space %s holds %d invitations of copies after 3 copies, want 1", g, len(inv))
+		}
+		if inv[0].Uses != 2 {
+			t.Fatalf("uses = %d, want 2", inv[0].Uses)
+		}
+	}
+	if n, err := alice.app.AccountInvites(); err != nil || n != 2 {
+		t.Fatalf("AccountInvites = %d, %v; want 2 (one per space)", n, err)
+	}
+}
+
+func TestInvitationsOfCopiesAreCalledBackAndMadeAgainOnTheNextCopy(t *testing.T) {
+	w, ns, id, second := aliceWithHerLife(t)
+	alice := ns[0]
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "c.fogacc")
+	if err := alice.app.ExportAccount(ctx, path, "длинный пароль"); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	n, err := alice.app.RevokeAccountInvites(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("revoked %d, %v; want 2", n, err)
+	}
+	for _, g := range []string{id, second} {
+		for _, i := range accountInvitesOf(t, alice, g) {
+			if !i.Revoked {
+				t.Fatalf("invitation %s of %s is still in force", i.Nonce, g)
+			}
+		}
+	}
+	if left, _ := alice.app.AccountInvites(); left != 0 {
+		t.Fatalf("%d invitations left", left)
+	}
+	if err := alice.app.ExportAccount(ctx, path, "длинный пароль"); err != nil {
+		t.Fatal(err)
+	}
+	if now, _ := alice.app.AccountInvites(); now != 2 {
+		t.Fatalf("a new copy after the call-back: %d invitations, want 2 fresh ones", now)
 	}
 }

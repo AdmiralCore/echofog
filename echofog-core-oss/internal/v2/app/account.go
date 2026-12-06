@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"golang.org/x/crypto/chacha20poly1305"
@@ -42,7 +43,7 @@ const (
 	accMaxPlain  = 64 << 20
 	accMaxSpaces = 2000
 	accVersion   = 1
-	accInviteUse = 5
+	accInviteUse = 2 // the owner's own restoring and one spare
 )
 
 type accountDoc struct {
@@ -142,7 +143,7 @@ func (a *App) selfHex() string { return hex.EncodeToString(a.cfg.Self[:]) }
 
 // ExportAccount writes a copy of this account to path, sealed with password.
 func (a *App) ExportAccount(ctx context.Context, path, password string) error {
-	if password == "" {
+	if utf8.RuneCountInString(password) < MinAccountPassword || strings.TrimSpace(password) == "" {
 		return ErrAccountPassword
 	}
 	doc := &accountDoc{V: accVersion, Account: a.selfHex(), At: a.cfg.Clock.Now().Unix()}
@@ -189,9 +190,23 @@ func (a *App) ExportAccount(ctx context.Context, path, password string) error {
 	return nil
 }
 
-// accountInvite is the way back into a space: an invitation of the longest term, as a group file makes one, or the
-// space's quick link when no more invitations may be made.
+// accountInviteLeft is how long an invitation of a copy must still hold to be put into a new copy.
+const accountInviteLeft = 30 * 24 * time.Hour
+
+// MinAccountPassword is the fewest characters of the password of a copy: the core holds the line, whatever the window does.
+const MinAccountPassword = 10
+
+// accountInvite is the way back into a space: the invitation the earlier copies hold, or one of the longest term, as a
+// group file makes one (made only when none is in force), or the space's quick link when no more invitations may be made.
 func (a *App) accountInvite(ctx context.Context, id string) (string, error) {
+	now := a.cfg.Clock.Now().Unix()
+	if list, err := a.GroupInvites(id); err == nil {
+		for _, i := range list {
+			if i.Label == "account" && !i.Revoked && i.Link != "" && i.Exp-now > int64(accountInviteLeft/time.Second) && (i.Uses == 0 || i.Used < i.Uses) {
+				return a.cfg.Groups.withoutWay(i.Link)
+			}
+		}
+	}
 	inv, err := a.GroupInviteCreate(ctx, id, InviteSpec{TTL: inviteMax, Uses: accInviteUse, Label: "account", noWay: true})
 	if errors.Is(err, ErrTooManyInvites) {
 		if link, ok, qerr := a.GroupQuickLink(id); qerr == nil && ok {
@@ -321,4 +336,70 @@ func (a *App) ImportAccount(ctx context.Context, path, password string) (Account
 		}(res.Spaces)
 	}
 	return res, nil
+}
+
+// accountInvitesOf lists the invitations of copies that are in force in one space, made on this node.
+func (a *App) accountInvitesOf(id string) []GroupInvite {
+	list, err := a.GroupInvites(id)
+	if err != nil {
+		return nil
+	}
+	now := a.cfg.Clock.Now().Unix()
+	var out []GroupInvite
+	for _, i := range list {
+		if i.Label == "account" && !i.Revoked && i.Exp > now && (i.Uses == 0 || i.Used < i.Uses) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// AccountInvites counts the invitations that copies of the account hold: those made for the spaces with the note
+// "account" that are still in force.
+func (a *App) AccountInvites() (int, error) {
+	if a.cfg.Groups == nil {
+		return 0, nil
+	}
+	gs, err := a.Groups()
+	if err != nil {
+		if errors.Is(err, ErrChatOff) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, g := range gs {
+		if !g.Pending {
+			n += len(a.accountInvitesOf(g.ID))
+		}
+	}
+	return n, nil
+}
+
+// RevokeAccountInvites ends every invitation that copies of the account hold and tells how many it ended: a copy that
+// was lost no longer opens a way back into the spaces.
+func (a *App) RevokeAccountInvites(ctx context.Context) (int, error) {
+	if a.cfg.Groups == nil {
+		return 0, nil
+	}
+	gs, err := a.Groups()
+	if err != nil {
+		if errors.Is(err, ErrChatOff) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	n := 0
+	for _, g := range gs {
+		if g.Pending {
+			continue
+		}
+		for _, i := range a.accountInvitesOf(g.ID) {
+			if err := a.GroupInviteRevoke(ctx, g.ID, i.Nonce); err != nil {
+				return n, err
+			}
+			n++
+		}
+	}
+	return n, nil
 }

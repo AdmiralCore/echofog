@@ -1274,6 +1274,14 @@ export function SetAllowContactFromSpaces(arg1) {
   return window['go']['main']['App']['SetAllowContactFromSpaces'](arg1);
 }
 
+export function AccountInvites() {
+  return window['go']['main']['App']['AccountInvites']();
+}
+
+export function AccountInvitesRevoke() {
+  return window['go']['main']['App']['AccountInvitesRevoke']();
+}
+
 export function AccountCopyOpen(arg1, arg2) {
   return window['go']['main']['App']['AccountCopyOpen'](arg1, arg2);
 }

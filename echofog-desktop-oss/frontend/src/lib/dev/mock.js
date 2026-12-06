@@ -862,6 +862,8 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return null;
   },
   AccountCopySave: () => 'C:/Users/demo/Documents/echofog-account.fogacc',
+  AccountInvites: () => mockInvites,
+  AccountInvitesRevoke: () => { const n = mockInvites; mockInvites = 0; return n; },
   AccountCopyPick: () => 'C:/Users/demo/Downloads/echofog-account.fogacc',
   AccountCopyOpen: (_p, pass) => { if (pass !== 'correct horse') throw new Error('not an account copy, or the password is wrong'); return { contacts: 3, rules: 2, profile: true, spaces: 2 }; },
   GroupFileSave: (_g, title) => 'C:/Users/demo/Documents/' + title + '.fogzip',
@@ -1428,6 +1430,7 @@ function lmsg(chat, o) {
   if (m.mine && chat.startsWith('d:') && !m.state) m.state = 'delivered';
   return m;
 }
+let mockInvites = 2; // ACCOUNT-EXPORT-HARDEN: the invitations that copies hold
 const keyOf = (ref) => (ref.kind === 'group' ? 'g:' : 'd:') + ref.id;
 function chatOf(ref) {
   const k = keyOf(ref);
