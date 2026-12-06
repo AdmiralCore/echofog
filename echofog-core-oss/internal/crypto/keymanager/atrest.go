@@ -34,6 +34,10 @@ const (
 	// prekeys of published bundles are kept apart and never evicted for these.
 	MaxJITOPKs = 2048
 
+	// JITMinAge: a handed-out one-time prekey younger than this is never evicted to make room; a peer that
+	// asked for it is about to use it. When only such prekeys fill the table, no more are handed out.
+	JITMinAge = time.Hour
+
 	spkCurrentKey = "spk:current"
 	spkOldPrefix  = "spk:old:"
 	opkPrefix     = "opk:"
@@ -189,6 +193,9 @@ func (am *AccountManager) DeleteOPK(pub [32]byte) error {
 	}
 	return am.storage.Delete(append([]byte(opkPrefix), pub[:]...))
 }
+
+// ErrJITExhausted: MaxJITOPKs handed-out prekeys are stored and none may be evicted yet.
+var ErrJITExhausted = errors.New("keymanager: handed-out one-time prekeys exhausted")
 
 // newJITOPK makes and stores a one-time prekey for a bundle handed out on request, making room
 // first when MaxJITOPKs are stored.

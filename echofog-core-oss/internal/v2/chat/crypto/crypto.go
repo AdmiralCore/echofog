@@ -138,6 +138,7 @@ type Crypto struct {
 	mu     sync.Mutex
 	closed bool
 	acc    *keymanager.AccountManager
+	jit    func() (*keymanager.PublicBundle, error) // makes a handed-out one-time prekey; acc's by default (a seam of the tests)
 	eng    *x3dh.X3DHEngine
 	sm     *x3dh.X3DHSessionManager
 }

@@ -30,6 +30,13 @@ const (
 	UnitFactor             = 3           // services.md 1: per diversity unit with a factor of 3
 )
 
+// BundleOPKPerHour is how many bundles with a one-time prekey a network unit (or a pass) gets in an
+// hour; past it the bundle comes without one (the signed prekey alone), not as a refusal.
+const BundleOPKPerHour = 24
+
+// PlainBundler makes a bundle without a one-time prekey; a Bundler that has it is used past the hourly limit.
+type PlainBundler interface{ BundlePlain() ([]byte, error) }
+
 // Bundler makes the answer to BUNDLE_GET; *chatcrypto.Crypto satisfies it.
 type Bundler interface {
 	Bundle() ([]byte, error)
