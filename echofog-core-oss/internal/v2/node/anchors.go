@@ -424,7 +424,7 @@ const (
 	anchorCardEvery   = time.Minute
 	anchorCardTimeout = 30 * time.Second
 	anchorCardDials   = 4
-	// anchorStaleEvery is the least time between two journal lines about a list that was not newer.
+	// anchorStaleEvery is the least time between two journal lines about an older list.
 	anchorStaleEvery = time.Minute
 )
 
@@ -466,10 +466,11 @@ func (r *Runtime) ApplyAnchorList(seq uint64, list []SignedAnchor) (bool, error)
 		return false, errors.New("node: the anchor list in force cannot be read")
 	}
 	if seq <= b.list.Seq {
-		// said once a minute, with the seq of both lists and nothing else of them
-		if now := r.clock.Now(); now.Sub(b.staleAt) >= anchorStaleEvery {
+		// An older list is said once a minute, with the seq of both lists and nothing else of them; the
+		// same seq is an ordinary start with the list that was applied before.
+		if now := r.clock.Now(); seq < b.list.Seq && now.Sub(b.staleAt) >= anchorStaleEvery {
 			b.staleAt = now
-			r.log.Info("anchor: list not newer than the one in force", "seq", seq, "held", b.list.Seq)
+			r.log.Info("anchor: list older than the one in force", "seq", seq, "held", b.list.Seq)
 		}
 		return false, nil
 	}
