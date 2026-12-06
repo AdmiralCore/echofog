@@ -3,6 +3,7 @@ package convsync
 import (
 	"bytes"
 	"context"
+	"math/rand/v2"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/ratelimit"
@@ -20,7 +21,8 @@ import (
 const (
 	// cardAskEvery is the least time between two questions about the same anchor.
 	cardAskEvery = time.Minute
-	// cardAskNeighbours is how many neighbours one question goes to.
+	// cardAskNeighbours is how many neighbours one question goes to: chosen at random among those with a session not
+	// asked yet about this anchor; once all were asked, the turn starts again.
 	cardAskNeighbours = 3
 	// cardAskWait is how long an answer is awaited; one after that is not looked at.
 	cardAskWait = 2 * time.Minute
@@ -38,14 +40,15 @@ type askedPeer struct {
 }
 
 type cardAsks struct {
-	last    map[anchorKey]time.Time // when each anchor was last asked about
-	pending map[askedPeer]time.Time // whom was asked, until when an answer is taken
+	last    map[anchorKey]time.Time         // when each anchor was last asked about
+	turn    map[anchorKey]map[[32]byte]bool // whom it was already asked of in this turn round the neighbours
+	pending map[askedPeer]time.Time         // whom was asked, until when an answer is taken
 	limit   *ratelimit.Keyed[[32]byte]
 }
 
 func newCardAsks() cardAsks {
 	return cardAsks{
-		last: map[anchorKey]time.Time{}, pending: map[askedPeer]time.Time{},
+		last: map[anchorKey]time.Time{}, pending: map[askedPeer]time.Time{}, turn: map[anchorKey]map[[32]byte]bool{},
 		limit: ratelimit.NewKeyed[[32]byte](float64(cardAskRate)/60, cardAskRate, 4096),
 	}
 }
@@ -66,6 +69,26 @@ func (e *Engine) askCards(c convlog.Conv, to chat.MemberAddress) {
 	}
 }
 
+// nextNeighbours picks whom to ask now among the members with a session, and notes them in asked.
+func nextNeighbours(live [][32]byte, asked map[[32]byte]bool) [][32]byte {
+	var left [][32]byte
+	for _, p := range live {
+		if !asked[p] {
+			left = append(left, p)
+		}
+	}
+	if len(left) == 0 {
+		clear(asked)
+		left = live
+	}
+	rand.Shuffle(len(left), func(i, j int) { left[i], left[j] = left[j], left[i] })
+	left = left[:min(len(left), cardAskNeighbours)]
+	for _, p := range left {
+		asked[p] = true
+	}
+	return left
+}
+
 // askCard asks up to three members of c who have a session with this node for the card of the anchor (node, hs); except is
 // the member the letter is for, who has not got it by the very case.
 func (e *Engine) askCard(c convlog.Conv, except, node [32]byte, hs []byte) {
@@ -74,25 +97,22 @@ func (e *Engine) askCard(c convlog.Conv, except, node [32]byte, hs []byte) {
 	}
 	k := keyOf(node[:], hs)
 	now := e.now()
-	var peers [][32]byte
+	var live [][32]byte
 	for _, pub := range e.cfg.Members(c) {
-		n := NodeOf(pub)
-		if pub != e.cfg.Pub && n != except && e.live(n) {
-			peers = append(peers, n)
-		}
-		if len(peers) == cardAskNeighbours {
-			break
+		if n := NodeOf(pub); pub != e.cfg.Pub && n != except && e.live(n) {
+			live = append(live, n)
 		}
 	}
 	e.mu.Lock()
-	if e.stopped || len(peers) == 0 || now.Sub(e.cardq.last[k]) < cardAskEvery {
+	if e.stopped || len(live) == 0 || now.Sub(e.cardq.last[k]) < cardAskEvery {
 		e.mu.Unlock()
 		return
 	}
 	if len(e.cardq.last) >= maxCardAsks || len(e.cardq.pending) >= maxCardAsks {
 		for key, t := range e.cardq.last {
-			if now.Sub(t) >= cardAskEvery {
+			if now.Sub(t) >= cardAskWait { // no letter has asked since: its turn is over too
 				delete(e.cardq.last, key)
+				delete(e.cardq.turn, key)
 			}
 		}
 		for key, t := range e.cardq.pending {
@@ -106,6 +126,10 @@ func (e *Engine) askCard(c convlog.Conv, except, node [32]byte, hs []byte) {
 		}
 	}
 	e.cardq.last[k] = now
+	if e.cardq.turn[k] == nil {
+		e.cardq.turn[k] = map[[32]byte]bool{}
+	}
+	peers := nextNeighbours(live, e.cardq.turn[k])
 	for _, p := range peers {
 		e.cardq.pending[askedPeer{p, k}] = now.Add(cardAskWait)
 	}

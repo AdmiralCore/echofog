@@ -1662,7 +1662,8 @@ its handshake key}`. `Sync.card_answer` (6) is `CardAnswer{conv (1); node (2); h
 card envelope as its owner signed it, at most 1536 bytes}`.
 
 - **Asking.** Only members of the space with whom a session is up, at most 3 at a time, never the
-  member the letter is for, and at most one question per anchor in 60 s. No session is opened and
+  member the letter is for, and at most one question per anchor in 60 s. The 3 are chosen at random
+  among those not yet asked about this anchor; once all were asked, the turn starts again. No session is opened and
   nothing is put in a mailbox for a question; neither message is carried by a letter to a member.
 - **Answering.** Only to a participant of the space, only about an anchor (node ID and key) that some
   record of that space names, and only with the public card of a server that keeps mail which the node

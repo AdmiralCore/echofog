@@ -52,7 +52,7 @@ type mailWorld struct {
 	held                 map[int]map[[32]byte][]byte
 	asks, answers, takes int
 	askedTo              [][32]byte // whom the questions for a card went to, in order
-	outsider             []byte // a key that is no member but that Dir knows
+	outsider             []byte     // a key that is no member but that Dir knows
 	// down: nothing leaves this machine; skew: how far the clock of the anchor is from ours
 	down   bool
 	skew   time.Duration

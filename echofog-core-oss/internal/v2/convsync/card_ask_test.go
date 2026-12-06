@@ -156,7 +156,7 @@ func TestAskingIsBounded(t *testing.T) {
 	}
 	w.pass(2 * time.Minute)
 	w.deliver()
-	if w.asks != 6 {
+	if w.asks != 5 { // the two of the five not asked yet
 		t.Fatalf("not asked again after a minute: %d", w.asks)
 	}
 }
