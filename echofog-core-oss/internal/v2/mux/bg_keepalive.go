@@ -1,6 +1,11 @@
 package mux
 
-import "time"
+import (
+	"encoding/binary"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/frame"
+)
 
 // Background keepalive (platforms.md §2): a phone in the background keeps the path to its anchor
 // alive with as few radio wake-ups as the NAT allows. The interval starts at bgKeepaliveStart and
@@ -90,14 +95,63 @@ func (s *Session) BackgroundKeepalive() bool {
 	return s.bgOn
 }
 
-// CarriesCall reports whether the media of a call goes on a direct path of the session now.
-func (s *Session) CarriesCall() bool { return s.callOnDirect(time.Now()) }
+// CarriesCall reports whether the media of a call goes on the session now, on any path.
+func (s *Session) CarriesCall() bool {
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.paths {
+		if !p.isDead() && now.Sub(time.Unix(0, p.lastDgram.Load())) < callMedia {
+			return true
+		}
+	}
+	return false
+}
 
 // pathDeadAfter is the silence after which a path is abandoned: in the background at least two
 // keepalive gaps, so that a path is not given up before it was asked.
 func pathDeadAfter(dead time.Duration, bg bool, gap time.Duration) time.Duration {
 	if bg {
-		return max(dead, 2*gap)
+		return max(dead, gap*5/2)
 	}
 	return dead
+}
+
+// pathDeadLocked (s.mu held) is pathDeadAfter for p, on whichever side the background is.
+func (s *Session) pathDeadLocked(p *path) time.Duration {
+	if s.peerQuiet > 0 {
+		return pathDeadAfter(s.cfg.Timers.PathDead, true, s.peerQuiet)
+	}
+	return pathDeadAfter(s.cfg.Timers.PathDead, s.bgOn, p.keepalive)
+}
+
+// setPeerQuiet takes the peer's STANDBY. The gap it names is kept within what this side allows.
+func (s *Session) setPeerQuiet(gap time.Duration) {
+	if gap > 0 {
+		gap = min(max(gap, 25*time.Second), 120*time.Second)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.peerQuiet = gap
+}
+
+// tellStandby says on p, once for each change, whether this side is in the background (STANDBY).
+func (s *Session) tellStandby(p *path) {
+	s.mu.Lock()
+	on := s.bgOn
+	if p.toldStandby == on || p.unproven {
+		s.mu.Unlock()
+		return
+	}
+	p.toldStandby = on
+	s.mu.Unlock()
+	var v [2]byte
+	if on {
+		binary.BigEndian.PutUint16(v[:], uint16(max(bgKeepaliveCap, time.Second)/time.Second))
+	}
+	if p.ctrl.WriteFrame(frame.TypeStandby, frame.FlagIgnorable, v[:]) != nil {
+		s.mu.Lock()
+		p.toldStandby = !on // again at the next tick
+		s.mu.Unlock()
+	}
 }

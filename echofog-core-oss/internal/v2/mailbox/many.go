@@ -81,7 +81,7 @@ func fetchMany(ctx context.Context, conn Conn, req uint64, queues []QueueAuth, l
 	if len(queues) == 0 || len(queues) > MaxManyQueues {
 		return Items{}, ErrBadRequest
 	}
-	m := FetchManyFrame{Req: req, Max: limit, Wait: uint32(min(wait, MaxManyWait) / time.Second)}
+	m := FetchManyFrame{Req: req, Max: limit, Wait: uint32(min(wait, MaxStandbyWait) / time.Second)}
 	for _, q := range queues {
 		signer, err := keys.NewEd25519Signer(q.Seed[:])
 		if err != nil {
@@ -106,7 +106,7 @@ type FetchManyFrame struct {
 	Req    uint64
 	Queues []QueueProof
 	Max    uint32
-	Wait   uint32 // seconds, at most MaxManyWait
+	Wait   uint32 // seconds, at most MaxStandbyWait
 }
 
 // maxAuth bounds the proof of a queue, as in FETCH.
@@ -155,7 +155,7 @@ func ParseFetchMany(p []byte) (FetchManyFrame, error) {
 			}
 			m.Max = uint32(v)
 		case 4:
-			if typ != protowire.VarintType || v > uint64(MaxManyWait/time.Second) {
+			if typ != protowire.VarintType || v > uint64(MaxStandbyWait/time.Second) {
 				return malformed("fetch-many.wait")
 			}
 			m.Wait = uint32(v)
@@ -255,7 +255,12 @@ func (s *Server) FetchMany(ctx context.Context, p Peer, m FetchManyFrame) (Items
 		limit = defaultFetchMax
 	}
 	limit = min(limit, s.lim.FetchItems)
-	wait := min(time.Duration(m.Wait)*time.Second, MaxManyWait, s.lim.FetchWait)
+	wait := time.Duration(m.Wait) * time.Second
+	if wait <= MaxManyWait {
+		wait = min(wait, s.lim.FetchWait)
+	} else {
+		wait = min(wait, MaxStandbyWait) // a reader in standby asks rarely
+	}
 	if len(reads) == 0 {
 		wait = 0
 	}

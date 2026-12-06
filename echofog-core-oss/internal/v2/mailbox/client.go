@@ -712,6 +712,8 @@ func (r *Receiver) wait() time.Duration {
 	switch w := r.cfg.Wait; {
 	case r.limited():
 		return 0
+	case r.cfg.Standby != nil && r.cfg.Standby():
+		return MaxStandbyWait - 5*time.Second // under the time an anchor holds a poll
 	case w == 0:
 		return MaxManyWait
 	default:

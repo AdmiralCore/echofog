@@ -314,7 +314,8 @@ Timeouts: QUEUE_CREATE 10 s, DEPOSIT 10 s, FORWARD 20 s, FETCH and FETCH_MANY `w
 **30** s; a waiting request wakes on an item in any of its queues. `auth` of each queue is the FETCH
 signature of that queue (§5.2, op 1) with the request number of the frame. A frame is malformed with 0
 or more than 64 queues, the same queue twice, a queue ID that is not 16 bytes, no proof or one above
-128 bytes, a cursor above 16 bytes, or `wait` above 30.
+128 bytes, a cursor above 16 bytes, or `wait` above 120. A `wait` above 30 is for a reader in standby (wire.md 7.4):
+the server holds it for up to 120 s.
 
 **Unknown queues.** `repeated bytes unknown = 4` of ITEMS names every queue of the request that the
 relay does not serve: it does not exist, has ended, or its proof does not verify (one answer for all

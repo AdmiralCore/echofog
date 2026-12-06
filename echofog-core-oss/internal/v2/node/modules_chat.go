@@ -263,6 +263,7 @@ func (r *Runtime) registerChat() {
 			Limited:     func() bool { return mailboxLimited(r.Background()) },
 			Suspended:   func() bool { return r.Background() == BackgroundSuspended },
 			Wait:        r.cfg.MailboxWait,
+			Standby:     func() bool { return r.Background() == BackgroundStandby },
 		})
 		if err != nil {
 			r.log.Warn("node: mailbox receiver", "err", err)

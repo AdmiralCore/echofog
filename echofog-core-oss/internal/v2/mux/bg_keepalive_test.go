@@ -69,10 +69,10 @@ func TestBackgroundPathDeadFollowsTheInterval(t *testing.T) {
 	if got := pathDeadAfter(time.Minute, false, 2*time.Minute); got != time.Minute {
 		t.Fatalf("foreground: %v", got)
 	}
-	if got := pathDeadAfter(time.Minute, true, 25*time.Second); got != time.Minute {
+	if got := pathDeadAfter(time.Minute, true, 20*time.Second); got != time.Minute {
 		t.Fatalf("a short interval changes nothing: %v", got)
 	}
-	if got := pathDeadAfter(time.Minute, true, 2*time.Minute); got != 4*time.Minute {
+	if got := pathDeadAfter(time.Minute, true, 2*time.Minute); got != 5*time.Minute {
 		t.Fatalf("a long interval: %v", got)
 	}
 }
