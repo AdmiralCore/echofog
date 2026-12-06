@@ -61,10 +61,10 @@ type Channel interface {
 // keeps exactly this, a phone derives it from its phrase), from which the new device makes an ordinary profile as a restore does, the copy of the account (app, ACCOUNT-EXPORT-1, in memory) and the device list that already
 // holds the new device.
 type Package struct {
-	V      int    `json:"v"`
-	Root   []byte `json:"root"`
-	Copy   []byte `json:"copy,omitempty"`
-	List   []byte `json:"list"`
+	V    int    `json:"v"`
+	Root []byte `json:"root"`
+	Copy []byte `json:"copy,omitempty"`
+	List []byte `json:"list"`
 }
 
 // Invitation is what the new device shows.
