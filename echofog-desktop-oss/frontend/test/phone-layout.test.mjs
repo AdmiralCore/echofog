@@ -55,3 +55,8 @@ test('the head of the logs lets the button drop under the text on a narrow scree
   const css = src('views/Logs.svelte');
   assert.match(css, /@media \(max-width: 599px\) \{\s*\.head \{[^}]*flex-wrap:\s*wrap/);
 });
+
+test('the controls of a call wrap inside a narrow screen', () => {
+  const css = src('components/call/CallControls.svelte');
+  assert.match(css, /@media \(max-width: 599px\) \{\s*\.bar \{[^}]*flex-wrap:\s*wrap[^}]*max-width:\s*100%/);
+});
