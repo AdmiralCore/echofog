@@ -252,20 +252,33 @@ test('a host request goes over the port with its own first line', async () => {
 // E19-2d: the phone's event of a changed chat is a signal without texts; the adapter reads the data by call
 // and gives the screens what the desktop sends them.
 function chatWorld({ rows = [], messages = {}, slow = () => null } = {}) {
+  let inflight = 0; // the calls to the bridge that have not answered yet
   const b = fakeBridge(async (name, args) => {
-    const a = JSON.parse(args);
-    if (name === 'ChatList') { await slow(); return JSON.stringify(rows); }
-    if (name === 'ChatMessage') {
-      if (!messages[a[1]]) throw new Error('no such message');
-      return JSON.stringify(messages[a[1]]);
+    inflight++;
+    try {
+      const a = JSON.parse(args);
+      if (name === 'ChatList') { await slow(); return JSON.stringify(rows); }
+      if (name === 'ChatMessage') {
+        if (!messages[a[1]]) throw new Error('no such message');
+        return JSON.stringify(messages[a[1]]);
+      }
+      return 'null';
+    } finally {
+      inflight--;
     }
-    return 'null';
   });
   const win = { __efbridge: b };
   installShim(win, opts);
   const got = [];
   const signal = (data) => b.event(JSON.stringify({ source: 'chat', kind: 'chat.changed', event: 'conv:change', data }));
-  const settled = () => new Promise((r) => setTimeout(r, 20));
+  // everything that was asked has been answered and nothing new came for a few turns of the loop: no wall-clock wait, so a
+  // slow machine cannot end it early
+  const settled = async () => {
+    for (let quiet = 0; quiet < 5;) {
+      await new Promise((done) => setImmediate(done));
+      quiet = inflight === 0 ? quiet + 1 : 0;
+    }
+  };
   return { b, win, got, signal, settled, listen: () => win.runtime.EventsOnMultiple('conv:change', (d) => got.push(d), -1) };
 }
 
@@ -281,11 +294,16 @@ test('a changed chat reaches the screens as the desktop sends it: the row and th
 });
 
 test('changes reach the screens in the order they happened', async () => {
+  // the first read waits until the test lets it go, after both changes have come: the second must not pass it
   let n = 0;
-  const w = chatWorld({ rows: [dmRow], slow: () => new Promise((r) => setTimeout(r, n++ ? 0 : 80)) });
+  let open;
+  const gate = new Promise((go) => { open = go; });
+  const w = chatWorld({ rows: [dmRow], slow: () => (n++ ? null : gate) });
   w.listen();
   w.signal({ ref: dmRef, rev: 1, ids: [] });
   w.signal({ ref: dmRef, rev: 2, ids: [] });
+  await new Promise((done) => setImmediate(done));
+  open();
   await w.settled();
   assert.deepEqual(w.got.map((d) => d.rev), [1, 2]);
 });
