@@ -82,3 +82,40 @@ func TestTheHostIsToldWhereAReceivedFileLies(t *testing.T) {
 		t.Fatalf("a missing file: %s %v", out, err)
 	}
 }
+
+// Only a finished transfer whose file lies right in the app's folder of received files has a place the host is told.
+func TestOnlyAFinishedFileInTheFilesFolderHasAPlace(t *testing.T) {
+	root := t.TempDir()
+	files := filepath.Join(root, "files")
+	inside := filepath.Join(files, "a.bin")
+	outside := filepath.Join(root, "outbox", "k1", "b.bin")
+	deeper := filepath.Join(files, "sub", "c.bin")
+	for _, p := range []string{inside, outside, deeper} {
+		writeIn(t, p, []byte("x"))
+	}
+	done := func(p string) dto.FileTransferDTO {
+		return dto.FileTransferDTO{ID: "i", Name: "a.bin", State: "done", Path: p}
+	}
+	if got, err := placeOf(files, done(inside)); err != nil || got != inside {
+		t.Fatalf("a finished file of the folder: %q %v", got, err)
+	}
+	bad := map[string]dto.FileTransferDTO{
+		"outside the folder": done(outside),
+		"deeper":             done(deeper),
+		"the folder itself":  done(files),
+		"relative":           done("files/a.bin"),
+		"no path":            done(""),
+		"missing":            done(filepath.Join(files, "nothing.bin")),
+		"active":             {ID: "i", State: "active", Path: inside},
+		"offered":            {ID: "i", State: "offered", Path: inside},
+		"failed":             {ID: "i", State: "failed", Path: inside},
+		"cleared":            {ID: "i", State: "done", Path: inside, Cleared: true},
+	}
+	for what, tr := range bad {
+		if got, err := placeOf(files, tr); err == nil {
+			t.Errorf("%s: %q was given", what, got)
+		} else if strings.Contains(err.Error(), root) {
+			t.Errorf("%s: the refusal names a path: %v", what, err)
+		}
+	}
+}
