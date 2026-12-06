@@ -96,6 +96,14 @@ final class Bridge {
         default void pickFile(boolean group, String id, Pick pick) {
             pick.no("files are not here");
         }
+
+        /**
+         * The page wants to keep a received file where the user chooses (the transfer id). The host asks the core
+         * where the file lies, lets the user choose the place and copies; none() means done or cancelled.
+         */
+        default void saveFile(String id, Pick pick) {
+            pick.no("files are not here");
+        }
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");

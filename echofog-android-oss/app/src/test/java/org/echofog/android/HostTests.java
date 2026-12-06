@@ -1555,6 +1555,12 @@ public final class HostTests {
             asked.add((group ? "group " : "contact ") + id);
             last = pick;
         }
+
+        @Override
+        public void saveFile(String id, Bridge.Pick pick) {
+            asked.add("save " + id);
+            last = pick;
+        }
     }
 
     private static String[] left(File dir) {
@@ -1651,6 +1657,25 @@ public final class HostTests {
                 same(core.calls.size(), 0, "calls for '" + rel + "'");
                 check(out.sent.size() == 1 && out.sent.get(0).startsWith("err\n5\n"), "answer for '" + rel + "': " + out.sent);
             }
+        });
+
+        test("keeping a received file is the host's: the page names the transfer and nothing else", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nShowTransferFile\n[\"0a1b\"]", out);
+            same(host.asked, Arrays.asList("save 0a1b"), "asked the host");
+            host.last.none();
+            same(out.sent, Arrays.asList("ok\n5\nnull"), "the answer");
+            for (String args : new String[] {"[]", "[\"a\",\"b\"]", "[\"a\\b\"]", "[1]"}) {
+                bridge.onMessage("6\nShowTransferFile\n" + args, out);
+            }
+            same(host.asked.size(), 1, "reached the host");
+            same(core.calls.size(), 0, "calls of the core");
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("4\nShowTransferFile\n[\"a\"]", out);
+            check(out.sent.get(out.sent.size() - 1).startsWith("err\n4\n"), "a host with no dialog");
+            same(core.calls.size(), 0, "calls of the core after");
         });
 
         test("the calls to pick a file must be read plainly, and a host without a dialog refuses", () -> {
