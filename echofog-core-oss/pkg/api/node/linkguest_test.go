@@ -64,8 +64,8 @@ func TestAProfileMadeFromALinkStartsAsTheDeviceTheMainOneListed(t *testing.T) {
 
 	st, err := p.api.GetDeviceState()
 	require.NoError(t, err)
-	require.False(t, st.Primary, "a linked device does not write")
-	require.True(t, st.ReadOnly)
+	require.False(t, st.Primary)
+	require.False(t, st.ReadOnly, "a linked device writes, in its own lane")
 	require.Equal(t, 2, st.Devices)
 	require.Equal(t, newDev.ID(), p.api.v2s.device.ID(), "the device is the one of the invitation")
 	require.Equal(t, hex.EncodeToString(func() []byte { id := mainAcct.NodeID(); return id[:] }()), p.api.GetMyID())
