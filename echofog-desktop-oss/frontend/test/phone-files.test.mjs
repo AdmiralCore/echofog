@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { NOT_ON_PHONE, NAMES_NOT_ON_PHONE } from '../src/lib/platform.js';
+import { NOT_ON_PHONE, NAMES_NOT_ON_PHONE, NAMES_ANSWERED_BY_HOST } from '../src/lib/platform.js';
 import { withdrawn } from '../src/lib/filefail.js';
 import { installShim } from '../src/lib/android/bridge.js';
 
@@ -23,8 +23,11 @@ test('the table of the names the phone lacks follows', () => {
   const table = src('platform.js').split('NAMES_NOT_ON_PHONE = split({')[1].replace(/^\s*\/\/.*\r?\n/gm, '');
   const group = (key) => table.match(new RegExp(`\\n  ${key}:\\s*((?:'[^']*'\\s*\\+?\\s*)+)`))[1];
   assert.match(group('fileStore'), /\bPinFile\b/);
-  for (const name of ['OpenTransferFile', 'PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile']) {
-    assert.ok(group('host').includes(name), `${name} is done by the host`);
+  // E19-PHONE-FILES-1b: choosing and keeping are the host's own dialogs now; opening in another program is not there
+  assert.ok(group('host').includes('OpenTransferFile'));
+  for (const name of ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile']) {
+    assert.ok(!group('host').includes(name), `${name} is answered by the host`);
+    assert.ok(NAMES_ANSWERED_BY_HOST.includes(name), name);
   }
   for (const name of ['OfferDroppedFiles', 'SendPickedFile', 'SendPickedGroupFile']) {
     assert.ok(group('desktop').includes(name), `${name}: nothing is dropped on a phone`);
