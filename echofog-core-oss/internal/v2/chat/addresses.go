@@ -136,29 +136,38 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		return true
 	}
 	stored, why := -1, whyNoAddress
+	var order []int
 	for i, t := range targets {
 		if second && i == 0 || slices.Contains(gone, t.Queue) {
 			continue
 		}
-		dctx, cancel, err := s.inTime(ctx, it)
-		if err == nil {
-			err = s.dlDeposit(it, qm.DepositTo(dctx, t, env))
-		}
-		cancel()
-		if err == nil {
-			s.dlOut(it, "mailbox", "mailbox", "deposited")
-			if stored < 0 {
-				stored = i
+		order = append(order, i)
+	}
+	if it.Call || len(order) < 2 {
+		for _, i := range order {
+			t := targets[i]
+			dctx, cancel, err := s.inTime(ctx, it)
+			if err == nil {
+				err = s.dlDeposit(it, qm.DepositTo(dctx, t, env))
 			}
-			if it.Call {
-				continue // a call goes to every anchor at once
+			cancel()
+			if err == nil {
+				s.dlOut(it, "mailbox", "mailbox", "deposited")
+				if stored < 0 {
+					stored = i
+				}
+				if it.Call {
+					continue // a call goes to every anchor at once
+				}
+				break
 			}
-			break
+			if errors.Is(err, ErrNoQueue) {
+				gone = append(gone, t.Queue)
+			}
+			why = err.Error()
 		}
-		if errors.Is(err, ErrNoQueue) {
-			gone = append(gone, t.Queue)
-		}
-		why = err.Error()
+	} else {
+		stored, why, gone = s.depositHedged(ctx, qm, it, targets, order, env, gone)
 	}
 	allGone := len(targets) > 0
 	for _, t := range targets {
@@ -194,6 +203,66 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		s.recover(ctx, all, to, true)
 	}
 	return stored >= 0 || second
+}
+
+// DepositHedge is how long the first anchor has to answer before the next one is tried beside it. A
+// forwarding relay that cannot reach an anchor gives up only after 15 s (mailbox.ForwardWait); a
+// letter that waits for that is late by all of it, and the same bytes in two queues cost nothing: the
+// receiver takes the second copy as a duplicate.
+var DepositHedge = 2 * time.Second
+
+// depositHedged deposits env in the first of order and, when it has not answered in DepositHedge or
+// has failed, in the next beside it, until one is stored. It returns the index of the first stored
+// target (-1 when none), the last reason of failure and gone with the queues that are no more.
+func (s *Service) depositHedged(ctx context.Context, qm QueueMail, it *item, targets []MailTarget, order []int, env []byte, gone [][16]byte) (int, string, [][16]byte) {
+	type result struct {
+		i   int
+		err error
+	}
+	hctx, stop := context.WithCancel(ctx)
+	defer stop()
+	results := make(chan result, len(order))
+	launch := func(i int) {
+		go func() {
+			dctx, cancel, err := s.inTime(hctx, it)
+			defer cancel()
+			if err == nil {
+				err = s.dlDeposit(it, qm.DepositTo(dctx, targets[i], env))
+			}
+			results <- result{i, err}
+		}()
+	}
+	why := whyNoAddress
+	next, pending := 1, 1
+	launch(order[0])
+	hedge := time.NewTimer(DepositHedge)
+	defer hedge.Stop()
+	for pending > 0 {
+		select {
+		case r := <-results:
+			pending--
+			if r.err == nil {
+				s.dlOut(it, "mailbox", "mailbox", "deposited")
+				return r.i, why, gone
+			}
+			if errors.Is(r.err, ErrNoQueue) {
+				gone = append(gone, targets[r.i].Queue)
+			}
+			why = r.err.Error()
+			if next < len(order) {
+				launch(order[next])
+				next++
+				pending++
+			}
+		case <-hedge.C:
+			if next < len(order) {
+				launch(order[next])
+				next++
+				pending++
+			}
+		}
+	}
+	return -1, why, gone
 }
 
 // nextDue is when a letter that lies in a queue is looked at next: after pause, or sooner when a
