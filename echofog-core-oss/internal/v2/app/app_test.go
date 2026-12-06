@@ -109,6 +109,7 @@ type fakeRuntime struct {
 	role    *identity.Role
 	linked  [][]byte
 	offered [][32]byte
+	devices []node.DeviceInfo // the account's devices (owndev_test.go)
 }
 
 func (f *fakeRuntime) Start(context.Context) error {

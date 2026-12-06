@@ -26,6 +26,7 @@ const (
 	CallAccepted   CallState = "accepted"   // it answered
 	CallDeclined   CallState = "declined"   // it refused
 	CallUnanswered CallState = "unanswered" // it did not answer in callTries
+	CallElsewhere  CallState = "answered-elsewhere" // another device of the account answered or refused it: stop ringing
 )
 
 // CallEvent is one change of a call.
