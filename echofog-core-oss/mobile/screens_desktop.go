@@ -107,6 +107,7 @@ func (i *instance) chatMethods() map[string]any {
 		"ChatReact":             chats.ChatReact,
 		"ChatPin":               chats.ChatPin,
 		"ChatPins":              chats.ChatPins,
+		"ChatSearch":            chats.ChatSearch,
 		"ChatForward":           chats.ChatForward,
 		"ChatDraftPut":          chats.ChatDraftPut,
 		"ChatDrafts":            chats.ChatDrafts,

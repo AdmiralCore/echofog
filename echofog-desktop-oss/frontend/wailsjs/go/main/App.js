@@ -114,6 +114,10 @@ export function ChatEdit(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChatEdit'](arg1, arg2, arg3);
 }
 
+export function ChatSearch(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ChatSearch'](arg1, arg2, arg3, arg4);
+}
+
 export function ChatForward(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChatForward'](arg1, arg2, arg3);
 }

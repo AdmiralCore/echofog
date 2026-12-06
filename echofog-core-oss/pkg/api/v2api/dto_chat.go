@@ -94,6 +94,21 @@ type ChatPage struct {
 	Next     string        `json:"next"`
 }
 
+// ChatSearchHit is a message that holds the words searched for: the chat it is in, the message,
+// a piece of its text and the character ranges of Snippet to highlight (CHAT-SEARCH-1).
+type ChatSearchHit struct {
+	Ref     ChatRef     `json:"ref"`
+	Message ChatMessage `json:"message"`
+	Snippet string      `json:"snippet"`
+	Marks   [][2]int    `json:"marks"`
+}
+
+// ChatSearchPage is a page of hits, the newest first; Next resumes the search, "" at the end.
+type ChatSearchPage struct {
+	Hits []ChatSearchHit `json:"hits"`
+	Next string          `json:"next"`
+}
+
 // ChatRef names a chat: a direct chat with a peer (Kind "dm", ID its peer id hex) or a group (Kind
 // "group", ID the group id).
 type ChatRef struct {

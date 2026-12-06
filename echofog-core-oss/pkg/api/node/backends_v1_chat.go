@@ -63,6 +63,10 @@ func (n *NodeApi) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	return n.chatDomain().ChatPins(ref)
 }
 
+func (n *NodeApi) ChatSearch(ref ChatRef, query, cursor string, limit int) (ChatSearchPage, error) {
+	return n.chatDomain().ChatSearch(ref, query, cursor, limit)
+}
+
 func (n *NodeApi) ChatReact(ref ChatRef, id, emoji string, on bool) error {
 	return n.chatDomain().ChatReact(ref, id, emoji, on)
 }

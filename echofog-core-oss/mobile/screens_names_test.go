@@ -33,7 +33,7 @@ var screenNames = map[string]int{
 	"UnblockPeer": 1, "GetBlockedPeers": 0, "AcceptMessageRequest": 2, "DismissMessageRequest": 1,
 	// chats
 	"ChatList": 0, "ChatHistory": 3, "ChatMessage": 2, "ChatSend": 2, "ChatMarkRead": 2, "ChatEdit": 3,
-	"ChatDelete": 2, "ChatReact": 4, "ChatPin": 3, "ChatPins": 1,
+	"ChatDelete": 2, "ChatReact": 4, "ChatPin": 3, "ChatPins": 1, "ChatSearch": 4,
 	// voice messages (985): the page records, the host gives it the microphone on a press
 	"ChatSendVoice": 2, "ChatVoiceClip": 2, "SetVoiceAutoDownload": 1,
 	// read receipts, the window's setting

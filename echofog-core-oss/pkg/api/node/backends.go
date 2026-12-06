@@ -117,6 +117,7 @@ type chatBackend interface {
 	ChatMessage(ref ChatRef, id string) (ChatMessage, error)
 	ChatPin(ref ChatRef, id string, on bool) error
 	ChatPins(ref ChatRef) ([]ChatMessage, error)
+	ChatSearch(ref ChatRef, query, cursor string, limit int) (ChatSearchPage, error)
 	ChatReact(ref ChatRef, id, emoji string, on bool) error
 	ChatRows() ([]ConversationDTO, error)
 	ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error)

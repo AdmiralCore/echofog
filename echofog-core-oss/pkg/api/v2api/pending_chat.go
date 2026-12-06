@@ -48,6 +48,10 @@ func (PendingChat) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	return nil, ErrNotBuilt
 }
 
+func (PendingChat) ChatSearch(ref ChatRef, query, cursor string, limit int) (ChatSearchPage, error) {
+	return ChatSearchPage{}, ErrNotBuilt
+}
+
 func (PendingChat) ChatReact(ref ChatRef, id, emoji string, on bool) error {
 	return ErrNotBuilt
 }

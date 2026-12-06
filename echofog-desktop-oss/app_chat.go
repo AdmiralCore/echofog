@@ -45,6 +45,15 @@ func (a *App) ChatPins(ref api.ChatRef) ([]api.ChatMessage, error) {
 	return n.ChatPins(ref)
 }
 
+// ChatSearch looks for words in one chat's text, or in every chat when ref has no kind.
+func (a *App) ChatSearch(ref api.ChatRef, query, cursor string, limit int) (api.ChatSearchPage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatSearchPage{}, errNodeNotStarted
+	}
+	return n.ChatSearch(ref, query, cursor, limit)
+}
+
 // ChatMessage is one message.
 func (a *App) ChatMessage(ref api.ChatRef, id string) (api.ChatMessage, error) {
 	n := a.getAPI()
