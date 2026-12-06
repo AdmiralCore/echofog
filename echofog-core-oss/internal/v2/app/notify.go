@@ -78,6 +78,15 @@ func validNotifyScope(channel string) bool {
 
 // SetChatNotify sets what a chat's channel tells the user about.
 func (a *App) SetChatNotify(ref ChatRef, mode string) error {
+	if err := a.setNotify(ref, mode); err != nil {
+		return err
+	}
+	a.sayChat("rule", ref, syncMsg{Mode: mode})
+	return nil
+}
+
+// setNotify is SetChatNotify on this device only.
+func (a *App) setNotify(ref ChatRef, mode string) error {
 	p, err := a.prefs()
 	if err != nil {
 		return err

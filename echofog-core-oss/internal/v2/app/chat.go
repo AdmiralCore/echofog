@@ -923,6 +923,9 @@ func (a *App) ChatMarkRead(ctx context.Context, ref ChatRef, id string) error {
 	if err := cv.Log().MarkReadIn(c, ref.Channel, eid); err != nil {
 		return err
 	}
+	if m, ok := cv.Log().Message(c, eid); ok {
+		a.sayRead(ref, id, m.Lamport)
+	}
 	if ref.Kind == KindDM && ref.Channel == "" {
 		if node, ok := nodeBytes(ref.ID); ok {
 			a.tellRead(c, node, eid)
