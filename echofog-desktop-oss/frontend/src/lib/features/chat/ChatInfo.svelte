@@ -278,7 +278,7 @@
   <div class="facts">
     <div><span class="faint small">{$t('chats.factMessages')}</span><b>{msgCount}{$hasOlder ? '+' : ''}</b></div>
     <div><span class="faint small">{$t('chats.factSince')}</span><b>{sinceDate(firstTs)}</b></div>
-    {#if group}<button class="fact" on:click={() => (wrappedOpen = true)} title={$t('wrapped.open')}><span class="faint small">{$t('wrapped.title')}</span><b>✦</b></button>{/if}
+    {#if group && offers('achievements')}<button class="fact" on:click={() => (wrappedOpen = true)} title={$t('wrapped.open')}><span class="faint small">{$t('wrapped.title')}</span><b>✦</b></button>{/if}
     <button class="fact" on:click={() => activeId.set(SAVED_ID)} disabled={!savedHere} title={$t('saved.open')}><span class="faint small">{$t('saved.short')}</span><b>{savedHere}</b></button>
   </div>
 

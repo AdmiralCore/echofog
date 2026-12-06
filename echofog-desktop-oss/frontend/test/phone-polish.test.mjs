@@ -41,7 +41,7 @@ test('no hint of a key is written in a view without a way to leave it out on a p
   const bad = [];
   for (const f of svelteFiles(new URL('../src/lib/', import.meta.url))) {
     readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
-      if (/Ctrl\+|⌘|Cmd\+/.test(line) && !/onPhone\(\)|keyHint\(/.test(line) && !/^\s*(\/\/|\*|<!--)/.test(line)) bad.push(f.pathname.split('/lib/')[1] + ':' + (i + 1));
+      if (/Ctrl\+|⌘|Cmd\+/.test(line) && !/onPhone\(\)|keyHint\(/.test(line) && !/^\s*(\/\/|\*|\/\*|<!--)/.test(line)) bad.push(f.pathname.split('/lib/')[1] + ':' + (i + 1));
     });
   }
   assert.deepEqual(bad, []);

@@ -7,6 +7,7 @@ import { soundFor, toggleBell } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
 import { tr } from '../i18n/index.js';
+import { labelCardLinks } from '../linkcards.js';
 import { clearTransfers, onGroupPost } from './files.js';
 import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
@@ -161,7 +162,8 @@ export function norm(m) {
 export const shown = withoutLookFiles;
 
 const voiceLine = (v) => tr('chats.voice.preview', { t: clockText(v.dur) });
-export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : parseVoice(m) ? voiceLine(parseVoice(m)) : m.file ? tr('files.lastFile', { name: m.file.name }) : m.text);
+const linkLabel = (c) => (c.kind === 'group' ? tr('chats.invCard.group') : c.kind === 'contact' ? (c.name ? tr('chats.linkCard.contactNamed', { name: c.name }) : tr('chats.linkCard.contact')) : tr('chats.linkCard.join'));
+export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : parseVoice(m) ? voiceLine(parseVoice(m)) : m.file ? tr('files.lastFile', { name: m.file.name }) : labelCardLinks(m.text, linkLabel));
 
 // The core's order, oldest first: by Lamport clock; history from before the log (clock 0) by time;
 // then by id, the larger first. Comments in a thread: by clock, then by id.
