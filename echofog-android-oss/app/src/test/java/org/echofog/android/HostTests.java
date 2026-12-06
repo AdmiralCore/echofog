@@ -2366,6 +2366,17 @@ public final class HostTests {
             same(core.calls, new ArrayList<String>(), "calls of the core");
         });
 
+        test("the page may ask the host for the shared files, their drop and the system settings page", () -> {
+            for (String name : Arrays.asList("share.start", "share.drop", "app.settings")) {
+                FakeCore core = new FakeCore();
+                Out out = new Out();
+                Bridge bridge = new Bridge(core, NOW, url -> {}, (n, reply) -> reply.ok(n.equals(name) ? "\"x\"" : "null"));
+                bridge.onMessage("host\n4\n" + name, out);
+                same(out.sent, Arrays.asList("ok\n4\n\"x\""), name);
+                same(core.calls, new ArrayList<String>(), "calls of the core for " + name);
+            }
+        });
+
         test("the manifest takes echofog:// links by VIEW and verifies no web link", () -> {
             String m = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("main/AndroidManifest.xml")),
                     StandardCharsets.UTF_8);

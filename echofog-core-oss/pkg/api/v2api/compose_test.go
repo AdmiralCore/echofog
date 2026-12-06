@@ -297,3 +297,41 @@ func TestComposeTakesLinkLettersOnlyForAWaitingGuestAndItsFirstSender(t *testing
 		t.Fatal("letters of a second sender were taken")
 	}
 }
+
+// A "fogl1" text of a stranger is an ordinary message where nobody waits for it: it goes on to the app (its profile is
+// taken), at a node that waits for no link and, at one that waits, from any sender but the first.
+func TestComposeLetsAStrangersLinkLookingTextThrough(t *testing.T) {
+	h := newHost(t, nil)
+	var seen node.Config
+	h.cfg.OnConfig = func(c *node.Config) { seen = *c }
+	c, err := Compose(h.cfg)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	var n byte
+	send := func(from byte) {
+		t.Helper()
+		n++
+		err := seen.ChatEvents.Message(chat.Incoming{ID: [16]byte{from, n}, From: [32]byte{from}, Stored: time.Now(),
+			Message: &chatpb.PersonalMessageProto{Text: "fogl1|x|0/1|AAAA", Profile: &chatpb.Profile{Name: "stranger", Version: 1}}})
+		if err != nil {
+			t.Fatalf("message of %d: %v", from, err)
+		}
+	}
+	send(4)
+	if !c.App.EarlyProfileForTest([32]byte{4}) {
+		t.Fatal("a node that waits for no link swallowed the text of a stranger")
+	}
+	c.App.SetGuestIntroForTest(func(time.Time) ([]byte, error) { return []byte("the link of the guest"), nil })
+	if _, err := c.App.GuestBegin(); err != nil {
+		t.Fatal(err)
+	}
+	send(5) // the first sender is the main device: its letters are taken, whatever else they carry
+	if c.App.EarlyProfileForTest([32]byte{5}) {
+		t.Fatal("the letter of the first sender was not taken")
+	}
+	send(6)
+	if !c.App.EarlyProfileForTest([32]byte{6}) {
+		t.Fatal("a waiting guest swallowed the text of another sender")
+	}
+}

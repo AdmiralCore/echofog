@@ -105,7 +105,9 @@ func TestMemberProfileRecordsStopAtAThousandPerAuthor(t *testing.T) {
 	base := time.Unix(1_800_000_000, 0)
 	for i := 0; i < MaxMemberProfilesPerAuthor+1; i++ {
 		at := base.Add(time.Duration(i) * 11 * time.Minute)
-		g.logs[1].SetClock(func() time.Time { return at })
+		for _, l := range g.logs {
+			l.SetClock(func() time.Time { return at }) // every replica reads the same clock: no record is dated ahead of one
+		}
 		raw, _, err := g.logs[1].AppendMemberProfile(g.c, "n"+strconv.Itoa(i), nil, nil)
 		if err != nil && i < MaxMemberProfilesPerAuthor {
 			t.Fatalf("record %d: %v", i, err)

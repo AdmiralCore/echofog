@@ -25,7 +25,10 @@ var (
 	ErrForbidden      = errors.New("not allowed")
 	ErrConvMismatch   = errors.New("the event belongs to another conversation")
 	ErrClock          = errors.New("the event's clock jumps too far")
-	ErrBadBody        = errors.New("bad event body")
+	// ErrFuture: the event is dated later than this device's clock allows; it is kept without effect and applied by
+	// a rebuild once its date has come (docs/protocol/v2/event-clock.md).
+	ErrFuture  = errors.New("the event is dated in the future")
+	ErrBadBody = errors.New("bad event body")
 	// ErrStripped: a copy without a body of an event whose body decides what it does. Not kept.
 	ErrStripped = errors.New("a copy of the event without its body")
 	ErrNotFound = errors.New("not found")
@@ -97,8 +100,11 @@ type Log struct {
 	// upgraded notes the conversations already checked for views of an older build
 	upgraded map[string]bool
 	healed   map[string]bool // conversations looked at for copies an older build kept (heal)
-	rev      uint64
-	wants    *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+	// dueAt is, by blinded conversation id, when the first event kept back for its date may count (Meta.FutureDue):
+	// a read looks here, so it costs nothing while nothing waits
+	dueAt sync.Map
+	rev   uint64
+	wants *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -473,6 +479,13 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	if !own && e.Lamport > t.meta.MaxLamport+maxLamportJump {
 		return ErrClock
 	}
+	// The date of an event is its author's word. One dated ahead of this clock by more than the skew waits: it counts
+	// for nothing until its date is near, and a replay finds it again. A membership event is weighed by its place in
+	// the chains, and a pixel by the rule of its own wall (pixelwall.md: a date ahead of the members is refused once they
+	// have written after it), so neither is held back here.
+	if !own && mode != modeReplayFork && e.Kind != KindMember && e.Kind != KindPixel && e.TsMs > l.now().UnixMilli()+maxFutureSkewMs {
+		return ErrFuture
+	}
 	store := raw
 
 	if t.c.Kind == KindGroup {
@@ -754,7 +767,7 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 // sequence (so the version vector moves on and sync stops offering it) and a rebuild weighs it
 // again after a membership change.
 func rejectable(err error) bool {
-	return err == ErrForbidden || err == ErrBadBody || err == ErrClock || err == ErrNotParticipant || err == ErrClosed
+	return err == ErrForbidden || err == ErrBadBody || err == ErrClock || err == ErrFuture || err == ErrNotParticipant || err == ErrClosed
 }
 
 // keepRejected stores an event that was not allowed, without effects.
@@ -1043,8 +1056,12 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		}
 		t = l.newTxn(c, bc, l.loadMeta(bc, c))
 		l.keepRejected(t, e, id, raw)
-		if aerr != ErrClock && e.Lamport > t.meta.HeldLamport {
+		if aerr != ErrClock && aerr != ErrFuture && e.Lamport > t.meta.HeldLamport {
 			t.meta.HeldLamport = e.Lamport
+		}
+		if aerr == ErrFuture {
+			t.meta.holdUntil(e.TsMs)
+			l.dueAt.Store(bc, t.meta.FutureDue)
 		}
 		err = t.commit(l.marker(e, true), id.String())
 		l.release(bc)
@@ -1501,6 +1518,7 @@ func (l *Log) page(bc, conv string, prefix []byte, cursor string, limit int) ([]
 // History returns a page of a conversation, newest message first; pass the returned cursor to
 // get the page before it ("" when there is none). Thread messages are not in it (see Thread).
 func (l *Log) History(c Conv, cursor string, limit int) ([]Message, string, error) {
+	l.releaseDue(c)
 	l.views.RLock()
 	defer l.views.RUnlock()
 	bc := l.bc(c.ID)
@@ -1509,6 +1527,7 @@ func (l *Log) History(c Conv, cursor string, limit int) ([]Message, string, erro
 
 // Thread returns a page of the thread under root, oldest first.
 func (l *Log) Thread(c Conv, root EventID, cursor string, limit int) ([]Message, string, error) {
+	l.releaseDue(c)
 	l.views.RLock()
 	defer l.views.RUnlock()
 	bc := l.bc(c.ID)
@@ -1536,6 +1555,7 @@ func (l *Log) Pins(c Conv) ([]Message, error) {
 
 // Message returns one message.
 func (l *Log) Message(c Conv, id EventID) (Message, bool) {
+	l.releaseDue(c)
 	l.views.RLock()
 	defer l.views.RUnlock()
 	bc := l.bc(c.ID)
@@ -1741,4 +1761,13 @@ func (l *Log) Kept(c Conv) int {
 	m.Kept, m.Counted = len(entries), true
 	_ = l.saveMeta(bc, m) // not kept: counted again next time
 	return m.Kept
+}
+
+// releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
+func (l *Log) releaseDue(c Conv) {
+	v, ok := l.dueAt.Load(l.bc(c.ID))
+	if !ok || l.now().UnixMilli() < v.(int64) {
+		return
+	}
+	l.RebuildIfNeeded(c)
 }

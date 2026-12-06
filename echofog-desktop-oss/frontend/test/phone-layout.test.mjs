@@ -60,3 +60,14 @@ test('the controls of a call wrap inside a narrow screen', () => {
   const css = src('components/call/CallControls.svelte');
   assert.match(css, /@media \(max-width: 599px\) \{\s*\.bar \{[^}]*flex-wrap:\s*wrap[^}]*max-width:\s*100%/);
 });
+
+// POLISH-2: "Новый канал-трансляция" was cut off at the right of the menu on 375 px; the menu is as wide as the screen
+// allows (Menu.svelte keeps it 8 px inside the window).
+test('the menu of a new channel is wide enough for its longest row and still fits a 375 px screen', () => {
+  const bar = src('features/chat/ChannelBar.svelte');
+  const m = bar.match(/<Menu width=\{(\d+)\} label=\{\$t\('chats\.newChannel'\)\} items=\{\[\{ id: 'text'/);
+  assert.ok(m, 'the menu of a new channel');
+  const width = Number(m[1]);
+  assert.ok(width >= 240, 'the longest row, "Новый канал-трансляция" with its icon, needs about 240 px: ' + width);
+  assert.match(src('components/ui/Menu.svelte'), /Math\.min\(width, window\.innerWidth - 16\)/, 'on 375 px the menu is 359 at most');
+});

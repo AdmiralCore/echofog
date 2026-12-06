@@ -74,8 +74,13 @@ const (
 	maxHanded     = 4096
 	// requestTTL is how long a join request waits for a decision, the longest a newcomer's message is
 	// repeated, and how long a wait that is over stays in the list.
-	requestTTL    = 7 * 24 * time.Hour
-	joinPrefix    = "fogjoin2:"
+	requestTTL = 7 * 24 * time.Hour
+	joinPrefix = "fogjoin2:"
+	// refusePrefix starts the refusal of an admission (group-invite.md section 2): sent to a newcomer whose
+	// join message is right in everything but that its key is banned.
+	refusePrefix = "fogjoinno2:"
+	// refuseEvery is the least time between two refusals to one key for one group.
+	refuseEvery   = 10 * time.Minute
 	maxJoinMsg    = 2 << 10
 	requestPrefix = "jr/"
 	// declinedPrefix keeps the declined requests: the newcomer, told nothing, repeats the message
@@ -144,8 +149,8 @@ type GroupInfo struct {
 	PendingUntil int64
 	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
 	PendingExpired bool
-	// Ended: this node was removed from the group ("removed") or banned from it ("banned"); it stays in
-	// the list until it is removed from there (stub: the red commit).
+	// Ended: this node was removed from the group ("removed"), banned from it ("banned") or its entry was
+	// refused by the one who was asked ("refused"); it stays in the list until it is removed from there.
 	Ended  string
 	Unread int
 }
@@ -301,7 +306,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 			out.Owner = m.Role.Rank >= 100
 		}
 	}
-	if out.Pending && r.Ended != "" && r.Ended != "banned" {
+	if out.Pending && r.Ended != "" && r.Ended != "banned" && (r.Ended != "refused" || !bannedHere(cv, c)) { // a ban held here is the more exact word than a refusal
 		// we were removed from it: that is not a request waiting to be let in
 		out.Pending, out.Ended = false, r.Ended
 	}
@@ -1281,8 +1286,8 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 
 // JoinGroup joins a group by an invitation link. The link is checked here (form, signature, term:
 // ErrInvite, one error for all); the group's members decide the rest and say nothing back when they
-// refuse, so a revoked invitation, one used up and a ban look the same to the newcomer: the group
-// is listed as pending and nothing comes (AD20).
+// refuse, so a revoked invitation and one used up look the same to the newcomer: the group is listed
+// as pending and nothing comes (AD20). A ban gets one refusal without detail (JOIN-REFUSE-NAMED-1).
 func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	b, cv, err := a.groupEnv()
 	if err != nil {
@@ -1416,33 +1421,105 @@ func (a *App) dropOldHistoriesLocked(now time.Time) {
 // joinAllowed says whether the newcomer pub may still be answered on the word of m: the group is here
 // and open, the invitation holds and the newcomer is not banned.
 func (a *App) joinAllowed(m joinMsg, pub [32]byte) (Convs, convlog.Conv, convlog.Invite, bool) {
-	var (
-		c   convlog.Conv
-		inv convlog.Invite
-	)
+	cv, c, inv, ok, banned := a.joinCheck(m, pub)
+	return cv, c, inv, ok && !banned
+}
+
+// joinCheck is joinAllowed that tells a ban apart: ok says the group is here and open and the invitation
+// holds, banned that the newcomer is banned. Only a request that is right in everything but the ban may be refused.
+func (a *App) joinCheck(m joinMsg, pub [32]byte) (cv Convs, c convlog.Conv, inv convlog.Invite, ok, banned bool) {
 	b, cv, err := a.groupEnv()
 	if err != nil {
-		return nil, c, inv, false
+		return nil, c, inv, false, false
 	}
 	if _, ok := b.rec(m.Group); !ok {
-		return nil, c, inv, false
+		return nil, c, inv, false, false
 	}
 	c = convlog.Group(m.Group)
 	l := cv.Log()
 	if l.Open(c) != nil || !l.Participant(c, l.Self()) || l.Closed(c) {
-		return nil, c, inv, false // a closed group lets nobody in and hands nothing over
+		return nil, c, inv, false, false // a closed group lets nobody in and hands nothing over
 	}
-	inv, ok := l.InviteOf(c, m.Nonce)
+	inv, ok = l.InviteOf(c, m.Nonce)
 	if !ok || inv.Spent() || inv.Exp <= a.cfg.Clock.Now().Unix() {
-		return nil, c, inv, false
+		return nil, c, inv, false, false
 	}
 	peer := types.PeerPubKeyToID(pub)
 	for _, x := range l.Banned(c) {
 		if x.Peer == peer {
-			return nil, c, inv, false
+			return cv, c, inv, true, true
 		}
 	}
-	return cv, c, inv, true
+	return cv, c, inv, true, false
+}
+
+// refuseMsg is the refusal of an admission: it names the invitation it answers and nothing else, no
+// word of a ban or of who decided.
+type refuseMsg struct {
+	V     int    `json:"v"`
+	Group string `json:"g"`
+	Nonce string `json:"n"`
+}
+
+// refuseJoin tells a banned newcomer, once in refuseEvery per group and key, that it is not let in.
+func (a *App) refuseJoin(ctx context.Context, m joinMsg, pub [32]byte) {
+	if a.cfg.Chat == nil {
+		return
+	}
+	now := a.cfg.Clock.Now()
+	key := m.Group + "/" + hex.EncodeToString(pub[:])
+	a.hmu.Lock()
+	if t, ok := a.refused[key]; ok && now.Sub(t) < refuseEvery {
+		a.hmu.Unlock()
+		return
+	}
+	if a.refused == nil || len(a.refused) >= maxHanded {
+		for k, t := range a.refused {
+			if now.Sub(t) >= refuseEvery {
+				delete(a.refused, k)
+			}
+		}
+		if a.refused == nil || len(a.refused) >= maxHanded {
+			a.refused = map[string]time.Time{}
+		}
+	}
+	a.refused[key] = now
+	a.hmu.Unlock()
+	raw, err := json.Marshal(refuseMsg{V: 1, Group: m.Group, Nonce: m.Nonce})
+	if err != nil {
+		return
+	}
+	_, _ = a.cfg.Chat.Send(ctx, convsync.NodeOf(pub), &chatpb.PersonalMessageProto{Metadata: refusePrefix + string(raw)})
+}
+
+// onRefusal takes the refusal of an admission. It counts only when it comes from a key the join message
+// of the record went to (the maker of the invitation, or the creator for a link with approval), names the
+// invitation we hold and we are not in: then the wait is over.
+func (a *App) onRefusal(from [32]byte, md string) {
+	b, cv, err := a.groupEnv()
+	if err != nil || len(md) > maxJoinMsg {
+		return
+	}
+	var m refuseMsg
+	if json.Unmarshal([]byte(md[len(refusePrefix):]), &m) != nil || m.V != 1 {
+		return
+	}
+	r, ok := b.rec(m.Group)
+	if !ok || r.pendingUntil() == 0 || r.Via != m.Nonce {
+		return
+	}
+	asked := false
+	if issuer, ok := keyOfHex(r.Issuer); ok && convsync.NodeOf(issuer) == from {
+		asked = true
+	}
+	if creator := [32]byte(r.Genesis.CreatorPub); r.Approval && convsync.NodeOf(creator) == from {
+		asked = true
+	}
+	c := convlog.Group(m.Group)
+	if !asked || cv.Log().Open(c) != nil || cv.Log().Participant(c, cv.Log().Self()) {
+		return
+	}
+	b.markEnded(m.Group, "refused")
 }
 
 // needsApproval says whether a request by inv waits for a person's decision: the link asks for one
@@ -1461,6 +1538,10 @@ func isMember(cv Convs, c convlog.Conv, pub [32]byte) bool {
 // the runtime takes chat/2 messages, after the conversation engine. Every refusal is silence.
 func (a *App) OnGroupMessage(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) bool {
 	md := pm.GetMetadata()
+	if strings.HasPrefix(md, refusePrefix) {
+		a.onRefusal(from, md)
+		return true
+	}
 	if !strings.HasPrefix(md, joinPrefix) {
 		return false
 	}
@@ -1475,7 +1556,11 @@ func (a *App) OnGroupMessage(ctx context.Context, from [32]byte, pm *chatpb.Pers
 	if !ok || convsync.NodeOf(pub) != from {
 		return true
 	}
-	cv, c, inv, ok := a.joinAllowed(m, pub)
+	cv, c, inv, ok, banned := a.joinCheck(m, pub)
+	if ok && banned {
+		a.refuseJoin(ctx, m, pub)
+		return true
+	}
 	if !ok {
 		return true
 	}
