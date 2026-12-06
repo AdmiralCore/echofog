@@ -320,3 +320,55 @@ func TestADeletionTakesTheEditsOfEveryLane(t *testing.T) {
 		}
 	}
 }
+
+// A member with more than sixteen lanes loses nothing of any of them: a timeout and a removal name the last event of
+// each, through a rebuild too.
+func TestTheTwentiethLaneSurvivesATimeoutAndARemoval(t *testing.T) {
+	for _, how := range []string{"remove", "demote", "timeout"} {
+		t.Run(how, func(t *testing.T) {
+			f, x := newAccount(t), newAccount(t)
+			rules := testRules{founder: f.id}
+			c := Group("lane-twenty-" + how)
+			lf := groupReplica(t, f, rules)
+			role := "member"
+			if how == "demote" {
+				role = "admin"
+			}
+			first := member(t, lf, c, roster(f, "owner", x, role))
+			events := [][]byte{first}
+			for n := 1; n <= maxLane; n++ {
+				d := device(t, x, rules, byte(n))
+				ingestAll(d, c, [][]byte{first})
+				r, _ := say(t, d, c, fmt.Sprintf("lane %d", n))
+				ingest(t, lf, c, r)
+				events = append(events, r)
+			}
+			var act []byte
+			var err error
+			switch how {
+			case "remove":
+				act = member(t, lf, c, &MemberBody{Action: MemberRemove, Member: x.pub})
+			case "demote":
+				act = member(t, lf, c, &MemberBody{Action: MemberRole, Member: x.pub, Role: "subscriber"})
+			case "timeout":
+				act, _, err = lf.AppendTimeout(c, x.pub, time.Now().Unix()+3600, lf.AuthorSeq(c, x.id))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh := groupReplica(t, newAccount(t), rules)
+			ingestAll(fresh, c, append([][]byte{first, act}, events[1:]...))
+			if _, err := fresh.rebuildForTest(c); err != nil {
+				t.Fatal(err)
+			}
+			for _, l := range []*Log{lf, fresh} {
+				got := texts(t, l, c)
+				for n := 1; n <= maxLane; n++ {
+					if !got[fmt.Sprintf("lane %d", n)] {
+						t.Fatalf("%s: the message of lane %d is gone", how, n)
+					}
+				}
+			}
+		})
+	}
+}
