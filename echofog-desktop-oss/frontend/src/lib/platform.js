@@ -98,7 +98,7 @@ export const NAMES_NOT_ON_PHONE = split({
   desktop:
     'AppVersion CheckForUpdate ForgetLastCrash GetAutostart GetDeviceGuard GroupFileOpen GroupFilePick ' +
     'LastCrash OpenDownloadDir OpenLogFolder SaveCrashReport SetAutostart SetDeviceGuard SetWindowOpen ' +
-    'TakeStartLink ' +
+    'TakeStartLink TakeShare DropShare ' +
     // the report for the developer is a zip on a computer; the window does not offer it on a phone (DevReport.svelte)
     'BuildDevReport ShowDevReport ' +
     'GetHidePresence RevokePublicLink SetHidePresence ' +
@@ -126,7 +126,7 @@ export const NAMES_NOT_ON_PHONE = split({
  * a file to send, and keeping a received one where the user chooses (E19-PHONE-FILES-1b), and keeping or sharing the log and the connection report
  * (PHONE-SETTINGS-1). The core has no such name.
  */
-export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile', 'ExportLogs', 'SaveConnectionReport'];
+export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile', 'ExportLogs', 'SaveConnectionReport', 'SendSharedFile', 'SendSharedGroupFile'];
 
 function split(groups) {
   return Object.fromEntries(Object.entries(groups).map(([key, names]) => [key, names.split(' ')]));

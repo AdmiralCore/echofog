@@ -6,6 +6,9 @@
   import { App, openURL, on } from '../api.js';
   import { openLinkDialog, looksLikeLink } from '../links.js';
   import OpenLink from '../components/OpenLink.svelte';
+  import ShareIn from '../components/ShareIn.svelte';
+  import { shareIn } from '../stores/sharein.js';
+  import { hasShare } from '../sharein.js';
   import ErrorScreen from '../components/ErrorScreen.svelte';
   import { errorScreen, notice, noticeKey } from '../errscreen.js';
   import CrashDialog from '../components/CrashDialog.svelte';
@@ -178,6 +181,7 @@
   let offSounds = () => {};
   let offReactSounds = () => {};
   let offLink = () => {};
+  let offShare = () => {};
   let offNotice = () => {};
   let offScreen = () => {};
   let offLinkState = () => {};
@@ -207,6 +211,10 @@
 
   onMount(() => {
     offLink = on('link:open', (link) => openLinkDialog(link || ''));
+    // another app shared something (the phone): the host holds it, the window asks who gets it
+    const takeShare = () => !onPhone() ? null : App.TakeShare().then((s) => { if (hasShare(s)) shareIn.set(s); }).catch(() => {});
+    offShare = on('share:in', takeShare);
+    takeShare();
     offNotice = on('app:notice', onNotice);
     offScreen = on('app:error-screen', (s) => errorScreen.set(s));
     // the connection state changes at once (no entry node, a new dial result); the event carries no
@@ -241,7 +249,7 @@
   });
   onDestroy(() => window.runtime?.OnFileDropOff?.());
 
-  onDestroy(() => { clearInterval(poll); clearInterval(countryPoll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offNotice(); offScreen(); offLinkState(); });
+  onDestroy(() => { clearInterval(poll); clearInterval(countryPoll); if (offLan) offLan(); offSounds(); offReactSounds(); offLink(); offShare(); offNotice(); offScreen(); offLinkState(); });
 
   const sectionBack = backLayer(() => view.set('chats'));
   $: sectionBack.set($view !== 'chats');
@@ -250,6 +258,7 @@
 
 <svelte:window bind:innerWidth={width} on:keydown={onKey} on:paste={onPaste} />
 <OpenLink />
+<ShareIn />
 <AlbumCompose />
 <AlbumViewer />
 <LookHost />
