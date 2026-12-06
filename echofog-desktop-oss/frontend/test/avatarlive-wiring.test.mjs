@@ -235,6 +235,7 @@ const handlers = {};
 const bus = [];
 Object.assign(stubs, {
   '../callevents.js': { callBus: { on() {} }, dispatchGroupEvent: (e) => bus.push(e) },
+  '../callelsewhere.js': await import('../src/lib/callelsewhere.js'),
   '../services/call.service.js': { callService: { ensureEvents() {} }, callState },
   '@wailsjs/go/main/App': {},
   '@wailsjs/runtime/runtime': { EventsOn: (name, fn) => { handlers[name] = fn; } },
