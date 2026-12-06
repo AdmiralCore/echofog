@@ -136,3 +136,46 @@ func TestTheHostSendsACopyFromTheOutbox(t *testing.T) {
 		return os.IsNotExist(err) && len(l) == 1 && l[0].State == "done" && l[0].Cleared && l[0].Path == ""
 	})
 }
+
+// The host's command sends copies of the outbox as one album; what is not a plain copy, or is too many or too few,
+// is refused before anything is offered.
+func TestTheHostSendsAnAlbumFromTheOutbox(t *testing.T) {
+	_, hostHex, _, dir, _ := pairForFiles(t)
+	pic := bytes.Repeat([]byte{0xff, 0xd8, 0xff, 0xe0}, 2048)
+	var rels []string
+	for _, n := range []string{"a1", "a2", "a3"} {
+		writeIn(t, filepath.Join(dir, "outbox", n, "p.jpg"), pic)
+		rels = append(rels, n+"/p.jpg")
+	}
+	writeIn(t, filepath.Join(dir, "files", "theirs.jpg"), pic)
+	send := func(args map[string]any) (string, error) {
+		raw, _ := json.Marshal(args)
+		return Call("album_send", string(raw))
+	}
+	many := make([]string, 11)
+	for n := range many {
+		many[n] = rels[0]
+	}
+	for _, args := range []map[string]any{
+		{"contact": hostHex, "files": []string{rels[0], "../files/theirs.jpg"}},
+		{"contact": hostHex, "files": []string{rels[0], filepath.Join(dir, "files", "theirs.jpg")}},
+		{"contact": hostHex, "files": []string{rels[0]}},
+		{"contact": hostHex, "files": []string{}},
+		{"contact": hostHex, "files": many},
+		{"files": rels},
+		{"contact": hostHex, "group": "00", "files": rels},
+	} {
+		if out, err := send(args); err == nil {
+			t.Fatalf("album_send %v = %s", args, out)
+		}
+	}
+	if l := must[[]dto.FileTransferDTO](t, "ListFileTransfers", ""); len(l) != 0 {
+		t.Fatalf("a refused album left %+v", l)
+	}
+	if out, err := send(map[string]any{"contact": hostHex, "files": rels, "caption": "три"}); err != nil || strings.Contains(out, "outbox") {
+		t.Fatalf("album_send = %q %v", out, err)
+	}
+	if l := must[[]dto.FileTransferDTO](t, "ListFileTransfers", ""); len(l) != 3 {
+		t.Fatalf("the album is %d transfers, want 3", len(l))
+	}
+}

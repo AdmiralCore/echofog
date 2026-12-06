@@ -540,6 +540,21 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void pickFiles(boolean group, String id, Bridge.PickMany pick) {
+                files().pickMany(group, id, pick);
+            }
+
+            @Override
+            public void confirmAlbum(boolean group, String id, int count, Bridge.Confirmation answer) {
+                files().confirmAlbum(group, id, count, answer);
+            }
+
+            @Override
+            public void saveText(String name, String text, Bridge.Pick pick) {
+                files().saveText(name, text, pick);
+            }
+
+            @Override
             public void saveFile(String id, Bridge.Pick pick) {
                 files().save(id, pick);
             }

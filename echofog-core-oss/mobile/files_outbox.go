@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/pkg/filerisk"
 )
 
@@ -79,4 +80,42 @@ func fileSend(_ context.Context, i *instance, raw []byte) (any, error) {
 		return nil, err
 	}
 	return phoneTransfer(t), nil
+}
+
+// maxAlbumFiles is the most copies one album takes (the same as the computer's, app.MaxAlbum).
+const maxAlbumFiles = app.MaxAlbum
+
+// albumSend sends copies in the outbox as one album with one caption to a contact, or posts it in a space. Like
+// file_send it is the host's command: the page names the chat and the caption, the host names the copies, and
+// every one must be a plain file of the outbox.
+func albumSend(_ context.Context, i *instance, raw []byte) (any, error) {
+	var a struct {
+		Contact string   `json:"contact"`
+		Group   string   `json:"group"`
+		Channel string   `json:"channel"`
+		Thread  string   `json:"thread"`
+		Files   []string `json:"files"`
+		Caption string   `json:"caption"`
+	}
+	if err := decode(raw, &a); err != nil {
+		return nil, err
+	}
+	if (a.Contact == "") == (a.Group == "") {
+		return nil, errors.New("mobile: album_send names a contact or a space")
+	}
+	if len(a.Files) == 0 || len(a.Files) > maxAlbumFiles {
+		return nil, errors.New("Альбом: от 2 до 10 файлов")
+	}
+	paths := make([]string, 0, len(a.Files))
+	for _, rel := range a.Files {
+		path, err := i.outboxFile(rel)
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, path)
+	}
+	if a.Group != "" {
+		return nil, i.msgs.SendGroupAlbum(a.Group, a.Channel, a.Thread, paths, a.Caption)
+	}
+	return nil, i.msgs.SendAlbum(a.Contact, paths, a.Caption)
 }
