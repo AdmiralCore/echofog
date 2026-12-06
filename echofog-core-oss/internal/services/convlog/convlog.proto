@@ -146,6 +146,9 @@ message ChannelBody {
   // member's own role; only the channel's permissions (writing, files, links, comments, reactions,
   // pins, voice, streams, deleting others' messages) can be changed here
   repeated RoleOverride overrides = 12;
+  // a broadcast channel (docs/protocol/v2/broadcast-channel.md): read-only with a feed look; a text channel only. Older readers
+  // skip the field and still keep it read-only (their read_only is set with it).
+  bool broadcast = 13;
 }
 
 message RoleOverride {

@@ -36,11 +36,13 @@ type Channel struct {
 	Removed  bool   `json:"removed,omitempty"`
 	Topic    string `json:"topic,omitempty"`
 	ReadOnly bool   `json:"readOnly,omitempty"` // only those who may manage the group write in it
-	Position int32  `json:"position"`           // the order among channels of its kind
-	Parent   string `json:"parent,omitempty"`   // the category it is in
-	Category bool   `json:"category,omitempty"` // a category, not a channel
-	SlowSecs uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
-	Open     string `json:"open,omitempty"`     // the main entry: the channel the group opens on
+	// Broadcast is a read-only text channel with a feed look (docs/protocol/v2/broadcast-channel.md): ReadOnly always goes with it
+	Broadcast bool   `json:"broadcast,omitempty"`
+	Position  int32  `json:"position"`           // the order among channels of its kind
+	Parent    string `json:"parent,omitempty"`   // the category it is in
+	Category  bool   `json:"category,omitempty"` // a category, not a channel
+	SlowSecs  uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
+	Open      string `json:"open,omitempty"`     // the main entry: the channel the group opens on
 	// Overrides are what roles may do here otherwise than in the group (overrides.go)
 	Overrides []Override `json:"overrides,omitempty"`
 	Reg       Reg        `json:"reg"`     // the last write that set it
@@ -51,6 +53,7 @@ type Channel struct {
 type ChannelSpec struct {
 	ID, Name, Topic, Parent, Open     string
 	Voice, ReadOnly, Remove, Category bool
+	Broadcast                         bool // implies ReadOnly; a text channel only
 	Position                          int32
 	SlowSecs                          uint32
 	Overrides                         []Override
@@ -166,7 +169,8 @@ func (t *txn) applyChannel(e *Event, author string, rights Rights, actor *Role, 
 	if known && cur.Created < created {
 		created = cur.Created
 	}
-	next := Channel{ID: b.Id, Name: b.Name, Voice: b.Voice, Removed: b.Removed, Topic: b.Topic, ReadOnly: b.ReadOnly,
+	broadcast := b.Broadcast && !b.Voice && !b.Category // a voice room or a category is no broadcast, whatever the flag says
+	next := Channel{ID: b.Id, Name: b.Name, Voice: b.Voice, Removed: b.Removed, Topic: b.Topic, ReadOnly: b.ReadOnly || broadcast, Broadcast: broadcast,
 		Position: b.Position, Parent: b.Parent, Category: b.Category, SlowSecs: b.SlowSecs, Open: b.Open,
 		Overrides: overridesOf(b.Overrides), Reg: reg, Created: created}
 	if known && !reg.after(cur.Reg) {
@@ -243,7 +247,7 @@ func (l *Log) AppendChannel(c Conv, s ChannelSpec) ([]byte, EventID, error) {
 		return nil, EventID{}, ErrBadBody
 	}
 	return l.Append(c, Draft{Kind: KindChannel, Body: encodeBody(&ChannelBody{Id: s.ID, Name: s.Name, Voice: s.Voice,
-		Removed: s.Remove, Topic: s.Topic, ReadOnly: s.ReadOnly, Position: s.Position, Parent: s.Parent,
+		Removed: s.Remove, Topic: s.Topic, ReadOnly: s.ReadOnly || s.Broadcast && !s.Voice && !s.Category, Broadcast: s.Broadcast, Position: s.Position, Parent: s.Parent,
 		Category: s.Category, SlowSecs: s.SlowSecs, Open: s.Open, Overrides: ov})})
 }
 

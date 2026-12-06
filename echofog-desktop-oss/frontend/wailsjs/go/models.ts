@@ -1348,6 +1348,7 @@ export namespace node {
 	    voice: boolean;
 	    topic?: string;
 	    readOnly: boolean;
+	    broadcast?: boolean;
 	    position: number;
 	    parent?: string;
 	    category?: boolean;
@@ -1373,6 +1374,7 @@ export namespace node {
 	        this.voice = source["voice"];
 	        this.topic = source["topic"];
 	        this.readOnly = source["readOnly"];
+	        this.broadcast = source["broadcast"];
 	        this.position = source["position"];
 	        this.parent = source["parent"];
 	        this.category = source["category"];
@@ -1430,6 +1432,7 @@ export namespace node {
 	    voice: boolean;
 	    topic: string;
 	    readOnly: boolean;
+	    broadcast?: boolean;
 	    position: number;
 	    parent: string;
 	    category: boolean;
@@ -1448,6 +1451,7 @@ export namespace node {
 	        this.voice = source["voice"];
 	        this.topic = source["topic"];
 	        this.readOnly = source["readOnly"];
+	        this.broadcast = source["broadcast"];
 	        this.position = source["position"];
 	        this.parent = source["parent"];
 	        this.category = source["category"];

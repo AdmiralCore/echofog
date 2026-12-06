@@ -1837,7 +1837,7 @@ Object.assign(impl, {
     if (!['owner', 'admin'].includes(g?.myRole)) throw new Error('not allowed');
     const list = (spaceChans[ref.id] = spaceChans[ref.id] || []);
     const ch = list.find((x) => x.id === spec.id) || { id: spec.id || 'c' + Date.now().toString(36), voice: spec.voice, position: list.length };
-    Object.assign(ch, { name: spec.name, topic: spec.topic || '', readOnly: !!spec.readOnly, parent: spec.parent || '', slowSecs: spec.slowSecs || 0, category: ch.category ?? !!spec.category, overrides: spec.overrides || [] });
+    Object.assign(ch, { name: spec.name, topic: spec.topic || '', readOnly: !!spec.readOnly || (!!spec.broadcast && !spec.voice), broadcast: !!spec.broadcast && !spec.voice && !ch.category, parent: spec.parent || '', slowSecs: spec.slowSecs || 0, category: ch.category ?? !!spec.category, overrides: spec.overrides || [] });
     if (!list.includes(ch)) list.push(ch);
     return { ...ch, unread: 0, lastTs: 0 };
   },

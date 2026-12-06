@@ -57,7 +57,15 @@ func (a *App) ChatForward(ctx context.Context, src ChatRef, msgID string, dst Ch
 	if err != nil {
 		return none, err
 	}
-	md, err := forwardMetadata(m.Metadata, func() string { return a.authorName(ctx, c, m) })
+	md, err := forwardMetadata(m.Metadata, func() string {
+		// a post of a broadcast channel comes from the channel: the card names it, not the admin who typed it
+		if cv, _ := a.convs(); cv != nil && src.Channel != "" {
+			if ch, ok := cv.Log().ChannelOf(c, src.Channel); ok && ch.Broadcast && ch.Name != "" {
+				return ch.Name
+			}
+		}
+		return a.authorName(ctx, c, m)
+	})
 	if err != nil {
 		return none, err
 	}

@@ -435,7 +435,7 @@
       <button class="small upg reqs-bar" on:click={() => (info = true)}><Icon name="userPlus" size={14} /> {$t('chats.req.waiting', { n: conv.requests })}</button>
     {/if}
 
-    <MessageList bind:this={list} {conv} {q} {matches} {currentMatch} />
+    <MessageList bind:this={list} {conv} {q} {matches} {currentMatch} broadcast={!!shownChan?.broadcast} />
 
     <!-- who is typing: shown when the core reports it (conv.typing, a list of names); nothing otherwise -->
     {#if conv.typing && conv.typing.length}
@@ -466,7 +466,7 @@
     {:else if muteSecs > 0}
       <p class="small muted bar ro"><Icon name="clock" size={14} /> {$t('chats.to.mine', { when: muteWhen(mutedUntil, Date.now(), intlLocale()), left: muteCountdown(muteSecs) })}</p>
     {:else if !canPost}
-      <p class="small muted bar ro"><Icon name="lock" size={14} /> {conv.can.send ? $t('chats.readOnlyChannelNote') : $t('chats.readOnly')}</p>
+      <p class="small muted bar ro"><Icon name="lock" size={14} /> {shownChan?.broadcast ? $t('chats.broadcastNote') : conv.can.send ? $t('chats.readOnlyChannelNote') : $t('chats.readOnly')}</p>
     {:else}
       {#if slowLeft > 0 && !editing}
         <p class="small muted bar slow" transition:fly={{ y: 6, duration: DUR('--dur') }}><Icon name="clock" size={14} /> {$t(slowLeft >= 60 ? 'chats.slowWaitMin' : 'chats.slowWait', { t: clock(slowLeft) })}</p>

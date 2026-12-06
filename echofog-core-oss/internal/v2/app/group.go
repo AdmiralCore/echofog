@@ -741,7 +741,7 @@ func (a *App) GroupModerationLog(id string) ([]convlog.ModEntry, error) {
 
 func specOf(ch convlog.Channel) convlog.ChannelSpec {
 	return convlog.ChannelSpec{ID: ch.ID, Name: ch.Name, Topic: ch.Topic, Parent: ch.Parent, Open: ch.Open, Voice: ch.Voice,
-		ReadOnly: ch.ReadOnly, Category: ch.Category, Position: ch.Position, SlowSecs: ch.SlowSecs, Overrides: ch.Overrides}
+		ReadOnly: ch.ReadOnly, Broadcast: ch.Broadcast, Category: ch.Category, Position: ch.Position, SlowSecs: ch.SlowSecs, Overrides: ch.Overrides}
 }
 
 // GroupChannels lists the channels and categories of a group (not the main channel, not removed ones).
@@ -798,7 +798,7 @@ func (a *App) GroupChannelSave(ctx context.Context, id string, s convlog.Channel
 		s.Voice, s.Category = cur.Voice, cur.Category
 	}
 	if s.Category {
-		s.Voice, s.Parent, s.ReadOnly, s.SlowSecs = false, "", false, 0
+		s.Voice, s.Parent, s.ReadOnly, s.Broadcast, s.SlowSecs = false, "", false, false, 0
 	}
 	if !channelLineOK(s.Name) || !channelLineOK(s.Topic) {
 		return convlog.Channel{}, ErrChannelRequest // refused before anything is written

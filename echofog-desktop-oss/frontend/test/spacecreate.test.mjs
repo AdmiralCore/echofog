@@ -67,8 +67,10 @@ test('the broadcast template keeps announcements admin-only and invites subscrib
   const [ann, talk] = app.calls.channels.map((c) => c.spec);
   assert.equal(ann.name, 'Announcements');
   assert.equal(ann.readOnly, true, 'announcements: admins only');
+  assert.equal(ann.broadcast, true, 'announcements are a broadcast channel');
   assert.equal(talk.name, 'Discussion');
   assert.equal(talk.readOnly, false);
+  assert.equal(talk.broadcast, false, 'the discussion is an ordinary one');
   assert.ok(talk.overrides.some((o) => o.role === 'subscriber' && (o.allow & 1)), 'subscribers may write in the discussion');
   assert.equal(inviteRoleFor('broadcast'), 'subscriber');
   assert.equal(inviteRoleFor('community'), '');

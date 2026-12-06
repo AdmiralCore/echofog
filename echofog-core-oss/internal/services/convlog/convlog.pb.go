@@ -959,7 +959,10 @@ type ChannelBody struct {
 	// what roles may do in this channel otherwise than in the group: "*" (everyone) first, then the
 	// member's own role; only the channel's permissions (writing, files, links, comments, reactions,
 	// pins, voice, streams, deleting others' messages) can be changed here
-	Overrides     []*RoleOverride `protobuf:"bytes,12,rep,name=overrides,proto3" json:"overrides,omitempty"`
+	Overrides []*RoleOverride `protobuf:"bytes,12,rep,name=overrides,proto3" json:"overrides,omitempty"`
+	// a broadcast channel (docs/protocol/v2/broadcast-channel.md): read-only with a feed look; a text channel only. Older readers
+	// skip the field and still keep it read-only (their read_only is set with it).
+	Broadcast     bool `protobuf:"varint,13,opt,name=broadcast,proto3" json:"broadcast,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1076,6 +1079,13 @@ func (x *ChannelBody) GetOverrides() []*RoleOverride {
 		return x.Overrides
 	}
 	return nil
+}
+
+func (x *ChannelBody) GetBroadcast() bool {
+	if x != nil {
+		return x.Broadcast
+	}
+	return false
 }
 
 type RoleOverride struct {
@@ -2644,7 +2654,7 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x05perms\x18\x05 \x01(\rR\x05perms\x12\x18\n" +
 	"\aremoved\x18\x06 \x01(\bR\aremoved\"$\n" +
 	"\bEventExt\x12\x18\n" +
-	"\achannel\x18\x01 \x01(\tR\achannel\"\xca\x02\n" +
+	"\achannel\x18\x01 \x01(\tR\achannel\"\xe8\x02\n" +
 	"\vChannelBody\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
@@ -2658,7 +2668,8 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\tslow_secs\x18\n" +
 	" \x01(\rR\bslowSecs\x12\x12\n" +
 	"\x04open\x18\v \x01(\tR\x04open\x123\n" +
-	"\toverrides\x18\f \x03(\v2\x15.convlog.RoleOverrideR\toverrides\"L\n" +
+	"\toverrides\x18\f \x03(\v2\x15.convlog.RoleOverrideR\toverrides\x12\x1c\n" +
+	"\tbroadcast\x18\r \x01(\bR\tbroadcast\"L\n" +
 	"\fRoleOverride\x12\x12\n" +
 	"\x04role\x18\x01 \x01(\tR\x04role\x12\x14\n" +
 	"\x05allow\x18\x02 \x01(\rR\x05allow\x12\x12\n" +
