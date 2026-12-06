@@ -39,4 +39,18 @@ final class ConnectionChoice {
     void answer(boolean yes) {
         write.put(KEY, yes ? YES : NO);
     }
+
+    static final String BATTERY_KEY = "battery_asked";
+
+    /**
+     * The system's request to leave the battery saver is due after a yes, once: not when the app is
+     * exempt already, not again after the user has seen it (a refusal there is the user's answer).
+     */
+    boolean batteryDue(boolean exemptAlready) {
+        return granted() && !exemptAlready && !YES.equals(read.get(BATTERY_KEY));
+    }
+
+    void batteryAsked() {
+        write.put(BATTERY_KEY, YES);
+    }
 }

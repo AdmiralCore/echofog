@@ -37,6 +37,7 @@
   import { panelHidden, togglePanel, setSelfCard, personalCardOnScreen } from '../stores/panels.js';
   import PanelHost from '../features/chat/PanelHost.svelte';
   import IconButton from '../components/ui/IconButton.svelte';
+  import StayBanner from '../components/StayBanner.svelte';
   import ThemeLayers from '../components/ThemeLayers.svelte';
   import { chatsLayout, initialChatsWidth, clampList, LIST_DEFAULT } from '../layout/chats.js';
 
@@ -459,6 +460,8 @@
         </div>
       </div>
     {/if}
+
+    {#if onPhone()}<StayBanner />{/if}
 
     {#if $restoredNote}
       <div class="restored" role="status">

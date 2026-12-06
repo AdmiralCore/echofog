@@ -315,8 +315,28 @@ public final class MainActivity extends Activity {
         CoreHost.choice(this).answer(yes);
         applyConnection();
         askToNotify(); // after the question of the app, not on top of it
+        if (yes) {
+            askToStayAwake();
+        }
         if (reply != null) {
             reply.ok(Boolean.toString(yes));
+        }
+    }
+
+    /** The system's own request to leave the battery saver, once after a yes. */
+    private void askToStayAwake() {
+        android.os.PowerManager power = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        boolean exempt = power != null && power.isIgnoringBatteryOptimizations(getPackageName());
+        ConnectionChoice choice = CoreHost.choice(this);
+        if (!choice.batteryDue(exempt)) {
+            return;
+        }
+        choice.batteryAsked();
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException | SecurityException ignored) {
+            // a device without the request: the service still runs
         }
     }
 
