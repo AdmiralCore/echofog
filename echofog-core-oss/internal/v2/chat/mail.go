@@ -369,42 +369,81 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrAnchorUnknown, err)
 	}
-	last := ErrNoRelays
-	left := -1 // after a refusal one more relay is tried, and no more
-	for _, via := range m.Via() {
-		if left == 0 {
-			break
-		}
-		left--
-		to := mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}
-		st, err := m.Sender.Deposit(ctx, via, to, envelope)
-		if err == nil && st == mailbox.StatusPowRequired { // a public queue: that of a contact link
-			to.Public, to.PowBits = true, mailbox.DefaultPowBits
-			st, err = m.Sender.Deposit(ctx, via, to, envelope)
-		}
-		if err != nil {
-			last = named(err)
-			continue
-		}
-		switch st {
-		case mailbox.StatusStored:
-			return nil
-		case mailbox.StatusUnknownQueue:
-			return fmt.Errorf("%w: %w", ErrNoQueue, mailbox.ErrUnknownQueue)
-		case mailbox.StatusFull:
-			return ErrQueueFull
-		case mailbox.StatusTooLarge:
-			return mailbox.ErrTooLarge
-		case mailbox.StatusRefused: // the next relay was silent to F, or F takes no more from us
-			if last = mailbox.ErrRefused; left < 0 {
-				left = 1
+	via := m.Via()
+	if len(via) == 0 {
+		return ErrNoRelays
+	}
+	type answer struct {
+		st  uint32
+		err error
+		via [32]byte
+	}
+	hctx, stop := context.WithCancel(ctx)
+	defer stop()
+	answers := make(chan answer, len(via))
+	launch := func(v [32]byte) {
+		go func() {
+			to := mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}
+			st, err := m.Sender.Deposit(hctx, v, to, envelope)
+			if err == nil && st == mailbox.StatusPowRequired { // a public queue: that of a contact link
+				to.Public, to.PowBits = true, mailbox.DefaultPowBits
+				st, err = m.Sender.Deposit(hctx, v, to, envelope)
 			}
-		case mailbox.StatusPowRequired:
-			return mailbox.ErrPowInvalid
-		case mailbox.StatusRelayUnreachable:
-			last = fmt.Errorf("%w through %x: %w", ErrRelayDial, via[:4], errRelayStatus)
-		default:
-			return fmt.Errorf("chat: the mailbox answered %d", st)
+			answers <- answer{st, err, v}
+		}()
+	}
+	// One relay is asked first; the next one is asked beside it when it has not answered in
+	// DepositHedge (a relay that cannot reach the mailbox relay refuses only after 15 s) or has
+	// refused. After a refusal one more relay is tried, and no more.
+	last := ErrNoRelays
+	next, pending, afterRefusal := 1, 1, 0
+	refused := false
+	launch(via[0])
+	hedge := time.NewTimer(DepositHedge)
+	defer hedge.Stop()
+	more := func() {
+		if next < len(via) && (!refused || afterRefusal < 1) {
+			if refused {
+				afterRefusal++
+			}
+			launch(via[next])
+			next++
+			pending++
+		}
+	}
+	for pending > 0 {
+		select {
+		case <-hedge.C:
+			more()
+			hedge.Reset(DepositHedge)
+		case a := <-answers:
+			pending--
+			if a.err != nil {
+				last = named(a.err)
+				more()
+				continue
+			}
+			switch a.st {
+			case mailbox.StatusStored:
+				return nil
+			case mailbox.StatusUnknownQueue:
+				return fmt.Errorf("%w: %w", ErrNoQueue, mailbox.ErrUnknownQueue)
+			case mailbox.StatusFull:
+				return ErrQueueFull
+			case mailbox.StatusTooLarge:
+				return mailbox.ErrTooLarge
+			case mailbox.StatusRefused: // the next relay was silent to F, or F takes no more from us
+				last = mailbox.ErrRefused
+				refused = true
+				more()
+			case mailbox.StatusPowRequired:
+				return mailbox.ErrPowInvalid
+			case mailbox.StatusRelayUnreachable:
+				last = fmt.Errorf("%w through %x: %w", ErrRelayDial, a.via[:4], errRelayStatus)
+				more()
+			default:
+				return fmt.Errorf("chat: the mailbox answered %d", a.st)
+			}
 		}
 	}
 	return last

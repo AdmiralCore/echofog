@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	mrand "math/rand/v2"
 	"slices"
 	"strings"
@@ -95,12 +96,18 @@ func (s *Sender) Deposit(ctx context.Context, via [32]byte, t Target, blob []byt
 	if err != nil {
 		return 0, err
 	}
+	t0 := time.Now()
 	conn, err := s.Dial.Dial(ctx, via)
+	dialed := time.Since(t0)
 	if err != nil {
+		slog.Info("mailbox: deposit dial failed", "after", dialed.Round(time.Millisecond), "err", err)
 		return 0, err
 	}
 	defer conn.Close()
 	d, err := conn.Forward(ctx, Forward{Req: 1, Relay: t.Relay[:], RelayCard: t.RelayCard, Sealed: sealed})
+	if took := time.Since(t0); took > 2*time.Second {
+		slog.Info("mailbox: deposit slow", "dial", dialed.Round(time.Millisecond), "total", took.Round(time.Millisecond), "err", err)
+	}
 	if err != nil {
 		return 0, err
 	}
