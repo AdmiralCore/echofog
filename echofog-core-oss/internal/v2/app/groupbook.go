@@ -13,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -475,9 +476,7 @@ func (a *App) webInvite(link string) string {
 
 // joinPageOK reports whether the text names a join page: a host, with the path of the page if it has one
 // (objects.DefaultJoinPage); no scheme, query, user part or fragment.
-func joinPageOK(page string) bool {
-	return page != "" && !strings.HasPrefix(page, "/") && !strings.Contains(page, "://") && !strings.ContainsAny(page, "?#@\\ ")
-}
+func joinPageOK(page string) bool { return objects.JoinPageOK(page) }
 
 // groupWeb3 marks the data of a :3 link in the web form. The join page takes the same characters
 // either way, and the data of a :2 link always begins with "eyJ" (a JSON object).

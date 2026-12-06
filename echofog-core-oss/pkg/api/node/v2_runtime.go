@@ -82,6 +82,9 @@ type v2Settings struct {
 	// Country is the user's country choice (V2-FIELD-1): "" automatic, "none" do not specify,
 	// otherwise a two-letter code. It outranks GeoIP in the route policy.
 	Country string `json:"country,omitempty"`
+	// JoinPage is the join page the https form of a space invitation points at (host and path, no
+	// scheme); "" is the build's page. A text that names no page is ignored.
+	JoinPage string `json:"join_page,omitempty"`
 	// Release is the source of the entry-list update (SURV-4): the release keys this profile
 	// trusts and the https mirrors of the release page. Empty keys fall back to the build's;
 	// empty mirrors leave the mirror source off. Neither is ever compiled into the source tree.
@@ -747,7 +750,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
 			HistoryKV:   s.st.Store("v2/app/convs"),
 			// the https form of space invitations: the page the contact links use too
-			JoinHost: objects.DefaultJoinPage,
+			JoinHost: objects.JoinPageOf(set.JoinPage),
 		},
 		FetchFiles: true,
 		OnIngest:   func() { s.ingested.Add(1) },

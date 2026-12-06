@@ -440,6 +440,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			Store: i.store.Store("v2/app"), Mode: app.ModePublic, Version: version,
 			CallPeer: types.PeerID(i.device.ID()), FileDir: filepath.Join(cfg.DataDir, "files"),
 			FileFree: filexfer.FreeSpace, FileLimits: app.FileLimits{GroupOfferTTL: groupOfferTTL},
+			// the https form of space invitations: the build's join page (SPACE-WEBLINK-3)
+			JoinHost: objects.JoinPageOf(""),
 		},
 		FetchFiles: true,
 	})
