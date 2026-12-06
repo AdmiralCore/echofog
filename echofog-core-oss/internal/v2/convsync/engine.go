@@ -111,6 +111,7 @@ type Engine struct {
 	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
 	waiting []func()                  // letters that wait for a place there
 	stopped bool                      // Stop was called: nothing is checked or repeated
+	cardq   cardAsks                  // the questions to the neighbours for a card (cardask.go)
 	parked  parkedLetters             // letters that wait for the card of the anchor of their member (waiting.go)
 }
 
@@ -128,6 +129,7 @@ func New(cfg Config) (*Engine, error) {
 		aside:   make(chan struct{}, asideSends),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
 		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
+		cardq:   newCardAsks(),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -515,6 +517,14 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		return
 	}
 	dlSync("in", from, m, len(raw))
+	if a := m.GetCardAsk(); a != nil {
+		e.onCardAsk(ctx, from, pub, a)
+		return
+	}
+	if a := m.GetCardAnswer(); a != nil {
+		e.onCardAnswer(from, a)
+		return
+	}
 	e.heard(m, pub)
 	// an announcement (the older form of IHave names only numbers, and the log answers it)
 	if ih := m.GetIhave(); ih != nil && (len(ih.Event) > 0 || len(ih.Heads) > 0 || len(ih.Have) == 0) {

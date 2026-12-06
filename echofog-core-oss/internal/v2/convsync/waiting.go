@@ -117,6 +117,7 @@ func (e *Engine) retryParked() {
 		case err == nil:
 		case errors.Is(err, chat.ErrAnchorUnknown):
 			keep = append(keep, p)
+			e.askCards(p.conv, to)
 		default:
 			LogUnsent(p.node, p.pm, err)
 			if p.unsent != nil {

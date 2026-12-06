@@ -182,10 +182,9 @@ func (w *mailWorld) deliver() {
 			x := w.wired[0]
 			w.wired = w.wired[1:]
 			w.mu.Unlock()
-			for j, m := range w.ms {
+			for _, m := range w.ms {
 				if NodeOf(m.pub) == x.to && len(x.pm.GetConvSync()) > 0 {
 					m.eng.onSync(context.Background(), NodeOf(w.ms[x.from].pub), x.pm.GetConvSync())
-					_ = j
 				}
 			}
 			continue

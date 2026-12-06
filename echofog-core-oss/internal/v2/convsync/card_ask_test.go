@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
-	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // ANCHOR-CARD-ASK (1033b): a member who cannot reach the anchor of another for want of its card asks the neighbours.
@@ -115,7 +114,6 @@ func TestAForgedCardIsRejected(t *testing.T) {
 	if w.same(0, 1) || w.ms[0].eng.WaitingLetters() != 1 || w.takes == 0 {
 		t.Fatalf("the forged card was taken: same %v waiting %d takes %d", w.same(0, 1), w.ms[0].eng.WaitingLetters(), w.takes)
 	}
-	took := w.takes
 	// an answer with a good card, but nobody asked this node about it now
 	w2, node2, hs2 := askWorld(t, 3)
 	b, _ := convlog.EncodeSync(&convlog.Sync{M: &convlog.Sync_CardAnswer{CardAnswer: &convlog.CardAnswer{Conv: w2.group.ID[:], Node: node2, Hs: hs2, Card: []byte("X!")}}})
@@ -124,7 +122,6 @@ func TestAForgedCardIsRejected(t *testing.T) {
 	if w2.takes != 0 || len(w2.cardKnown) != 0 {
 		t.Fatalf("an answer nobody asked for was taken: %d", w2.takes)
 	}
-	_ = took
 }
 
 // an answer bigger than a card is not looked at
@@ -182,5 +179,3 @@ func TestQuestionsFromOnePeerAreLimited(t *testing.T) {
 		t.Fatalf("the limit did not refill: %d", w.answers)
 	}
 }
-
-var _ = (*chatpb.PersonalMessageProto)(nil)

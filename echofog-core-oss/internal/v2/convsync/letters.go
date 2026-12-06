@@ -141,6 +141,7 @@ func (e *Engine) sendLetter(c convlog.Conv, to chat.MemberAddress, pm *chatpb.Pe
 	defer cancel()
 	if err := e.cfg.Letters.SendMember(ctx, to, pm); err != nil {
 		if errors.Is(err, chat.ErrAnchorUnknown) && e.park(c, to.Node, pm, unsent) {
+			e.askCards(c, to)
 			return
 		}
 		LogUnsent(to.Node, pm, err)
@@ -224,6 +225,10 @@ func convsOf(m *convlog.Sync) [][]byte {
 		return [][]byte{m.GetEvents().GetConv()}
 	case m.GetIhave() != nil:
 		return [][]byte{m.GetIhave().GetConv()}
+	case m.GetCardAsk() != nil:
+		return [][]byte{m.GetCardAsk().GetConv()}
+	case m.GetCardAnswer() != nil:
+		return [][]byte{m.GetCardAnswer().GetConv()}
 	}
 	return nil
 }
@@ -250,6 +255,9 @@ func (e *Engine) Admits(pub [32]byte, m *chatpb.PersonalMessageProto) bool {
 		s, err := convlog.DecodeSync(raw)
 		if err != nil {
 			return false
+		}
+		if s.GetCardAsk() != nil || s.GetCardAnswer() != nil {
+			return false // a card is asked of a neighbour over a session, never in a letter
 		}
 		ids = convsOf(s)
 	}
