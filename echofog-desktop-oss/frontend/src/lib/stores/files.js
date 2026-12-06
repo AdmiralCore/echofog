@@ -6,6 +6,7 @@ import { isV2 } from './protocol.js';
 import { albumDraft, clearAlbums } from './album.js';
 import { makesAlbum } from '../album.js';
 import { onPhone } from '../platform.js';
+import { playEvent } from '../sounds.js';
 
 /**
  * File transfers by ID: { id, peer, dir: 'in'|'out', name, size, state, error, path, done, rate, stalled, created }.
@@ -20,6 +21,9 @@ let listening = false;
 
 function put(t) {
   if (!t || !t.id) return;
+  // a transfer that has just finished has a sound: a file received, or ours delivered
+  const before = get(transfers)[t.id];
+  if (t.state === 'done' && before && before.state !== 'done') playEvent(t.dir === 'in' ? 'file.received' : 'file.sent');
   transfers.update((m) => ({ ...m, [t.id]: t }));
 }
 

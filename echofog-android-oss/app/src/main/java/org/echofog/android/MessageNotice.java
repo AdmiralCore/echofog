@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.media.AudioAttributes;
+import android.net.Uri;
 
 /**
  * "New message", and nothing else: no sender, no chat, no text, on the lock screen or off it. A
@@ -20,16 +22,14 @@ final class MessageNotice {
     private MessageNotice() {}
 
     static void message(Context context) {
-        show(context, MESSAGE_ID, new NotificationChannel("messages",
-                context.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_DEFAULT),
-                R.string.new_message);
+        show(context, MESSAGE_ID, sounding(context, NoticeSounds.MESSAGES, R.string.channel_messages,
+                NotificationManager.IMPORTANCE_DEFAULT, NoticeSounds.MESSAGE_RAW), R.string.new_message);
     }
 
     /** The user is named in a chat that may be silenced: it sounds, and still says nothing of who or what. */
     static void mention(Context context) {
-        show(context, MENTION_ID, new NotificationChannel("mentions",
-                context.getString(R.string.channel_mentions), NotificationManager.IMPORTANCE_HIGH),
-                R.string.new_mention);
+        show(context, MENTION_ID, sounding(context, NoticeSounds.MENTIONS, R.string.channel_mentions,
+                NotificationManager.IMPORTANCE_HIGH, NoticeSounds.MENTION_RAW), R.string.new_mention);
     }
 
     static void request(Context context) {
@@ -40,8 +40,21 @@ final class MessageNotice {
         show(context, REQUEST_ID, quiet, R.string.new_request);
     }
 
+    /** A channel with its own sound from res/raw: the user changes it in the system's settings. */
+    private static NotificationChannel sounding(Context context, String id, int name, int importance, String raw) {
+        NotificationChannel channel = new NotificationChannel(id, context.getString(name), importance);
+        channel.setSound(Uri.parse(NoticeSounds.uri(context.getPackageName(), raw)), new AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build());
+        return channel;
+    }
+
     private static void show(Context context, int id, NotificationChannel channel, int text) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
+        for (String old : NoticeSounds.OLD) {
+            manager.deleteNotificationChannel(old); // the channels of earlier builds had the system's sound
+        }
         manager.createNotificationChannel(channel);
         PendingIntent open = PendingIntent.getActivity(context, id, new Intent(context, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);

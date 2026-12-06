@@ -15,6 +15,7 @@ cd "$here/app/src"
   main/java/org/echofog/android/CallGate.java \
   main/java/org/echofog/android/AudioRoute.java \
   main/java/org/echofog/android/Ringer.java \
+  main/java/org/echofog/android/NoticeSounds.java \
   main/java/org/echofog/android/PhraseProblem.java \
   main/java/org/echofog/android/PhraseQuiz.java \
   main/java/org/echofog/android/Sealing.java \

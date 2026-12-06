@@ -2077,6 +2077,32 @@ public final class HostTests {
         });
     }
 
+    /** The sounds of the notification channels: ids that are new, files that exist, an address the system can play. */
+    private static void noticeSoundTests() {
+        test("notice sounds: a channel keeps its sound, so the ids are new and the old ones are removed", () -> {
+            same(NoticeSounds.MESSAGES, "messages_v2", "messages");
+            same(NoticeSounds.MENTIONS, "mentions_v2", "mentions");
+            same(NoticeSounds.RING, "ring_v2", "ring");
+            for (String id : new String[] {NoticeSounds.MESSAGES, NoticeSounds.MENTIONS, NoticeSounds.RING}) {
+                for (String old : NoticeSounds.OLD) {
+                    check(!old.equals(id), "an old id is reused: " + id);
+                }
+            }
+            same(NoticeSounds.OLD.length, 3, "old ids");
+        });
+        test("notice sounds: the address of a raw resource and the file behind it", () -> {
+            same(NoticeSounds.uri("org.echofog.android", "ef_ring"), "android.resource://org.echofog.android/raw/ef_ring", "uri");
+            for (String raw : new String[] {NoticeSounds.MESSAGE_RAW, NoticeSounds.MENTION_RAW, NoticeSounds.RING_RAW}) {
+                java.io.File wav = new java.io.File("main/res/raw/" + raw + ".wav");
+                check(wav.isFile() && wav.length() > 5000, "no sound file for " + raw);
+                check(raw.equals(raw.toLowerCase(java.util.Locale.ROOT)) && !raw.contains("."), "a resource name: " + raw);
+            }
+        });
+        test("notice sounds: a ring vibrates with a pause first", () -> {
+            check(NoticeSounds.RING_VIBRATION.length >= 2 && NoticeSounds.RING_VIBRATION[0] == 0, "the pattern starts with a pause");
+        });
+    }
+
     public static void main(String[] args) {
         linkTests();
         callTests();
@@ -2097,6 +2123,7 @@ public final class HostTests {
         blobTests();
         backTests();
         fileTests();
+        noticeSoundTests();
         System.out.println(failures == 0 ? "OK" : failures + " failure(s)");
         System.exit(failures == 0 ? 0 : 1);
     }

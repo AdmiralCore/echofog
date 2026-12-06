@@ -1,6 +1,6 @@
 import { writable, get } from 'svelte/store';
 import { App } from '../api.js';
-import { soundSettings } from '../sounds.js';
+import { soundSettings, playEvent } from '../sounds.js';
 import { me } from './session.js';
 import { messages, activeId, muted } from './chats.js';
 import { soundFor, soundOk, newReactions, createGate, mayPlay, MAX_BYTES, PACK_TTL_MS } from '../soundreact.js';
@@ -132,7 +132,11 @@ export function bindReactionSounds() {
     for (const [id, reactions] of next) {
       if (!seen.has(id)) continue; // a message that came in with its reactions is not a new reaction
       for (const r of newReactions(seen.get(id), reactions)) {
-        playReaction(group, r.emoji, r.by === self ? 'self' : r.by, { chatId: chat });
+        const mine = r.by === self;
+        // a reaction with a sound of the group plays it; any other new reaction of someone else has a soft sound of its own
+        playReaction(group, r.emoji, mine ? 'self' : r.by, { chatId: chat }).then((played) => {
+          if (!played && !mine && !get(muted).has(chat)) playEvent('chat.reaction', { quiet: true });
+        });
       }
     }
     seen = next;
