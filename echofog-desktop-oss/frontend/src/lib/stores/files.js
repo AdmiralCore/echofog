@@ -108,6 +108,20 @@ export async function sendAlbum(caption) {
   albumDraft.set(null);
   await act(() => App.SendPickedAlbum(...target(d.conv), d.channel, d.thread, d.files.map((f) => f.token), caption.trim()));
 }
+/** Sends the files another app shared to the chat, one by one: the host names the next, copies it and asks. Returns how many
+ *  went; it stops at the first that did not (no more, or the user said no). */
+export async function sendShared(conv, count) {
+  let sent = 0;
+  for (let i = 0; i < count; i++) {
+    const r = conv.kind === 'group'
+      ? await postInGroup(conv, () => App.SendSharedGroupFile(conv.groupId, '', ''))
+      : await act(() => App.SendSharedFile(conv.pubKey));
+    if (!r) break;
+    sent++;
+  }
+  return sent;
+}
+
 /** Offers files dropped on the chat (in a group, where pickAndSend posts). The window never sends a path: Go asks the
  *  user in its own dialog and hands back a one-time number per file (SEC-WV-1, app_filetickets.go); a no sends nothing. */
 export async function sendPaths(conv, paths, channel = '', thread = '') {

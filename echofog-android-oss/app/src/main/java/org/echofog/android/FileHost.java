@@ -66,6 +66,26 @@ final class FileHost {
         }
     }
 
+    /**
+     * The next file another app shared goes to the chat the page named: read from its address now, copied into the outbox,
+     * asked about like a chosen file. The address is forgotten once it is taken. Called on the main thread.
+     */
+    void pickShared(ShareIn shares, boolean group, String id, Bridge.Pick pick) {
+        if (picking != null || saving != null) {
+            pick.no(text(R.string.file_busy));
+            return;
+        }
+        String address = shares.nextFile();
+        if (address == null) {
+            pick.none(); // all of them went
+            return;
+        }
+        picking = pick;
+        this.group = group;
+        this.chat = id;
+        copyChosen(Uri.parse(address));
+    }
+
     /** Called on the main thread. */
     void save(String id, Bridge.Pick pick) {
         if (picking != null || saving != null) {

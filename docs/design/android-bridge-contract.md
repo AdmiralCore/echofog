@@ -120,6 +120,7 @@ only as 1–64 of `A-Z a-z 0-9 _ -`.
 - `backends_v2_file.go`: AcceptFile, CancelFile, DeclineFile, ListFileTransfers,
   OpenTransferFile→FileTransferPath, PickAndSendFile→SendFile, PickAndSendGroupFile→SendGroupFile,
   SendPickedFile→SendFile, SendPickedGroupFile→SendGroupFile, ShowTransferFile→FileTransferPath
+  SendSharedFile→SendFile, SendSharedGroupFile→SendGroupFile (files another app shared: the host names the next one it kept, copies it into the outbox, asks; TakeShare / DropShare are the host's own and give the window the text and the count only, never an address)
 - `app_album.go`: PickFiles, SendPickedAlbum→SendAlbum/SendGroupAlbum, TransferPicture→FileTransferPath
 - `backends_v2_group.go`: AddGroupMember, ChatCategoriesSetup, ChatChannelMove, ChatChannelPlace,
   ChatChannelRemove, ChatChannelSave, ChatChannels, ChatGroupPhoto, ChatMainChannel, ChatMainChannelSave,

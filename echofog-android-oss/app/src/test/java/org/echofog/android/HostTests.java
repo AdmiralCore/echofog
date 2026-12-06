@@ -1008,7 +1008,7 @@ public final class HostTests {
             check(!in.offer("android.intent.action.SEND", "", Arrays.asList("file:///data/data/org.echofog.android/x")), "a file: address is the app's own ground");
             same(in.summary(), "null", "nothing waits");
             check(in.offer("android.intent.action.SEND_MULTIPLE", "caption \"q\"\n", Arrays.asList("content://a/1", "http://x/2", "content://b/3")), "taken");
-            same(in.summary(), "{\"text\":\"caption \\\"q\\\"\n\",\"files\":2}", "the page is told the text and the count, never an address");
+            same(in.summary(), "{\"text\":\"caption \\\"q\\\"\\n\",\"files\":2}", "the page is told the text and the count, never an address");
         });
 
         test("the files of a share come out one by one, once, and drop forgets them", () -> {

@@ -98,6 +98,14 @@ final class Bridge {
         }
 
         /**
+         * The page names the chat that gets the next file another app shared (PHONE-SHARE-IN-1). The host takes the next
+         * address it kept, copies the file, asks, and answers; none() means no file is left or the user said no.
+         */
+        default void pickShared(boolean group, String id, Pick pick) {
+            pick.no("files are not here");
+        }
+
+        /**
          * The page wants to keep a received file where the user chooses (the transfer id). The host asks the core
          * where the file lies, lets the user choose the place and copies; none() means done or cancelled.
          */
@@ -248,7 +256,11 @@ final class Bridge {
             return;
         }
         if ("PickAndSendFile".equals(method) || "PickAndSendGroupFile".equals(method)) {
-            pickFile("PickAndSendGroupFile".equals(method), page, id, args);
+            pickFile("PickAndSendGroupFile".equals(method), false, page, id, args);
+            return;
+        }
+        if ("SendSharedFile".equals(method) || "SendSharedGroupFile".equals(method)) {
+            pickFile("SendSharedGroupFile".equals(method), true, page, id, args);
             return;
         }
         if ("ExportLogs".equals(method) || "SaveConnectionReport".equals(method)) {
@@ -324,7 +336,7 @@ final class Bridge {
      * The page wants to send a file: the host lets the user choose and copies it; only the name of the copy is told
      * to the core, by the command the page cannot call.
      */
-    private void pickFile(boolean group, Page page, String id, String args) {
+    private void pickFile(boolean group, boolean shared, Page page, String id, String args) {
         Matcher m = (group ? PICK_SPACE : PICK_CONTACT).matcher(args);
         if (!m.matches()) {
             err(page, id, UNREAD);
@@ -335,7 +347,7 @@ final class Bridge {
                 ? "\"group\":\"" + chat + "\",\"channel\":\"" + m.group(2) + "\",\"thread\":\"" + m.group(3) + "\""
                 : "\"contact\":\"" + chat + "\"";
         AtomicBoolean answered = new AtomicBoolean();
-        host.pickFile(group, chat, new Pick() {
+        Pick pick = new Pick() {
             @Override
             public void file(String rel) {
                 if (!answered.compareAndSet(false, true)) {
@@ -361,7 +373,12 @@ final class Bridge {
                     err(page, id, text);
                 }
             }
-        });
+        };
+        if (shared) {
+            host.pickShared(group, chat, pick);
+        } else {
+            host.pickFile(group, chat, pick);
+        }
     }
 
     /** The host's answer about a call of the page: it counts once. */

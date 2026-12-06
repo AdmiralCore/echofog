@@ -2,6 +2,11 @@
 export default {
   en: {
     'android.connTitle': 'Stay connected',
+    'share.title': 'Send to',
+    'share.search': 'Search chats',
+    'share.files': '{n} files',
+    'share.empty': 'No chats',
+    'share.close': 'Cancel',
     'android.stayBanner': 'In the background messages do not arrive.',
     'android.stayBannerAction': 'Turn on',
     'call.phone.unnamed': 'A contact without a name',
@@ -20,6 +25,11 @@ export default {
   },
   ru: {
     'android.connTitle': 'Держать связь',
+    'share.title': 'Кому отправить',
+    'share.search': 'Поиск по чатам',
+    'share.files': 'Файлов: {n}',
+    'share.empty': 'Нет чатов',
+    'share.close': 'Отмена',
     'android.stayBanner': 'В фоне сообщения не приходят.',
     'android.stayBannerAction': 'Включить',
     'call.phone.unnamed': 'Контакт без имени',

@@ -64,6 +64,7 @@ public final class MainActivity extends Activity {
     private boolean portSent;
     private boolean askingAboutLink;
     private AlertDialog consent; // the question about staying connected, while it is shown
+    private final ShareIn shares = new ShareIn(); // what another app shared, until the window has sent or dropped it
     private final LinkIntent startLink = new LinkIntent(); // an echofog:// link another app opened, for the window
     private boolean askForSettings; // opened from the system's page of the app
     private boolean askedToNotify;
@@ -90,6 +91,7 @@ public final class MainActivity extends Activity {
         askForSettings = state == null && Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction());
         if (state == null && !fromHistory(getIntent())) {
             startLink.offer(getIntent().getAction(), getIntent().getDataString());
+            takeShare(getIntent());
         }
 
         WebView.setWebContentsDebuggingEnabled(
@@ -220,10 +222,43 @@ public final class MainActivity extends Activity {
             askForSettings = true; // onResume follows
         }
         setIntent(intent);
+        if (!fromHistory(intent) && takeShare(intent) && page != null) {
+            // the window is open (and unlocked, or it has no listener and takes the share at its start)
+            page.post(Bridge.event("{\"event\":\"share:in\",\"data\":null}"));
+        }
         if (!fromHistory(intent) && startLink.offer(intent.getAction(), intent.getDataString()) && page != null) {
             // the window is open: it takes the link now and drops the host's copy (bridge.js)
             page.post(Bridge.event("{\"event\":\"link:open\",\"data\":\"" + LinkIntent.of(intent.getAction(), intent.getDataString()) + "\"}"));
         }
+    }
+
+    /** Keeps what another app shared (ACTION_SEND / SEND_MULTIPLE): the text and the addresses of its content. */
+    @SuppressWarnings({"deprecation", "unchecked"})
+    private boolean takeShare(Intent intent) {
+        String action = intent.getAction();
+        if (!ShareIn.SEND.equals(action) && !ShareIn.SEND_MULTIPLE.equals(action)) {
+            return false;
+        }
+        java.util.List<String> uris = new java.util.ArrayList<>();
+        try {
+            if (ShareIn.SEND.equals(action)) {
+                Object one = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (one instanceof Uri) {
+                    uris.add(one.toString());
+                }
+            } else {
+                java.util.ArrayList<Uri> many = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (many != null) {
+                    for (Uri u : many) {
+                        uris.add(u == null ? null : u.toString());
+                    }
+                }
+            }
+        } catch (RuntimeException e) {
+            // an extra of a kind this app cannot read: nothing of it is taken
+        }
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        return shares.offer(action, text == null ? null : text.toString(), uris);
     }
 
     /** An activity brought back from the recents list gets its old intent again: that link was asked about already. */
@@ -410,6 +445,13 @@ public final class MainActivity extends Activity {
             case "voice.done":
                 voice.done(reply);
                 break;
+            case "share.start":
+                reply.ok(shares.summary()); // text and count only; kept until the window drops it
+                break;
+            case "share.drop":
+                shares.drop();
+                reply.ok("null");
+                break;
             case "link.start":
                 reply.ok("\"" + startLink.take() + "\""); // plain ASCII without quotes (LinkIntent), or ""
                 break;
@@ -537,6 +579,11 @@ public final class MainActivity extends Activity {
             @Override
             public void pickFile(boolean group, String id, Bridge.Pick pick) {
                 files().pick(group, id, pick);
+            }
+
+            @Override
+            public void pickShared(boolean group, String id, Bridge.Pick pick) {
+                files().pickShared(shares, group, id, pick);
             }
 
             @Override
