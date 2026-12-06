@@ -61,6 +61,9 @@ var screenNames = map[string]int{
 	// calls of two (E19-CALL-CORE-1)
 	"InviteToCall": 1, "JoinRoom": 2, "SubmitCallAnswer": 1, "LeaveRoom": 0, "GetCallSlots": 0, "GetCallRoster": 0,
 	"RequestCallKeyframe": 1, "RestartCallBridge": 0, "RebuildCallBridge": 0,
+	// calls of groups and voice rooms (PHONE-GROUP-CALL-1)
+	"StartGroupCall": 1, "StartRoomCall": 2, "ActiveGroupCall": 1, "KeepGroupCallAlive": 3, "KeepRoomCallAlive": 4,
+	"EndGroupCall": 2, "EndRoomCall": 3, "LeaveRoomCall": 3, "ChatVoiceRoster": 2,
 	// the own profile in the spaces and who may add this account from them
 	"SetOwnProfile": 2, "AllowContactFromSpaces": 0, "SetAllowContactFromSpaces": 1, "AddContactFromSpace": 2,
 }
@@ -78,7 +81,7 @@ func TestTheAllowListIsTheDesktopNames(t *testing.T) {
 	}
 	// what takes or gives a phrase, a key or a password is not there, and neither is the short screen
 	for _, n := range []string{"Register", "Recover", "Login", "Logout", "Lock", "DeleteProfile", "CreateAccount",
-		"NewMnemonic", "DeleteGroup", "PickAndSendGroupFile", "GroupFileSave", "PutGroupLookFile", "StartGroupCall", "PhoneSelf", "PhoneContacts", "PhoneAddContact", "PhoneContactLink", "PhoneHistory", "PhoneSend"} {
+		"NewMnemonic", "DeleteGroup", "PickAndSendGroupFile", "GroupFileSave", "PutGroupLookFile", "StartWhisper", "PhoneSelf", "PhoneContacts", "PhoneAddContact", "PhoneContactLink", "PhoneHistory", "PhoneSend"} {
 		if _, err := Call(n, `[]`); !errors.Is(err, bridge.ErrNotAllowed) {
 			t.Errorf("Call(%s) = %v, want ErrNotAllowed", n, err)
 		}

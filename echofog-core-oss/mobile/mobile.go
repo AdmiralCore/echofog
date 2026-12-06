@@ -444,6 +444,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			JoinHost: objects.JoinPageOf(""),
 		},
 		FetchFiles: true,
+		VoiceRooms: true, // who is in a voice room: the calls tell it (PHONE-GROUP-CALL-1)
 	})
 	if err != nil {
 		return fmt.Errorf("mobile: %w", err)

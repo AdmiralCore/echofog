@@ -2,7 +2,6 @@
 // Android yet" is not shown (E19-5). Take a name out of the list when the phone learns it.
 export const NOT_ON_PHONE = [
   'videoCall', // a call with the camera
-  'groupCall', // calls of groups and voice rooms
   'fileStore', // keeping a received file out of the clean-up
   'saved', // saved messages, a message saved as a file
   'notify', // the notification settings of a chat
@@ -39,12 +38,6 @@ export const NAMES_NOT_ON_PHONE = split({
     'GetStreamQualities ListScreenSources NativeScreenAvailable NativeScreenStats ReturnStreamLive ' +
     'RewindStreamBack SaveStreamLog SendClipToChat StartNativeScreen StartNativeScreenAudio StartStream ' +
     'StopScreenShare StreamRewindStatus UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream',
-  groupCall:
-    'ActiveGroupCall DoorAdmit DoorDismiss DoorKnockCancel DoorWaiting EndGroupCall EndRoomCall ' +
-    'GroupAvatarPose GroupAvatars KeepGroupCallAlive KeepRoomCallAlive LeaveRoomCall RollDice ' +
-    'SendRoomDanmaku SendRoomScrawl SetDiceParticipation SetRoomSwitch SetRoomThrows SetWhisperLine ' +
-    'SetWhisperReceiveState StageGive StageHand StageInfo StageSetMode StageTake StartDoorRoomCall ' +
-    'StartGroupCall StartRoomCall StartWhisper StopWhisper ThrowRoomReaction WhisperActive',
   fileStore:
     'PinFile',
   saved:
@@ -99,7 +92,12 @@ export const NAMES_NOT_ON_PHONE = split({
     // files dropped on the window
     'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
   later:
-    'ChatVoiceRoster GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
+    // calls of groups and voice rooms work (PHONE-GROUP-CALL-1); the door of a room, the stage, whispers, dice, reactions and
+    // drawings of a room stay closed
+    'DoorAdmit DoorDismiss DoorKnockCancel DoorWaiting GroupAvatarPose GroupAvatars RollDice SendRoomDanmaku SendRoomScrawl ' +
+    'SetDiceParticipation SetRoomSwitch SetRoomThrows SetWhisperLine SetWhisperReceiveState StageGive StageHand StageInfo ' +
+    'StageSetMode StageTake StartDoorRoomCall StartWhisper StopWhisper ThrowRoomReaction WhisperActive ' +
+    'GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
     'AchievementsHidden AddRelay BuildDevReport ' +
     'ChatAchievements ChatWrapped ClearMediaCache ' +
     'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText PickFiles SendPickedAlbum ' +

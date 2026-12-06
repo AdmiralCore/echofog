@@ -3,8 +3,10 @@ package mobile
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/netip"
 	"regexp"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -142,7 +144,7 @@ func (i *instance) callMethods() map[string]any {
 		err = do(func(b *v2api.CallBackend) (err error) { sdp, err = f(b); return err })
 		return sdp, err
 	}
-	return map[string]any{
+	m := map[string]any{
 		"InviteToCall": func(peer string) (v2api.CallInvite, error) {
 			b, err := on()
 			if err != nil {
@@ -196,4 +198,64 @@ func (i *instance) callMethods() map[string]any {
 		"RestartCallBridge": func() (string, error) { return offer((*v2api.CallBackend).RestartCallBridge) },
 		"RebuildCallBridge": func() (string, error) { return offer((*v2api.CallBackend).RebuildCallBridge) },
 	}
+	maps.Copy(m, i.groupCallMethods())
+	return m
 }
+
+// groupCallMethods are the names of the calls of a group and of its voice rooms (PHONE-GROUP-CALL-1): the
+// group's side of a call (who rings, who is in, the keep-alive, the end) is the core's; the media is the same
+// path as a call of two (JoinRoom). The door of a room, the stage, whispers, dice and reactions stay closed.
+func (i *instance) groupCallMethods() map[string]any {
+	ctx := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.Background(), groupCallWait)
+	}
+	info := func(c app.GroupCallInfo, err error) (v2api.GroupCall, error) {
+		if err != nil {
+			return v2api.GroupCall{}, userError(err)
+		}
+		return v2api.GroupCallFrom(c), nil
+	}
+	only := func(f func(context.Context) error) error {
+		c, cancel := ctx()
+		defer cancel()
+		return userError(f(c))
+	}
+	return map[string]any{
+		"StartGroupCall": func(group string) (v2api.GroupCall, error) {
+			c, cancel := ctx()
+			defer cancel()
+			return info(i.app.StartGroupCall(c, group))
+		},
+		"StartRoomCall": func(group, room string) (v2api.GroupCall, error) {
+			c, cancel := ctx()
+			defer cancel()
+			return info(i.app.StartRoomCall(c, group, room))
+		},
+		"ActiveGroupCall": func(group string) *v2api.GroupCall {
+			c, ok := i.app.ActiveGroupCall(group, "")
+			if !ok {
+				return nil // the window reads null as "nobody calls"
+			}
+			g := v2api.GroupCallFrom(c)
+			return &g
+		},
+		"KeepGroupCallAlive": func(group, callID, coordinator string) error {
+			return only(func(c context.Context) error { return i.app.KeepGroupCallAlive(c, group, "", callID, coordinator) })
+		},
+		"KeepRoomCallAlive": func(group, room, callID, coordinator string) error {
+			return only(func(c context.Context) error { return i.app.KeepGroupCallAlive(c, group, room, callID, coordinator) })
+		},
+		"EndGroupCall": func(group, callID string) error {
+			return only(func(c context.Context) error { return i.app.EndGroupCall(c, group, "", callID) })
+		},
+		"EndRoomCall": func(group, room, callID string) error {
+			return only(func(c context.Context) error { return i.app.EndGroupCall(c, group, room, callID) })
+		},
+		"LeaveRoomCall": func(group, room, callID string) error {
+			return only(func(c context.Context) error { return i.app.LeaveRoomCall(c, group, room, callID) })
+		},
+	}
+}
+
+// groupCallWait bounds one call of the group's side: it writes to the log and tells the members.
+const groupCallWait = 20 * time.Second
