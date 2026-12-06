@@ -59,8 +59,8 @@ func newTwoRelays(t *testing.T, calleeCfg func(*node.Config)) *twoRelays {
 	return w
 }
 
-// killRelay ends the relay that carried the CONNECT: both clients lose their lines to it.
-func (w *twoRelays) killRelay(t *testing.T) (other int) {
+// usedRelay is the relay that carried the CONNECT.
+func (w *twoRelays) usedRelay(t *testing.T) int {
 	t.Helper()
 	used := -1
 	for i, r := range w.relays {
@@ -71,6 +71,13 @@ func (w *twoRelays) killRelay(t *testing.T) (other int) {
 	if used < 0 {
 		t.Fatal("no relay took the CONNECT")
 	}
+	return used
+}
+
+// killRelay ends the relay that carried the CONNECT: both clients lose their lines to it.
+func (w *twoRelays) killRelay(t *testing.T) (other int) {
+	t.Helper()
+	used := w.usedRelay(t)
 	for _, p := range w.lines[used] {
 		_ = p.Server.Close()
 	}
