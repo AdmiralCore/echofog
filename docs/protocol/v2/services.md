@@ -1605,7 +1605,9 @@ event may carry `lane` (field 14): 8 bytes, the front of the writing device's id
 non-empty `lane` is appended to the signed bytes after `prev` as the ASCII bytes "lane" and then the
 lane, length-prefixed; an empty one adds nothing; any other length than 0 or 8 is refused. An event
 without it is in **lane 0**. A device writes in its lane while the account's device list holds more
-than one device, and in lane 0 otherwise. A device the list does not hold does not write.
+than one device. Having done so once, and from the start when it was linked to the account, it never
+goes back to lane 0, whatever the list says later; a device that was never one of several writes in
+lane 0. A device the list does not hold does not write.
 
 **Per (author, lane):** `seq`, the chain `prev` continues, the numbers of the version vector, the
 tips and the fingerprint, and what makes a fork (two events of one writer under one number or with

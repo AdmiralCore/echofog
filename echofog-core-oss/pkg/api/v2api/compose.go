@@ -341,13 +341,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)
 	}
-	laneID := dev.ID()
-	eng.Log().SetLane(func() []byte { // an account on several devices: each writes in its own lane (services.md §10.1)
-		if rt.DeviceRole().Devices > 1 {
-			return laneID[:8]
-		}
-		return nil
-	})
+	// an account on several devices: each writes in its own lane (services.md §10.1)
+	eng.Log().SetLane(deviceLane(st.Store(DeviceLaneNS), func() int { return rt.DeviceRole().Devices }, dev.ID()))
 	eng.Log().SetWriteGuard(func() error { // a device the account's list does not hold only reads
 		if role := rt.DeviceRole(); role.Writer || role.Listed {
 			return nil
