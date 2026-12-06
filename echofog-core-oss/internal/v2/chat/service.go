@@ -9,6 +9,7 @@ import (
 	"errors"
 	"log/slog"
 	mrand "math/rand/v2"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -232,7 +233,11 @@ type Service struct {
 	// boxedStart: accounts whose session start was left in a mailbox, until when (call.go)
 	boxedStart map[[32]byte]int64
 	receiptN   int
-	seq        uint64
+	// catch-up of spaces: how many, for each account, and their bytes (accounting.go)
+	bulkN     int
+	bulkPeer  map[[32]byte]int
+	bulkBytes int
+	seq       uint64
 }
 
 type failure struct {
@@ -266,13 +271,15 @@ type item struct {
 	ForceInit bool     `json:"force_init,omitempty"`
 	Control   bool     `json:"control,omitempty"`
 	Receipt   bool     `json:"receipt,omitempty"`
-	Wire      bool     `json:"wire,omitempty"`  // the wire of another service, not a letter of a person
-	Sync      bool     `json:"sync,omitempty"`  // a sync of conversations: no letter of a person either
-	Created   int64    `json:"created"`         // unix seconds
-	Seq       uint64   `json:"seq"`             // order of sending, so that messages made in one instant keep it
-	Init      bool     `json:"init,omitempty"`  // its envelope starts the chat session with the device
-	Boxed     []byte   `json:"boxed,omitempty"` // the mark of the envelope that is in the mailbox
+	Wire      bool     `json:"wire,omitempty"`   // the wire of another service, not a letter of a person
+	Sync      bool     `json:"sync,omitempty"`   // a sync of conversations: no letter of a person either
+	Created   int64    `json:"created"`          // unix seconds
+	Seq       uint64   `json:"seq"`              // order of sending, so that messages made in one instant keep it
+	Init      bool     `json:"init,omitempty"`   // its envelope starts the chat session with the device
+	Boxed     []byte   `json:"boxed,omitempty"`  // the mark of the envelope that is in the mailbox
+	Urgent    bool     `json:"urgent,omitempty"` // what a window says now (an announcement of a call): it is not held back by the pace
 	acct      int      // bytes counted for it while it is active, 0 when it is not counted
+	acctBulk  bool     // counted as catch-up of a space (accounting.go)
 	trying    bool     // an attempt is at work on it; tried is s.ways when it began
 	tried     uint64
 	way       chan struct{} // s.wayc when the attempt began: closed when a way came since
@@ -332,7 +339,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		return nil, errors.New("chat: Crypto, Dir, Link, Store and Now are required")
 	}
 	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers), spaces: make(chan struct{}, spaceWorkers),
-		perPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
+		perPeer: map[[32]byte]int{}, bulkPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
 	var after []byte
 	for {
@@ -437,6 +444,9 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
 		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
+	// a call and the word of a window go ahead of the pace; any other wire (a forward, an album, a voice message) is
+	// counted in it like a letter
+	it.Urgent = strings.HasPrefix(msg.GetMetadata(), "fogcall2:")
 	if roomAnnouncement(msg.GetMetadata()) {
 		it.Until = now.Add(roomLife).UnixNano()
 	}
