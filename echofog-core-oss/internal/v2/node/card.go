@@ -289,6 +289,17 @@ func (a introAddresses) Addresses(peer [32]byte) chat.PeerAddresses {
 	return out
 }
 
+// AddressesOf implements chat.DeviceAddresses: the queue a device of the account announced.
+func (a introAddresses) AddressesOf(peer, device [32]byte) (chat.PeerAddresses, bool) {
+	if a.announced == nil {
+		return chat.PeerAddresses{}, false
+	}
+	if t, ok := a.announced.Get(chat.MailDeviceKey(peer, device)); ok {
+		return chat.PeerAddresses{Private: []chat.MailTarget{t}}, true
+	}
+	return chat.PeerAddresses{}, false
+}
+
 // targets is a queue on each anchor of its account, the anchor the reference names first. An anchor
 // whose card the node lacks is asked for and named by its node ID: a deposit into it fails with
 // ErrAnchorUnknown and is tried again.

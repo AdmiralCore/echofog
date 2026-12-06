@@ -185,3 +185,33 @@ func TestACopyIsNotPutIntoTheQueueOfTheAccount(t *testing.T) {
 		t.Fatalf("%d envelopes in the queue of the account, want that of the first device only", n)
 	}
 }
+
+// The second device confirms while the first is away: the message is delivered, and the envelope of
+// the first is still looked after in its own queue.
+func TestTheConfirmationOfOneDeviceDoesNotStopTheEnvelopeOfAnother(t *testing.T) {
+	w, a, b1, b2, m, _ := twoDeviceWorld(t)
+	w.down[b1.self.Device] = true
+	id := w.send(a, b1, "the second answers")
+	w.later(a, 0)
+	w.later(a, 0)
+	if got := b2.texts(); len(got) != 1 {
+		t.Fatalf("the online device got %v", got)
+	}
+	if st, _ := a.svc.Status(id); st != StateDelivered {
+		t.Fatalf("status %v", st)
+	}
+	n := len(m.at(1))
+	if n != 1 {
+		t.Fatalf("%d envelopes in the queue of the device that is away", n)
+	}
+	w.later(a, 25*time.Hour)
+	if len(m.at(1)) != n+1 {
+		t.Fatalf("the envelope of the first device was given up: %d deposits", len(m.at(1)))
+	}
+	if st := b1.svc.Receive(context.Background(), m.at(1)[0]); st != chatpb.StatusOK {
+		t.Fatalf("the first device: %d", st)
+	}
+	if a.delivered[id] != 1 {
+		t.Fatalf("told delivered %d times", a.delivered[id])
+	}
+}
