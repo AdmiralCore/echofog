@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -18,7 +20,10 @@ import (
 // device list under the key "devices".
 const PublishNamespace = "v2/publish"
 
-const devicesKey = "devices"
+const devicesKey = DeviceListKey
+
+// DeviceListKey is the record of the signed device list in the store of PublishNamespace.
+const DeviceListKey = "devices"
 
 // deviceListRenewBefore is how long before the end of its lifetime the device list is issued
 // again (objects.md §6: republished when less than 10 days remain).
@@ -253,6 +258,57 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 	return raw, nil
 }
 
+// AddLinkedDevice puts a device that is being linked (devlink) into the account's device list, as a device that is not the
+// primary one, and publishes the list. It returns the list the new device is to hold. Only the device that is the primary one
+// does this; the list read–modify–write rule of MULTIDEVICE-1 applies (nothing is dropped, the number rises).
+func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
+	if !r.DeviceRole().Primary {
+		return nil, ErrNotPrimary
+	}
+	k, err := keys.Parse(key)
+	if err != nil {
+		return nil, err
+	}
+	d := &r.devList
+	d.mu.Lock()
+	now := r.clock.Now()
+	cur, err := r.deviceListLocked(now, false)
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	known, err := objects.VerifyDeviceList(cur, now)
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	raw, err := r.cfg.Account.IssueDeviceListFor(known, k, now, false)
+	if err == nil && !bytes.Equal(raw, cur) {
+		if r.cfg.Store != nil {
+			err = r.cfg.Store.Store(PublishNamespace).Put([]byte(devicesKey), raw)
+		}
+		if err == nil {
+			d.raw = raw
+			if r.cardBook != nil {
+				if dl, verr := objects.VerifyDeviceList(raw, now); verr == nil {
+					_ = r.cardBook.AddDeviceList(dl)
+				}
+			}
+		}
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if cl := r.DHT(); cl != nil && r.listed() {
+		cl.PublishNow()
+	}
+	return raw, nil
+}
+
+// ErrNotPrimary refuses to link a device from one that is not the primary device of the account.
+var ErrNotPrimary = errors.New("node: only the primary device links another one")
+
 // ErrNotCaughtUp refuses to make this device the primary one before its log has reached the head of the primary device.
 var ErrNotCaughtUp = errors.New("node: this device has not caught up with the primary device")
 
@@ -263,4 +319,38 @@ func (r *Runtime) SetCaughtUpCheck(f func() bool) {
 		return
 	}
 	r.caughtUp.Store(&f)
+}
+
+// DeviceInfo is a device of the account as the list names it.
+type DeviceInfo struct {
+	Key     []byte
+	Label   string
+	Added   time.Time
+	Primary bool
+	This    bool
+}
+
+// AccountDevices lists the devices of the account by the newest list this node knows, this one first.
+func (r *Runtime) AccountDevices() []DeviceInfo {
+	now := r.clock.Now()
+	raw, err := r.currentDeviceList(now)
+	if err != nil {
+		return nil
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return nil
+	}
+	me := r.cfg.Device.Public()
+	var out []DeviceInfo
+	for _, d := range dl.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil {
+			continue
+		}
+		out = append(out, DeviceInfo{Key: k, Label: d.GetLabel(), Added: time.Unix(int64(d.GetAdded()), 0),
+			Primary: d.GetFlags()&objects.DevicePrimary != 0, This: k.Equal(me)})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].This && !out[j].This })
+	return out
 }

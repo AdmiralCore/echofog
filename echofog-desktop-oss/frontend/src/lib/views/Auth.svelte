@@ -15,8 +15,10 @@
   import Tabs from '../components/ui/Tabs.svelte';
   import Checkbox from '../components/ui/Checkbox.svelte';
   import Badge from '../components/ui/Badge.svelte';
+  import LinkNewDevice from '../components/LinkNewDevice.svelte';
   import { t, lang, locale, LANGUAGES } from '../i18n/index.js';
   import { features, loadFeatures } from '../features.js';
+  import { offers } from '../platform.js';
 
   let password = '';
   let confirm = '';
@@ -96,7 +98,7 @@
 
   // the create / restore switch is a Tabs control: it follows the screen and changes it
   let tab = 'create';
-  $: if ($screen === 'create' || $screen === 'restore') tab = $screen;
+  $: if ($screen === 'create' || $screen === 'restore' || $screen === 'link') tab = $screen;
   const onTab = (e) => go(e.detail);
 
   // focus the first text field of a step when it appears
@@ -223,12 +225,15 @@
         <Button variant="ghost" size="sm" on:click={() => go('restore')}>{$t('auth.forgotPassword')}</Button>
       </div>
 
-    {:else if $screen === 'create' || $screen === 'restore'}
+    {:else if $screen === 'create' || $screen === 'restore' || $screen === 'link'}
       <Tabs variant="segment" label={$t('auth.newOrExisting')} bind:value={tab} on:change={onTab}
-        items={[{ id: 'create', label: $t('auth.newIdentity') }, { id: 'restore', label: $t('auth.recoveryPhrase') }]} />
+        items={[{ id: 'create', label: $t('auth.newIdentity') }, { id: 'restore', label: $t('auth.recoveryPhrase') }, ...(offers('linkGuest') ? [{ id: 'link', label: $t('auth.linkTab') }] : [])]} />
     {/if}
 
-    {#if $screen === 'create'}
+    {#if $screen === 'link'}
+      <LinkNewDevice />
+
+    {:else if $screen === 'create'}
       <div>
         <h2>{$t('auth.createTitle')}</h2>
         <p class="muted small lead">{$t('auth.createHint')}</p>

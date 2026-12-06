@@ -132,7 +132,7 @@ only as 1–64 of `A-Z a-z 0-9 _ -`.
 - `backends_v2_groupcall.go`: ActiveGroupCall, EndGroupCall, EndRoomCall, KeepGroupCallAlive, KeepRoomCallAlive,
   LeaveRoomCall, StartGroupCall, StartRoomCall
 - `backends_v2_net.go`: AcceptMessageRequest, BlockPeer, DeleteContact, DismissAllMessageRequests,
-  DismissMessageRequest, GetAccessStatus, GetDeviceState, MakeDevicePrimary,
+  DismissMessageRequest, GetAccessStatus, GetDeviceState, GetDevices, LinkDeviceScan, LinkDeviceConfirm, MakeDevicePrimary,
   GetBlockedPeers, GetContacts, GetGuardStatus, GetNetworkStatus→GetNetworkStats, JoinInvite, ParseInvite,
   RemoveJoinedPeer, RotateAccessSecret, SetAccessMode, SetContactProfile, UnblockPeer
 - `backends_v2_vpn.go`: StartVPNVia

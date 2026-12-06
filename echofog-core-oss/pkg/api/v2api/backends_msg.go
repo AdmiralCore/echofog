@@ -113,6 +113,7 @@ type Messenger interface {
 	ImportAccount(ctx context.Context, path, password string) (app.AccountImport, error)
 	AccountInvites() (int, error)
 	RevokeAccountInvites(ctx context.Context) (int, error)
+	ImportAccountPlain(ctx context.Context, raw []byte) (app.AccountImport, error)
 	SubscribeGroupEvents(fn func(app.GroupEvent)) (cancel func())
 	ActiveGroupCall(group, room string) (app.GroupCallInfo, bool)
 

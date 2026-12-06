@@ -63,6 +63,9 @@ type netBackend interface {
 	GetPeers() []dto.PeerDTO
 	GetProxySettings() (ProxyStatus, error)
 	GetDeviceState() (DeviceStateDTO, error)
+	GetDevices() ([]DeviceDTO, error)
+	LinkDeviceScan(text string) (string, error)
+	LinkDeviceConfirm(yes bool) error
 	GetRelaySettings() (RelaySettingsDTO, error)
 	MakeDevicePrimary() error
 	GetRelayStatus() (RelayStatus, error)
@@ -184,6 +187,7 @@ type groupBackend interface {
 	AccountImport(path, password string) (AccountImportInfo, error)
 	AccountInvites() (int, error)
 	AccountInvitesRevoke() (int, error)
+	AccountApplyCopy(raw []byte) (AccountImportInfo, error)
 	GroupTimeout(groupID, memberID string, minutes int) error
 	InspectGroupInvite(text string) (GroupInvitePreview, error)
 	JoinGroup(invite string) (GroupDTO, error)

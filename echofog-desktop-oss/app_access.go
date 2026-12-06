@@ -43,6 +43,33 @@ func (a *App) GetDeviceState() (api.DeviceStateDTO, error) {
 	return nodeAPI.GetDeviceState()
 }
 
+// GetDevices lists the devices of the account, this one first.
+func (a *App) GetDevices() ([]api.DeviceDTO, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return nil, errNodeNotStarted
+	}
+	return nodeAPI.GetDevices()
+}
+
+// LinkDeviceScan takes the text a new device shows in and returns the six digits to compare with its screen.
+func (a *App) LinkDeviceScan(text string) (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.LinkDeviceScan(text)
+}
+
+// LinkDeviceConfirm is the answer of the person: the digits match and this is their device (true), or not (false).
+func (a *App) LinkDeviceConfirm(yes bool) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	return nodeAPI.LinkDeviceConfirm(yes)
+}
+
 // MakeDevicePrimary makes this device the main one of the account.
 func (a *App) MakeDevicePrimary() error {
 	nodeAPI := a.getAPI()

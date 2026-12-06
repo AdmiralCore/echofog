@@ -1,6 +1,7 @@
 package v2api
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/clock"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
@@ -245,5 +247,53 @@ func TestComposeCallsTheHostsChatEvents(t *testing.T) {
 	seen.ChatEvents.Control([32]byte{3}, &chatpb.Control{})
 	if msg != 1 || status != 1 || control != 1 {
 		t.Fatalf("the host heard message %d, status %d, control %d times, want 1 each", msg, status, control)
+	}
+}
+
+// MULTIDEVICE-2B-5: through Compose, the letters of a device link reach a node that waits for a link, and only from the first sender
+// (the main device); a node that waits for none, and a second sender, get nothing of it.
+func TestComposeTakesLinkLettersOnlyForAWaitingGuestAndItsFirstSender(t *testing.T) {
+	h := newHost(t, nil)
+	var seen node.Config
+	h.cfg.OnConfig = func(c *node.Config) { seen = *c }
+	c, err := Compose(h.cfg)
+	if err != nil {
+		t.Fatalf("Compose: %v", err)
+	}
+	var n byte
+	via := func(from byte) *devlink.Outbox {
+		return &devlink.Outbox{Send: func(text string) error {
+			n++
+			return seen.ChatEvents.Message(chat.Incoming{ID: [16]byte{from, n}, From: [32]byte{from}, Stored: time.Now(),
+				Message: &chatpb.PersonalMessageProto{Text: text}})
+		}}
+	}
+	c.App.SetGuestIntroForTest(func(time.Time) ([]byte, error) { return []byte("the link of the guest"), nil })
+	var reg devlink.Registry
+
+	// no invitation yet: the letters of the main device are nobody's here
+	if c.App.TakeLinkLetter([32]byte{5}, "fogl1|x|0/1|AAAA") {
+		t.Fatal("a node that waits for no link took a letter")
+	}
+	text, err := c.App.GuestBegin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	approval, err := reg.Scan(text, via(5), time.Now()) // the main device is the first to write
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, err := c.App.GuestCode(); err != nil || code != approval.Code() {
+		t.Fatalf("the letters of the first sender did not arrive: %q %v", code, err)
+	}
+	if err := c.App.GuestMatched(true); err != nil {
+		t.Fatal(err)
+	}
+	pk := &devlink.Package{Root: bytes.Repeat([]byte{9}, 64), List: []byte("list")}
+	if err := approval.Send(via(8), pk, true, time.Now()); err != nil { // the same letters from another sender
+		t.Fatal(err)
+	}
+	if _, ok, _ := c.App.GuestReceive(); ok {
+		t.Fatal("letters of a second sender were taken")
 	}
 }

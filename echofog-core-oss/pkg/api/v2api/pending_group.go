@@ -119,6 +119,10 @@ func (PendingGroup) AccountInvitesRevoke() (int, error) { return 0, ErrNotBuilt 
 
 func (PendingGroup) AccountExport(path, password string) error { return ErrNotBuilt }
 
+func (PendingGroup) AccountApplyCopy(raw []byte) (AccountImportInfo, error) {
+	return AccountImportInfo{}, ErrNotBuilt
+}
+
 func (PendingGroup) AccountImport(path, password string) (AccountImportInfo, error) {
 	return AccountImportInfo{}, ErrNotBuilt
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -229,6 +230,9 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 				if a != nil {
 					a.OnCallSignal(in.From, s, in.Stored)
 				}
+			} else if a != nil && devlink.IsLetter(in.Message.GetText()) && a.TakeLinkLetter(in.From, in.Message.GetText()) {
+				// a service letter of a device link, for a node that waits for one (a guest): never written down or shown.
+				// On any other node the same text is an ordinary message of a stranger.
 			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
 				if _, err := a.TakeIncoming(app.WithStored(context.Background(), in.Stored), in.From, in.Message); err != nil {

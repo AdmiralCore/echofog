@@ -129,6 +129,13 @@ func DeviceRole(dl *objects.DeviceList, self keys.AKey) Role {
 // of issue, so that a restored profile that knows no list still ends above the lost one). A list that already holds self in
 // the role asked for is returned as it is: nothing is signed again.
 func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now time.Time, takeOver bool) ([]byte, error) {
+	return a.IssueDeviceListFor(known, self.Public(), now, takeOver)
+}
+
+// IssueDeviceListFor is IssueDeviceList for a device that is named by its key alone: the main device adds a device it is
+// linking (LINK) without holding any of its secrets.
+func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKey, now time.Time, takeOver bool) ([]byte, error) {
+	self := struct{ pub keys.AKey }{selfKey}
 	var entries []DeviceEntry
 	haveSelf, hasPrimary := false, false
 	if known != nil {
@@ -138,7 +145,7 @@ func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now t
 				continue
 			}
 			e := DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()}
-			if k.Equal(self.Public()) {
+			if k.Equal(self.pub) {
 				haveSelf = true
 			}
 			entries = append(entries, e)
@@ -150,10 +157,10 @@ func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now t
 			hasPrimary = hasPrimary || e.Primary
 		}
 		if haveSelf {
-			if r := DeviceRole(known, self.Public()); takeOver && r.Primary {
+			if r := DeviceRole(known, self.pub); takeOver && r.Primary {
 				others := false
 				for _, e := range entries {
-					others = others || e.Primary && !e.Key.Equal(self.Public())
+					others = others || e.Primary && !e.Key.Equal(self.pub)
 				}
 				if !others {
 					return known.Env.Raw, nil
@@ -163,11 +170,11 @@ func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now t
 	}
 	if takeOver {
 		for i := range entries {
-			entries[i].Primary = entries[i].Key.Equal(self.Public())
+			entries[i].Primary = entries[i].Key.Equal(self.pub)
 		}
 	}
 	if !haveSelf {
-		entries = append(entries, DeviceEntry{Key: self.Public(), Added: now, Primary: takeOver || !hasPrimary})
+		entries = append(entries, DeviceEntry{Key: self.pub, Added: now, Primary: takeOver || !hasPrimary})
 		if takeOver {
 			for i := range entries[:len(entries)-1] {
 				entries[i].Primary = false
@@ -177,7 +184,7 @@ func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now t
 	for len(entries) > MaxDevices {
 		drop := -1
 		for i, e := range entries {
-			if e.Primary || e.Key.Equal(self.Public()) {
+			if e.Primary || e.Key.Equal(self.pub) {
 				continue
 			}
 			if drop < 0 || e.Added.Before(entries[drop].Added) {
