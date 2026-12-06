@@ -302,6 +302,9 @@ func callEventOf(c api.IncomingCall) (string, map[string]interface{}) {
 	if c.Missed {
 		event = "call:missed"
 	}
+	if c.Elsewhere {
+		event = "call:elsewhere"
+	}
 	return event, map[string]interface{}{
 		"callId":      c.CallID,
 		"coordinator": c.Coordinator,

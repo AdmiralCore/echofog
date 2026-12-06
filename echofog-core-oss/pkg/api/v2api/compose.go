@@ -224,6 +224,12 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
 			a := getApp()
+			if a != nil {
+				// a copy or a word of another device of this account: the app's own business, nobody else's
+				if own, err := a.TakeFromOwnDevice(context.Background(), in); own {
+					return err
+				}
+			}
 			noteHeard(a, in.From, in.Stored) // before the chat changes: its row carries the time
 			if s := in.Message.GetCall(); s != nil {
 				// a call rings or is missed by the time the relay got it
@@ -334,7 +340,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	eng, err := convsync.New(convsync.Config{
 		Pub: pub, Sign: sign, Store: st.Store("v2/app/convs"), IDs: ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
-		Net: states.Wrap(LazyChat{ref}), Dir: directory, Now: rt.Clock().Now,
+		Net: states.Wrap(LazyChat{ref}), Own: LazyChat{ref}, Dir: directory, Now: rt.Clock().Now,
 		Letters: LazyChat{ref}, Joined: func() []convlog.Conv { return book.SharedGroups(pub) },
 		Live: func(account [32]byte) bool { r := ref.Get(); return r != nil && r.HasSession(node.NodeID(account)) },
 		CardOf: func(anchor [32]byte, hs []byte) []byte {

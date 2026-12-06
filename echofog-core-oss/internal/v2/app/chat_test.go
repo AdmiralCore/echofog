@@ -126,6 +126,7 @@ func newChatPair(t *testing.T) (*chatNet, *chatNode, *chatNode) {
 		eng, err := convsync.New(convsync.Config{
 			Pub: c.pub, Sign: func(b []byte) ([]byte, error) { return ed25519.Sign(c.priv, b), nil },
 			Store: kv, IDs: ids, Net: c.st.Wrap(c.port), Dir: net,
+			Own: chatPairOwn.of(len(out)),
 			Now: func() time.Time { return testNow },
 		})
 		if err != nil {

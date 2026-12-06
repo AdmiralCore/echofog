@@ -112,6 +112,8 @@ type ServiceConfig struct {
 	Intro func() *chatpb.Intro
 	// CardHash names the version of our card in every personal message; nil or a nil result: none.
 	CardHash func() []byte
+	// OwnDevices lists the other devices of this account (owndev.go); nil: the directory is asked.
+	OwnDevices func() [][32]byte
 	// Introducing, when set, is told of a letter whose introduction held, before it is handed over.
 	Introducing func(from [32]byte, envelope []byte)
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
@@ -232,7 +234,10 @@ type Service struct {
 	fresh map[[32]byte]bool
 	// boxedStart: accounts whose session start was left in a mailbox, until when (call.go)
 	boxedStart map[[32]byte]int64
-	receiptN   int
+	// the other devices of this account, as last asked for (owndev.go)
+	ownAt    time.Time
+	ownDevs  [][32]byte
+	receiptN int
 	// catch-up of spaces: how many, for each account, and their bytes (accounting.go)
 	bulkN     int
 	bulkPeer  map[[32]byte]int
@@ -278,6 +283,7 @@ type item struct {
 	Init      bool     `json:"init,omitempty"`   // its envelope starts the chat session with the device
 	Boxed     []byte   `json:"boxed,omitempty"`  // the mark of the envelope that is in the mailbox
 	Urgent    bool     `json:"urgent,omitempty"` // what a window says now (an announcement of a call): it is not held back by the pace
+	Only      []byte   `json:"only,omitempty"`   // the one device of the account it is written to (a copy for an own device); zero: any
 	acct      int      // bytes counted for it while it is active, 0 when it is not counted
 	acctBulk  bool     // counted as catch-up of a space (accounting.go)
 	trying    bool     // an attempt is at work on it; tried is s.ways when it began
@@ -420,6 +426,12 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 }
 
 func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool) ([16]byte, error) {
+	return s.putTo(to, [32]byte{}, 0, m, forceInit, recovery, space)
+}
+
+// putTo is put with a device that alone is written to (only; zero: any), and a term after which the item is let go
+// (life; zero: none of its own).
+func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool) ([16]byte, error) {
 	var id [16]byte
 	if m == nil {
 		return id, errors.New("chat: no message")
@@ -444,11 +456,17 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
 		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
+	if only != ([32]byte{}) {
+		it.Only = only[:]
+	}
 	// a call and the word of a window go ahead of the pace; any other wire (a forward, an album, a voice message) is
 	// counted in it like a letter
 	it.Urgent = strings.HasPrefix(msg.GetMetadata(), "fogcall2:")
 	if roomAnnouncement(msg.GetMetadata()) {
 		it.Until = now.Add(roomLife).UnixNano()
+	}
+	if life > 0 {
+		it.Until = now.Add(life).UnixNano()
 	}
 	s.mu.Lock()
 	if c := msg.GetCall(); c != nil {
@@ -590,7 +608,7 @@ func (s *Service) retry(it *item, st State) {
 // envelope makes sure the item has an envelope for a device of the answer res. false: it did not
 // and the item is dealt with.
 func (s *Service) envelope(it *item, res *dht.Resolved) bool {
-	pk := pickPrekeys(res)
+	pk := pickPrekeysFor(res, it.Only)
 	if pk == nil {
 		s.why(it, whyNotFound)
 		s.dlOut(it, "not-sent", "", "no-prekeys")
@@ -651,12 +669,16 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 }
 
 func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
+	lk := it.To // a copy for one device of an own account has its own lookup: the answer names that device alone
+	if len(it.Only) == 32 {
+		lk = [32]byte(it.Only)
+	}
 	s.mu.Lock()
 	if s.renewLocked(it) {
-		delete(lookups, it.To) // looked up again, for a new start
+		delete(lookups, lk) // looked up again, for a new start
 	}
 	s.mu.Unlock()
-	l, ok := lookups[it.To]
+	l, ok := lookups[lk]
 	if !ok {
 		s.mu.Lock()
 		forced := it.ForceInit || s.fresh[it.To]
@@ -665,8 +687,11 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		if forced {
 			rctx = WithFreshStart(ctx) // a new Start must not take a one-time prekey that was used
 		}
+		if len(it.Only) == 32 {
+			rctx = WithDevice(rctx, [32]byte(it.Only))
+		}
 		l.res, l.err = s.cfg.Dir.Resolve(rctx, it.To)
-		lookups[it.To] = l
+		lookups[lk] = l
 	}
 	res, err := l.res, l.err
 	if err != nil || res == nil || res.Devices == nil {
@@ -694,7 +719,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		s.ask(ctx, it, to, env)
 		return
 	}
-	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() {
+	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() && len(it.Only) != 32 {
 		switch {
 		case boxed:
 			// it waits in the mailbox: the call that may find the device is not waited for
@@ -717,6 +742,10 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	s.dlOut(it, "sent", "direct", "call")
 	status, err := s.deliver(ctx, it, device, env)
 	if s.sent(it, device, env, status, err) {
+		return
+	}
+	if len(it.Only) == 32 {
+		s.retry(it, StateWaiting) // sealed for one device: no mailbox of the account could hand it to the right one
 		return
 	}
 	// not reachable directly: a mailbox takes it once; the recipient's receipt confirms it

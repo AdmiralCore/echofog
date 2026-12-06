@@ -54,6 +54,7 @@ func callEvents(cb *appCallbacks, name string) []map[string]any {
 var allowedCallData = map[string][]string{
 	"call:incoming":   {"callId", "coordinator", "from", "timestamp"},
 	"call:missed":     {"callId", "coordinator", "from", "timestamp"},
+	"call:elsewhere":  {"callId", "coordinator", "from", "timestamp"},
 	"call:media_slot": {"slot", "kind", "peer", "streamId", "active"},
 	"call:roster":     {"callId", "self", "coordinator", "members", "streams"},
 	"call:media_link": {"up"},
