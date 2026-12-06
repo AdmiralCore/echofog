@@ -240,6 +240,36 @@ final class Bridge {
             pickFile("PickAndSendGroupFile".equals(method), page, id, args);
             return;
         }
+        if ("ShowTransferFile".equals(method)) {
+            // keeping a received file is the host's: its path never reaches the page, the user chooses the place
+            Matcher one = PICK_CONTACT.matcher(args);
+            if (!one.matches()) {
+                err(page, id, UNREAD);
+                return;
+            }
+            AtomicBoolean answered = new AtomicBoolean();
+            host.saveFile(one.group(1), new Pick() {
+                @Override
+                public void file(String rel) {
+                    no("not a file to send");
+                }
+
+                @Override
+                public void none() {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, "null");
+                    }
+                }
+
+                @Override
+                public void no(String text) {
+                    if (answered.compareAndSet(false, true)) {
+                        err(page, id, text);
+                    }
+                }
+            });
+            return;
+        }
         if ("LeaveRoom".equals(method)) {
             host.callLeft(); // whatever the core answers, the page's call is over
         }
