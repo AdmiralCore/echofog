@@ -1,4 +1,5 @@
 <script>
+  import { onPhone } from '../../platform.js';
   import { chats, listedChats, activeId, openChat, activeGroupCalls } from '../../stores/chats.js';
   import { view, chatsAction } from '../../stores/nav.js';
   import { openLinkDialog } from '../../links.js';
@@ -130,7 +131,7 @@
     <div class="menu">
       <button class="mi" on:click={() => start('group')}><Icon name="users" size={17} /><span>{$t('chats.newSpace')}</span></button>
       <button class="mi" on:click={() => start('join')}><Icon name="link" size={17} /><span>{$t('chats.joinInvite')}</span></button>
-      <button class="mi" on:click={() => { menu = false; openLinkDialog(''); }}><Icon name="link" size={17} /><span>{$t('links.title')}</span><kbd class="small faint">Ctrl+L</kbd></button>
+      <button class="mi" on:click={() => { menu = false; openLinkDialog(''); }}><Icon name="link" size={17} /><span>{$t('links.title')}</span>{#if !onPhone()}<kbd class="small faint">Ctrl+L</kbd>{/if}</button>
     </div>
   </Popover>
 {/if}

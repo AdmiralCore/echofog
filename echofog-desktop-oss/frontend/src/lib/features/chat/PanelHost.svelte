@@ -36,8 +36,8 @@
 </div>
 
 <style>
-  .host.off { flex: 1; width: 100%; }
-  .host.off .body { flex: 1; }
+  .host.off { flex: 1; width: 100%; min-width: 0; }
+  .host.off .body { flex: 1; min-width: 0; }
   .host { flex: none; display: flex; min-height: 0; height: 100%; }
   .host .body { display: flex; min-height: 0; height: 100%; }
   .host .body[hidden] { display: none; }

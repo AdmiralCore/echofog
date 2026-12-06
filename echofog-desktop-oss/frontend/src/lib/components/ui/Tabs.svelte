@@ -84,6 +84,11 @@
 
     .segment { display: inline-flex; padding: 2px; background: var(--surface-2); border-radius: var(--r-lg); }
     .segment button { height: calc(var(--ctl-md) - 6px); border-radius: var(--r-md); font-size: var(--fs-sm); }
+    /* a narrow screen (a phone): the options share the width of the card, none is pushed out of it */
+    @media (max-width: 599px) {
+        .segment { display: flex; max-width: 100%; }
+        .segment button { flex: 1 1 auto; min-width: 0; justify-content: center; padding: 0 var(--sp-2); }
+    }
     /* motion-1b */
     :global(.tab-line) { border-radius: 2px; background: var(--accent); }
     :global(.tab-seg) { border-radius: var(--r-md); background: var(--seg-on); box-shadow: var(--shadow-sm); }
