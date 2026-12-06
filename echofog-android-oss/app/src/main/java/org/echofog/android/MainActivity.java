@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private AlertDialog consent; // the question about staying connected, while it is shown
     private boolean askForSettings; // opened from the system's page of the app
     private boolean askedToNotify;
+    private FileHost files; // the choice, copy and keeping of files
     private AccountScreens accounts; // shown instead of the page until there is an account
     private AlertDialog confirming; // the question about a call of the page, while it is shown
     private boolean confirmPending; // a question is being prepared or shown
@@ -210,6 +211,20 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private FileHost files() {
+        if (files == null) {
+            files = new FileHost(this, calls, CoreHost.get());
+        }
+        return files;
+    }
+
+    @Override
+    protected void onActivityResult(int request, int code, Intent data) {
+        if (files == null || !files.onResult(request, code, data)) {
+            super.onActivityResult(request, code, data);
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
@@ -322,6 +337,9 @@ public final class MainActivity extends Activity {
         if (accounts != null) {
             accounts.close();
         }
+        if (files != null) {
+            files.close();
+        }
         closePort();
         CallHost.get().detach(this);
         if (web != null) {
@@ -353,6 +371,16 @@ public final class MainActivity extends Activity {
             @Override
             public void confirm(String method, String args, Bridge.Confirmation answer) {
                 confirmCall(method, args, answer);
+            }
+
+            @Override
+            public void pickFile(boolean group, String id, Bridge.Pick pick) {
+                files().pick(group, id, pick);
+            }
+
+            @Override
+            public void saveFile(String id, Bridge.Pick pick) {
+                files().save(id, pick);
             }
 
             @Override

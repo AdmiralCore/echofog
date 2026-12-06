@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { NOT_ON_PHONE, NAMES_NOT_ON_PHONE } from '../src/lib/platform.js';
+import { NOT_ON_PHONE, NAMES_NOT_ON_PHONE, NAMES_ANSWERED_BY_HOST } from '../src/lib/platform.js';
 
 // E19-PHONE-NARROW-1: a backend name the window calls is either answered by the phone (the list of
 // echofog-core-oss/mobile) or written down in lib/platform.js as one the phone lacks. A merged branch that
@@ -44,7 +44,7 @@ const unlisted = (called, phone, lacking) => {
 
 test('every backend name the window calls is on the phone or written down as lacking', () => {
   const called = new Set(files(srcDir).flatMap((f) => [...calledNames(readFileSync(f, 'utf8'))]));
-  const phone = phoneNames();
+  const phone = new Set([...phoneNames(), ...NAMES_ANSWERED_BY_HOST]);
   // the reading itself: without these the comparison would be empty and green
   for (const n of ['ChatSend', 'ListGroupMembers', 'GetBootstrapNodes']) assert.ok(phone.has(n) && called.has(n), n);
   for (const n of ['StartVPN', 'SubmitCallAnswer', 'PickAndSendFile', 'GroupAvatars']) assert.ok(called.has(n), n);
@@ -62,4 +62,11 @@ test('every group of lacking names has a reason the window knows', () => {
   for (const key of Object.keys(NAMES_NOT_ON_PHONE)) assert.ok(reasons.has(key), key);
   const all = Object.values(NAMES_NOT_ON_PHONE).flat();
   assert.equal(new Set(all).size, all.length, 'a name written twice');
+});
+
+test('each name the host answers is one the bridge of the host reads', () => {
+  const bridge = readFileSync(new URL('../../../echofog-android-oss/app/src/main/java/org/echofog/android/Bridge.java', import.meta.url), 'utf8');
+  for (const n of NAMES_ANSWERED_BY_HOST) assert.ok(bridge.includes('"' + n + '"'), n);
+  const phone = phoneNames();
+  for (const n of NAMES_ANSWERED_BY_HOST) assert.ok(!phone.has(n), n + ' must not be a name of the core: a path would reach it');
 });
