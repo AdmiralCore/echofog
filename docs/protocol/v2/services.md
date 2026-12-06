@@ -1493,6 +1493,14 @@ as in §9.4.5–9.4.6, and a node that cannot do any part of it **neither relays
 - **Cost.** The v1 manifest grows by at most 64 seats × 40 bytes plus the journals; it stays within the
   frame the flood already carries (to be confirmed in the code task).
 
+**After a removal.** A group has no shared content key: the log travels in the end-to-end messages of
+each pair, so a removed account reads nothing that was not sent to it. Members send it nothing new, and a
+banned account is not even asked for what it pushes (the question names what the asker holds). It keeps the
+invite of a call of the group, so the coordinator of such a call without a door reads the group at every
+join (a refusal like any other) and again whenever the group changes, and takes out whoever is no longer a
+member or may no longer speak in the room; the media key rotates as on a kick. A device whose account is
+not known is refused. Nothing on the wire changes.
+
 ## 10. Conversation log: removals and copies
 
 The events of a conversation log are signed by their authors and travel in chat/2 and in log sync;

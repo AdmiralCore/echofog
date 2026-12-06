@@ -126,11 +126,15 @@ func (a *App) SetDoorCalls(c DoorCalls) {
 		a.dr.watching = true
 	}
 	a.dr.mu.Unlock()
+	if g, ok := c.(memberGated); ok {
+		g.SetMemberGate(a.callGate)
+	}
 	if first {
 		// when a group's members or rights change, the coordinator's seats are read against the log again
 		a.SubscribeChats(func(ch ConvChange) {
 			if ch.Reload && ch.Ref.Kind == KindGroup {
 				a.DoorSweep(ch.Ref.ID)
+				a.callSweep(ch.Ref.ID)
 			}
 		})
 	}

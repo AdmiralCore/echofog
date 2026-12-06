@@ -419,6 +419,10 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 			m.rejectLocked(room, env, "banned", true)
 			return
 		}
+		if !m.gateAllowsLocked(room, sender) {
+			m.rejectLocked(room, env, "not a member", true)
+			return
+		}
 		if !m.doorAdmitLocked(room, env, jp) {
 			return
 		}

@@ -289,6 +289,8 @@ type RoomSnapshot struct {
 
 // CallManager orchestrates Voice Backbone Trees and On-Demand Multi-Stream Video Trees.
 type CallManager struct {
+	memberGate func(roomID string, peer types.PeerID) bool // see SetMemberGate
+
 	usage usageMeter // what the process takes, for the stream statistics
 
 	// whispering is the whisper gate (SetWhispering): the room hears silence while it is on.
