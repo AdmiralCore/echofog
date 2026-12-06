@@ -1186,12 +1186,18 @@ func (r *Runtime) SetBackground(bg Background) error {
 	}
 
 	var victims []*session.Established
-	if table != nil {
+	if table != nil && bg != BackgroundForeground {
 		for _, est := range table.Sessions() {
 			if est != keep && liveSession(est) {
 				victims = append(victims, est)
 			}
 		}
+	}
+	if bg == BackgroundForeground {
+		// Back in front: what lives stays, but a phone that slept for minutes has sessions whose
+		// path died unseen. Each one is asked at once, so that a dead one is found in a second or
+		// two, not after the silence a first message would otherwise meet.
+		r.revalidate(table)
 	}
 	closed := len(victims)
 	if len(victims) > 0 {
@@ -1539,4 +1545,34 @@ func withFeature(features []uint32, id uint32) []uint32 {
 		}
 	}
 	return append(features, id)
+}
+
+// revalidateWait is how long a session answers the question of revalidate before the rest of the
+// mux (pong deadline, repair) takes over.
+const revalidateWait = 10 * time.Second
+
+// revalidate sends a PING on the active path of every live session. The answer is not used: an
+// unanswered PING makes the mux call the path failing within its pong deadline, and a session
+// without a healthy path is repaired, which is what a send after a long sleep waits for.
+func (r *Runtime) revalidate(table *session.Table) {
+	if table == nil {
+		return
+	}
+	if r.log != nil {
+		r.log.Info("revalidating sessions", "live", len(table.Sessions()))
+	}
+	for _, est := range table.Sessions() {
+		if !liveSession(est) {
+			continue
+		}
+		go func(s *mux.Session) {
+			ctx, cancel := context.WithTimeout(context.Background(), revalidateWait)
+			defer cancel()
+			start := time.Now()
+			rtt, err := s.Ping(ctx)
+			if r.log != nil {
+				r.log.Info("session revalidated", "rtt_ms", rtt.Milliseconds(), "waited_ms", time.Since(start).Milliseconds(), "err", err)
+			}
+		}(est.Session)
+	}
 }
