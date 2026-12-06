@@ -127,3 +127,60 @@ func TestTheSpaceCountsTheMentionsOfEveryChannel(t *testing.T) {
 		t.Fatalf("after reading the channel: unread %d, mentions %d, want 1 and 0", r.Unread, r.Mentions)
 	}
 }
+
+// The counters and the rules are kept: an app started again over the same stores shows the same unread and
+// mentions, the same read mark and the same rules of this device.
+func TestTheCountersAndTheRulesSurviveARestart(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "dev", Name: "dev"}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if _, err := alice.app.ChatSend(ctx, gref(id, "dev"), app.SendReq{Text: "тебе", Mentions: []string{bob.nodeHex()}}); err != nil {
+		t.Fatal(err)
+	}
+	read := send(t, alice, gref(id, ""), "прочитано")
+	send(t, alice, gref(id, "dev"), "ещё")
+	w.drain()
+	if err := bob.app.ChatMarkRead(ctx, gref(id, ""), read.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.app.SetChatNotify(gref(id, "*"), app.NotifyMentions); err != nil {
+		t.Fatal(err)
+	}
+	if err := bob.app.SetChatNotify(gref(id, "dev"), app.NotifyAll); err != nil {
+		t.Fatal(err)
+	}
+	row := func(a *app.App) app.ConvEntry {
+		list, err := a.Conversations()
+		if err != nil || len(list) != 1 {
+			t.Fatalf("the list: %+v, %v", list, err)
+		}
+		return list[0]
+	}
+	before := row(bob.app)
+	if before.Unread != 2 || before.Mentions != 1 {
+		t.Fatalf("before: unread %d, mentions %d, want 2 and 1", before.Unread, before.Mentions)
+	}
+	again, _ := bob.restart(t)
+	if err := again.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(again); got.Unread != before.Unread || got.Mentions != before.Mentions {
+		t.Fatalf("after the restart: unread %d, mentions %d, want %d and %d", got.Unread, got.Mentions, before.Unread, before.Mentions)
+	}
+	st, err := again.GroupChannelStats(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dev := st["dev"]; dev.Unread != 2 || dev.Mentions != 1 {
+		t.Fatalf("the channel after the restart: %+v", st)
+	}
+	for ch, want := range map[string]string{"*": app.NotifyMentions, "dev": app.NotifyAll, "": app.NotifyInherit} {
+		if m, err := again.ChatNotify(gref(id, ch)); err != nil || m != want {
+			t.Fatalf("the rule of %q after the restart: %q, %v, want %q", ch, m, err, want)
+		}
+	}
+}
