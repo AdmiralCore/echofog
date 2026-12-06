@@ -95,6 +95,13 @@ func (l lazyMembers) TakeMember(ctx context.Context, pub [32]byte, m *chatpb.Per
 	return a.SpaceLetters().TakeMember(ctx, pub, m)
 }
 
+// RetryLetters passes on that a card of an anchor came: letters to members may wait for it.
+func (l lazyMembers) RetryLetters() {
+	if a := l.app(); a != nil {
+		a.SpaceLetters().RetryLetters()
+	}
+}
+
 func (l lazyMembers) Reach(ctx context.Context, node [32]byte) {
 	if a := l.app(); a != nil {
 		a.SpaceLetters().Reach(ctx, node)

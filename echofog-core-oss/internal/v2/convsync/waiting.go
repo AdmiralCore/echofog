@@ -36,12 +36,15 @@ type parkedLetter struct {
 	pm     *chatpb.PersonalMessageProto
 	unsent func()
 	until  time.Time
+	event  string // the event it carries, "" none
 }
 
 type parkedLetters struct {
 	list  []*parkedLetter
 	tries int  // rounds since a letter was last put in or sent
 	timer bool // a retry is scheduled
+	// running: a round is on its way; kicked: one more is asked for
+	running, kicked bool
 }
 
 // WaitingLetters is how many letters wait for the card of the anchor of their member.
@@ -58,7 +61,8 @@ func (e *Engine) park(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageP
 		e.mu.Unlock()
 		return false
 	}
-	e.parked.list = append(e.parked.list, &parkedLetter{conv: c, node: node, pm: pm, unsent: unsent, until: e.now().Add(parkedLife)})
+	event := eventOf(pm)
+	e.parked.list = append(e.parked.list, &parkedLetter{conv: c, node: node, pm: pm, unsent: unsent, until: e.now().Add(parkedLife), event: event})
 	first := !e.parked.timer
 	e.parked.timer = true
 	if first {
@@ -66,35 +70,83 @@ func (e *Engine) park(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageP
 	}
 	e.mu.Unlock()
 	slog.Info("convsync: a letter waits for the card of the anchor of its member", "node", short(node))
+	if event != "" && e.cfg.Waits != nil {
+		e.cfg.Waits(node, event)
+	}
 	if first {
-		e.after(retryFirst, e.retryParked)
+		e.after(retryFirst, e.retryTimer)
 	}
 	return true
 }
 
 func short(n [32]byte) string { return hex.EncodeToString(n[:2]) }
 
-// RetryLetters tries the waiting letters now (the node calls it when a card of an anchor arrives).
-func (e *Engine) RetryLetters() { e.retryParked() }
-
-// retryParked sends every waiting letter again to the address the log gives now; those whose life is out are let go.
-func (e *Engine) retryParked() {
+// RetryLetters tries the waiting letters soon (the node calls it when a card of an anchor arrives). It never sends in the
+// caller, and the calls that come before a round begins are one round.
+func (e *Engine) RetryLetters() {
 	e.mu.Lock()
-	list := e.parked.list
-	e.parked.list = nil
-	e.parked.timer = false
-	stopped := e.stopped
-	e.mu.Unlock()
-	if stopped {
+	p := &e.parked
+	if e.stopped || (len(p.list) == 0 && !p.running) || p.kicked {
+		e.mu.Unlock()
 		return
 	}
+	p.kicked = true // a running round goes once more; else one is put aside
+	running := p.running
+	e.mu.Unlock()
+	if !running && !e.later(e.retryParked) {
+		e.mu.Lock()
+		e.parked.kicked = false // the timer tries them
+		e.mu.Unlock()
+	}
+}
+
+// retryTimer is the round of the timer, the only one that frees it.
+func (e *Engine) retryTimer() {
+	e.mu.Lock()
+	e.parked.timer = false
+	e.parked.tries++
+	e.mu.Unlock()
+	e.retryParked()
+}
+
+// retryParked sends every waiting letter again, one round at a time, and leaves a timer for those still waiting.
+func (e *Engine) retryParked() {
+	e.mu.Lock()
+	if e.parked.running {
+		e.parked.kicked = true
+		e.mu.Unlock()
+		return
+	}
+	e.parked.running = true
+	for !e.stopped {
+		e.parked.kicked = false
+		list := e.parked.list
+		e.parked.list = nil
+		e.mu.Unlock()
+		keep := e.tryParked(list)
+		e.mu.Lock()
+		e.parked.list = append(keep, e.parked.list...)
+		if !e.parked.kicked || len(e.parked.list) == 0 {
+			break
+		}
+	}
+	e.parked.running, e.parked.kicked = false, false
+	again := len(e.parked.list) > 0 && !e.parked.timer && !e.stopped
+	e.parked.timer = e.parked.timer || again
+	d := min(retryFirst<<min(e.parked.tries, 8), retryLast)
+	e.mu.Unlock()
+	if again {
+		e.after(d, e.retryTimer)
+	}
+}
+
+// tryParked sends each letter to the address the log gives now and returns those that still find no card; those whose
+// life is out are let go.
+func (e *Engine) tryParked(list []*parkedLetter) (keep []*parkedLetter) {
 	now := e.now()
-	var keep []*parkedLetter
 	for _, p := range list {
 		if !now.Before(p.until) {
-			if p.unsent != nil {
-				p.unsent() // the comparison of the log brings the event
-			}
+			e.waited(p, false) // the comparison of the log brings the event
 			continue
 		}
 		var to chat.MemberAddress
@@ -105,9 +157,7 @@ func (e *Engine) retryParked() {
 			}
 		}
 		if !found {
-			if p.unsent != nil {
-				p.unsent()
-			}
+			e.waited(p, false)
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), letterTimeout)
@@ -115,29 +165,36 @@ func (e *Engine) retryParked() {
 		cancel()
 		switch {
 		case err == nil:
+			e.waited(p, true)
 		case errors.Is(err, chat.ErrAnchorUnknown):
 			keep = append(keep, p)
 			e.askCards(p.conv, to)
 		default:
 			LogUnsent(p.node, p.pm, err)
-			if p.unsent != nil {
-				p.unsent()
-			}
+			e.waited(p, false)
 		}
 	}
-	if len(keep) == 0 {
-		return
+	return keep
+}
+
+// waited is the end of the wait of a letter: it went, or it is let go.
+func (e *Engine) waited(p *parkedLetter, sent bool) {
+	if p.event != "" && e.cfg.Waited != nil {
+		e.cfg.Waited(p.node, p.event, sent)
 	}
-	e.mu.Lock()
-	e.parked.list = append(keep, e.parked.list...)
-	again := !e.parked.timer && !e.stopped
-	e.parked.timer = e.parked.timer || again
-	e.parked.tries++
-	d := min(retryFirst<<min(e.parked.tries, 8), retryLast)
-	e.mu.Unlock()
-	if again {
-		e.after(d, e.retryParked)
+	if !sent && p.unsent != nil {
+		p.unsent()
 	}
+}
+
+// eventOf is the id of the event pm carries, "" when it carries none.
+func eventOf(pm *chatpb.PersonalMessageProto) string {
+	if raw := pm.GetConvEvent(); len(raw) > 0 {
+		if _, id, err := convlog.Decode(raw); err == nil {
+			return id.String()
+		}
+	}
+	return ""
 }
 
 // neighbourCards are the cards of anchors that the records of the members of a space carry, by node ID and key of the
