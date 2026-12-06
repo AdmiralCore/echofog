@@ -8,6 +8,8 @@
     <string name="open">Open</string>
     <string name="channel_messages">Messages</string>
     <string name="new_message">New message</string>
+    <string name="channel_mentions">Mentions</string>
+    <string name="new_mention">You were mentioned</string>
     <string name="release_connection">Stop staying connected</string>
     <string name="consent_question">Stay connected so that messages arrive at once? There will be a permanent notification and more battery use.</string>
     <string name="consent_yes">Yes</string>

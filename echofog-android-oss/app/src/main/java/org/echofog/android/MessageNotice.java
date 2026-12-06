@@ -15,6 +15,7 @@ final class MessageNotice {
     // one notification of each kind, whatever number came
     private static final int MESSAGE_ID = 2;
     private static final int REQUEST_ID = 3;
+    private static final int MENTION_ID = 4;
 
     private MessageNotice() {}
 
@@ -22,6 +23,13 @@ final class MessageNotice {
         show(context, MESSAGE_ID, new NotificationChannel("messages",
                 context.getString(R.string.channel_messages), NotificationManager.IMPORTANCE_DEFAULT),
                 R.string.new_message);
+    }
+
+    /** The user is named in a chat that may be silenced: it sounds, and still says nothing of who or what. */
+    static void mention(Context context) {
+        show(context, MENTION_ID, new NotificationChannel("mentions",
+                context.getString(R.string.channel_mentions), NotificationManager.IMPORTANCE_HIGH),
+                R.string.new_mention);
     }
 
     static void request(Context context) {
@@ -54,5 +62,6 @@ final class MessageNotice {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         manager.cancel(MESSAGE_ID);
         manager.cancel(REQUEST_ID);
+        manager.cancel(MENTION_ID);
     }
 }

@@ -8,6 +8,8 @@
     <string name="open">Открыть</string>
     <string name="channel_messages">Сообщения</string>
     <string name="new_message">Новое сообщение</string>
+    <string name="channel_mentions">Упоминания</string>
+    <string name="new_mention">Вас упомянули</string>
     <string name="release_connection">Не держать связь</string>
     <string name="consent_question">Держать связь, чтобы сообщения приходили сразу? Будет постоянное уведомление и больше расход батареи.</string>
     <string name="consent_yes">Да</string>

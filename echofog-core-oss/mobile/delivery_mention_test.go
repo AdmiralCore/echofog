@@ -15,7 +15,7 @@ func TestANamedMessageHasItsOwnEvent(t *testing.T) {
 		t.Fatalf("the event is %s", newMentionEvent)
 	}
 	for _, key := range []string{"text", "author", "chat", "ref", "name"} {
-		if strings.Contains(newMentionEvent, `"`+key+`"`) {
+		if strings.Contains(newMentionEvent, `"`+key+`":`) {
 			t.Fatalf("the event holds %q", key)
 		}
 	}

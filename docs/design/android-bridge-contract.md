@@ -33,7 +33,8 @@ in its own dialog first.
   `BlockPeer`, `UnblockPeer`, `GetBlockedPeers`, `AcceptMessageRequest`*, `DismissMessageRequest`,
   `DismissAllMessageRequests`, `GetPrivacy`, `SetPrivacy` (who may write is kept in the phone's sealed store
   and applied to what comes in; the choice about calls is kept for the page).
-- Direct chats: `ChatList`, `ChatHistory`, `ChatMessage`, `ChatSend`, `ChatMarkRead`, `ChatEdit`,
+- Direct chats: `ChatList`, `ChatHistory`, `ChatMessage`, `ChatSend`, `ChatMarkRead`, `ChatNotify`,
+  `SetChatNotify`, `ChatMutedUntil`, `SetChatMutedUntil` (per chat: all, mentions only, none; mute until a time), `ChatEdit`,
   `ChatDelete`, `ChatReact`, `ChatPin`, `ChatPins`, `GetReadReceipts`, `SetReadReceipts`, `ChatForward` (text
   and metadata: a phone holds no files), `ChatDraftPut`, `ChatDrafts`. There is no search name: the window
   searches the history it has loaded.

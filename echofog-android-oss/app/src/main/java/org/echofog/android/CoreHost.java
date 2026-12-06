@@ -268,6 +268,9 @@ final class CoreHost implements Bridge.Core {
                     case MESSAGE:
                         MessageNotice.message(context);
                         break;
+                    case MENTION:
+                        MessageNotice.mention(context);
+                        break;
                     case REQUEST:
                         MessageNotice.request(context);
                         break;
