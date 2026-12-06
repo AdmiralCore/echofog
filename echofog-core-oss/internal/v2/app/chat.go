@@ -39,6 +39,7 @@ const (
 	StateDelivered = "delivered" // the recipient's device confirmed it
 	StateExpired   = "expired"   // given up
 	StateStale     = "stale"     // no known address of the recipient takes it
+	StateAwaiting  = "awaiting"  // a letter waits until the address of a recipient is known
 )
 
 // Chat kinds of a ChatRef.
@@ -1073,3 +1074,9 @@ func (a *App) resolveGroup(cv Convs, ref ChatRef) (convlog.Conv, error) {
 	}
 	return c, nil
 }
+
+// Awaits notes that a letter with the event waits for the address of peer.
+func (s *ChatStates) Awaits(peer [32]byte, event string) {}
+
+// Awaited notes the end of such a wait.
+func (s *ChatStates) Awaited(peer [32]byte, event string, sent bool) {}
