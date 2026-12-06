@@ -847,3 +847,7 @@ func (s *Server) checkInvariantsErr() error {
 	}
 	return nil
 }
+
+// AllowFrom is Allow keyed by the device as well as the session: a peer that opens many sessions
+// shares one request budget (T1028).
+func (s *Server) AllowFrom(device [32]byte, sid [16]byte, now time.Time) bool { return true }

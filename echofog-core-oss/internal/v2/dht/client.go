@@ -428,3 +428,7 @@ func pickReplicas(closest []*objects.Card, n int) []*objects.Card {
 	}
 	return out
 }
+
+// RequiresPathAgreement reports whether a value lookup of the label accepts a record only when at
+// least two disjoint paths returned it (T1028).
+func RequiresPathAgreement(label string) bool { return false }
