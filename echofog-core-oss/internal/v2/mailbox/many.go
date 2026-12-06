@@ -31,6 +31,8 @@ const (
 const (
 	MaxManyQueues = 64
 	MaxManyWait   = 30 * time.Second
+	// MaxStandbyWait is the longest wait a reader in standby asks for (services.md 5.1).
+	MaxStandbyWait = 120 * time.Second
 )
 
 // QueueAuth is what the owner of a queue needs to read it.

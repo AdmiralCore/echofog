@@ -288,8 +288,9 @@ type Session struct {
 	idlePadGap time.Duration
 	idlePadAt  time.Time
 	// the background (SetBackgroundKeepalive): adaptive keepalive, no idle padding
-	bgOn bool
-	bgKA bgKeepalive
+	bgOn     bool
+	pingsOut atomic.Int64 // PINGs this side sent
+	bgKA     bgKeepalive
 	// The quiet window of the padding train: while the session carries no data, padding stops
 	// for a random while, then resumes (wire.md §6.4, §9).
 	idlePadPauseUntil time.Time
@@ -961,6 +962,7 @@ func (s *Session) ping(ctx context.Context, p *path) (time.Duration, error) {
 		delete(p.pings, v)
 		s.mu.Unlock()
 	}()
+	s.pingsOut.Add(1)
 	if err := p.ctrl.WriteFrame(frame.TypePing, 0, v[:]); err != nil {
 		return 0, err
 	}

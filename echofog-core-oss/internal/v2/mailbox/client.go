@@ -184,6 +184,8 @@ type ReceiverConfig struct {
 	Announce func(QueueRef)
 	// Limited says the node is in background=limited mode: no long-poll.
 	Limited func() bool
+	// Standby says the node is a phone with the screen off: the long poll waits as long as an anchor holds one.
+	Standby func() bool
 	// Wait is the long-poll time; zero means 30 s.
 	Wait time.Duration
 }

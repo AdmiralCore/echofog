@@ -7,7 +7,8 @@ import "time"
 // grows by bgKeepaliveGrow after each PING that was answered (the NAT kept the mapping through the
 // whole idle gap), up to bgKeepaliveCap; a PING that was not answered gives the last interval that
 // worked back, and the growth stops there: that is the NAT timeout.
-const (
+// Variables: a test compresses the time.
+var (
 	bgKeepaliveStart = 25 * time.Second
 	bgKeepaliveCap   = 120 * time.Second
 )
