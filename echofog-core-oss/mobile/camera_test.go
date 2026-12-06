@@ -21,10 +21,10 @@ func TestThePhoneOffersTwoCameraQualities(t *testing.T) {
 func TestThePhoneStartsOnlyACameraStream(t *testing.T) {
 	phoneAndComputer(t, false)
 	for _, args := range [][]any{
-		{"s1", "screen", "360p30"},    // no screen share from a phone
-		{"s1", "camera", "2160p60"},   // no presets of a computer
+		{"s1", "screen", "360p30"},  // no screen share from a phone
+		{"s1", "camera", "2160p60"}, // no presets of a computer
 		{"s1", "camera", "1080p30"},
-		{"s1", "", "360p30"},          // the core would take an empty kind for a screen
+		{"s1", "", "360p30"}, // the core would take an empty kind for a screen
 		{"s1", "camera", "unknown"},
 	} {
 		if _, err := page[any](t, "StartStream", args...); err != errCameraOnly {
