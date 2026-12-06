@@ -16,6 +16,17 @@ type memberView struct {
 	CanAddContact bool   `json:"canAddContact"`
 }
 
+// eventuallyWithin waits for a change of a profile: the core gathers those for half a minute before
+// they go out (member-profile.md §5), so the wait of eventually is too short for them.
+func eventuallyWithin(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(75 * time.Second); !ok(); time.Sleep(150 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("never: " + what)
+		}
+	}
+}
+
 // The name and the picture the phone's screens save reach the people of a common space; the setting that lets them add this account, and the adding itself, work from the phone.
 func TestTheNameOfThePhoneReachesTheSpace(t *testing.T) {
 	host, line := entryHost(t)
@@ -66,7 +77,7 @@ func TestTheNameOfThePhoneReachesTheSpace(t *testing.T) {
 		t.Fatal("the setting is not kept")
 	}
 	must[any](t, "SetOwnProfile", "Имя телефона", picture)
-	eventually(t, "the computer sees the name and the picture of the phone", func() bool {
+	eventuallyWithin(t, "the computer sees the name and the picture of the phone", func() bool {
 		m := member(hostCall[[]memberView](t, host, "ListGroupMembers", g.ID), self)
 		return m.Name == "Имя телефона" && m.Avatar != "" && m.CanAddContact
 	})
@@ -74,7 +85,7 @@ func TestTheNameOfThePhoneReachesTheSpace(t *testing.T) {
 	hostCall[any](t, host, "SetAllowContactFromSpaces", true)
 	hostCall[any](t, host, "SetOwnProfile", "Имя компьютера", "")
 	must[any](t, "DeleteContact", computer)
-	eventually(t, "the computer may be added from the space", func() bool {
+	eventuallyWithin(t, "the computer may be added from the space", func() bool {
 		m := member(must[[]memberView](t, "ListGroupMembers", g.ID), computer)
 		return m.Name == "Имя компьютера" && m.CanAddContact
 	})
