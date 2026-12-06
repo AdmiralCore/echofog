@@ -1,8 +1,16 @@
 package app
 
-// SetHistoryLimits shrinks the window and the batches for a test and gives back the old values.
+// SetHistoryLimits shrinks the window and the batches for a test and lifts the rates (the clock of the tests
+// stands still); it gives back the old values.
 func SetHistoryLimits(events, batchBytes int) (restore func()) {
-	oe, ob := histMaxEvents, histBatchBytes
-	histMaxEvents, histBatchBytes = events, batchBytes
-	return func() { histMaxEvents, histBatchBytes = oe, ob }
+	oe, ob, ou, oa := histMaxEvents, histBatchBytes, histBurst, histAsks
+	histMaxEvents, histBatchBytes, histBurst, histAsks = events, batchBytes, 16<<20, 1<<20
+	return func() { histMaxEvents, histBatchBytes, histBurst, histAsks = oe, ob, ou, oa }
+}
+
+// SetHistoryBurst shrinks what a device hands out at once.
+func SetHistoryBurst(n int) (restore func()) {
+	o := histBurst
+	histBurst = n
+	return func() { histBurst = o }
 }

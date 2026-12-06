@@ -19,7 +19,7 @@ func oldChat(t *testing.T, p *ownPair, n int) {
 	defer func() { p.w.other = p.a2 }()
 	for i := range n {
 		from, to := p.a, p.b
-		if i%2 == 1 {
+		if i%10 == 1 { // few from b: its letters are rated, and the clock of the tests stands
 			from, to = p.b, p.a
 		}
 		if _, err := from.app.ChatSend(ctx, dm(to.nodeHex()), app.SendReq{Text: "m" + strconv.Itoa(i)}); err != nil {
@@ -31,7 +31,7 @@ func oldChat(t *testing.T, p *ownPair, n int) {
 
 // pullAll runs the timers of the second device until it asks for nothing more.
 func pullAll(p *ownPair) {
-	for range 500 {
+	for range 5000 {
 		if p.a2.timers.fire() == 0 {
 			return
 		}
@@ -179,4 +179,19 @@ func histEvents(t *testing.T, m *chatpb.PersonalMessageProto) [][]byte {
 		t.Fatal(err)
 	}
 	return s.GetEvents().GetEvents()
+}
+
+// What a device hands out is bounded in bytes: with the clock standing, no more than the burst.
+func TestTheHistoryIsHandedOutNoFasterThanItsRate(t *testing.T) {
+	defer app.SetHistoryLimits(5000, 2<<10)()
+	defer app.SetHistoryBurst(5 << 10)()
+	p := newOwnPair(t)
+	oldChat(t, p, 100)
+	p.a2.app.HistoryPull()
+	for range 20 {
+		p.a2.timers.fire()
+	}
+	if n, _ := batches(p.w); n == 0 || n > 3 {
+		t.Fatalf("%d batches of 2 KiB within a burst of 5 KiB", n)
+	}
 }

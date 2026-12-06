@@ -202,6 +202,7 @@ type Config struct {
 type App struct {
 	ring *Ring   // the one-to-one calls (callring.go)
 	own  ownSync // what the devices of the account tell each other (owndev.go)
+	hist histState
 
 	gate gate // who may write, and the bounds of message requests (gate.go)
 
@@ -308,6 +309,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.startJoinCompare()
 	a.startSpaces()
 	a.startSpaceRounds()
+	a.startHistory()
 	return nil
 }
 
@@ -329,6 +331,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.stopSpaces()
 	a.stopSpaceRounds()
 	a.stopReads()
+	a.stopHistory()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }

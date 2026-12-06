@@ -147,7 +147,7 @@ func newOwnPair(t *testing.T) *ownPair {
 		Runtime: c.rig.rt, Links: c.rig.ln, Store: c.rig.kv, Clock: clock{}, Self: c.node, Mode: app.ModePublic, Version: "0.3.0",
 		Convs: c.eng, States: c.st, Prefs: convsync.NewPrefs(newKV()),
 		InCall: func() bool { return p.busy },
-		PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return p.net.Pub(ctx, n) },
+		PubOf:  func(ctx context.Context, n [32]byte) ([32]byte, error) { return p.net.Pub(ctx, n) },
 	}
 	if c.app, err = app.New(c.cfg); err != nil {
 		t.Fatal(err)

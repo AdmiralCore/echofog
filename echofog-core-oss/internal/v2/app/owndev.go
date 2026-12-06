@@ -36,7 +36,7 @@ const (
 )
 
 type syncMsg struct {
-	K     string `json:"k"` // "read", "mute", "rule" or "call"
+	K     string `json:"k"` // "read", "mute", "rule", "call" or "hist"
 	Kind  string `json:"t,omitempty"`
 	ID    string `json:"i,omitempty"`
 	Ch    string `json:"c,omitempty"`
@@ -44,6 +44,9 @@ type syncMsg struct {
 	Until int64  `json:"u,omitempty"`
 	Mode  string `json:"m,omitempty"`
 	Call  string `json:"call,omitempty"`
+	// hist: the position reached, and the highest number held of each author key
+	Cursor string            `json:"a,omitempty"`
+	Have   map[string]uint64 `json:"v,omitempty"`
 }
 
 // ownSender writes to the other devices of this account (*chat.Service does).
@@ -159,8 +162,19 @@ func (a *App) takeOwn(ctx context.Context, device [32]byte, pm *chatpb.PersonalM
 		}
 		return nil
 	}
+	if strings.HasPrefix(pm.GetMetadata(), histBatchPrefix) {
+		return a.histTake(ctx, device, pm) // a rate of its own: only what was asked for is taken
+	}
 	body, ok := strings.CutPrefix(pm.GetMetadata(), syncPrefix)
 	if !ok || len(body) > maxSyncBytes {
+		return nil
+	}
+	var m syncMsg
+	if json.Unmarshal([]byte(body), &m) != nil {
+		return nil
+	}
+	if m.K == "hist" {
+		a.histServe(ctx, device, m) // its own rate: a long pull must not drown the words
 		return nil
 	}
 	a.own.mu.Lock()
@@ -170,10 +184,6 @@ func (a *App) takeOwn(ctx context.Context, device [32]byte, pm *chatpb.PersonalM
 	limit := a.own.in
 	a.own.mu.Unlock()
 	if !limit.AllowAt(device, 1, a.cfg.Clock.Now()) {
-		return nil
-	}
-	var m syncMsg
-	if json.Unmarshal([]byte(body), &m) != nil {
 		return nil
 	}
 	a.applySync(ctx, m)
@@ -210,7 +220,7 @@ func (a *App) applySync(ctx context.Context, m syncMsg) {
 // isOwnWire says whether pm is what the devices of one account tell each other.
 func isOwnWire(pm *chatpb.PersonalMessageProto) bool {
 	md := pm.GetMetadata()
-	return strings.HasPrefix(md, syncPrefix) || strings.HasPrefix(md, convsync.OwnCopyPrefix)
+	return strings.HasPrefix(md, syncPrefix) || strings.HasPrefix(md, histBatchPrefix) || strings.HasPrefix(md, convsync.OwnCopyPrefix)
 }
 
 // TakeFromOwnDevice takes a copy or a word that another device of this account wrote, and reports whether the letter was
