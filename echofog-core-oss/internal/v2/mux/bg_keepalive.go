@@ -91,3 +91,6 @@ func (s *Session) BackgroundKeepalive() bool {
 
 // CarriesCall reports whether the media of a call goes on a direct path of the session now.
 func (s *Session) CarriesCall() bool { return s.callOnDirect(time.Now()) }
+
+// pathDeadAfter is the silence after which a path is abandoned.
+func pathDeadAfter(dead time.Duration, bg bool, gap time.Duration) time.Duration { return dead }

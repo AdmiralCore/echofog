@@ -62,3 +62,17 @@ func TestBackgroundKeepaliveNeverBelowTheStart(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, bgKeepaliveStart)
 	}
 }
+
+// In the background the PING may wait longer than PathDead: a path that is quiet only because this
+// side asks rarely is not declared dead.
+func TestBackgroundPathDeadFollowsTheInterval(t *testing.T) {
+	if got := pathDeadAfter(time.Minute, false, 2*time.Minute); got != time.Minute {
+		t.Fatalf("foreground: %v", got)
+	}
+	if got := pathDeadAfter(time.Minute, true, 25*time.Second); got != time.Minute {
+		t.Fatalf("a short interval changes nothing: %v", got)
+	}
+	if got := pathDeadAfter(time.Minute, true, 2*time.Minute); got != 4*time.Minute {
+		t.Fatalf("a long interval: %v", got)
+	}
+}
