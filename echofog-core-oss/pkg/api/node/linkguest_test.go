@@ -2,6 +2,7 @@ package node
 
 import (
 	"encoding/hex"
+	"errors"
 	"testing"
 	"time"
 
@@ -40,7 +41,24 @@ func TestAProfileMadeFromALinkStartsAsTheDeviceTheMainOneListed(t *testing.T) {
 		if err := api.RecoverFromRoot(bip39.NewSeed(phrase, ""), "пароль-linked"); err != nil {
 			return "", err
 		}
-		return "", api.SeedLinked(&app.LinkPackage{Device: secrets, List: list})
+		if err := api.SeedLinked(&app.LinkPackage{Device: secrets, List: list}); err != nil {
+			return "", err
+		}
+		// a second seeding before the first start is refused for the key that is there (not for a lock of a running store)
+		other, err := identity.NewDevice()
+		if err != nil {
+			return "", err
+		}
+		var again []byte
+		if err := other.WithSeed(func(b []byte) error { again = append(again, b...); return nil }); err != nil {
+			return "", err
+		}
+		_ = other.Handshake().WithPrivate(func(b []byte) error { again = append(again, b...); return nil })
+		_ = other.Masking().WithPrivate(func(b []byte) error { again = append(again, b...); return nil })
+		if err := api.SeedLinked(&app.LinkPackage{Device: again, List: list}); err == nil {
+			return "", errors.New("a second seeding replaced the device key")
+		}
+		return "", nil
 	})
 	p.start()
 

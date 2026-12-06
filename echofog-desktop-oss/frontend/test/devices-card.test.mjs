@@ -43,3 +43,7 @@ test('every text of the card exists in both languages', () => {
   const used = [...read('components/DevicesCard.svelte').matchAll(/'(devices\.[a-zA-Z]+)'/g)].map((m) => m[1]);
   for (const key of new Set(used)) assert.equal(ns.split(`'${key}'`).length - 1, 2, key);
 });
+
+test('the hint about the other device is not shown on a phone', () => {
+  assert.match(read('components/DevicesCard.svelte'), /\{#if !onPhone\(\)\}<p class="small muted">\{\$t\('devices\.linkHint'\)\}<\/p>\{\/if\}/);
+});

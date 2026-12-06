@@ -8,6 +8,8 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/devlink"
 )
 
+var mainNode = [32]byte{5}
+
 // MULTIDEVICE-2B-4: the guest part of a new device: invitation, letters in, package out.
 
 func (f *fakeRuntime) LinkIntro(string, time.Time, bool) ([]byte, error) {
@@ -31,7 +33,7 @@ func TestAGuestTakesALinkingFromLettersAndHandsTheDeviceKeyOut(t *testing.T) {
 	letters := 0
 	out := &devlink.Outbox{Send: func(s string) error {
 		letters++
-		if !guest.TakeLinkLetter(s) {
+		if !guest.TakeLinkLetter(mainNode, s) {
 			t.Fatal("a letter of the channel was not taken")
 		}
 		return nil
@@ -68,14 +70,24 @@ func TestAGuestTakesALinkingFromLettersAndHandsTheDeviceKeyOut(t *testing.T) {
 	}
 }
 
-// A letter is a service text on any node; an ordinary text is not.
-func TestOnlyLettersOfTheChannelAreServiceTexts(t *testing.T) {
+// Only a node that waits for a link takes the letters of the channel; on any other the text is an ordinary one.
+func TestOnlyAWaitingGuestTakesLettersOfTheChannel(t *testing.T) {
 	_, ns, _, _ := aliceWithHerLife(t)
-	if ns[0].app.TakeLinkLetter("hello") || ns[0].app.TakeLinkLetter("fogl1") {
+	other, guest := ns[0].app, ns[1].app
+	if other.TakeLinkLetter(mainNode, "hello") || other.TakeLinkLetter(mainNode, "fogl1|x|0/1|AAAA") {
+		t.Fatal("a node that waits for nothing took a text")
+	}
+	if _, err := guest.GuestBegin(); err != nil {
+		t.Fatal(err)
+	}
+	if guest.TakeLinkLetter(mainNode, "hello") || guest.TakeLinkLetter(mainNode, "fogl1") {
 		t.Fatal("an ordinary text was taken as a letter")
 	}
-	if !ns[0].app.TakeLinkLetter("fogl1|x|0/1|AAAA") {
-		t.Fatal("a letter was not recognised")
+	if !guest.TakeLinkLetter(mainNode, "fogl1|x|0/1|AAAA") {
+		t.Fatal("a guest with an invitation did not take a letter")
+	}
+	if guest.TakeLinkLetter([32]byte{9}, "fogl1|x|0/1|AAAA") {
+		t.Fatal("a letter of another sender was taken: the first sender is the only one")
 	}
 }
 
@@ -87,7 +99,7 @@ func TestAGuestThatRefusesTheCodeIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := &devlink.Outbox{Send: func(s string) error { guest.TakeLinkLetter(s); return nil }}
+	out := &devlink.Outbox{Send: func(s string) error { guest.TakeLinkLetter(mainNode, s); return nil }}
 	var reg devlink.Registry
 	if _, err := reg.Scan(text, out, ns[1].world.clk.Now()); err != nil {
 		t.Fatal(err)

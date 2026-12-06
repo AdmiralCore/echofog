@@ -4,6 +4,7 @@
   import { App, errText } from '../api.js';
   import { t } from '../i18n/index.js';
   import { codeText, deviceRows, looksLikeInvitation } from '../devices.js';
+  import { onPhone } from '../platform.js';
   import Icon from './ui/Icon.svelte';
 
   let rows = [];
@@ -68,7 +69,7 @@
     </ul>
   {/if}
   <h3>{$t('devices.link')}</h3>
-  <p class="small muted">{$t('devices.linkHint')}</p>
+  {#if !onPhone()}<p class="small muted">{$t('devices.linkHint')}</p>{/if}
   {#if !code}
     <textarea rows="3" bind:value={text} placeholder={$t('devices.paste')} aria-label={$t('devices.paste')} disabled={busy}></textarea>
     <div class="row"><button class="primary" on:click={scan} disabled={busy || !looksLikeInvitation(text)}>{$t('devices.next')}</button></div>

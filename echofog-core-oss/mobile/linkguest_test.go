@@ -48,7 +48,7 @@ func TestAPhoneThatIsANewDeviceLinksThroughAGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := &devlink.Outbox{Send: func(s string) error { a.TakeLinkLetter(s); return nil }}
+	out := &devlink.Outbox{Send: func(s string) error { a.TakeLinkLetter([32]byte{5}, s); return nil }}
 	var reg devlink.Registry
 	approval, err := reg.Scan(text, out, time.Now())
 	if err != nil {

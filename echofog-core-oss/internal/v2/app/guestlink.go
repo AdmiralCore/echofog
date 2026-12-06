@@ -27,12 +27,14 @@ type guestIntroRuntime interface {
 }
 
 type guestState struct {
-	mu    sync.Mutex
-	pend  *devlink.Pending
-	dev   *identity.Device
-	inbox devlink.Inbox
-	until time.Time
-	intro func(until time.Time) ([]byte, error) // tests: a link without a server
+	mu     sync.Mutex
+	pend   *devlink.Pending
+	dev    *identity.Device
+	inbox  devlink.Inbox
+	until  time.Time
+	intro  func(until time.Time) ([]byte, error) // tests: a link without a server
+	from   [32]byte                              // the sender of the letters, pinned by the first one
+	pinned bool
 }
 
 // SetGuestIntroForTest replaces the link the guest puts into its invitation (a test has no server to hold its queue).
@@ -50,17 +52,25 @@ type LinkPackage struct {
 	Device []byte // the secrets of the device key of the invitation (96 bytes, the layout of the host's device record)
 }
 
-// TakeLinkLetter takes a service letter of a device link in. It reports whether the text was one: such a text is never an
-// ordinary message, on a guest node or on any other.
-func (a *App) TakeLinkLetter(text string) bool {
+// TakeLinkLetter takes a service letter of a device link in. It reports whether the text was taken: only a node that waits for a
+// link (a guest with an invitation) takes one, and only from one sender, the first that wrote a letter of the channel (the
+// main device: the invitation names no sender in advance, so the first letter pins it). Then the letter is never an ordinary
+// message. From anyone else, and anywhere else, the same text is an ordinary message of whoever wrote it.
+func (a *App) TakeLinkLetter(from [32]byte, text string) bool {
 	if !devlink.IsLetter(text) {
 		return false
 	}
 	a.gu.mu.Lock()
 	defer a.gu.mu.Unlock()
-	if a.gu.pend != nil {
-		a.gu.inbox.Take(text)
+	if a.gu.pend == nil {
+		return false
 	}
+	if !a.gu.pinned {
+		a.gu.from, a.gu.pinned = from, true
+	} else if a.gu.from != from {
+		return false
+	}
+	a.gu.inbox.Take(text)
 	return true
 }
 
@@ -101,6 +111,7 @@ func (a *App) GuestBegin() (string, error) {
 		a.gu.dev.Destroy()
 	}
 	a.gu.pend, a.gu.dev, a.gu.inbox, a.gu.until = pend, dev, devlink.Inbox{}, now.Add(devlink.GuestLife)
+	a.gu.from, a.gu.pinned = [32]byte{}, false
 	return pend.Invitation().String(), nil
 }
 
@@ -166,4 +177,5 @@ func (a *App) guestWipeLocked() {
 		a.gu.dev.Destroy()
 	}
 	a.gu.pend, a.gu.dev, a.gu.inbox = nil, nil, devlink.Inbox{}
+	a.gu.from, a.gu.pinned = [32]byte{}, false
 }

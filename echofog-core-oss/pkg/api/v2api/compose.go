@@ -230,11 +230,9 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 				if a != nil {
 					a.OnCallSignal(in.From, s, in.Stored)
 				}
-			} else if devlink.IsLetter(in.Message.GetText()) {
-				// a service letter of a device link: kept for the link when this node waits for one, never written down or shown
-				if a != nil {
-					a.TakeLinkLetter(in.Message.GetText())
-				}
+			} else if a != nil && devlink.IsLetter(in.Message.GetText()) && a.TakeLinkLetter(in.From, in.Message.GetText()) {
+				// a service letter of a device link, for a node that waits for one (a guest): never written down or shown.
+				// On any other node the same text is an ordinary message of a stranger.
 			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
 				if _, err := a.TakeIncoming(app.WithStored(context.Background(), in.Stored), in.From, in.Message); err != nil {
