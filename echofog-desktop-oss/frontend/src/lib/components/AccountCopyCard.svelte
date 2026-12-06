@@ -5,11 +5,33 @@
   import { t } from '../i18n/index.js';
   import { MIN_COPY_PASSWORD, copyPasswordOk, copyProblem, copySummary } from '../accountcopy.js';
   import Icon from './ui/Icon.svelte';
+  import { onMount } from 'svelte';
 
   let password = '';
   let busy = false;
   let error = '';
   let notice = '';
+
+  // the invitations that copies hold in the spaces: how many are in force, and a way to call them all back
+  let invites = 0;
+  async function countInvites() {
+    try { invites = Number(await App.AccountInvites()) || 0; } catch (_) { invites = 0; }
+  }
+  onMount(countInvites);
+
+  async function revokeInvites() {
+    error = notice = '';
+    busy = true;
+    try {
+      const n = await App.AccountInvitesRevoke();
+      notice = $t('accountcopy.revoked', { n });
+    } catch (e) {
+      error = problemText(e);
+    } finally {
+      busy = false;
+      countInvites();
+    }
+  }
 
   const problemText = (e) => {
     const p = copyProblem(e);
@@ -23,6 +45,7 @@
     try {
       const path = await App.AccountCopySave(password);
       if (path) notice = $t('accountcopy.saved', { path });
+      countInvites();
     } catch (e) {
       error = problemText(e);
     } finally {
@@ -35,9 +58,9 @@
     if (!password) return (error = $t('accountcopy.short'));
     busy = true;
     try {
-      const path = await App.AccountCopyPick();
-      if (!path) return;
-      const s = copySummary(await App.AccountCopyOpen(path, password));
+      const ticket = await App.AccountCopyPick(); // a one-time ticket for the file chosen in the dialog of the host
+      if (!ticket) return;
+      const s = copySummary(await App.AccountCopyOpen(ticket, password));
       notice = $t('accountcopy.restored', s) + (s.profile ? ' ' + $t('accountcopy.restoredProfile') : '');
     } catch (e) {
       error = problemText(e);
@@ -61,6 +84,12 @@
     <button class="primary" on:click={save} disabled={busy || !password}>{$t('accountcopy.save')}</button>
     <button on:click={restore} disabled={busy || !password}>{$t('accountcopy.restore')}</button>
   </div>
+  {#if invites > 0}
+    <div class="row">
+      <span class="small grow">{$t('accountcopy.invites', { n: invites })}</span>
+      <button class="small" on:click={revokeInvites} disabled={busy}>{$t('accountcopy.revoke')}</button>
+    </div>
+  {/if}
   {#if error}<p class="small error">{error}</p>{/if}
   {#if notice}<p class="small ok">{notice}</p>{/if}
 </div>

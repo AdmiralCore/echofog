@@ -31,6 +31,8 @@ const (
 func (i *instance) fileMethods() map[string]any {
 	return map[string]any{
 		"AccountCopyOpen": i.accountCopyOpen,
+		"AccountInvites":       i.msgs.AccountInvites,
+		"AccountInvitesRevoke": i.msgs.AccountInvitesRevoke,
 		"AcceptFile": func(id string) (dto.FileTransferDTO, error) {
 			t, err := i.msgs.AcceptFile(id)
 			return phoneTransfer(t), err

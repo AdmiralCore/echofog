@@ -7,8 +7,9 @@ import { MIN_COPY_PASSWORD, copyPasswordOk, copyProblem, copySummary } from '../
 const read = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 
 test('the password of a copy is not short and not blank', () => {
-  assert.equal(MIN_COPY_PASSWORD, 8);
-  assert.equal(copyPasswordOk('1234567'), false);
+  assert.equal(MIN_COPY_PASSWORD, 10); // as in the core
+  assert.equal(copyPasswordOk('123456789'), false);
+  assert.equal(copyPasswordOk('1234567890'), true);
   assert.equal(copyPasswordOk('        '), false);
   assert.equal(copyPasswordOk('восемь символов'), true);
 });
@@ -33,6 +34,20 @@ test('Settings has the card, and the card asks the node for the three steps', ()
   assert.match(card, /App\.AccountCopyPick\(/);
   assert.match(card, /App\.AccountCopyOpen\(/);
   assert.match(card, /copyPasswordOk\(/);
+});
+
+// ACCOUNT-EXPORT-HARDEN: the card tells how many invitations the copies hold and calls them back; the file is chosen in
+// the dialog of the host and the page passes on only its ticket.
+test('the card counts the invitations of copies and revokes them all', async () => {
+  const card = read('components/AccountCopyCard.svelte');
+  assert.match(card, /App\.AccountInvites\(/);
+  assert.match(card, /App\.AccountInvitesRevoke\(/);
+  assert.match(card, /accountcopy\.invites/);
+  const mod = await import('../src/lib/i18n/ns/accountcopy.js');
+  for (const k of ['accountcopy.invites', 'accountcopy.revoke', 'accountcopy.revoked']) {
+    assert.ok(mod.default.en[k] && mod.default.ru[k], k);
+  }
+  assert.doesNotMatch(card, /AccountCopyOpen\(path/, 'the page does not name a path of its own');
 });
 
 test('the words exist in both languages and the Russian is plain', async () => {

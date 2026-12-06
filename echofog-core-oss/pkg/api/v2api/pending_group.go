@@ -114,6 +114,9 @@ func (PendingGroup) GroupSnapshotExport(groupID, path, password string) error {
 	return ErrNotBuilt
 }
 
+func (PendingGroup) AccountInvites() (int, error)       { return 0, ErrNotBuilt }
+func (PendingGroup) AccountInvitesRevoke() (int, error) { return 0, ErrNotBuilt }
+
 func (PendingGroup) AccountExport(path, password string) error { return ErrNotBuilt }
 
 func (PendingGroup) AccountImport(path, password string) (AccountImportInfo, error) {

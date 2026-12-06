@@ -14,6 +14,9 @@ export default {
     'accountcopy.other': 'This copy was made for another account. Sign in with the same recovery phrase.',
     'accountcopy.failed': 'It did not work: {text}',
     'accountcopy.short': 'The password is too short.',
+    'accountcopy.invites': 'Invitations for copies: {n}',
+    'accountcopy.revoke': 'Revoke all',
+    'accountcopy.revoked': 'Revoked invitations: {n}. A new copy makes fresh ones.',
   },
   ru: {
     'accountcopy.title': 'Копия аккаунта',
@@ -29,5 +32,8 @@ export default {
     'accountcopy.other': 'Эта копия сделана для другого аккаунта. Войдите с той же фразой восстановления.',
     'accountcopy.failed': 'Не получилось: {text}',
     'accountcopy.short': 'Пароль слишком короткий.',
+    'accountcopy.invites': 'Приглашения для копий: {n}',
+    'accountcopy.revoke': 'Отозвать все',
+    'accountcopy.revoked': 'Отозвано приглашений: {n}. Новая копия сделает свежие.',
   },
 };
