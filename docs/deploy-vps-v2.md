@@ -240,13 +240,14 @@ by itself; add the key to `server.json` only to change them:
 ```
 
 For a `ws2` listener behind a CDN, `server.json` can say how the node learns the caller's address.
-Without the key it takes no address for such callers. The example is for Cloudflare and lists only
-three of its networks: copy the whole current list from <https://www.cloudflare.com/ips/>.
+Without the key it takes no address for such callers. The example uses the header of Cloudflare;
+the networks in it are documentation placeholders. Replace them with the whole current list that
+Cloudflare publishes at <https://www.cloudflare.com/ips/> (the list changes).
 
 ```json
 "ws2_proxy": {
   "client_ip_header": "CF-Connecting-IP",
-  "trusted_proxies": ["173.245.48.0/20", "104.16.0.0/13", "2400:cb00::/32"]
+  "trusted_proxies": ["192.0.2.0/24", "2001:db8::/32"]
 }
 ```
 
