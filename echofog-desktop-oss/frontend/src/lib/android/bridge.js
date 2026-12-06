@@ -15,6 +15,7 @@ const CORE_DOWN = 'the core did not start'; // CoreLifecycle.java
 const NOTICE_ID = 'android-notice';
 const CHANGE = 'conv:change';
 const FILE = 'file:transfer';
+const LINK_OPEN = 'link:open';
 const RESYNC = 'efbridge:resync'; // events were lost: what is shown is read again
 const CALL_RESYNC = 'call:resync'; // the same for a call: the roster and the slots as the core holds them now
 // a change of more messages than this is not read one by one: the screen reads the chat again
@@ -111,6 +112,11 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
   });
   win.go = { main: { App } };
   if (bridge.host) {
+    // the link another app opened the app with (VIEW): the host keeps it for the window, which asks about it
+    // in its dialog (Shell: TakeStartLink and "link:open"); the core never sees it
+    methods.set('TakeStartLink', async () => JSON.parse(await bridge.host('link.start')));
+  }
+  if (bridge.host) {
     // what only the Android app has: staying connected. Switching it on asks in the host's own
     // dialog, so a script of the page cannot give the consent.
     const ask = async (what) => JSON.parse(await bridge.host(what));
@@ -199,6 +205,11 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
       inTurn(readAgain);
     }
     else if (ev.event === FILE && ev.data && !ev.data.state) fileNews(ev.data.id);
+    else if (ev.event === LINK_OPEN) {
+      // a link from another app: only text goes to the dialog; the host's copy is dropped so that it does not open twice
+      if (typeof ev.data === 'string' && ev.data) dispatch(LINK_OPEN, ev.data);
+      bridge.host?.('link.start')?.catch?.(() => {});
+    }
     else if (ev.event !== CHANGE) dispatch(ev.event, ev.data);
     else if (ev.data?.ref) inTurn(() => chatChange(ev.data));
   });
