@@ -415,7 +415,7 @@ type anchorBook struct {
 	mu     sync.Mutex
 	loaded bool
 	list   signedList
-	// staleAt is when a list that was not newer was last said in the journal.
+	// staleAt is when an older list was last said in the journal.
 	staleAt time.Time
 }
 

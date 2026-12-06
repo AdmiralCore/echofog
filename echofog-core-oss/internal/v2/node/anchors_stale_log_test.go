@@ -20,7 +20,7 @@ func TestAStaleAnchorListIsSaidInTheJournalOnceAMinute(t *testing.T) {
 	if ok, err := n.rt.ApplyAnchorList(5, nil); err != nil || !ok {
 		t.Fatalf("apply: %v %v", ok, err)
 	}
-	if strings.Contains(journal.String(), "anchor: list not newer") {
+	if strings.Contains(journal.String(), "anchor: list older") {
 		t.Fatalf("a newer list was reported as stale:\n%s", journal.String())
 	}
 	for _, seq := range []uint64{5, 3, 4} { // the same, then two older ones
@@ -30,7 +30,7 @@ func TestAStaleAnchorListIsSaidInTheJournalOnceAMinute(t *testing.T) {
 	}
 	lines := 0
 	for _, l := range strings.Split(journal.String(), "\n") {
-		if !strings.Contains(l, "anchor: list not newer") {
+		if !strings.Contains(l, "anchor: list older") {
 			continue
 		}
 		lines++
