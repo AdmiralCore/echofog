@@ -140,8 +140,9 @@ victim's address and make the network dial it (reflection, V4).
 - Diversity: at most 2 entries per diversity unit per bucket, and at most 10 % of the table per /16
   (IPv6 /24).
 - A **full** bucket also takes at most 2 entries of one public /16 (IPv6 /24). The rule is soft: a bucket with
-  room takes anybody, and when a full bucket holds more than 2 entries of one /16, a node from another network takes
-  the place of the oldest of them. Private (RFC 1918, fc00::/7), shared (100.64.0.0/10), loopback and link-local
+  room takes anybody, and when a full bucket holds more than 2 entries of one /16, a node from another network that is on an authenticated
+  session takes the place of the oldest of them (a card learned from an answer does not: it goes the ordinary way, a
+  ping of the least recently seen entry). Private (RFC 1918, fc00::/7), shared (100.64.0.0/10), loopback and link-local
   addresses do not count: a LAN, one hoster's internal network or a testbed is normally one /16.
 - A full bucket replaces its least recently seen entry only after that entry fails a ping
   (`PING` on an existing session, or a new session); at most one such check per bucket at a time

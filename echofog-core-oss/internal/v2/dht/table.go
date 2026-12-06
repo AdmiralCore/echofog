@@ -340,8 +340,14 @@ func (t *Table) add(card *objects.Card, session bool) bool {
 		return true
 	}
 
-	// A full bucket gives a place of a /16 that holds more than its share to a node of another /16.
-	if v := t.overRepresentedLocked(b, cand); v != nil {
+	// A full bucket gives a place of a /16 that holds more than its share to a node of another /16, without a ping
+	// only when that node is on an authenticated session of ours: a card from an answer is anybody's word, and goes
+	// the ordinary way below.
+	var over *entry
+	if session {
+		over = t.overRepresentedLocked(b, cand)
+	}
+	if v := over; v != nil {
 		removed := t.deleteKnownLocked(v)
 		state := cand.state()
 		t.insertLocked(b, cand)
