@@ -115,6 +115,11 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     // the link another app opened the app with (VIEW): the host keeps it for the window, which asks about it
     // in its dialog (Shell: TakeStartLink and "link:open"); the core never sees it
     methods.set('TakeStartLink', async () => JSON.parse(await bridge.host('link.start')));
+    // what another app shared (PHONE-SHARE-IN-1): the text and the count of files; the host keeps the files'
+    // addresses and gives the window none. The host's copy stays until the window drops it, so a share that came while
+    // the app was locked is taken after the unlock.
+    methods.set('TakeShare', async () => JSON.parse(await bridge.host('share.start')));
+    methods.set('DropShare', async () => JSON.parse(await bridge.host('share.drop')));
   }
   if (bridge.host) {
     // what only the Android app has: staying connected. Switching it on asks in the host's own

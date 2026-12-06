@@ -3,7 +3,6 @@
 export const NOT_ON_PHONE = [
   'screenShare', // sharing a screen and the streams (the camera of a call works on the phone)
   'fileStore', // keeping a received file out of the clean-up
-  'saved', // saved messages, a message saved as a file
   'notify', // the notification settings of a chat
   'sounds', // the sound pack of a space
   'wall', // the pixel wall
@@ -51,8 +50,6 @@ export const NAMES_NOT_ON_PHONE = split({
     'StreamRewindStatus UpdateNativeScreen UpdateStreamQuality',
   fileStore:
     'PinFile',
-  saved:
-    'ListSavedMessages SaveMessage SaveTextFile UnsaveMessage',
   notify:
     'ChatMutedUntil ChatNotify SetChatMutedUntil SetChatNotify',
   sounds:
@@ -98,12 +95,12 @@ export const NAMES_NOT_ON_PHONE = split({
   desktop:
     'AppVersion CheckForUpdate ForgetLastCrash GetAutostart GetDeviceGuard GroupFileOpen GroupFilePick ' +
     'LastCrash OpenDownloadDir OpenLogFolder SaveCrashReport SetAutostart SetDeviceGuard SetWindowOpen ' +
-    'TakeStartLink ' +
+    'TakeStartLink TakeShare DropShare ' +
     // the report for the developer is a zip on a computer; the window does not offer it on a phone (DevReport.svelte)
     'BuildDevReport ShowDevReport ' +
     'GetHidePresence RevokePublicLink SetHidePresence ' +
     // files dropped on the window
-    'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
+    'OfferDroppedFiles',
   later:
     // calls of groups and voice rooms work (PHONE-GROUP-CALL-1); the door of a room, the stage, whispers, dice, reactions and
     // drawings of a room stay closed
@@ -113,7 +110,7 @@ export const NAMES_NOT_ON_PHONE = split({
     'GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
     'AchievementsHidden AddRelay ' +
     'ChatAchievements ChatWrapped ' +
-    'DismissAllMessageRequests PickFiles SendPickedAlbum ' +
+    'DismissAllMessageRequests ' +
     'GetRelayStatus PutGroupLookFile RemoveJoinedPeer ' +
     'RotateAccessSecret SetAccessMode SetAchievementsHidden ' +
     'SetBootstrapNodeEnabled ' +
@@ -126,7 +123,8 @@ export const NAMES_NOT_ON_PHONE = split({
  * a file to send, and keeping a received one where the user chooses (E19-PHONE-FILES-1b), and keeping or sharing the log and the connection report
  * (PHONE-SETTINGS-1). The core has no such name.
  */
-export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile', 'ExportLogs', 'SaveConnectionReport'];
+export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile', 'ExportLogs', 'SaveConnectionReport',
+  'SendSharedFile', 'SendSharedGroupFile', 'PickFiles', 'SendPickedAlbum', 'SendPickedFile', 'SendPickedGroupFile', 'SaveTextFile'];
 
 function split(groups) {
   return Object.fromEntries(Object.entries(groups).map(([key, names]) => [key, names.split(' ')]));

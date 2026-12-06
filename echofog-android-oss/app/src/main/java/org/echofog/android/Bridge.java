@@ -61,6 +61,18 @@ final class Bridge {
         void no(String text);
     }
 
+    /** The result of the user's choice of several files (an album); it counts once. */
+    interface PickMany {
+        /** The copies in the outbox, "folder/name", and the size of each. */
+        void files(List<String> rels, List<Long> sizes);
+
+        /** Nothing was chosen: nothing goes. */
+        void none();
+
+        /** Refuses the call with a text for the page. */
+        void no(String text);
+    }
+
     /** What the page may ask of the host itself, and what the host confirms for it. */
     interface Host {
         void request(String name, Reply reply);
@@ -98,6 +110,35 @@ final class Bridge {
         }
 
         /**
+         * The page names the chat that gets the next file another app shared (PHONE-SHARE-IN-1). The host takes the next
+         * address it kept, copies the file, asks, and answers; none() means no file is left or the user said no.
+         */
+        default void pickShared(boolean group, String id, Pick pick) {
+            pick.no("files are not here");
+        }
+
+        /**
+         * The page wants to choose files for an album of a chat (a contact's node, or a space). The host lets the
+         * user choose several, copies them and answers; the album is asked about when the page sends it.
+         */
+        default void pickFiles(boolean group, String id, PickMany pick) {
+            pick.no("files are not here");
+        }
+
+        /** The page sends an album of count copies to the chat: the user is asked first. */
+        default void confirmAlbum(boolean group, String id, int count, Confirmation answer) {
+            answer.no("this needs the user's yes");
+        }
+
+        /**
+         * The page wants to keep the text of a message as a file where the user chooses. file(name) tells which
+         * file it was; none() means cancelled.
+         */
+        default void saveText(String name, String text, Pick pick) {
+            pick.no("files are not here");
+        }
+
+        /**
          * The page wants to keep a received file where the user chooses (the transfer id). The host asks the core
          * where the file lies, lets the user choose the place and copies; none() means done or cancelled.
          */
@@ -128,6 +169,18 @@ final class Bridge {
     private static final Pattern PICK_CONTACT = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*]\\s*");
     private static final Pattern PICK_SPACE =
             Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*]\\s*");
+    // PickFiles: the kind of chat and its id
+    private static final Pattern PICK_MANY = Pattern.compile("\\s*\\[\\s*\"(dm|group)\"\\s*,\\s*\"([^\"\\\\]+)\"\\s*]\\s*");
+    // SendPickedAlbum: kind, chat, channel, thread, the names of the copies, and the caption as a JSON string, which is
+    // passed on as it is (the core reads it, the host does not need to)
+    private static final Pattern ALBUM = Pattern.compile("\\s*\\[\\s*\"(dm|group)\"\\s*,\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\\[([^\\]]*)]\\s*,\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
+    private static final Pattern TOKEN = Pattern.compile("\\s*\"([^\"\\\\]+)\"\\s*");
+    private static final int MAX_ALBUM = 10;
+    // SendPickedFile (a contact, the copy) and SendPickedGroupFile (a space, its channel and thread, the copy)
+    private static final Pattern PICKED_ONE = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"([^\"\\\\]+)\"\\s*]\\s*");
+    private static final Pattern PICKED_ONE_SPACE = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\"([^\"\\\\]+)\"\\s*]\\s*");
+    // SaveTextFile: a suggested name and the text, both as JSON strings
+    private static final Pattern SAVE_TEXT = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]{0,200})\"\\s*,\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
     private static final String UNREAD = "the call is not named plainly";
     private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
     private static final String OPEN = "open\n";
@@ -248,7 +301,11 @@ final class Bridge {
             return;
         }
         if ("PickAndSendFile".equals(method) || "PickAndSendGroupFile".equals(method)) {
-            pickFile("PickAndSendGroupFile".equals(method), page, id, args);
+            pickFile("PickAndSendGroupFile".equals(method), false, page, id, args);
+            return;
+        }
+        if ("SendSharedFile".equals(method) || "SendSharedGroupFile".equals(method)) {
+            pickFile("SendSharedGroupFile".equals(method), true, page, id, args);
             return;
         }
         if ("ExportLogs".equals(method) || "SaveConnectionReport".equals(method)) {
@@ -267,6 +324,50 @@ final class Bridge {
                 public void none() {
                     if (answered.compareAndSet(false, true)) {
                         ok(page, id, "null");
+                    }
+                }
+
+                @Override
+                public void no(String text) {
+                    if (answered.compareAndSet(false, true)) {
+                        err(page, id, text);
+                    }
+                }
+            });
+            return;
+        }
+        if ("PickFiles".equals(method)) {
+            pickFiles(page, id, args);
+            return;
+        }
+        if ("SendPickedAlbum".equals(method)) {
+            sendAlbum(page, id, args);
+            return;
+        }
+        if ("SendPickedFile".equals(method) || "SendPickedGroupFile".equals(method)) {
+            sendPicked("SendPickedGroupFile".equals(method), page, id, args);
+            return;
+        }
+        if ("SaveTextFile".equals(method)) {
+            // the user's own text goes to a file the user places: the host asks for the place, the page only offers text
+            Matcher m = SAVE_TEXT.matcher(args);
+            if (!m.matches()) {
+                err(page, id, UNREAD);
+                return;
+            }
+            AtomicBoolean answered = new AtomicBoolean();
+            host.saveText(m.group(1), m.group(2), new Pick() {
+                @Override
+                public void file(String name) {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, name.matches("[A-Za-z0-9._-]{1,80}") ? "\"" + name + "\"" : "\"\"");
+                    }
+                }
+
+                @Override
+                public void none() {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, "\"\""); // the desktop answers "" when the dialog was closed
                     }
                 }
 
@@ -324,7 +425,7 @@ final class Bridge {
      * The page wants to send a file: the host lets the user choose and copies it; only the name of the copy is told
      * to the core, by the command the page cannot call.
      */
-    private void pickFile(boolean group, Page page, String id, String args) {
+    private void pickFile(boolean group, boolean shared, Page page, String id, String args) {
         Matcher m = (group ? PICK_SPACE : PICK_CONTACT).matcher(args);
         if (!m.matches()) {
             err(page, id, UNREAD);
@@ -335,7 +436,7 @@ final class Bridge {
                 ? "\"group\":\"" + chat + "\",\"channel\":\"" + m.group(2) + "\",\"thread\":\"" + m.group(3) + "\""
                 : "\"contact\":\"" + chat + "\"";
         AtomicBoolean answered = new AtomicBoolean();
-        host.pickFile(group, chat, new Pick() {
+        Pick pick = new Pick() {
             @Override
             public void file(String rel) {
                 if (!answered.compareAndSet(false, true)) {
@@ -352,6 +453,147 @@ final class Bridge {
             public void none() {
                 if (answered.compareAndSet(false, true)) {
                     ok(page, id, "null");
+                }
+            }
+
+            @Override
+            public void no(String text) {
+                if (answered.compareAndSet(false, true)) {
+                    err(page, id, text);
+                }
+            }
+        };
+        if (shared) {
+            host.pickShared(group, chat, pick);
+        } else {
+            host.pickFile(group, chat, pick);
+        }
+    }
+
+    /**
+     * The page wants to choose files for an album: the host lets the user choose, copies them to the outbox and
+     * answers the names of the copies, which the page gives back to SendPickedAlbum. The page is told a name and a
+     * size for each, never a path.
+     */
+    private void pickFiles(Page page, String id, String args) {
+        Matcher m = PICK_MANY.matcher(args);
+        if (!m.matches()) {
+            err(page, id, UNREAD);
+            return;
+        }
+        boolean group = "group".equals(m.group(1));
+        AtomicBoolean answered = new AtomicBoolean();
+        host.pickFiles(group, m.group(2), new PickMany() {
+            @Override
+            public void files(List<String> rels, List<Long> sizes) {
+                if (!answered.compareAndSet(false, true)) {
+                    return;
+                }
+                StringBuilder out = new StringBuilder("[");
+                for (int i = 0; i < rels.size(); i++) {
+                    String rel = rels.get(i);
+                    if (!OutboxCopy.isCopyName(rel) || sizes.size() != rels.size()) {
+                        err(page, id, "the file is not a copy of the app");
+                        return;
+                    }
+                    out.append(i == 0 ? "" : ",").append("{\"token\":\"").append(rel).append("\",\"name\":\"")
+                            .append(rel.substring(rel.indexOf('/') + 1)).append("\",\"size\":")
+                            .append(Math.max(0, sizes.get(i))).append('}');
+                }
+                ok(page, id, out.append(']').toString());
+            }
+
+            @Override
+            public void none() {
+                if (answered.compareAndSet(false, true)) {
+                    ok(page, id, "null");
+                }
+            }
+
+            @Override
+            public void no(String text) {
+                if (answered.compareAndSet(false, true)) {
+                    err(page, id, text);
+                }
+            }
+        });
+    }
+
+    /** The page sends one copy it was given by PickFiles: the same question as for an album, with one file. */
+    private void sendPicked(boolean group, Page page, String id, String args) {
+        Matcher m = (group ? PICKED_ONE_SPACE : PICKED_ONE).matcher(args);
+        String rel = m.matches() ? m.group(group ? 4 : 2) : null;
+        if (rel == null || !OutboxCopy.isCopyName(rel)) {
+            err(page, id, UNREAD);
+            return;
+        }
+        String chat = m.group(1);
+        String target = group
+                ? "\"group\":\"" + chat + "\",\"channel\":\"" + m.group(2) + "\",\"thread\":\"" + m.group(3) + "\""
+                : "\"contact\":\"" + chat + "\"";
+        String command = "{" + target + ",\"file\":\"" + rel + "\"}";
+        host.confirmAlbum(group, chat, 1, new Confirmation() {
+            private final AtomicBoolean answered = new AtomicBoolean();
+
+            @Override
+            public void yes() {
+                if (answered.compareAndSet(false, true)) {
+                    submit(page, id, "file_send", command, result -> {});
+                }
+            }
+
+            @Override
+            public void no(String text) {
+                if (answered.compareAndSet(false, true)) {
+                    err(page, id, text);
+                }
+            }
+        });
+    }
+
+    /**
+     * The page sends the album of the copies it was given: the host asks the user, and the core is told by the
+     * command the page cannot call. The names are read here one by one: each must be a copy as the outbox makes them.
+     */
+    private void sendAlbum(Page page, String id, String args) {
+        Matcher m = ALBUM.matcher(args);
+        if (!m.matches()) {
+            err(page, id, UNREAD);
+            return;
+        }
+        List<String> rels = new java.util.ArrayList<>();
+        String listed = m.group(5).trim();
+        if (!listed.isEmpty()) {
+            for (String part : listed.split(",", -1)) {
+                Matcher t = TOKEN.matcher(part);
+                if (!t.matches() || !OutboxCopy.isCopyName(t.group(1)) || rels.contains(t.group(1))) {
+                    err(page, id, UNREAD);
+                    return;
+                }
+                rels.add(t.group(1));
+            }
+        }
+        if (rels.size() < 2 || rels.size() > MAX_ALBUM) {
+            err(page, id, "an album is 2 to " + MAX_ALBUM + " files");
+            return;
+        }
+        boolean group = "group".equals(m.group(1));
+        String chat = m.group(2);
+        String target = group
+                ? "\"group\":\"" + chat + "\",\"channel\":\"" + m.group(3) + "\",\"thread\":\"" + m.group(4) + "\""
+                : "\"contact\":\"" + chat + "\"";
+        StringBuilder files = new StringBuilder("[");
+        for (int i = 0; i < rels.size(); i++) {
+            files.append(i == 0 ? "" : ",").append('"').append(rels.get(i)).append('"');
+        }
+        String command = "{" + target + ",\"files\":" + files.append(']') + ",\"caption\":" + m.group(6) + "}";
+        host.confirmAlbum(group, chat, rels.size(), new Confirmation() {
+            private final AtomicBoolean answered = new AtomicBoolean();
+
+            @Override
+            public void yes() {
+                if (answered.compareAndSet(false, true)) {
+                    submit(page, id, "album_send", command, result -> {});
                 }
             }
 

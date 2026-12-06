@@ -44,6 +44,11 @@ func (i *instance) fileMethods() map[string]any {
 			return list, err
 		},
 		"IsRiskyFile": filerisk.IsRisky,
+		// saved messages (PHONE-SAVED-ALBUM-1): a copy of the text, kept in the account; saving one as a file is
+		// the host's (SaveTextFile)
+		"ListSavedMessages": func() ([]dto.SavedMessageDTO, error) { return i.msgs.ListSavedMessages() },
+		"SaveMessage":       func(m dto.SavedMessageDTO) (dto.SavedMessageDTO, error) { return i.msgs.SaveMessage(m) },
+		"UnsaveMessage":     func(id string) error { return i.msgs.UnsaveMessage(id) },
 	}
 }
 

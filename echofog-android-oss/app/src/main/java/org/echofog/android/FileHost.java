@@ -3,6 +3,7 @@ package org.echofog.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -12,6 +13,8 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
@@ -27,6 +30,9 @@ import org.json.JSONObject;
 final class FileHost {
     static final int PICK = 4101;
     static final int SAVE = 4102;
+    static final int PICK_MANY = 4103;
+    static final int SAVE_TEXT = 4104;
+    private static final int MAX_ALBUM = 10;
 
     private final Activity activity;
     private final Executor work;
@@ -34,6 +40,8 @@ final class FileHost {
     private Bridge.Pick picking; // the pick that waits for the system's picker, or for the copy
     private boolean group;
     private String chat;
+    private Bridge.PickMany pickingMany; // the choice of the files of an album, while the picker or the copying waits
+    private String savingText; // the text to keep while the system's dialog for the place is shown
     private String saving; // the file to keep, while the system's dialog for the place is shown
     private AlertDialog asked;
     private String exportName; // the log or the report made for keeping or sharing, while the choice is shown
@@ -48,9 +56,78 @@ final class FileHost {
         return activity.getString(id, args);
     }
 
+    private boolean busy() {
+        return picking != null || saving != null || pickingMany != null || savingText != null || asked != null;
+    }
+
+    /**
+     * Several files for an album of a chat: the system's picker with a multiple choice, then one copy each in the outbox.
+     * What goes wrong with any of them leaves no copy of the album. Called on the main thread.
+     */
+    void pickMany(boolean group, String id, Bridge.PickMany pick) {
+        if (busy()) {
+            pick.no(text(R.string.file_busy));
+            return;
+        }
+        pickingMany = pick;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            activity.startActivityForResult(intent, PICK_MANY);
+        } catch (ActivityNotFoundException e) {
+            pickingMany = null;
+            pick.no(text(R.string.file_no_picker));
+        }
+    }
+
+    /** The page sends an album of count copies: the user is asked, by the name of the chat. Called on the main thread. */
+    void confirmAlbum(boolean toGroup, String id, int count, Bridge.Confirmation answer) {
+        if (busy()) {
+            answer.no(text(R.string.file_busy));
+            return;
+        }
+        try {
+            work.execute(() -> {
+                String label = chatName(toGroup, id);
+                activity.runOnUiThread(() -> question(count == 1 ? text(R.string.file_one_ask, label) : text(R.string.file_album_ask, count, label), answer::yes,
+                        () -> answer.no(text(R.string.confirm_cancelled))));
+            });
+        } catch (RejectedExecutionException e) {
+            answer.no(text(R.string.file_busy));
+        }
+    }
+
+    /**
+     * The text of a message kept as a file: the system's dialog for the place, then the text written there. The name
+     * and the text are JSON string literals as the page wrote them. Called on the main thread.
+     */
+    void saveText(String name, String literal, Bridge.Pick pick) {
+        if (busy()) {
+            pick.no(text(R.string.file_busy));
+            return;
+        }
+        String body;
+        try {
+            body = new JSONArray("[" + literal + "]").getString(0);
+        } catch (Exception e) {
+            pick.no(text(R.string.file_failed));
+            return;
+        }
+        String clean = OutboxCopy.cleanName(name);
+        picking = pick;
+        savingText = body;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("text/plain").putExtra(Intent.EXTRA_TITLE, clean.endsWith(".txt") ? clean : clean + ".txt");
+        try {
+            activity.startActivityForResult(intent, SAVE_TEXT);
+        } catch (ActivityNotFoundException e) {
+            end().no(text(R.string.file_no_picker));
+        }
+    }
+
     /** Called on the main thread. */
     void pick(boolean group, String id, Bridge.Pick pick) {
-        if (picking != null || saving != null) {
+        if (busy()) {
             pick.no(text(R.string.file_busy));
             return;
         }
@@ -66,9 +143,29 @@ final class FileHost {
         }
     }
 
+    /**
+     * The next file another app shared goes to the chat the page named: read from its address now, copied into the outbox,
+     * asked about like a chosen file. The address is forgotten once it is taken. Called on the main thread.
+     */
+    void pickShared(ShareIn shares, boolean group, String id, Bridge.Pick pick) {
+        if (picking != null || saving != null) {
+            pick.no(text(R.string.file_busy));
+            return;
+        }
+        String address = shares.nextFile();
+        if (address == null) {
+            pick.none(); // all of them went
+            return;
+        }
+        picking = pick;
+        this.group = group;
+        this.chat = id;
+        copyChosen(Uri.parse(address));
+    }
+
     /** Called on the main thread. */
     void save(String id, Bridge.Pick pick) {
-        if (picking != null || saving != null) {
+        if (busy()) {
             pick.no(text(R.string.file_busy));
             return;
         }
@@ -95,7 +192,7 @@ final class FileHost {
      * page is told the name of the file when it is done. Called on the main thread.
      */
     void saveExport(String kind, Bridge.Pick pick) {
-        if (picking != null || saving != null) {
+        if (busy()) {
             pick.no(text(R.string.file_busy));
             return;
         }
@@ -224,6 +321,7 @@ final class FileHost {
         Bridge.Pick pick = picking;
         picking = null;
         saving = null;
+        savingText = null;
         exportName = null;
         return pick == null ? new Bridge.Pick() {
             @Override
@@ -239,6 +337,42 @@ final class FileHost {
 
     /** The system's answer; true when it was one of ours. Called on the main thread. */
     boolean onResult(int request, int code, Intent data) {
+        if (request == PICK_MANY) {
+            Bridge.PickMany many = pickingMany;
+            pickingMany = null;
+            if (many == null) {
+                return true;
+            }
+            List<Uri> uris = new ArrayList<>();
+            if (code == Activity.RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        uris.add(clip.getItemAt(i).getUri());
+                    }
+                } else if (data.getData() != null) {
+                    uris.add(data.getData());
+                }
+            }
+            if (uris.isEmpty()) {
+                many.none();
+            } else if (uris.size() > MAX_ALBUM) {
+                many.no(text(R.string.file_too_many));
+            } else {
+                copyMany(uris, many);
+            }
+            return true;
+        }
+        if (request == SAVE_TEXT) {
+            String body = savingText;
+            Uri uri = code == Activity.RESULT_OK && data != null ? data.getData() : null;
+            if (uri == null || body == null) {
+                end().none();
+            } else {
+                writeText(uri, body);
+            }
+            return true;
+        }
         if (request != PICK && request != SAVE) {
             return false;
         }
@@ -301,6 +435,84 @@ final class FileHost {
                     OutboxCopy.discard(outbox, rel);
                     end().none();
                 }));
+            });
+        } catch (RejectedExecutionException e) {
+            end().no(text(R.string.file_busy));
+        }
+    }
+
+    /** One copy each; on the first failure the copies already made go. Not on the main thread. */
+    private void copyMany(List<Uri> uris, Bridge.PickMany many) {
+        try {
+            work.execute(() -> {
+                File outbox = new File(CoreHost.dataDir(activity), "outbox");
+                List<String> rels = new ArrayList<>();
+                List<Long> sizes = new ArrayList<>();
+                String failed = null;
+                for (Uri uri : uris) {
+                    String name = null;
+                    long size = -1;
+                    try (Cursor c = activity.getContentResolver().query(uri, null, null, null, null)) {
+                        if (c != null && c.moveToFirst()) {
+                            int n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                            int s = c.getColumnIndex(OpenableColumns.SIZE);
+                            name = n >= 0 ? c.getString(n) : null;
+                            size = s >= 0 && !c.isNull(s) ? c.getLong(s) : -1;
+                        }
+                    } catch (RuntimeException e) {
+                        // a provider that does not tell: the copy has its own limit
+                    }
+                    if (size > OutboxCopy.LIMIT) {
+                        failed = text(R.string.file_too_big);
+                        break;
+                    }
+                    try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                        if (in == null) {
+                            throw new IOException("no stream");
+                        }
+                        String rel = OutboxCopy.copy(outbox, name, in, OutboxCopy.LIMIT);
+                        rels.add(rel);
+                        sizes.add(new File(new File(outbox, rel.substring(0, rel.indexOf('/'))), rel.substring(rel.indexOf('/') + 1)).length());
+                    } catch (OutboxCopy.TooBig e) {
+                        failed = text(R.string.file_too_big);
+                        break;
+                    } catch (IOException | RuntimeException e) {
+                        failed = text(R.string.file_failed);
+                        break;
+                    }
+                }
+                String why = failed;
+                if (why != null) {
+                    for (String rel : rels) {
+                        OutboxCopy.discard(outbox, rel);
+                    }
+                }
+                activity.runOnUiThread(() -> {
+                    if (why != null) {
+                        many.no(why);
+                    } else {
+                        many.files(rels, sizes);
+                    }
+                });
+            });
+        } catch (RejectedExecutionException e) {
+            many.no(text(R.string.file_busy));
+        }
+    }
+
+    private void writeText(Uri uri, String body) {
+        try {
+            work.execute(() -> {
+                try (OutputStream out = activity.getContentResolver().openOutputStream(uri, "w")) {
+                    if (out == null) {
+                        throw new IOException("no stream");
+                    }
+                    out.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                } catch (IOException | RuntimeException e) {
+                    activity.runOnUiThread(() -> end().no(text(R.string.file_failed)));
+                    return;
+                }
+                activity.runOnUiThread(() -> end().file("message.txt"));
             });
         } catch (RejectedExecutionException e) {
             end().no(text(R.string.file_busy));
@@ -401,6 +613,11 @@ final class FileHost {
         }
         if (picking != null) {
             end().none();
+        }
+        if (pickingMany != null) {
+            Bridge.PickMany many = pickingMany;
+            pickingMany = null;
+            many.none();
         }
     }
 }

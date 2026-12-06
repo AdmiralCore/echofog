@@ -29,9 +29,12 @@ test('the table of the names the phone lacks follows', () => {
     assert.ok(!group('host').includes(name), `${name} is answered by the host`);
     assert.ok(NAMES_ANSWERED_BY_HOST.includes(name), name);
   }
-  for (const name of ['OfferDroppedFiles', 'SendPickedFile', 'SendPickedGroupFile']) {
-    assert.ok(group('desktop').includes(name), `${name}: nothing is dropped on a phone`);
+  // PHONE-SAVED-ALBUM-1: the files of an album are chosen, sent and the text of a message kept by the host too
+  for (const name of ['PickFiles', 'SendPickedAlbum', 'SendPickedFile', 'SendPickedGroupFile', 'SaveTextFile']) {
+    assert.ok(!Object.values(NAMES_NOT_ON_PHONE).flat().includes(name), `${name} is answered by the host`);
+    assert.ok(NAMES_ANSWERED_BY_HOST.includes(name), name);
   }
+  assert.ok(group('desktop').includes('OfferDroppedFiles'), 'nothing is dropped on a phone');
 });
 
 test('the sender is told when this device no longer serves a file of a space', () => {
@@ -110,6 +113,7 @@ test('after lost events every transfer is read again', async () => {
   assert.deepEqual(s.got.map((t) => t.id), ['a', 'b', 'c']);
 });
 
-test('on the phone the paper clip asks the host, not the picker of several files of a computer', () => {
-  assert.match(src('stores/files.js'), /if \(!get\(isV2\) \|\| onPhone\(\)\) \{/);
+test('on the phone the paper clip asks the host for several files, as the computer does', () => {
+  assert.match(src('stores/files.js'), /if \(!get\(isV2\)\) \{/);
+  assert.doesNotMatch(src('stores/files.js'), /onPhone/);
 });

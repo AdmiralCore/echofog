@@ -59,6 +59,8 @@ var screenNames = map[string]int{
 	"ChatAttachments": 1, "RevokeContactLink": 0,
 	// files (E19-PHONE-FILES-1a); choosing, opening and saving are the host's, not the page's
 	"AcceptFile": 1, "DeclineFile": 1, "CancelFile": 1, "ListFileTransfers": 1, "IsRiskyFile": 1,
+	// saved messages (PHONE-SAVED-ALBUM-1)
+	"ListSavedMessages": 0, "SaveMessage": 1, "UnsaveMessage": 1,
 	// forwarding, drafts, who may write (E19-PHONE-E29-1)
 	"ChatForward": 3, "ChatDraftPut": 1, "ChatDrafts": 0, "GetPrivacy": 0, "SetPrivacy": 1,
 	// calls of two (E19-CALL-CORE-1)

@@ -83,19 +83,26 @@ test('frames the callback missed count in the shown frames, each with its share 
   assert.ok(Math.abs(s.p50 - 16.7) <= 1);
 });
 
-test('the meter takes 10 000 callbacks in under 5 ms (the best of three runs: a busy machine must not decide it)', () => {
-  let best = Infinity;
-  for (let run = 0; run < 3; run++) {
-    const m = createPaceMeter();
-    const meta = { presentationTime: 0, presentedFrames: 0, rtpTimestamp: 0, processingDuration: 0.001 };
-    const t0 = performance.now();
-    for (let i = 1; i <= 10000; i++) {
+test('the meter does a bounded amount of work per callback: fixed memory, one count per frame, nothing kept', () => {
+  // the cost is judged by what the meter keeps, not by the clock: a busy machine cannot decide it
+  const m = createPaceMeter();
+  const meta = { presentationTime: 0, presentedFrames: 0, rtpTimestamp: 0, processingDuration: 0.001 };
+  const feed = (from, to) => {
+    for (let i = from; i <= to; i++) {
       meta.presentationTime = i * 16.7; meta.presentedFrames = i; meta.rtpTimestamp = (i * 1503) >>> 0;
       m.onFrame(meta.presentationTime, meta);
     }
-    best = Math.min(best, performance.now() - t0);
-  }
-  assert.ok(best < 5, 'took ' + best + ' ms');
+  };
+  feed(1, 2);
+  const small = m.snapshot();
+  feed(3, 10000);
+  const big = m.snapshot();
+  assert.equal(big.hist.length, small.hist.length, 'the histogram does not grow');
+  assert.equal(big.err.length, small.err.length, 'the error histogram does not grow');
+  assert.equal(big.ring.length, small.ring.length, 'the tail ring does not grow');
+  assert.equal(big.n, 9999, 'one count for each interval between frames');
+  assert.equal(big.hist.reduce((a, b) => a + b, 0), big.n, 'every count is in a bucket');
+  assert.equal(big.decN, 10000);
 });
 
 test("the median of the screen's refresh intervals gives its frequency", () => {
