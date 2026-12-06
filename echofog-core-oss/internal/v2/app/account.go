@@ -338,6 +338,22 @@ func (a *App) ImportAccount(ctx context.Context, path, password string) (Account
 	return res, nil
 }
 
+// ImportAccountPlain is ImportAccount for a copy that came in memory (a device link): no file, no password.
+func (a *App) ImportAccountPlain(ctx context.Context, raw []byte) (AccountImport, error) {
+	res, err := a.ApplyAccountCopyPlain(ctx, raw)
+	if err != nil {
+		return res, err
+	}
+	if len(res.Spaces) > 0 {
+		go func(sp []AccountSpace) {
+			bg, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			a.RejoinSpaces(bg, sp)
+		}(res.Spaces)
+	}
+	return res, nil
+}
+
 // AccountCopyPlain is a copy of the account as bytes in memory, not sealed: it goes only through the sealed channel of
 // a device link (LINK), never to a file.
 func (a *App) AccountCopyPlain(ctx context.Context) ([]byte, error) {

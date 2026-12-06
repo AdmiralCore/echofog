@@ -503,6 +503,17 @@ func (b *MsgBackend) AccountImport(path, password string) (AccountImportInfo, er
 	return AccountImportInfo{Contacts: r.Contacts, Rules: r.Rules, Profile: r.Profile, Spaces: len(r.Spaces)}, nil
 }
 
+// AccountApplyCopy takes a copy of this account in that came in memory from the main device (a device link).
+func (b *MsgBackend) AccountApplyCopy(raw []byte) (AccountImportInfo, error) {
+	ctx, cancel := Ctx()
+	defer cancel()
+	r, err := b.app.ImportAccountPlain(ctx, raw)
+	if err != nil {
+		return AccountImportInfo{}, Err(err)
+	}
+	return AccountImportInfo{Contacts: r.Contacts, Rules: r.Rules, Profile: r.Profile, Spaces: len(r.Spaces)}, nil
+}
+
 func (b *MsgBackend) GroupInviteContacts(groupID string, peerIDs []string, role string) (int, error) {
 	ctx, cancel := Ctx()
 	defer cancel()

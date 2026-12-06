@@ -55,6 +55,10 @@ func (n *v1GroupBackend) AccountImport(path, password string) (AccountImportInfo
 	return AccountImportInfo{}, errNoAccountCopy
 }
 
+func (n *v1GroupBackend) AccountApplyCopy(raw []byte) (AccountImportInfo, error) {
+	return AccountImportInfo{}, errNoAccountCopy
+}
+
 var errNoAccountCopy = errors.New("a copy of the account is made by protocol 2")
 
 func snapshotKey(password string, salt []byte) []byte {

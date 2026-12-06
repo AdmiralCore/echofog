@@ -181,6 +181,7 @@ type groupBackend interface {
 	GroupSnapshotImport(path, password string) (GroupSnapshotInfo, error)
 	AccountExport(path, password string) error
 	AccountImport(path, password string) (AccountImportInfo, error)
+	AccountApplyCopy(raw []byte) (AccountImportInfo, error)
 	GroupTimeout(groupID, memberID string, minutes int) error
 	InspectGroupInvite(text string) (GroupInvitePreview, error)
 	JoinGroup(invite string) (GroupDTO, error)

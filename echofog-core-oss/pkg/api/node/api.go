@@ -130,6 +130,12 @@ func (n *NodeApi) Recover(mnemonic string, mnemonicPassphrase string, newAppPass
 	return n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword))
 }
 
+// RecoverFromRoot makes the profile of a device that is linked to an account from the root of its key tree (64 bytes, wiped
+// after the profile is written); the person sets the password of the profile here.
+func (n *NodeApi) RecoverFromRoot(root []byte, newAppPassword string) error {
+	return n.node.RecoverFromRoot(root, []byte(newAppPassword))
+}
+
 func (n *NodeApi) StartNode() error {
 	// a kill switch from an earlier run holds the traffic: the node's own goes around it
 	pinned := n.pinHeldNode()

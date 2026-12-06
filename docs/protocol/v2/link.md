@@ -34,4 +34,10 @@ the channel carries only names derived from the nonce and sealed blobs.
   does not fit is left out of the package; the account and the list still go). The guest puts letters together (first blob under a
   name stays) and runs the same steps on it. The guest lives at most twice the term of the invitation; it is stopped, and its
   throwaway key wiped, when the package is taken or the time is over; then the real node of the account starts.
-- **Not in this version:** the creation of the profile of the new device from `root` (2B-2) and the screens (2B-3).
+- **Profile of the new device.** From `root` the device makes an ordinary profile: a desktop with `RecoverFromRoot` (the key
+  manager keeps the root as a restore keeps it; the same node ID as the main device; the root is wiped after the write), a phone
+  with a sealed file of the root in place of the sealed phrase. Such a profile has no phrase: where the phrase would be shown, the
+  host says that it is kept on the main device, and no new phrase is ever made for it. The person sets the password of the new
+  profile. An existing profile is never replaced. The copy of the account of the package is applied once the node runs (contacts,
+  profile, notification choices, spaces by their invitations); a package without a copy leaves that for the main device later.
+- **Not in this version:** the screens (2B-3).

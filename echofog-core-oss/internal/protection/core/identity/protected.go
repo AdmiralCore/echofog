@@ -37,6 +37,13 @@ func (p *ProtectedIdentity) Restore(mnemonic []byte, passphrase []byte) error {
 	return p.manager.RestoreFromMnemonic(mnemonic, passphrase)
 }
 
+// RestoreRoot is Restore from the root of a key tree (a linked device); root is wiped.
+func (p *ProtectedIdentity) RestoreRoot(root []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.manager.RestoreFromRoot(root)
+}
+
 func (p *ProtectedIdentity) GenerateNewIdentity(passphrase []byte) (*ProtectedMnemonic, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

@@ -390,6 +390,42 @@ func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPasswor
 	return nil
 }
 
+// RecoverFromRoot is Recover for a device that is linked to an account (MULTIDEVICE-2B-2): the profile is made from the root of the
+// key tree the main device handed over, not from a phrase, and has no phrase to show. root (64 bytes) is wiped, also on failure.
+func (n *Node) RecoverFromRoot(root []byte, newAppPassword []byte) error {
+	defer func() {
+		for i := range root {
+			root[i] = 0
+		}
+	}()
+	if n.IsRegistered() {
+		return errors.New("node is already registered on this device, please clear data or use Login")
+	}
+	if len(root) != 64 {
+		return errors.New("the root of a key tree is 64 bytes")
+	}
+	if err := n.initDB(); err != nil {
+		return err
+	}
+	idMgr := identity.NewProtectedIdentity(n.Storage)
+	if err := idMgr.RestoreRoot(append([]byte(nil), root...)); err != nil {
+		return fmt.Errorf("failed to recover identity from the root: %w", err)
+	}
+	appPassCopy := make([]byte, len(newAppPassword))
+	copy(appPassCopy, newAppPassword)
+	if err := idMgr.Save(appPassCopy); err != nil {
+		return fmt.Errorf("failed to save recovered identity: %w", err)
+	}
+	if err := idMgr.Load(newAppPassword); err != nil {
+		return fmt.Errorf("failed to load identity after recovery: %w", err)
+	}
+	n.identity = idMgr
+	n.SetUserKey(newAppPassword)
+	n.IsReady = true
+	n.Logger.Info("Identity recovered successfully from a linked device")
+	return nil
+}
+
 func (n *Node) Start() (err error) {
 	// a start that fails half way must not keep the database, sockets or goroutines it opened: the
 	// caller will try again with a fresh node on the same profile

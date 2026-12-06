@@ -161,6 +161,10 @@ func (n *NodeApi) AccountExport(path, password string) error {
 	return n.groupDomain().AccountExport(path, password)
 }
 
+func (n *NodeApi) AccountApplyCopy(raw []byte) (AccountImportInfo, error) {
+	return n.groupDomain().AccountApplyCopy(raw)
+}
+
 func (n *NodeApi) AccountImport(path, password string) (AccountImportInfo, error) {
 	return n.groupDomain().AccountImport(path, password)
 }
