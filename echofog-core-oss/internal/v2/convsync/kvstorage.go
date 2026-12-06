@@ -22,6 +22,7 @@ type kvStorage struct {
 
 var (
 	_ storage.Storage = (*kvStorage)(nil)
+	_ storage.Batcher = (*kvStorage)(nil)
 	_ storage.Blinder = (*kvStorage)(nil)
 )
 
@@ -29,6 +30,30 @@ func (s *kvStorage) Set(key, value []byte) error    { return s.kv.Put(key, value
 func (s *kvStorage) Get(key []byte) ([]byte, error) { return s.kv.Get(key) }
 func (s *kvStorage) Delete(key []byte) error        { return s.kv.Delete(key) }
 func (s *kvStorage) Close()                         {}
+
+// ApplyBatch writes sets and deletes in one step when the store can (the log writes an event with its index and
+// counters this way: a killed process must leave all of them or none). A store that cannot gets them one by one, in
+// the order given.
+func (s *kvStorage) ApplyBatch(sets []storage.Entry, deletes [][]byte) error {
+	if b, ok := s.kv.(store.Batcher); ok {
+		out := make([]store.Entry, len(sets))
+		for i, e := range sets {
+			out[i] = store.Entry{Key: e.Key, Value: e.Value}
+		}
+		return b.ApplyBatch(out, deletes)
+	}
+	for _, e := range sets {
+		if err := s.kv.Put(e.Key, e.Value); err != nil {
+			return err
+		}
+	}
+	for _, k := range deletes {
+		if err := s.kv.Delete(k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (s *kvStorage) Exists(key []byte) bool {
 	ok, err := s.kv.Has(key)
