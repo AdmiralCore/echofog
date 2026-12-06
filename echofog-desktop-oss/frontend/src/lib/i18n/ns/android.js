@@ -2,6 +2,8 @@
 export default {
   en: {
     'android.connTitle': 'Stay connected',
+    'android.stayBanner': 'In the background messages do not arrive.',
+    'android.stayBannerAction': 'Turn on',
     'call.phone.unnamed': 'A contact without a name',
     'call.phone.micOn': 'Microphone on',
     'call.phone.micOff': 'Microphone off',
@@ -18,6 +20,8 @@ export default {
   },
   ru: {
     'android.connTitle': 'Держать связь',
+    'android.stayBanner': 'В фоне сообщения не приходят.',
+    'android.stayBannerAction': 'Включить',
     'call.phone.unnamed': 'Контакт без имени',
     'call.phone.micOn': 'Микрофон включён',
     'call.phone.micOff': 'Микрофон выключен',

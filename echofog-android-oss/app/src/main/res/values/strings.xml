@@ -11,8 +11,8 @@
     <string name="channel_mentions">Mentions</string>
     <string name="new_mention">You were mentioned</string>
     <string name="release_connection">Stop staying connected</string>
-    <string name="consent_question">Stay connected so that messages arrive at once? There will be a permanent notification and more battery use.</string>
-    <string name="consent_yes">Yes</string>
+    <string name="consent_question">For messages and calls to arrive, the app needs to run in the background. There will be a permanent notification and more battery use.</string>
+    <string name="consent_yes">Allow</string>
     <string name="consent_no">Not now</string>
     <string name="channel_requests">Message requests</string>
     <string name="new_request">New message request</string>

@@ -1020,6 +1020,26 @@ public final class HostTests {
             check(!new ConnectionChoice(kept::get, kept::put).granted(), "withdrawn, kept");
         });
 
+        // PHONE-STAY-AND-CALL-1: the first-run question is shown once; the battery request follows a yes, once
+        test("the first-run question is due once, and a refusal is not asked again", () -> {
+            Map<String, String> kept = new HashMap<>();
+            ConnectionChoice first = new ConnectionChoice(kept::get, kept::put);
+            check(first.unanswered(), "due at the first launch");
+            first.answer(false);
+            check(!new ConnectionChoice(kept::get, kept::put).unanswered(), "not due after a refusal");
+            check(!new ConnectionChoice(kept::get, kept::put).batteryDue(false), "no battery request without a yes");
+        });
+
+        test("the battery request follows a yes once, and not when the app is exempt", () -> {
+            Map<String, String> kept = new HashMap<>();
+            ConnectionChoice choice = new ConnectionChoice(kept::get, kept::put);
+            choice.answer(true);
+            check(!choice.batteryDue(true), "exempt already");
+            check(choice.batteryDue(false), "due after a yes");
+            choice.batteryAsked();
+            check(!new ConnectionChoice(kept::get, kept::put).batteryDue(false), "seen once, not again");
+        });
+
         test("anything else in the store is no consent", () -> {
             for (String odd : new String[] {"", "true", "YES", "1"}) {
                 Map<String, String> kept = new HashMap<>();
