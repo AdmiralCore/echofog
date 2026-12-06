@@ -257,7 +257,7 @@ func (b *GroupBook) markEnded(id, reason string) {
 	defer b.mu.Unlock()
 	b.load()
 	r, ok := b.recs[id]
-	if !ok || r.Ended != "" {
+	if !ok || r.Ended != "" || r.Added && reason == "refused" {
 		return
 	}
 	r.Ended = reason

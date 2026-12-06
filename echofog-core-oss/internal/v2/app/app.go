@@ -209,6 +209,7 @@ type App struct {
 	rr        readReceipts // read receipts of the direct chats (readrcpt.go)
 	hmu       sync.Mutex   // history handed to newcomers: when, per group and key
 	handed    map[string]handedRec
+	refused   map[string]time.Time   // group/key: when a refusal of an admission went to it last
 	handRate  map[string]*handBucket // per group, under hmu
 	handQueue map[string][]joinWait  // per group, the join requests that wait; under hmu
 	handRead  int                    // histories read from a log for newcomers; under hmu

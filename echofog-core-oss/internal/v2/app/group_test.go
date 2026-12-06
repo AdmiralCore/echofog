@@ -380,9 +380,9 @@ func TestLocalInviteFailuresAreRefusalsOfTheirOwnKind(t *testing.T) {
 }
 
 func TestRemoteInviteFailuresLookTheSameToTheJoiner(t *testing.T) {
-	// A revoked invitation, one used up, and a ban get no answer from the maker: no message comes back and
-	// the group does not grow (AD20). For the first two the call works and the group waits as pending; a
-	// copy whose own log holds the ban says so itself (JOIN-REFUSE-1).
+	// A revoked invitation and one used up get no answer from the maker: no message comes back and the group
+	// does not grow (AD20). The call works and the group waits as pending. A ban is the one exception: the maker
+	// sends one refusal, without detail (JOIN-REFUSE-NAMED-1), and a copy whose own log holds it says so itself (JOIN-REFUSE-1).
 	app.SetBanAnswerWait(t, 100*time.Millisecond)
 	w, ns := newGroupWorld(t, 5)
 	alice, bob, carol, dave, erin := ns[0], ns[1], ns[2], ns[3], ns[4]
@@ -432,8 +432,8 @@ func TestRemoteInviteFailuresLookTheSameToTheJoiner(t *testing.T) {
 			t.Errorf("case %d: %+v, want no error, pending, nothing sent back", i, o)
 		}
 	}
-	if !errors.Is(o3.err, app.ErrRemovedHere) || o3.replies != 0 {
-		t.Errorf("banned: %+v, want ErrRemovedHere, nothing sent back", o3)
+	if !errors.Is(o3.err, app.ErrRemovedHere) || o3.replies != 1 {
+		t.Errorf("banned: %+v, want ErrRemovedHere, one refusal sent back", o3)
 	}
 	if got := len(memberRoles(t, alice, g.ID)); got != before {
 		t.Errorf("the group grew from %d to %d", before, got)
