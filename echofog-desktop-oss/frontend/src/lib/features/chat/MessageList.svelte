@@ -202,7 +202,7 @@
     if (!j || j.chatId !== conv.id) return;
     jumpTo.set(null);
     if ($messages.some((m) => m.id === j.msgId)) reveal(j.msgId);
-    else pendingJump = j.msgId;
+    else { pendingJump = j.msgId; goTo(j.msgId); } // far back: the pages before it are loaded first
   });
 
   // the area shrinks when a bar appears above it (pins) or the composer grows: stay at the end
