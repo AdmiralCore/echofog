@@ -57,6 +57,7 @@ public final class MainActivity extends Activity {
     private boolean portSent;
     private boolean askingAboutLink;
     private AlertDialog consent; // the question about staying connected, while it is shown
+    private final LinkIntent startLink = new LinkIntent(); // an echofog:// link another app opened, for the window
     private boolean askForSettings; // opened from the system's page of the app
     private boolean askedToNotify;
     private AccountScreens accounts; // shown instead of the page until there is an account
@@ -68,6 +69,9 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         calls.allowCoreThreadTimeOut(true);
         askForSettings = state == null && Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction());
+        if (state == null && !fromHistory(getIntent())) {
+            startLink.offer(getIntent().getAction(), getIntent().getDataString());
+        }
 
         WebView.setWebContentsDebuggingEnabled(
                 (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
@@ -192,6 +196,16 @@ public final class MainActivity extends Activity {
         if (Intent.ACTION_APPLICATION_PREFERENCES.equals(intent.getAction())) {
             askForSettings = true; // onResume follows
         }
+        setIntent(intent);
+        if (!fromHistory(intent) && startLink.offer(intent.getAction(), intent.getDataString()) && page != null) {
+            // the window is open: it takes the link now and drops the host's copy (bridge.js)
+            page.post(Bridge.event("{\"event\":\"link:open\",\"data\":\"" + LinkIntent.of(intent.getAction(), intent.getDataString()) + "\"}"));
+        }
+    }
+
+    /** An activity brought back from the recents list gets its old intent again: that link was asked about already. */
+    private static boolean fromHistory(Intent intent) {
+        return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
     }
 
     /** The service runs exactly while the user agrees to stay connected. */
@@ -299,6 +313,9 @@ public final class MainActivity extends Activity {
                 break;
             case "call.accepted":
                 reply.ok(CallHost.get().accepted());
+                break;
+            case "link.start":
+                reply.ok("\"" + startLink.take() + "\""); // plain ASCII without quotes (LinkIntent), or ""
                 break;
             default:
                 break;
