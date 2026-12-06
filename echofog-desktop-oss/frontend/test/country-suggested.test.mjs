@@ -24,7 +24,7 @@ test('nothing at all, or a suggestion that is not on the list: empty', () => {
 
 test('the question follows the node, says where the suggestion is from, and saves the choice as its own', () => {
   const ask = read('../src/lib/components/CountryAsk.svelte');
-  assert.match(ask, /askPreselect/);
+  assert.match(ask, /createAsk/);
   assert.match(ask, /country\.ask\.hintCore/);
   assert.match(ask, /App\.SetCountry\(value\)/);
   const settings = read('../src/lib/i18n/ns/settings.js');

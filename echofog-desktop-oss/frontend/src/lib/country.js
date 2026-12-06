@@ -44,6 +44,22 @@ export function askPreselect(st, locales) {
   return sys ? { value: sys, from: 'system' } : { value: '', from: '' };
 }
 
+/** createAsk(locales): the state of the question. update(st) gives { value, from } for the status the node
+ *  answered last, until the person picks a country: pick(cc) keeps it, and a later status (the shell asks
+ *  again every 30 s) does not take it back. */
+export function createAsk(locales) {
+  let picked = '';
+  return {
+    update(st) {
+      return picked ? { value: picked, from: '' } : askPreselect(st, locales);
+    },
+    pick(cc) {
+      picked = cc || '';
+      return { value: picked, from: '' };
+    },
+  };
+}
+
 /** countryLines(st): what the country card says, the automatic result and the person's choice apart:
  *  { auto: 'UA' | '' (not determined), chosen: 'UA' | 'none' | '' }. */
 export function countryLines(st) {
