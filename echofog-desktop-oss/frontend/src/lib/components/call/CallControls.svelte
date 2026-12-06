@@ -274,6 +274,11 @@
     /* the dock under the picture: round buttons and two labelled ones, no frame round them; the arrow of a
        split button is part of its pill */
     .bar { display: flex; align-items: center; justify-content: center; gap: 10px; }
+    /* a narrow screen (a phone): the buttons go to a second row, not past the edge of the screen */
+    @media (max-width: 599px) {
+        .bar { flex-wrap: wrap; gap: 8px; max-width: 100%; }
+        .ctl.lab { padding: 0 14px; }
+    }
     .ctl {
         width: 44px; height: 44px; padding: 0; border: none; border-radius: 50%;
         display: flex; align-items: center; justify-content: center; gap: 8px;
