@@ -322,3 +322,10 @@ func (a *App) ImportAccount(ctx context.Context, path, password string) (Account
 	}
 	return res, nil
 }
+
+// AccountInvites counts the invitations that copies of the account hold: the ones made for the spaces with the note
+// "account" that are still in force. Stub.
+func (a *App) AccountInvites() (int, error) { return 0, nil }
+
+// RevokeAccountInvites ends every such invitation and tells how many it ended. Stub.
+func (a *App) RevokeAccountInvites(ctx context.Context) (int, error) { return 0, nil }
