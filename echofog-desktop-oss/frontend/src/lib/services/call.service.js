@@ -6,6 +6,8 @@ import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callTag } from '../calltag.js';
+import { onPhone } from '../platform.js';
+import { cameraConstraints, cameraQualityId, cameraProblem, nextFacing } from '../phonecamera.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
@@ -86,6 +88,9 @@ function freshState(prev = {}) {
     reported: {},
     screenStreamId: null,
     cameraStreamId: null,
+    cameraFacing: prev.cameraFacing || 'user', // the side a phone's camera faces
+    cameraHd: !!prev.cameraHd, // a phone sends 360p, 720p by the user's choice
+    cameraProblem: '', // why the camera is not on: denied | busy | none | failed
     devices: prev.devices || { mics: [], cams: [], outs: [] },
     micDeviceId: prev.micDeviceId ?? loadPrefs().mic ?? '',
     camDeviceId: prev.camDeviceId ?? loadPrefs().cam ?? '',
@@ -407,6 +412,9 @@ class CallService {
     // the core notices a broken loopback first, often long before the page does
     EventsOn('call:media_link', ({ up } = {}) => (up ? this.linkUp() : this.link?.lost()));
     EventsOn('call:roster', (r) => this.applyRoster(r));
+    // the host: the window went behind others, or the camera cannot be kept: the call goes on without a picture
+    EventsOn('call:camera_off', () => { if (get(callState).isCameraOn) this.stopCamera(); });
+    EventsOn('call:camera_denied', () => callState.update((s) => ({ ...s, cameraProblem: 'denied' })));
     // the phone lost events: the roster and the slots as the core holds them now
     EventsOn('call:resync', ({ roster, slots } = {}) => {
       if (!this.pc) return;
@@ -1220,8 +1228,11 @@ class CallService {
   async startCamera() {
     if (!this.pc) return;
     const s = get(callState);
-    const q = this.quality(s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId);
+    const q = this.quality(cameraQualityId({
+      phone: onPhone(), hd: s.cameraHd, fallback: s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId,
+    }));
     this.cameraQ = q;
+    callState.update((c) => ({ ...c, cameraProblem: '' }));
     const streamId = 'camera_' + Date.now();
     try {
       await app().StartStream(streamId, 'camera', q.id);
@@ -1231,17 +1242,13 @@ class CallService {
       return;
     }
     try {
-      this.camera = await navigator.mediaDevices.getUserMedia({
-        video: {
-          deviceId: s.camDeviceId ? { exact: s.camDeviceId } : undefined,
-          width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.fps, max: q.fps },
-        },
-        audio: false,
-      });
+      this.camera = await navigator.mediaDevices.getUserMedia(cameraConstraints({
+        phone: onPhone(), facing: s.cameraFacing, quality: q, deviceId: s.camDeviceId,
+      }));
     } catch (err) {
       log.warn('camera', 'camera did not open', errAttrs(err, { streamId, device: s.camDeviceId ? 'chosen' : 'default' }));
       await app().StopScreenShare?.(streamId);
-      callState.update((c) => ({ ...c, streamError: tr('call.err.camera') }));
+      callState.update((c) => ({ ...c, streamError: tr('call.err.camera'), cameraProblem: cameraProblem(err?.name) }));
       return;
     }
     const track = this.camera.getVideoTracks()[0];
@@ -1262,6 +1269,29 @@ class CallService {
     videoStreams.update((v) => ({ ...v, 'local:camera': this.camera }));
     callState.update((c) => ({ ...c, isCameraOn: true, cameraStreamId: streamId }));
     this.refreshDevices();
+  }
+
+  /** A phone: the other side of the camera (front, rear), at once when it is on. */
+  async flipCamera() {
+    callState.update((c) => ({ ...c, cameraFacing: nextFacing(c.cameraFacing) }));
+    if (get(callState).isCameraOn) {
+      await this.stopCamera();
+      await this.startCamera();
+    }
+  }
+
+  /** A phone: 720p instead of 360p, at once when the camera is on. */
+  async setCameraHd(on) {
+    callState.update((c) => ({ ...c, cameraHd: !!on }));
+    if (get(callState).isCameraOn) {
+      await this.stopCamera();
+      await this.startCamera();
+    }
+  }
+
+  /** The page of the app in the system's settings, where a refused camera is allowed (the host opens it). */
+  openCameraSettings() {
+    return window.__efandroid?.openSettings?.();
   }
 
   async stopCamera() {

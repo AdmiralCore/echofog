@@ -1,7 +1,7 @@
 // What the Android app cannot do yet is not offered there: a button that could only answer "not available on
 // Android yet" is not shown (E19-5). Take a name out of the list when the phone learns it.
 export const NOT_ON_PHONE = [
-  'videoCall', // a call with the camera
+  'screenShare', // sharing a screen and the streams (the camera of a call works on the phone)
   'fileStore', // keeping a received file out of the clean-up
   'saved', // saved messages, a message saved as a file
   'notify', // the notification settings of a chat
@@ -44,11 +44,11 @@ export const offers = (what) => typeof window === 'undefined' || !window.__efand
  * "not available on Android yet". Take a name out when the phone learns it.
  */
 export const NAMES_NOT_ON_PHONE = split({
-  videoCall:
+  screenShare:
     'CallCatchUpView CallStreamStats ClipChunk DiscardClip ExportStreamClip GetScreenPreviews ' +
-    'GetStreamQualities ListScreenSources NativeScreenAvailable NativeScreenStats ReturnStreamLive ' +
-    'RewindStreamBack SaveStreamLog SendClipToChat StartNativeScreen StartNativeScreenAudio StartStream ' +
-    'StopScreenShare StreamRewindStatus UnwatchStream UpdateNativeScreen UpdateStreamQuality WatchStream',
+    'ListScreenSources NativeScreenAvailable NativeScreenStats ReturnStreamLive ' +
+    'RewindStreamBack SaveStreamLog SendClipToChat StartNativeScreen StartNativeScreenAudio ' +
+    'StreamRewindStatus UpdateNativeScreen UpdateStreamQuality',
   fileStore:
     'PinFile',
   saved:
