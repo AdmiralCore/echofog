@@ -272,6 +272,9 @@ func (a *App) SendVoiceNote(ctx context.Context, ref ChatRef, ogg, levels []byte
 	if ms > voice.MaxDurationMS {
 		return none, voice.ErrTooLong
 	}
+	if err := a.answerRequest(ref); err != nil {
+		return none, err
+	}
 	if _, err := a.resolve(ctx, ref, true); err != nil {
 		return none, err
 	}

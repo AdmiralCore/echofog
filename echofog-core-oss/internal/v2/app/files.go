@@ -595,6 +595,10 @@ func (a *App) contactNode(peerHex string) ([32]byte, error) {
 	if !ok {
 		return peer, ErrNoContact
 	}
+	// the answer to a message request makes the contact, whatever it is made of (profile.go answerRequest)
+	if err := a.answerRequest(ChatRef{Kind: KindDM, ID: strings.ToLower(peerHex)}); err != nil && !errors.Is(err, ErrChatOff) {
+		return peer, err // with no chat there is no request to answer: the contact check below says so
+	}
 	return peer, a.contactOK(peer)
 }
 

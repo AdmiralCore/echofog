@@ -56,6 +56,19 @@ var replies = map[string]func(t *testing.T, n *chatNode, to string) error{
 	},
 }
 
+// answer sends the reply and gives the open source files back afterwards: Windows cannot delete a file that is open.
+func answer(t *testing.T, reply func(*testing.T, *chatNode, string) error, n *chatNode, to string) error {
+	t.Helper()
+	err := reply(t, n, to)
+	t.Cleanup(func() {
+		ts, _ := n.app.ListFileTransfers("")
+		for _, tr := range ts {
+			_ = n.app.CancelFile(tr.ID)
+		}
+	})
+	return err
+}
+
 func contactsOf(t *testing.T, n *chatNode) []string {
 	t.Helper()
 	cs, err := n.app.Contacts()
@@ -74,7 +87,7 @@ func TestAReplyByFileOrVoiceAnswersTheRequest(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			filesPair(t, 0)
 			_, a, b := strangerWrites(t)
-			if err := reply(t, b, a.nodeHex()); err != nil {
+			if err := answer(t, reply, b, a.nodeHex()); err != nil {
 				t.Fatalf("the answer: %v", err)
 			}
 			if cs := contactsOf(t, b); len(cs) != 1 || cs[0] != a.nodeHex() {
@@ -93,7 +106,7 @@ func TestAFileOrVoiceToWhoDidNotWriteIsNoAnswer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			filesPair(t, 0)
 			_, a, b := newChatPair(t)
-			if err := reply(t, b, a.nodeHex()); !errors.Is(err, app.ErrNoContact) {
+			if err := answer(t, reply, b, a.nodeHex()); !errors.Is(err, app.ErrNoContact) {
 				t.Fatalf("%v, want no contact", err)
 			}
 			if cs := contactsOf(t, b); len(cs) != 0 {
@@ -112,7 +125,7 @@ func TestAFileOrVoiceToABlockedStrangerIsRefused(t *testing.T) {
 				t.Fatal(err)
 			}
 			// whichever way it is refused: blocked, or unknown
-			if err := reply(t, b, a.nodeHex()); err == nil || errors.Is(err, app.ErrTooManyContacts) {
+			if err := answer(t, reply, b, a.nodeHex()); err == nil || errors.Is(err, app.ErrTooManyContacts) {
 				t.Fatalf("%v, want a refusal", err)
 			}
 			if cs := contactsOf(t, b); len(cs) != 0 {
@@ -129,7 +142,7 @@ func TestAFileOrVoiceReplyKeepsTheLimitOfContacts(t *testing.T) {
 			filesPair(t, 1)
 			_, a, b := strangerWrites(t)
 			other := b.befriend(t, &chatNode{node: nid(5)})
-			if err := reply(t, b, a.nodeHex()); !errors.Is(err, app.ErrTooManyContacts) {
+			if err := answer(t, reply, b, a.nodeHex()); !errors.Is(err, app.ErrTooManyContacts) {
 				t.Fatalf("%v, want too many contacts", err)
 			}
 			if cs := contactsOf(t, b); len(cs) != 1 || cs[0] != other {
