@@ -25,6 +25,8 @@
     <string name="link_hint">На устройстве, где вы уже пользуетесь EchoFog, откройте «Настройки → Устройства → Привязать новое» и вставьте показанный здесь текст.</string>
     <string name="link_warn">Это устройство получит полный доступ к аккаунту.</string>
     <string name="link_start">Показать приглашение</string>
+    <string name="link_entry">Узел входа (строка из «Настройки → Сеть»), если в приложении их нет:</string>
+    <string name="link_no_server">За 30 секунд ни один узел входа не ответил. Проверьте строку и подключение.</string>
     <string name="link_starting">Запускаю…</string>
     <string name="link_show">Скопируйте этот текст и вставьте его на другом устройстве или отправьте его туда.</string>
     <string name="link_copy">Скопировать текст</string>
