@@ -94,7 +94,8 @@ func TestAnchorListOfTheSettingsReachesTheNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw[len(raw)/2] ^= 0xff
+	// one letter of the operator name: the list still reads, only the signature tells
+	raw[bytes.Index(raw, []byte("pilot"))+4] = 'u'
 	if err := os.WriteFile(tampered, raw, 0o600); err != nil {
 		t.Fatal(err)
 	}

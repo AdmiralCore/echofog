@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,7 +49,7 @@ func TestAnchorsSign(t *testing.T) {
 	}{
 		"the release key": {key: pub},
 		"another key":     {key: other, bad: true},
-		"a changed byte":  {key: pub, bad: true, edit: func(b []byte) { b[len(b)/2] ^= 0xff }},
+		"a changed byte":  {key: pub, bad: true, edit: func(b []byte) { b[bytes.Index(b, []byte("pilot"))+4] = 'u' }},
 	} {
 		set, err := keys.ParseText(tc.key)
 		if err != nil {

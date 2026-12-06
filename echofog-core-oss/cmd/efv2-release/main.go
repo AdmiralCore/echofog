@@ -177,9 +177,14 @@ func loadSigner(path string) (*keys.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	return signerFromHex(string(raw))
+}
+
+// signerFromHex makes the signer of a hex seed.
+func signerFromHex(text string) (*keys.Signer, error) {
+	seed, err := hex.DecodeString(strings.TrimSpace(text))
 	if err != nil {
-		return nil, errors.New("key file is not a hex seed")
+		return nil, errors.New("the key is not a hex seed")
 	}
 	defer func() {
 		for i := range seed {
