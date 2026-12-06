@@ -9,8 +9,8 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 )
 
-// A list that is not newer than the one in force is left out, and the journal says so: one line a
-// minute, with the seq of both lists and nothing else of them.
+// A list older than the one in force is left out, and the journal says so: one line a minute, with
+// the seq of both lists and nothing else of them. The same seq is an ordinary start and is silent.
 func TestAStaleAnchorListIsSaidInTheJournalOnceAMinute(t *testing.T) {
 	journal := &lockedBuffer{}
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
@@ -23,7 +23,7 @@ func TestAStaleAnchorListIsSaidInTheJournalOnceAMinute(t *testing.T) {
 	if strings.Contains(journal.String(), "anchor: list not newer") {
 		t.Fatalf("a newer list was reported as stale:\n%s", journal.String())
 	}
-	for _, seq := range []uint64{5, 3, 4} {
+	for _, seq := range []uint64{5, 3, 4} { // the same, then two older ones
 		if ok, err := n.rt.ApplyAnchorList(seq, nil); err != nil || ok {
 			t.Fatalf("seq %d applied over 5: %v", seq, err)
 		}
@@ -34,7 +34,7 @@ func TestAStaleAnchorListIsSaidInTheJournalOnceAMinute(t *testing.T) {
 			continue
 		}
 		lines++
-		if !strings.Contains(l, "seq=5") || !strings.Contains(l, "held=5") {
+		if !strings.Contains(l, "seq=3") || !strings.Contains(l, "held=5") {
 			t.Errorf("no seq of both lists: %s", l)
 		}
 	}
