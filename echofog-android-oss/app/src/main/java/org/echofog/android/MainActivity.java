@@ -64,6 +64,7 @@ public final class MainActivity extends Activity {
     private boolean portSent;
     private boolean askingAboutLink;
     private AlertDialog consent; // the question about staying connected, while it is shown
+    private final LinkIntent startLink = new LinkIntent(); // an echofog:// link another app opened, for the window
     private boolean askForSettings; // opened from the system's page of the app
     private boolean askedToNotify;
     private FileHost files; // the choice, copy and keeping of files
@@ -87,6 +88,9 @@ public final class MainActivity extends Activity {
             return () -> mainThread.removeCallbacks(task);
         }, SystemClock::elapsedRealtime);
         askForSettings = state == null && Intent.ACTION_APPLICATION_PREFERENCES.equals(getIntent().getAction());
+        if (state == null && !fromHistory(getIntent())) {
+            startLink.offer(getIntent().getAction(), getIntent().getDataString());
+        }
 
         WebView.setWebContentsDebuggingEnabled(
                 (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
@@ -215,6 +219,16 @@ public final class MainActivity extends Activity {
         if (Intent.ACTION_APPLICATION_PREFERENCES.equals(intent.getAction())) {
             askForSettings = true; // onResume follows
         }
+        setIntent(intent);
+        if (!fromHistory(intent) && startLink.offer(intent.getAction(), intent.getDataString()) && page != null) {
+            // the window is open: it takes the link now and drops the host's copy (bridge.js)
+            page.post(Bridge.event("{\"event\":\"link:open\",\"data\":\"" + LinkIntent.of(intent.getAction(), intent.getDataString()) + "\"}"));
+        }
+    }
+
+    /** An activity brought back from the recents list gets its old intent again: that link was asked about already. */
+    private static boolean fromHistory(Intent intent) {
+        return (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
     }
 
     /** The service runs exactly while the user agrees to stay connected. */
@@ -242,8 +256,20 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int code, Intent data) {
-        if (files == null || !files.onResult(request, code, data)) {
+        if (files != null && files.onResult(request, code, data)) {
+            return;
+        }
+        if (request != PICK_AVATAR) {
             super.onActivityResult(request, code, data);
+            return;
+        }
+        Uri picked = code == RESULT_OK && data != null ? data.getData() : null;
+        AvatarPick pick = avatar;
+        try {
+            calls.execute(() -> pick.picked(picked == null ? null : picked.toString(),
+                    () -> getContentResolver().openInputStream(picked)));
+        } catch (RejectedExecutionException e) {
+            pick.picked(null, null);
         }
     }
 
@@ -333,22 +359,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    @Override
-    protected void onActivityResult(int code, int result, Intent data) {
-        super.onActivityResult(code, result, data);
-        if (code != PICK_AVATAR) {
-            return;
-        }
-        Uri picked = result == RESULT_OK && data != null ? data.getData() : null;
-        AvatarPick pick = avatar;
-        try {
-            calls.execute(() -> pick.picked(picked == null ? null : picked.toString(),
-                    () -> getContentResolver().openInputStream(picked)));
-        } catch (RejectedExecutionException e) {
-            pick.picked(null, null);
-        }
-    }
-
     /** What the page may ask of the host (Bridge); called on the main thread. */
     private void hostRequest(String name, Bridge.Reply reply) {
         switch (name) {
@@ -379,6 +389,9 @@ public final class MainActivity extends Activity {
                 break;
             case "voice.done":
                 voice.done(reply);
+                break;
+            case "link.start":
+                reply.ok("\"" + startLink.take() + "\""); // plain ASCII without quotes (LinkIntent), or ""
                 break;
             default:
                 break;

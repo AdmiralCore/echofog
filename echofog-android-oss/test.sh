@@ -9,6 +9,7 @@ mkdir -p "$out"
 cd "$here/app/src"
 "${bin}javac" -encoding UTF-8 -Xlint:all -d "$(command -v cygpath >/dev/null && cygpath -w "$out" || echo "$out")" \
   main/java/org/echofog/android/Back.java \
+  main/java/org/echofog/android/LinkIntent.java \
   main/java/org/echofog/android/Bridge.java \
   main/java/org/echofog/android/OutboxCopy.java \
   main/java/org/echofog/android/CallGate.java \

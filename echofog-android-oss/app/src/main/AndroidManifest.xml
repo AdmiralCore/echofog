@@ -44,6 +44,15 @@
             </intent-filter>
             <!-- the system's page of the app offers "settings in the app": the question about staying
                  connected, reachable before the screens of the app are -->
+            <!-- a link of the app opened from another app: the window shows it and asks; nothing happens before
+                 the person presses a button there. The https page of an invitation is not taken here: the
+                 system hands a web link to an app only when the app has verified the site -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="echofog" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.APPLICATION_PREFERENCES" />
                 <category android:name="android.intent.category.DEFAULT" />

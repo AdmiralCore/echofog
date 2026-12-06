@@ -1992,7 +1992,61 @@ public final class HostTests {
         });
     }
 
+    // PHONE-LINK-VIEW-1: an echofog:// link from another app reaches the window, which always asks
+    private static void linkTests() {
+        test("only an echofog:// VIEW with a plain link is taken", () -> {
+            String join = "echofog://join?v=1&card=AbC-123_x";
+            same(LinkIntent.of("android.intent.action.VIEW", join), join, "a card link");
+            same(LinkIntent.of("android.intent.action.VIEW", "EchoFog://relay/203.0.113.1:443/abc"),
+                    "EchoFog://relay/203.0.113.1:443/abc", "the scheme in any case");
+            String[] refused = {null, "", "echofog:", "echofog:join", "https://example.org/", "javascript:alert(1)",
+                    "file:///data/x", "content://x/y", "fogcontact1:abc", "intent://x#Intent;end", "ECHOFOG//x",
+                    "echofog://join?x=a b", "echofog://join?x=a\nb", "echofog://join?x=\"", "echofog://join?x=\\",
+                    "echofog://join?x=\u00e9", "echofog://join?x=\u0000", "echofog://" + "a".repeat(LinkIntent.MAX)};
+            for (String r : refused) {
+                same(LinkIntent.of("android.intent.action.VIEW", r), null, "refused " + (r == null ? "null" : r.length() > 40 ? "long" : r));
+            }
+            for (String action : new String[] {null, "", "android.intent.action.MAIN", "android.intent.action.SEND",
+                    "android.intent.action.APPLICATION_PREFERENCES"}) {
+                same(LinkIntent.of(action, join), null, "action " + action);
+            }
+        });
+
+        test("a link waits for the window, once, and a repeat or junk does not undo it", () -> {
+            LinkIntent held = new LinkIntent();
+            same(held.take(), "", "nothing yet");
+            check(held.offer("android.intent.action.VIEW", "echofog://join?card=one"), "taken");
+            check(!held.offer("android.intent.action.VIEW", "https://example.org"), "junk refused");
+            check(!held.offer(null, null), "no intent data refused");
+            same(held.take(), "echofog://join?card=one", "the first link survives the junk");
+            same(held.take(), "", "given once");
+            held.offer("android.intent.action.VIEW", "echofog://join?card=one");
+            held.offer("android.intent.action.VIEW", "echofog://join?card=two");
+            same(held.take(), "echofog://join?card=two", "a repeat intent replaces the waiting link");
+        });
+
+        test("the page asks the host for the link that started the app; the core never sees it", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, (name, reply) -> reply.ok(name.equals("link.start") ? "\"x\"" : "null"));
+            bridge.onMessage("host\n4\nlink.start", out);
+            same(out.sent, Arrays.asList("ok\n4\n\"x\""), "answer");
+            same(core.calls, new ArrayList<String>(), "calls of the core");
+        });
+
+        test("the manifest takes echofog:// links by VIEW and verifies no web link", () -> {
+            String m = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("main/AndroidManifest.xml")),
+                    StandardCharsets.UTF_8);
+            check(m.contains("android.intent.action.VIEW"), "VIEW");
+            check(m.contains("android.intent.category.BROWSABLE"), "BROWSABLE");
+            check(m.contains("android:scheme=\"echofog\""), "scheme echofog");
+            check(!m.contains("autoVerify"), "no verified web links");
+            check(!m.contains("android:scheme=\"http"), "no web page");
+        });
+    }
+
     public static void main(String[] args) {
+        linkTests();
         callTests();
         lifecycleTests();
         stateTests();

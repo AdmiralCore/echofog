@@ -80,6 +80,12 @@ in its own dialog first.
   `AddContactFromSpace`*. The picture comes through the host request `avatar.pick`: the host opens the
   system's picker and answers `{data}` (base64 of a PNG, JPEG or WebP of at most 8 MB), `{cancelled}` or
   `{error: badType|tooBig|unreadable}`. No address, path or name of the file reaches the page.
+- Links from other apps: the manifest takes `echofog://` by VIEW (not the https page of an invitation: the system gives
+  a web link to an app only when the app has verified the site). The host keeps one link (plain printable ASCII, up to
+  16 KiB) and the page reads it with the host request `link.start` (the page's `TakeStartLink`), once; a link that
+  reaches the open app comes as the event `link:open` with the text, and the page then drops the host's copy with
+  `link.start`. The page only opens its link dialog, which says what the link is: nothing is done before the person
+  presses a button there, and what that button calls still asks in the host's own dialog (the `*` names above).
 
 Events: `conv:change` is a signal (`ref`, `rev`, `reload`, `ids`); `lib/android/bridge.js` reads the row with
 `ChatList` and the messages with `ChatMessage` and gives the screens the desktop's payload. `v2:link` carries
