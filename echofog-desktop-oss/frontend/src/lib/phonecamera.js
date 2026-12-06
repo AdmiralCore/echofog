@@ -23,6 +23,50 @@ export function cameraConstraints({ phone, facing, quality, deviceId }) {
   return { video, audio: false };
 }
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * getUserMedia for the camera. Right after the app comes back from the background the phone still holds the camera
+ * for a moment and the first try fails with NotReadableError: one more try after `again` ms.
+ */
+export async function openCamera(getUserMedia, constraints, again = 300) {
+  try {
+    return await getUserMedia(constraints);
+  } catch (err) {
+    if (err?.name !== 'NotReadableError') throw err;
+    await wait(again);
+    return getUserMedia(constraints);
+  }
+}
+
+/**
+ * Puts the camera track into the sender of the camera line. replaceTrack of a line that was negotiated recvonly or
+ * inactive "succeeds" and sends nothing (the direction cannot be mended without a new offer), so what the line
+ * really is goes back: { direction, current, sends }.
+ */
+export async function putCameraTrack(tx, track) {
+  await tx.sender.replaceTrack(track);
+  const current = tx.currentDirection || '';
+  return { direction: tx.direction, current, sends: current === 'sendonly' || current === 'sendrecv' };
+}
+
+/** What the sender of the camera really sends: { packets, bytes, codec, encoder, limit } from getStats of the connection. */
+export async function videoSent(pc, sender) {
+  const out = { packets: 0, bytes: 0, codec: '', encoder: '', limit: '' };
+  const report = await pc.getStats(sender.track || null);
+  const codecs = {};
+  report.forEach((r) => { if (r.type === 'codec') codecs[r.id] = r.mimeType; });
+  report.forEach((r) => {
+    if (r.type !== 'outbound-rtp' || r.kind !== 'video') return;
+    out.packets += r.packetsSent || 0;
+    out.bytes += r.bytesSent || 0;
+    out.codec = codecs[r.codecId] || out.codec;
+    out.encoder = r.encoderImplementation || out.encoder;
+    out.limit = r.qualityLimitationReason || out.limit;
+  });
+  return out;
+}
+
 /** The other side: front becomes rear and back. */
 export const nextFacing = (facing) => (facing === 'environment' ? 'user' : 'environment');
 

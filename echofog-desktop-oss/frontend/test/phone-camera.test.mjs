@@ -92,3 +92,44 @@ test('the words of the camera exist in both languages', async () => {
     }
   }
 });
+
+// PHONE-VIDEO-SEND-1
+import { openCamera, putCameraTrack, videoSent } from '../src/lib/phonecamera.js';
+
+test('a camera held for a moment after the background is opened again once, after the pause', async () => {
+  let n = 0;
+  const gum = async () => { n++; if (n === 1) throw Object.assign(new Error('x'), { name: 'NotReadableError' }); return 'stream'; };
+  assert.equal(await openCamera(gum, {}, 5), 'stream');
+  assert.equal(n, 2);
+  let m = 0;
+  const bad = async () => { m++; throw Object.assign(new Error('x'), { name: 'NotReadableError' }); };
+  await assert.rejects(openCamera(bad, {}, 5), { name: 'NotReadableError' });
+  assert.equal(m, 2, 'only one more try');
+  let k = 0;
+  const denied = async () => { k++; throw Object.assign(new Error('x'), { name: 'NotAllowedError' }); };
+  await assert.rejects(openCamera(denied, {}, 5), { name: 'NotAllowedError' });
+  assert.equal(k, 1, 'a refusal is not repeated');
+});
+
+test('a camera line negotiated without sending is reported, not trusted', async () => {
+  const put = async (current) => putCameraTrack({ direction: current, currentDirection: current, sender: { replaceTrack: async () => {} } }, {});
+  assert.equal((await put('sendonly')).sends, true);
+  assert.equal((await put('sendrecv')).sends, true);
+  assert.equal((await put('recvonly')).sends, false);
+  assert.equal((await put('inactive')).sends, false);
+});
+
+test('what the camera sender sends is read from the video outbound-rtp of the connection', async () => {
+  const rows = [
+    { id: 'c1', type: 'codec', mimeType: 'video/H264' },
+    { id: 'o1', type: 'outbound-rtp', kind: 'audio', packetsSent: 900 },
+    { id: 'o2', type: 'outbound-rtp', kind: 'video', packetsSent: 12, bytesSent: 3000, codecId: 'c1', encoderImplementation: 'OpenH264' },
+  ];
+  const pc = { getStats: async () => ({ forEach: (f) => rows.forEach(f) }) };
+  const s = await videoSent(pc, { track: null });
+  assert.equal(s.packets, 12);
+  assert.equal(s.codec, 'video/H264');
+  assert.equal(s.encoder, 'OpenH264');
+  const none = await videoSent({ getStats: async () => ({ forEach: (f) => rows.slice(0, 2).forEach(f) }) }, {});
+  assert.equal(none.packets, 0);
+});

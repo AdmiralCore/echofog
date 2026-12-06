@@ -7,7 +7,7 @@ import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callTag } from '../calltag.js';
 import { onPhone } from '../platform.js';
-import { cameraConstraints, cameraQualityId, cameraProblem, nextFacing } from '../phonecamera.js';
+import { cameraConstraints, cameraQualityId, cameraProblem, nextFacing, openCamera, putCameraTrack, videoSent } from '../phonecamera.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
@@ -1232,7 +1232,10 @@ class CallService {
       phone: onPhone(), hd: s.cameraHd, fallback: s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId,
     }));
     this.cameraQ = q;
-    callState.update((c) => ({ ...c, cameraProblem: '' }));
+    callState.update((c) => ({ ...c, cameraProblem: '', streamError: '' }));
+    // an old picture still held (a flip, a quick off and on) would make the new open fail as "busy"
+    if (this.camera) this.camera.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    this.camera = null;
     const streamId = 'camera_' + Date.now();
     try {
       await app().StartStream(streamId, 'camera', q.id);
@@ -1242,7 +1245,7 @@ class CallService {
       return;
     }
     try {
-      this.camera = await navigator.mediaDevices.getUserMedia(cameraConstraints({
+      this.camera = await openCamera((c) => navigator.mediaDevices.getUserMedia(c), cameraConstraints({
         phone: onPhone(), facing: s.cameraFacing, quality: q, deviceId: s.camDeviceId,
       }));
     } catch (err) {
@@ -1257,7 +1260,8 @@ class CallService {
       this.stopCamera();
     };
     try {
-      await this.tx.camera.sender.replaceTrack(track);
+      const put = await putCameraTrack(this.tx.camera, track);
+      if (!put.sends) log.warn('camera', 'the camera line was negotiated without sending', { direction: put.direction, current: put.current });
     } catch (err) {
       log.error('camera', 'could not put the camera into the call', errAttrs(err, { streamId }));
       await this.stopCamera();
@@ -1266,9 +1270,32 @@ class CallService {
     await applySenderQuality(this.tx.camera.sender, q);
     const cs = track.getSettings?.() || {};
     log.info('camera', 'camera on', { streamId, width: cs.width, height: cs.height, fps: cs.frameRate });
+    this.watchCameraSend(streamId, track);
     videoStreams.update((v) => ({ ...v, 'local:camera': this.camera }));
     callState.update((c) => ({ ...c, isCameraOn: true, cameraStreamId: streamId }));
     this.refreshDevices();
+  }
+
+  // Two seconds after the camera went on, say what really leaves: a camera that sends nothing (no frames from the
+  // device, no H264 encoder in the webview, a line that is not sending) must be in the log, not only "camera on".
+  watchCameraSend(streamId, track) {
+    const pc = this.pc;
+    const tx = this.tx?.camera;
+    setTimeout(async () => {
+      if (this.pc !== pc || this.camera?.getVideoTracks()[0] !== track) return;
+      try {
+        const sent = await videoSent(pc, tx.sender);
+        const info = { streamId, packets: sent.packets, codec: sent.codec, encoder: sent.encoder, limit: sent.limit,
+          direction: tx.direction, current: tx.currentDirection, muted: track.muted, state: track.readyState };
+        if (sent.packets > 0) log.info('camera', 'camera is sending', info);
+        else {
+          log.error('camera', 'camera is on but nothing is sent', info);
+          callState.update((c) => ({ ...c, cameraProblem: 'nosend' }));
+        }
+      } catch (e) {
+        log.warn('camera', 'could not read what the camera sends', errAttrs(e, { streamId }));
+      }
+    }, 2000);
   }
 
   /** A phone: the other side of the camera (front, rear), at once when it is on. */
@@ -1304,7 +1331,7 @@ class CallService {
       await safeCall('StopScreenShare', id);
     }
     videoStreams.update((v) => { const n = { ...v }; delete n['local:camera']; return n; });
-    callState.update((c) => ({ ...c, isCameraOn: false, cameraStreamId: null }));
+    callState.update((c) => ({ ...c, isCameraOn: false, cameraStreamId: null, cameraProblem: c.cameraProblem === 'nosend' ? '' : c.cameraProblem }));
   }
 
   // --- watching ----------------------------------------------------------------------------
