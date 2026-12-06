@@ -1499,7 +1499,10 @@ banned account is not even asked for what it pushes (the question names what the
 invite of a call of the group, so the coordinator of such a call without a door reads the group at every
 join (a refusal like any other) and again whenever the group changes, and takes out whoever is no longer a
 member or may no longer speak in the room; the media key rotates as on a kick. A device whose account is
-not known is refused. Nothing on the wire changes.
+not known is refused. A coordinator that is out of the group by a member's log is not heard by that member:
+nothing it signs is taken, it claims no lead, and the member elects a successor among those who are in,
+without waiting for silence. A coordinator that takes the call over reads the group at once. Nothing on
+the wire changes.
 
 ## 10. Conversation log: removals and copies
 

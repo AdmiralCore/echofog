@@ -17,17 +17,43 @@ type memberGated interface {
 
 type groupRoom struct{ group, room, id string }
 
-// callGone says whether a call peer is known to be out of the group of roomID.
-func (a *App) callGone(string, types.PeerID) bool { return false }
+// callGone says whether a call peer is known to be out of the group of roomID: its account is known and
+// the log of the group holds it no member that may speak there.
+func (a *App) callGone(roomID string, peer types.PeerID) bool {
+	l, node, found, known := a.callSeat(roomID, peer)
+	return found && known && !l.Member(node)
+}
 
-// openGroupCalls lists the live calls of the groups that have no door, by the id the call layer knows.
+// callSeat finds the group call of roomID whose log this node holds, and the account of the peer.
+func (a *App) callSeat(roomID string, peer types.PeerID) (l doorLog, node [32]byte, found, known bool) {
+	a.dr.mu.Lock()
+	nodeOf := a.dr.nodeOf
+	a.dr.mu.Unlock()
+	if nodeOf == nil || a.cfg.Groups == nil || a.cfg.Convs == nil {
+		return doorLog{}, node, false, false
+	}
+	for _, c := range a.openGroupCalls() {
+		if c.id != roomID {
+			continue
+		}
+		l = doorLog{a: a, c: convlog.Group(c.group), room: c.room}
+		if !l.HasLog() {
+			break
+		}
+		node, known = nodeOf(peer)
+		return l, node, true, known
+	}
+	return doorLog{}, node, false, false
+}
+
+// openGroupCalls lists the live calls of the groups, by the id the call layer knows.
 func (a *App) openGroupCalls() []groupRoom {
 	now := a.nowT()
 	a.gc.mu.Lock()
 	defer a.gc.mu.Unlock()
 	var out []groupRoom
 	for k := range a.gc.m {
-		if g := a.gc.live(k, now); g != nil && !g.door.on {
+		if g := a.gc.live(k, now); g != nil {
 			group, room, _ := splitKey(k)
 			out = append(out, groupRoom{group, room, managerRoomID(g.CallID)})
 		}
@@ -38,24 +64,8 @@ func (a *App) openGroupCalls() []groupRoom {
 // callGate says whether a call peer may be in the call of roomID. It allows what is no group's call,
 // and refuses a device whose account is not known.
 func (a *App) callGate(roomID string, peer types.PeerID) bool {
-	a.dr.mu.Lock()
-	nodeOf := a.dr.nodeOf
-	a.dr.mu.Unlock()
-	if nodeOf == nil || a.cfg.Groups == nil || a.cfg.Convs == nil {
-		return true
-	}
-	for _, c := range a.openGroupCalls() {
-		if c.id != roomID {
-			continue
-		}
-		l := doorLog{a: a, c: convlog.Group(c.group), room: c.room}
-		if !l.HasLog() {
-			return true
-		}
-		node, ok := nodeOf(peer)
-		return ok && l.Member(node)
-	}
-	return true
+	l, node, found, known := a.callSeat(roomID, peer)
+	return !found || known && l.Member(node)
 }
 
 // callSweep has the call layer read the members of the group's calls again.

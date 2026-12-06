@@ -96,21 +96,35 @@ func TestRoom_ABannedCoordinatorIsReplacedAndNotObeyed(t *testing.T) {
 	log := &removedFrom{}
 	nodes, _ := newRoomWith(t, m, 3, func(_ int, cm *CallManager) { log.set(cm) })
 	old, b, c := nodes[0], nodes[1], nodes[2]
-	log.drop(old.id)
-	start := time.Now()
-	b.cm.EvictOutsiders("room-1")
-	c.cm.EvictOutsiders("room-1")
-	lead := agreeOn(t, old.id, 3*time.Second, b, c)
-	t.Logf("a new coordinator %v after the ban", time.Since(start))
-
-	for _, nd := range []*testNode{b, c} {
+	// the one that is not first in line hears of the ban first: it waits for the successor, and the
+	// banned one, which is still its coordinator by name, cannot put it out meanwhile
+	b.cm.mu.Lock()
+	first := b.cm.activeRoom.VoiceManifest.StandbyCoordinators[0]
+	b.cm.mu.Unlock()
+	next, waits := b, c
+	if first == c.id {
+		next, waits = c, b
+	}
+	kick := func(to types.PeerID) {
 		old.cm.mu.Lock()
-		room := old.cm.activeRoom
-		if room != nil {
-			old.cm.sendLocked(room, nd.id, signaling.ActionKicked, "go")
+		if room := old.cm.activeRoom; room != nil {
+			old.cm.sendLocked(room, to, signaling.ActionKicked, "go")
 		}
 		old.cm.unlockAndFlush()
 	}
+	log.drop(old.id)
+	start := time.Now()
+	waits.cm.EvictOutsiders("room-1")
+	kick(waits.id)
+	time.Sleep(200 * time.Millisecond)
+	_, still := waits.cm.Snapshot()
+	require.True(t, still, "the banned coordinator put a member out")
+	next.cm.EvictOutsiders("room-1")
+	lead := agreeOn(t, old.id, 3*time.Second, b, c)
+	t.Logf("a new coordinator %v after the ban", time.Since(start))
+
+	kick(b.id)
+	kick(c.id)
 	time.Sleep(1500 * time.Millisecond) // it goes on sending heartbeats meanwhile
 	assert.Equal(t, lead, agreeOn(t, old.id, time.Second, b, c))
 }
@@ -124,6 +138,16 @@ func TestRoom_ATakeoverPutsOutTheRemovedAtOnce(t *testing.T) {
 	old, removed := nodes[0], nodes[1]
 	log.drop(removed.id)
 	require.NoError(t, old.cm.LeaveRoom())
-	lead := agreeOn(t, old.id, 8*time.Second, nodes[2], nodes[3])
-	assert.NotEqual(t, removed.id, lead)
+	var members []types.PeerID
+	require.Eventually(t, func() bool {
+		for _, nd := range nodes[2:] {
+			if s, in := nd.cm.Snapshot(); in && s.Coordinator == nd.id {
+				members = s.Members // read as the takeover left them
+				return true
+			}
+		}
+		return false
+	}, 8*time.Second, time.Millisecond, "nobody took the call over")
+	assert.NotContains(t, members, removed.id, "the takeover kept who was removed")
+	agreeOn(t, old.id, 3*time.Second, nodes[2], nodes[3])
 }
