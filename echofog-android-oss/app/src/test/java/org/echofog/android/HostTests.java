@@ -1570,7 +1570,7 @@ public final class HostTests {
             File copy = new File(outbox, rel);
             same(new String(Files.readAllBytes(copy.toPath()), StandardCharsets.UTF_8), "hello", "the copy");
             check(copy.getCanonicalPath().startsWith(outbox.getCanonicalPath() + File.separator), "inside the outbox");
-            check(rel.endsWith("passwd.txt") || rel.endsWith("pass_wd.txt"), "the folders of the name are gone: " + rel);
+            check(rel.endsWith("wd.txt") && !rel.contains("etc"), "the folders of the name are gone: " + rel);
             for (String bad : new String[] {"", ".", "..", "///", "\\", "  "}) {
                 String r = OutboxCopy.copy(outbox, bad, new ByteArrayInputStream(new byte[1]), 100);
                 check(r != null && r.matches("[A-Za-z0-9_-]+/[^/]+") && !r.endsWith("/.") && !r.endsWith("/.."), "name '" + bad + "' gave " + r);
