@@ -707,3 +707,16 @@ func TestRuntimeBackgroundStandbyTakesNewSessions(t *testing.T) {
 		t.Fatal("a session dialled in standby is not on the background keepalive")
 	}
 }
+
+// Standby keeps the long poll of the mailbox receiver: a letter reaches a phone with the screen off
+// through it. Only limited mode drops it.
+func TestStandbyKeepsTheMailboxLongPoll(t *testing.T) {
+	for bg, want := range map[node.Background]bool{
+		node.BackgroundForeground: false, node.BackgroundStandby: false,
+		node.BackgroundLimited: true,
+	} {
+		if got := node.MailboxLimited(bg); got != want {
+			t.Errorf("%s: limited %v, want %v", bg, got, want)
+		}
+	}
+}

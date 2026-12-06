@@ -32,6 +32,9 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 		r.liveMu.Lock()
 		r.live[s] = struct{}{}
 		r.liveMu.Unlock()
+		if r.standby.Load() {
+			s.SetBackgroundKeepalive(true)
+		}
 		r.traceOpen(s)
 		s.SetOnPathFailing(func(f mux.PathFailure) { r.pathFailing(s, f) })
 		s.SetOnPathNote(r.tracePathNote)
