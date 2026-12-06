@@ -1447,10 +1447,13 @@ func (s *Session) tick(now time.Time) {
 	for _, p := range paths {
 		last := p.lastReceive()
 		silent := now.Sub(last)
-		if silent >= tm.PathDead {
+		s.mu.Lock()
+		dead := pathDeadAfter(tm.PathDead, s.bgOn, p.keepalive)
+		s.mu.Unlock()
+		if silent >= dead {
 			// Dead: abandoned (PATH_ABANDON on another path when there is one).
 			if s.AbandonPath(p.id, frame.CodeTimeout) != nil {
-				s.failPath(p, fmt.Errorf("%w: %w: no authenticated traffic for %v", ErrPathFailed, ErrPathSilent, tm.PathDead))
+				s.failPath(p, fmt.Errorf("%w: %w: no authenticated traffic for %v", ErrPathFailed, ErrPathSilent, dead))
 			}
 			continue
 		}
