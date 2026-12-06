@@ -441,6 +441,14 @@ type GroupSnapshotInfo struct {
 	Events int      `json:"events"` // new to this log
 }
 
+// AccountImportInfo is what a copy of the account brought back (ACCOUNT-EXPORT-1): the spaces are joined in the background.
+type AccountImportInfo struct {
+	Contacts int  `json:"contacts"`
+	Rules    int  `json:"rules"`
+	Profile  bool `json:"profile"`
+	Spaces   int  `json:"spaces"` // being joined
+}
+
 // IncomingCall is a call invitation of a direct chat (T11.4b): the event the desktop shows as
 // "call:incoming", or as "call:missed" when the invitation came too late to ring.
 type IncomingCall struct {

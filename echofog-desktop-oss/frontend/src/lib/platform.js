@@ -121,7 +121,8 @@ export const NAMES_NOT_ON_PHONE = split({
  * (PHONE-SETTINGS-1). The core has no such name.
  */
 export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile', 'ExportLogs', 'SaveConnectionReport',
-  'SendSharedFile', 'SendSharedGroupFile', 'PickFiles', 'SendPickedAlbum', 'SendPickedFile', 'SendPickedGroupFile', 'SaveTextFile'];
+  'SendSharedFile', 'SendSharedGroupFile', 'PickFiles', 'SendPickedAlbum', 'SendPickedFile', 'SendPickedGroupFile', 'SaveTextFile',
+  'AccountCopySave', 'AccountCopyPick'];
 
 function split(groups) {
   return Object.fromEntries(Object.entries(groups).map(([key, names]) => [key, names.split(' ')]));

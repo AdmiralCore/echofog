@@ -1278,6 +1278,18 @@ export function SetAllowContactFromSpaces(arg1) {
   return window['go']['main']['App']['SetAllowContactFromSpaces'](arg1);
 }
 
+export function AccountCopyOpen(arg1, arg2) {
+  return window['go']['main']['App']['AccountCopyOpen'](arg1, arg2);
+}
+
+export function AccountCopyPick() {
+  return window['go']['main']['App']['AccountCopyPick']();
+}
+
+export function AccountCopySave(arg1) {
+  return window['go']['main']['App']['AccountCopySave'](arg1);
+}
+
 export function AddContactFromSpace(arg1, arg2) {
   return window['go']['main']['App']['AddContactFromSpace'](arg1, arg2);
 }

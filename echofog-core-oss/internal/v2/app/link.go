@@ -374,6 +374,12 @@ func UserMessage(err error) string {
 		return "Этот контакт уже в группе"
 	case errors.Is(err, ErrSnapshotVersion):
 		return "Файл группы создан другой версией EchoFog и не может быть открыт"
+	case errors.Is(err, ErrAccountFile):
+		return "Это не копия аккаунта, или пароль неверный"
+	case errors.Is(err, ErrAccountOther):
+		return "Копия сделана для другого аккаунта: войдите с той же фразой восстановления"
+	case errors.Is(err, ErrAccountPassword):
+		return "Для копии аккаунта нужен пароль"
 	case errors.Is(err, ErrSnapshotFile):
 		return "Это не файл группы, или пароль неверный"
 	case errors.Is(err, ErrDiceSwitchOff):

@@ -1,0 +1,33 @@
+// The copy of the account in Settings (ACCOUNT-EXPORT-1).
+export default {
+  en: {
+    'accountcopy.title': 'Copy of the account',
+    'accountcopy.hint': 'The recovery phrase brings back who you are, not who you talk to. The copy keeps your contacts with their names, your profile, the notification choices and a way back into each space. It holds no messages, no files and no keys.',
+    'accountcopy.password': 'Password of the copy',
+    'accountcopy.passwordHint': 'At least {n} characters. Without it the file cannot be opened; it cannot be reset.',
+    'accountcopy.save': 'Save a copy',
+    'accountcopy.restore': 'Restore from a copy',
+    'accountcopy.saved': 'The copy is saved: {path}',
+    'accountcopy.restored': 'Restored: {contacts} contacts, {rules} notification choices. The spaces ({spaces}) are being joined in the background.',
+    'accountcopy.restoredProfile': 'The profile name is back too.',
+    'accountcopy.wrong': 'This is not a copy of an account, or the password is wrong.',
+    'accountcopy.other': 'This copy was made for another account. Sign in with the same recovery phrase.',
+    'accountcopy.failed': 'It did not work: {text}',
+    'accountcopy.short': 'The password is too short.',
+  },
+  ru: {
+    'accountcopy.title': 'Копия аккаунта',
+    'accountcopy.hint': 'Фраза восстановления возвращает, кто вы, но не с кем вы общаетесь. Копия хранит контакты с их именами, профиль, настройки уведомлений и путь обратно в каждое пространство. В ней нет сообщений, файлов и ключей.',
+    'accountcopy.password': 'Пароль копии',
+    'accountcopy.passwordHint': 'Не короче {n} знаков. Без него файл не открыть, сбросить его нельзя.',
+    'accountcopy.save': 'Сохранить копию',
+    'accountcopy.restore': 'Восстановить из копии',
+    'accountcopy.saved': 'Копия сохранена: {path}',
+    'accountcopy.restored': 'Восстановлено: контактов — {contacts}, настроек уведомлений — {rules}. В пространства ({spaces}) вход идёт в фоне.',
+    'accountcopy.restoredProfile': 'Имя в профиле тоже вернулось.',
+    'accountcopy.wrong': 'Это не копия аккаунта, или пароль неверный.',
+    'accountcopy.other': 'Эта копия сделана для другого аккаунта. Войдите с той же фразой восстановления.',
+    'accountcopy.failed': 'Не получилось: {text}',
+    'accountcopy.short': 'Пароль слишком короткий.',
+  },
+};

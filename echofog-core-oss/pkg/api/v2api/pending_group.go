@@ -114,6 +114,12 @@ func (PendingGroup) GroupSnapshotExport(groupID, path, password string) error {
 	return ErrNotBuilt
 }
 
+func (PendingGroup) AccountExport(path, password string) error { return ErrNotBuilt }
+
+func (PendingGroup) AccountImport(path, password string) (AccountImportInfo, error) {
+	return AccountImportInfo{}, ErrNotBuilt
+}
+
 func (PendingGroup) GroupSnapshotImport(path, password string) (GroupSnapshotInfo, error) {
 	return GroupSnapshotInfo{}, ErrNotBuilt
 }

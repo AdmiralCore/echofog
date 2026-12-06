@@ -863,6 +863,9 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     if (accept) { groupMembers.push({ peerId: id, role: 'member' }); modLog.unshift({ ts: Date.now(), actor: SELF, action: 'admit', target: id }); }
     return null;
   },
+  AccountCopySave: () => 'C:/Users/demo/Documents/echofog-account.fogacc',
+  AccountCopyPick: () => 'C:/Users/demo/Downloads/echofog-account.fogacc',
+  AccountCopyOpen: (_p, pass) => { if (pass !== 'correct horse') throw new Error('not an account copy, or the password is wrong'); return { contacts: 3, rules: 2, profile: true, spaces: 2 }; },
   GroupFileSave: (_g, title) => 'C:/Users/demo/Documents/' + title + '.fogzip',
   GroupFilePick: () => 'C:/Users/demo/Downloads/Old Friends.fogzip',
   // a file saved without a password opens with the field empty; the demo file keeps its password
