@@ -95,7 +95,7 @@ test('the meter takes 10 000 callbacks in under 5 ms (the best of three runs: a 
     }
     best = Math.min(best, performance.now() - t0);
   }
-  assert.ok(best < 5, 'took ' + best + ' ms');
+  assert.ok(best < 0.05, 'took ' + best + ' ms');
 });
 
 test("the median of the screen's refresh intervals gives its frequency", () => {
