@@ -1653,3 +1653,27 @@ it.
 **What this shows.** An announcement tells a member that the announcer holds an event, which the event
 itself would have told. The check tells one member at a time that the node is online and has the group
 open; it goes only over a session that is already up. No presence is published to anybody else.
+
+### 11.4 A log with many authors: ranges and buckets
+
+A `Want` names every author the asker holds, some 56 bytes each. A log whose authors take more than
+15 KiB of a `Want` (about 270) is **large** and is not asked for in one.
+
+- Fields: `HelloItem.buckets` (3) and `reply` (4); `Want.from` (3) and `to` (4); `Events.from` (4)
+  and `to` (5).
+- **Ranges.** `from <= author < to` by the bytes of the author id; an empty bound is none. A `Want`
+  with a range names, and is answered with, events of authors in it only; the pages of the answer
+  carry the same range, and the rest (`More`) is asked for within it. A `Want` is cut so that each
+  part is under 16 KiB, and the ranges of the parts together make the range asked.
+- **Buckets.** An author belongs to bucket `first byte >> 2` (64 buckets). `buckets` is 64 digests of
+  16 bytes in order: SHA-256 over the same fields as the digest of §10, for the authors of the bucket,
+  cut to 16 bytes; a bucket with no author is zeros. A large log puts `buckets` into its `Hello`.
+- **Asking.** To learn what it lacks, a node with a large log sends its `Hello` with `reply` set
+  instead of a `Want`. The other side answers with its own `Hello` with `buckets` and without `reply`,
+  and, since the digests differ, with `Want`s for the buckets that differ. The asker does the same
+  with the buckets it got. A `Hello` sent in return never asks for another.
+- A `Hello` without `buckets` that differs: a node with a small log answers with its whole `Want`; a
+  node with a large one answers with its `Hello` with `reply` set.
+- An empty page in answer to a request that came by mail (nothing new) is not sent for a ranged
+  `Want`: the `Hello` before it has already answered.
+- Version 2 is not released: no build of it without these fields is in use.

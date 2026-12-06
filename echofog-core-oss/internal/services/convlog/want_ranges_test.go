@@ -195,3 +195,30 @@ func TestASmallLogIsAskedForWhole(t *testing.T) {
 		t.Fatalf("first message %T, caught up %v", fromBehind[0].M, s.caughtUp())
 	}
 }
+
+// a Want about a range of authors brings events of those authors only, and its pages say the range
+func TestAWantAboutARangeIsAnsweredWithinIt(t *testing.T) {
+	s := newSpace(t, 80, 0)
+	from, to := []byte{0x40}, []byte{0x80}
+	want := &Sync{M: &Sync_Want{Want: &Want{Conv: s.c.ID[:], From: from, To: to}}}
+	got := 0
+	for _, a := range s.full.HandleSync(s.b.id, want, func(ConvID) (Conv, bool) { return s.c, true }) {
+		ev := a.GetEvents()
+		if !bytes.Equal(ev.From, from) || !bytes.Equal(ev.To, to) {
+			t.Fatalf("a page of %x..%x", ev.From, ev.To)
+		}
+		for _, raw := range ev.Events {
+			e, _, err := Decode(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id := AuthorID(e); !(authorRange{from, to}).has(id[:]) {
+				t.Fatalf("an event of %x outside the range asked", id[:2])
+			}
+			got++
+		}
+	}
+	if got == 0 {
+		t.Fatal("nothing of the range")
+	}
+}
