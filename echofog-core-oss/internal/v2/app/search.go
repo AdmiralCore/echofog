@@ -126,8 +126,8 @@ func (a *App) ChatSearch(ctx context.Context, ref *ChatRef, query, cursor string
 		if err != nil {
 			return SearchPage{}, a.pendingErr(*ref, err)
 		}
-		if ref.Channel != "" && !cv.Log().RightsIn(c, cv.Log().Self(), ref.Channel).Member {
-			return SearchPage{}, ErrNoChat
+		if ref.Channel != "" && !hasTextChannel(cv, c, ref.Channel) {
+			return SearchPage{}, ErrNoChat // a removed channel, a voice room, one that never was
 		}
 		sources = []searchSource{{ref: *ref, conv: c}}
 	} else if sources, err = a.searchSources(); err != nil {
@@ -224,4 +224,14 @@ func (a *App) searchHit(cv Convs, s searchSource, m convlog.Message, terms []str
 	marks, _ := convlog.MatchText(text, terms)
 	snip, marks := convlog.Snippet(text, marks, searchSnippet)
 	return SearchHit{Ref: s.ref, Message: m, Snippet: snip, Marks: marks}
+}
+
+// hasTextChannel reports whether channel is a live text channel of the group c.
+func hasTextChannel(cv Convs, c convlog.Conv, channel string) bool {
+	for _, ch := range cv.Log().Channels(c) {
+		if ch.ID == channel {
+			return !ch.Voice && !ch.Category
+		}
+	}
+	return false
 }

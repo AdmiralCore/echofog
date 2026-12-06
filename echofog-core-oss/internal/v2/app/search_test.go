@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
 
@@ -122,5 +123,50 @@ func TestSearchOfAChatThatIsNotThereIsRefusedAndLeavesNoTrace(t *testing.T) {
 	after, _ := b.app.ChatHistory(ctx, dm(a.nodeHex()), "", 50)
 	if len(before.Messages) != len(after.Messages) {
 		t.Fatal("a search wrote into the log")
+	}
+}
+
+// In a group every member reads every text channel (rights only limit writing), so what a search must leave out is
+// a group the user is not in, a channel that was removed and a room that is only for voice.
+func TestSearchLeavesOutARemovedChannelAndAVoiceRoom(t *testing.T) {
+	w, ns, g := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	news, err := alice.app.GroupChannelSave(ctx, g, convlog.ChannelSpec{Name: "новости"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := alice.app.GroupChannelSave(ctx, g, convlog.ChannelSpec{Name: "комната", Voice: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	for _, ch := range []string{"", news.ID} {
+		if _, err := alice.app.ChatSend(ctx, gref(g, ch), app.SendReq{Text: "ёлка в " + ch}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.drain()
+	all, err := bob.app.ChatSearch(ctx, nil, "елка", "", 10)
+	if err != nil || len(all.Hits) != 2 {
+		t.Fatalf("both spaces of the group: %d hits, %v", len(all.Hits), err)
+	}
+	ref := gref(g, news.ID)
+	if one, err := bob.app.ChatSearch(ctx, &ref, "елка", "", 10); err != nil || len(one.Hits) != 1 || one.Hits[0].Ref.Channel != news.ID {
+		t.Fatalf("one channel: %+v %v", one, err)
+	}
+	vref := gref(g, room.ID)
+	if _, err := bob.app.ChatSearch(ctx, &vref, "елка", "", 10); err == nil {
+		t.Fatal("a voice room has no text to search")
+	}
+	if err := alice.app.GroupChannelRemove(ctx, g, news.ID); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if left, err := bob.app.ChatSearch(ctx, nil, "елка", "", 10); err != nil || len(left.Hits) != 1 || left.Hits[0].Ref.Channel != "" {
+		t.Fatalf("a removed channel is not searched: %+v %v", left, err)
+	}
+	if _, err := bob.app.ChatSearch(ctx, &ref, "елка", "", 10); err == nil {
+		t.Fatal("a removed channel refuses a search of it")
 	}
 }
