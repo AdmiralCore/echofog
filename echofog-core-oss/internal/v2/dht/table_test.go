@@ -189,7 +189,7 @@ func TestBucketKeepsTwentyAndPingsBeforeReplacing(t *testing.T) {
 
 	const bucket = 0
 	for i := uint64(0); i < K; i++ {
-		c := cardInBucket(t, testSelf, bucket, i+1, now, testAddr(fmt.Sprintf("%d.4.0.1", 20+i), 443))
+		c := cardInBucket(t, testSelf, bucket, i+1, now, testAddr(fmt.Sprintf("10.4.%d.1", i+1), 443))
 		if !tbl.AddFromSession(c) {
 			t.Fatalf("entry %d was rejected", i)
 		}
@@ -198,7 +198,7 @@ func TestBucketKeepsTwentyAndPingsBeforeReplacing(t *testing.T) {
 		t.Fatalf("bucket holds %d entries, want %d", tbl.BucketLen(bucket), K)
 	}
 
-	candidate := cardInBucket(t, testSelf, bucket, K+1, now, testAddr("60.5.1.1", 2000))
+	candidate := cardInBucket(t, testSelf, bucket, K+1, now, testAddr("10.5.1.1", 2000))
 	// The candidate does not fit yet: the entry chosen for the check is still in the bucket.
 	if tbl.AddFromCard(candidate) {
 		t.Fatal("a full bucket accepted a candidate before the ping")
@@ -219,7 +219,7 @@ func TestBucketKeepsTwentyAndPingsBeforeReplacing(t *testing.T) {
 	// Now the pinged entry is dead and the next candidate takes its place.
 	dead := &fakePinger{err: errors.New("dead"), done: make(chan struct{}, 1)}
 	tbl.SetPinger(dead)
-	next := cardInBucket(t, testSelf, bucket, K+2, now, testAddr("61.6.1.1", 3000))
+	next := cardInBucket(t, testSelf, bucket, K+2, now, testAddr("10.6.1.1", 3000))
 	if tbl.AddFromCard(next) {
 		t.Fatal("a full bucket accepted a candidate before the ping")
 	}
@@ -273,8 +273,8 @@ func TestDiversityPerBucket(t *testing.T) {
 		t.Fatal("a third entry of the same /24 in one bucket was accepted")
 	}
 
-	// Another /24 (in another /16, one /16 holds two per bucket) is a different unit.
-	other := cardInBucket(t, testSelf, 0, 4, now, testAddr("11.6.7.1", 443))
+	// Another /24 is a different unit.
+	other := cardInBucket(t, testSelf, 0, 4, now, testAddr("10.6.7.1", 443))
 	if !tbl.AddFromCard(other) {
 		t.Fatal("another /24 was rejected")
 	}
@@ -379,7 +379,7 @@ func TestMemoryCapEvictsLRU(t *testing.T) {
 
 	var cards []*objects.Card
 	for i := 0; i < 5; i++ {
-		c := buildCard(t, uint64(40+i), 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("%d.10.0.1", 20+i), 443))
+		c := buildCard(t, uint64(40+i), 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("10.10.%d.1", i+1), 443))
 		cards = append(cards, c)
 		if !tbl.AddFromSession(c) {
 			t.Fatalf("card %d was rejected", i)
@@ -407,7 +407,7 @@ func TestClosestOrdersByXOR(t *testing.T) {
 
 	var cards []*objects.Card
 	for i := uint64(0); i < 6; i++ {
-		c := buildCard(t, 60+i, 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("%d.11.0.1", 20+i), 443))
+		c := buildCard(t, 60+i, 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("10.11.%d.1", i+1), 443))
 		cards = append(cards, c)
 		if !tbl.AddFromSession(c) {
 			t.Fatalf("card %d was rejected", i)

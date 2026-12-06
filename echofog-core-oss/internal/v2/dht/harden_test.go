@@ -14,32 +14,96 @@ type livePinger struct{ calls int }
 
 func (p *livePinger) Ping(ctx context.Context, card *objects.Card) error { p.calls++; return nil }
 
-// 50 hostile nodes of one /16 (each in its own /24, so the per-/24 rule does not stop them) must
-// not take more than 2 places of a bucket and must not push out the honest entries.
+// 50 hostile nodes of one /16 (each in its own /24, so the per-/24 rule does not stop them) may take
+// the free places of a bucket, but they do not push the honest entries out, and when the bucket is full the
+// nodes of other networks take their places back until 2 are left.
 func TestHardenSixteenPerBucket(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	tbl := newTable(t, nil, &now)
-	var honest []*objects.Card
-	for i := 0; i < 10; i++ {
+	var evil, honest []*objects.Card
+	for i := 0; i < 50; i++ {
+		c := cardInBucket(t, testSelf, 0, uint64(1000+i), now, testAddr(fmt.Sprintf("77.9.%d.1", i), 443))
+		if tbl.AddFromCard(c) {
+			evil = append(evil, c)
+		}
+	}
+	if len(evil) != K {
+		t.Fatalf("a bucket with room took %d of them, want %d", len(evil), K)
+	}
+	for i := 0; i < K-2; i++ {
 		c := cardInBucket(t, testSelf, 0, uint64(100+i), now, testAddr(fmt.Sprintf("%d.1.0.1", 40+i), 443))
 		if !tbl.AddFromCard(c) {
-			t.Fatalf("honest %d rejected", i)
+			t.Fatalf("honest %d rejected by a bucket held by one /16", i)
 		}
 		honest = append(honest, c)
 	}
-	evil := 0
-	for i := 0; i < 50; i++ {
-		c := cardInBucket(t, testSelf, 0, uint64(1000+i), now, testAddr(fmt.Sprintf("10.9.%d.1", i), 443))
-		if tbl.AddFromCard(c) {
-			evil++
+	left := 0
+	for _, c := range evil {
+		if tbl.Has(DeviceID(c.DeviceID)) {
+			left++
 		}
 	}
-	if evil > 2 {
-		t.Fatalf("%d hostile entries of one /16 in one bucket, want at most 2", evil)
+	if left != 2 {
+		t.Fatalf("%d hostile entries of one /16 left in the full bucket, want 2", left)
 	}
 	for i, c := range honest {
 		if !tbl.Has(DeviceID(c.DeviceID)) {
 			t.Fatalf("honest entry %d is gone", i)
+		}
+	}
+	more := cardInBucket(t, testSelf, 0, 5000, now, testAddr("77.9.200.1", 443))
+	if tbl.AddFromCard(more) {
+		t.Fatal("the full bucket took a third node of the same /16")
+	}
+}
+
+// Private, shared (CGNAT) and loopback space are not one network.
+func TestHardenPrivateRangesExempt(t *testing.T) {
+	for _, host := range []string{"10.9.%d.1", "192.168.%d.1", "100.64.%d.1"} {
+		now := time.Unix(1_700_000_000, 0)
+		tbl := newTable(t, nil, &now)
+		for i := 0; i < K-1; i++ {
+			c := cardInBucket(t, testSelf, 0, uint64(100+i), now, testAddr(fmt.Sprintf(host, i), 443))
+			if !tbl.AddFromCard(c) {
+				t.Fatalf("%s: node %d rejected", host, i)
+			}
+		}
+		last := cardInBucket(t, testSelf, 0, 900, now, testAddr("40.1.0.1", 443))
+		if !tbl.AddFromCard(last) {
+			t.Fatalf("%s: the last place was refused", host)
+		}
+		more := cardInBucket(t, testSelf, 0, 901, now, testAddr("41.1.0.1", 443))
+		tbl.AddFromCard(more)
+		for i := 0; i < K-1; i++ {
+			if c := cardInBucket(t, testSelf, 0, uint64(100+i), now, testAddr(fmt.Sprintf(host, i), 443)); !tbl.Has(DeviceID(c.DeviceID)) {
+				t.Fatalf("%s: node %d was given up for another network", host, i)
+			}
+		}
+	}
+}
+
+// A network whose nodes all lie in one /16 (a pilot, one hoster, a LAN, a testbed) finds its records.
+func TestHardenOneSixteenNetworkFinds(t *testing.T) {
+	for _, size := range []int{3, 5, 8, 20, 40} {
+		found := 0
+		for seed := int64(1); seed <= 12; seed++ {
+			rnd := newRand(seed)
+			net := newFakeNetAt(t, size, size, rnd, func(i int) string { return fmt.Sprintf("77.9.%d.1", i) })
+			sg := seededSigner(t, 4300+uint64(seed))
+			rec := hint(t, sg, 7, srvNow.Add(time.Hour))
+			if _, err := newTestClient(t, net, 7500, rnd, nil).Put(ctxT(t), rec); err != nil {
+				t.Logf("size %d seed %d: Put: %v", size, seed, err)
+				continue
+			}
+			env, err := newTestClient(t, net, 7501, rnd, nil).Get(ctxT(t), objects.LabelMailboxHint, signerID(sg))
+			if err != nil || env.Seq != 7 {
+				t.Logf("size %d seed %d: %v", size, seed, err)
+				continue
+			}
+			found++
+		}
+		if found != 12 {
+			t.Errorf("size %d: found %d of 12", size, found)
 		}
 	}
 }

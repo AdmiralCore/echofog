@@ -296,7 +296,7 @@ func TestColdEntryUpdateStaysOnDisk(t *testing.T) {
 	var targetID DeviceID
 	for i := 0; i < K+1; i++ {
 		seed := seedInBucket(t, testSelf, bucket, uint64(1000+i*100000), now)
-		c := buildCard(t, seed, 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("%d.51.0.1", 20+i), 443))
+		c := buildCard(t, seed, 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("10.51.%d.1", i+1), 443))
 		confirmed := now.Add(time.Duration(i) * time.Second)
 		if i == 0 {
 			targetSeed, targetID = seed, DeviceID(c.DeviceID)
@@ -337,7 +337,7 @@ func TestSessionDuringCheckKeepsNode(t *testing.T) {
 	for i := uint64(0); i < K; i++ {
 		seed := seedInBucket(t, testSelf, bucket, i*7919+900, now)
 		seeds = append(seeds, seed)
-		c := buildCard(t, seed, 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("%d.53.0.1", 20+i), 443))
+		c := buildCard(t, seed, 1, now, objects.ScopePublic, 0, testAddr(fmt.Sprintf("10.53.%d.1", i+1), 443))
 		if !tbl.AddFromSession(c) {
 			t.Fatalf("entry %d was rejected", i)
 		}
@@ -393,7 +393,7 @@ func TestSelfEvictionPersistsNewEntry(t *testing.T) {
 	var cards []*objects.Card
 	for i := 0; i < 4; i++ {
 		cards = append(cards, buildCard(t, uint64(900+i), 1, now, objects.ScopePublic, 0,
-			testAddr(fmt.Sprintf("%d.60.0.1", 20+i), 443)))
+			testAddr(fmt.Sprintf("10.60.%d.1", i+1), 443)))
 	}
 	// The table orders entries with equal confirmation time and seq by device ID; the smallest
 	// is the one the trim removes. B is therefore evicted immediately after it is inserted.
@@ -440,7 +440,7 @@ func TestSelfEvictionAfterReplacementPersists(t *testing.T) {
 	for i := 0; i < K+1; i++ {
 		seed := seedInBucket(t, testSelf, bucket, uint64(2000+i*100000), now)
 		cards = append(cards, buildCard(t, seed, 1, now, objects.ScopePublic, 0,
-			testAddr(fmt.Sprintf("%d.61.0.1", 20+i), 443)))
+			testAddr(fmt.Sprintf("10.61.%d.1", i+1), 443)))
 	}
 	candidate := cards[0]
 	for _, c := range cards {
@@ -485,7 +485,7 @@ func TestPruneUsesBucketCheck(t *testing.T) {
 
 	const bucket = 0
 	for i := uint64(0); i < K; i++ {
-		c := cardInBucket(t, testSelf, bucket, i+30, now, testAddr(fmt.Sprintf("%d.49.0.1", 20+i), 443))
+		c := cardInBucket(t, testSelf, bucket, i+30, now, testAddr(fmt.Sprintf("10.49.%d.1", i+1), 443))
 		if !tbl.AddFromSession(c) {
 			t.Fatalf("entry %d was rejected", i)
 		}
