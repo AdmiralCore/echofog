@@ -16,12 +16,22 @@ import (
 // the one who wrote a contact, and only that one, within the limit of contacts.
 
 // filesPair is newChatPair whose nodes can send files; limit, when above zero, is the number of contacts they may have.
-func filesPair(t *testing.T, limit int) {
+func filesPair(t *testing.T, limit int) (shares func(node [32]byte) int) {
 	t.Helper()
+	holders := map[[32]byte]*holder{}
 	chatPairConfig = func(c *app.Config) {
-		c.Files, c.FileNet, c.FileDir, c.MaxContacts = &holder{}, &fakeFiles{w: newWorld(), self: c.Self}, t.TempDir(), limit
+		h := &holder{}
+		holders[c.Self] = h
+		c.Files, c.FileNet, c.FileDir, c.MaxContacts = h, &fakeFiles{w: newWorld(), self: c.Self}, t.TempDir(), limit
 	}
 	t.Cleanup(func() { chatPairConfig = nil })
+	// shares is how many files the node of this id has offered
+	return func(node [32]byte) int {
+		h := holders[node]
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.added)
+	}
 }
 
 // replies are the ways to answer with something that is no text.
@@ -140,11 +150,15 @@ func TestAFileOrVoiceToABlockedStrangerIsRefused(t *testing.T) {
 func TestAFileOrVoiceReplyKeepsTheLimitOfContacts(t *testing.T) {
 	for name, reply := range replies {
 		t.Run(name, func(t *testing.T) {
-			filesPair(t, 1)
+			shares := filesPair(t, 1)
 			_, a, b := strangerWrites(t)
 			other := b.befriend(t, &chatNode{node: nid(5)})
 			if err := answer(t, reply, b, a.nodeHex()); !errors.Is(err, app.ErrTooManyContacts) {
 				t.Fatalf("%v, want too many contacts", err)
+			}
+			// what was refused was not offered to the stranger first
+			if n := shares(b.node); n != 0 {
+				t.Fatalf("%d files offered", n)
 			}
 			if cs := contactsOf(t, b); len(cs) != 1 || cs[0] != other {
 				t.Fatalf("contacts %v", cs)
@@ -188,5 +202,42 @@ func TestABadAttachmentDoesNotAnswerTheRequest(t *testing.T) {
 				t.Fatalf("requests %+v", reqs)
 			}
 		})
+	}
+}
+
+// A file passed on to who wrote a message request answers it as any answer does: not past the limit of contacts, and
+// not after the offer.
+func TestAForwardToWhoWroteAMessageRequestKeepsTheLimitOfContacts(t *testing.T) {
+	groupWorldConfig = func(c *app.Config) { c.MaxContacts = 1 }
+	t.Cleanup(func() { groupWorldConfig = nil })
+	w, ns, g1 := team(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	ctx := context.Background()
+	path, _ := writeTemp(t, 700)
+	tr, err := alice.app.SendGroupFile(ctx, g1, "", "", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = alice.app.CancelFile(tr.ID) })
+	w.drain()
+	accepted(t, bob, tr.ID)
+	src := lastSaid(t, bob, gref(g1, ""), "план.bin")
+	carol.befriend(t, bob)
+	if _, err := carol.app.ChatSend(ctx, app.ChatRef{Kind: "dm", ID: bob.nodeHex()}, app.SendReq{Text: "привет"}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	bob.befriend(t, alice) // the limit is reached
+	bob.hold.mu.Lock()
+	before := len(bob.hold.added)
+	bob.hold.mu.Unlock()
+	if _, err := bob.app.ChatForward(ctx, gref(g1, ""), src.ID, app.ChatRef{Kind: "dm", ID: carol.nodeHex()}); !errors.Is(err, app.ErrTooManyContacts) {
+		t.Fatalf("%v, want too many contacts", err)
+	}
+	bob.hold.mu.Lock()
+	after := len(bob.hold.added)
+	bob.hold.mu.Unlock()
+	if after != before {
+		t.Fatalf("%d files offered to the stranger", after-before)
 	}
 }
