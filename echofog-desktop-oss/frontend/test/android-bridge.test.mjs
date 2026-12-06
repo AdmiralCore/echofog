@@ -282,7 +282,7 @@ test('a changed chat reaches the screens as the desktop sends it: the row and th
 
 test('changes reach the screens in the order they happened', async () => {
   let n = 0;
-  const w = chatWorld({ rows: [dmRow], slow: () => new Promise((r) => setTimeout(r, n++ ? 0 : 8)) });
+  const w = chatWorld({ rows: [dmRow], slow: () => new Promise((r) => setTimeout(r, n++ ? 0 : 80)) });
   w.listen();
   w.signal({ ref: dmRef, rev: 1, ids: [] });
   w.signal({ ref: dmRef, rev: 2, ids: [] });
