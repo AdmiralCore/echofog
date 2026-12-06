@@ -52,12 +52,12 @@ type Channel interface {
 	Get(name string) ([]byte, bool, error)
 }
 
-// Package is what the main device hands over. All three parts are optional bytes of this layer: the account secret
-// (identity.LinkSecret), the sealed copy of the account (app, ACCOUNT-EXPORT-1, in memory) and the device list that
-// already holds the new device.
+// Package is what the main device hands over: the recovery phrase of the account (the new device makes an ordinary profile
+// from it, as a restore does), the copy of the account (app, ACCOUNT-EXPORT-1, in memory) and the device list that already
+// holds the new device.
 type Package struct {
 	V      int    `json:"v"`
-	Secret []byte `json:"secret"`
+	Phrase string `json:"phrase"`
 	Copy   []byte `json:"copy,omitempty"`
 	List   []byte `json:"list"`
 }

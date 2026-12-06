@@ -129,6 +129,8 @@ type Config struct {
 	Groups *GroupBook
 	// LinkChannel is where a device being linked and this one meet (devlink); nil turns LinkScan off.
 	LinkChannel devlink.Channel
+	// LinkPhrase gives the recovery phrase of the account to the device link; the host holds it (the node does not). nil turns linking off.
+	LinkPhrase func() (string, error)
 	// Voice is the live roster of the voice rooms; nil turns GroupVoice off.
 	Voice VoiceRooms
 	// States tells the delivery state of the own messages; nil leaves them without one.

@@ -2,7 +2,7 @@
 
 One account key is on every device (variant A of MULTIDEVICE-SPEC-1); a device is told apart by its own device key and by its
 place in the signed list `devices/2` ([objects.md](objects.md) §6). `link/1` puts a new device into that list and hands it
-the account without the recovery phrase. It is a local, two-device exchange over a channel (direct, LAN or a relay mailbox);
+the account without the person typing the recovery phrase. It is a local, two-device exchange over a channel (direct, LAN or a relay mailbox);
 the channel carries only names derived from the nonce and sealed blobs.
 
 - **Invitation (the QR text)** `echofog://link/1?d=<device key>&k=<ephemeral X25519 key>&n=<nonce, 16 bytes>&e=<unix expiry>`,
@@ -17,13 +17,14 @@ the channel carries only names derived from the nonce and sealed blobs.
   Without a yes on the main device nothing is sent; a no on the new device means it never opens a package. An answer made by
   somebody who saw the invitation gives another code, so a person who compares sees it.
 - **Package** (on `H("echofog/link/1/pkg" ‖ n)`): XChaCha20-Poly1305, AAD = `"echofog/link/1/pkg" ‖ ctx`, of
-  `{v:1, secret, copy?, list}`: `secret` is the account secret (`identity.LinkSecret`: index, seed of the account key, storage
-  key), `copy` is the copy of the account of ACCOUNT-EXPORT-1 as bytes (no password: the seal is the channel's), `list` is
+  `{v:1, phrase, copy?, list}`: `phrase` is the recovery phrase of the account (the new device makes an ordinary profile from
+  it, as a restore does, and the person sets its password), `copy` is the copy of the account of ACCOUNT-EXPORT-1 as bytes (no password: the seal is the channel's), `list` is
   the new device list that already holds the new device, signed by the account key with `seq` above the known one
   (MULTIDEVICE-1), the new device **not** the primary one.
 - **Once.** The main device remembers the nonce (an invitation is taken once; a second scan is refused) and sends one package
   per invitation. A package that is not sealed for this invitation, or was changed, does not open.
 - **After.** The new device starts as a device that only reads (MULTIDEVICE-1) until `lane` exists (MULTIDEVICE-SPEC-1 step 5);
   the person can make it the primary one. The phrase stays the fallback way to bring an account to a device.
-- **Not in this version:** the channel (the new device has no node before it holds the account) and the creation of its profile
-  from `secret` are the next task; the code and the tests use a channel interface.
+- **Not in this version:** the channel (a guest node of the new device that reaches the main device through the entry servers,
+  and its profile from `phrase`) is MULTIDEVICE-2B; the code and the tests use a channel interface. The new device must tell
+  the person "this device gets full access to the account" before it shows the invitation.

@@ -55,3 +55,6 @@ func PublishMailAlone(a *App, group string) {
 
 // SetLinkChannelForTest sets the channel the device link uses.
 func (a *App) SetLinkChannelForTest(ch devlink.Channel) { a.cfg.LinkChannel = ch }
+
+// SetLinkPhraseForTest sets where the device link takes the phrase from.
+func (a *App) SetLinkPhraseForTest(f func() (string, error)) { a.cfg.LinkPhrase = f }

@@ -22,7 +22,6 @@ var (
 // deviceLinkRuntime is what of the runtime linking needs: the primary device adds the device to the list and holds the account secret.
 type deviceLinkRuntime interface {
 	AddLinkedDevice(key []byte) ([]byte, error)
-	AccountLinkSecret() ([]byte, error)
 }
 
 type linkState struct {
@@ -33,7 +32,7 @@ type linkState struct {
 
 // LinkScan takes the text of a new device's invitation in and returns the six digits to compare. Only the primary device links.
 func (a *App) LinkScan(text string) (string, error) {
-	if _, ok := a.cfg.Runtime.(deviceLinkRuntime); !ok || a.cfg.LinkChannel == nil {
+	if _, ok := a.cfg.Runtime.(deviceLinkRuntime); !ok || a.cfg.LinkChannel == nil || a.cfg.LinkPhrase == nil {
 		return "", ErrLinkOff
 	}
 	if st := a.DeviceState(); st.ReadOnly || !st.Primary {
@@ -73,18 +72,16 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 	if err != nil {
 		return err
 	}
-	secret, err := rt.AccountLinkSecret()
+	if a.cfg.LinkPhrase == nil {
+		return ErrLinkOff
+	}
+	phrase, err := a.cfg.LinkPhrase()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		for i := range secret {
-			secret[i] = 0
-		}
-	}()
 	list, err := rt.AddLinkedDevice(ap.Device())
 	if err != nil {
 		return err
 	}
-	return ap.Send(a.cfg.LinkChannel, &devlink.Package{Secret: secret, Copy: copyBytes, List: list}, true, a.cfg.Clock.Now())
+	return ap.Send(a.cfg.LinkChannel, &devlink.Package{Phrase: phrase, Copy: copyBytes, List: list}, true, a.cfg.Clock.Now())
 }

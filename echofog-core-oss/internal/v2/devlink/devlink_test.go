@@ -30,7 +30,7 @@ func (c *memChan) Get(n string) ([]byte, bool, error) {
 var t0 = time.Unix(1_800_000_000, 0)
 
 func pkg() *Package {
-	return &Package{Secret: []byte("account-secret"), Copy: []byte("copy"), List: []byte("list")}
+	return &Package{Phrase: "twelve words", Copy: []byte("copy"), List: []byte("list")}
 }
 
 func TestLinkSucceedsWhenBothSidesConfirmTheSameCode(t *testing.T) {
@@ -65,7 +65,7 @@ func TestLinkSucceedsWhenBothSidesConfirmTheSameCode(t *testing.T) {
 	}
 	n.Matched(true)
 	got, ok, err := n.Receive(ch, t0.Add(14*time.Second))
-	if err != nil || !ok || string(got.Secret) != "account-secret" || string(got.List) != "list" || string(got.Copy) != "copy" {
+	if err != nil || !ok || got.Phrase != "twelve words" || string(got.List) != "list" || string(got.Copy) != "copy" {
 		t.Fatalf("package: %+v %v %v", got, ok, err)
 	}
 	if err := a.Send(ch, pkg(), true, t0.Add(15*time.Second)); !errors.Is(err, ErrReplay) {

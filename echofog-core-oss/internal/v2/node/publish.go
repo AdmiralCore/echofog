@@ -302,9 +302,6 @@ func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
 	return raw, nil
 }
 
-// AccountLinkSecret is the secret of the account for a device being linked (identity.LinkSecret); the caller wipes it.
-func (r *Runtime) AccountLinkSecret() ([]byte, error) { return r.cfg.Account.LinkSecret() }
-
 // ErrNotPrimary refuses to link a device from one that is not the primary device of the account.
 var ErrNotPrimary = errors.New("node: only the primary device links another one")
 

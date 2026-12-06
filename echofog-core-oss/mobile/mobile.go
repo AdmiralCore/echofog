@@ -442,6 +442,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			FileFree: filexfer.FreeSpace, FileLimits: app.FileLimits{GroupOfferTTL: groupOfferTTL},
 			// the https form of space invitations: the build's join page (SPACE-WEBLINK-3)
 			JoinHost: objects.JoinPageOf(""),
+			// the phrase goes to a device being linked only on the person's yes (LinkConfirm), never to the page
+			LinkPhrase: func() (string, error) { return sealedPhrase(cfg.DataDir, ss) },
 		},
 		FetchFiles: true,
 		VoiceRooms: true, // who is in a voice room: the calls tell it (PHONE-GROUP-CALL-1)
