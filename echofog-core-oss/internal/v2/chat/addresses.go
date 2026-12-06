@@ -209,7 +209,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 // forwarding relay that cannot reach an anchor gives up only after 15 s (mailbox.ForwardWait); a
 // letter that waits for that is late by all of it, and the same bytes in two queues cost nothing: the
 // receiver takes the second copy as a duplicate.
-var DepositHedge = 3 * time.Second
+var DepositHedge = 2 * time.Second
 
 // depositHedged deposits env in the first of order and, when it has not answered in DepositHedge or
 // has failed, in the next beside it, until one is stored. It returns the index of the first stored
