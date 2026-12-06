@@ -356,7 +356,7 @@ func TestNotificationModeIsLocalAndPerChannel(t *testing.T) {
 	_, ns, id := team(t, 2)
 	bob := ns[1]
 	ref := gref(id, "")
-	if m, err := bob.app.ChatNotify(ref); err != nil || m != app.NotifyAll {
+	if m, err := bob.app.ChatNotify(ref); err != nil || m != app.NotifyInherit {
 		t.Fatalf("default mode %q, %v", m, err)
 	}
 	if err := bob.app.SetChatNotify(ref, app.NotifyMentions); err != nil {
@@ -365,7 +365,7 @@ func TestNotificationModeIsLocalAndPerChannel(t *testing.T) {
 	if m, _ := bob.app.ChatNotify(ref); m != app.NotifyMentions {
 		t.Fatalf("mode %q after setting it", m)
 	}
-	if m, _ := ns[0].app.ChatNotify(ref); m != app.NotifyAll {
+	if m, _ := ns[0].app.ChatNotify(ref); m != app.NotifyInherit {
 		t.Fatalf("another device's mode moved: %q", m)
 	}
 	if err := bob.app.SetChatNotify(ref, "loud"); err == nil {

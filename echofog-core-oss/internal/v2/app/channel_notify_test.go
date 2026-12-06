@@ -1,0 +1,96 @@
+package app_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/app"
+)
+
+// CHANNEL-UNREAD-NOTIFY-1: a channel tells the user as its own rule says; without one it takes its category's,
+// then the space's; the rule is local to the device.
+func TestAChannelInheritsItsRuleFromCategoryAndSpace(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "work", Name: "Работа", Category: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "dev", Name: "dev", Parent: "work"}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	dev, space, cat := gref(id, "dev"), gref(id, "*"), gref(id, "work")
+	alertAfter := func() string {
+		m := send(t, alice, dev, "новость")
+		w.drain()
+		got, err := bob.app.ChatMessage(ctx, dev, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bob.app.ChatAlert(got)
+	}
+	for _, r := range []app.ChatRef{dev, cat, space} {
+		if m, err := bob.app.ChatNotify(r); err != nil || m != app.NotifyInherit {
+			t.Fatalf("a rule nobody set (%s): %q, %v", r.Channel, m, err)
+		}
+	}
+	if a := alertAfter(); a != app.AlertQuiet {
+		t.Fatalf("no rule anywhere: %s", a)
+	}
+	// the space says "only when named": the channel without a rule of its own follows
+	if err := bob.app.SetChatNotify(space, app.NotifyMentions); err != nil {
+		t.Fatal(err)
+	}
+	if a := alertAfter(); a != app.AlertNone {
+		t.Fatalf("the space says mentions: %s", a)
+	}
+	// the category says "all": it is nearer than the space
+	if err := bob.app.SetChatNotify(cat, app.NotifyAll); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := bob.app.ChatNotify(cat); m != app.NotifyAll {
+		t.Fatalf("the category's own rule: %q", m)
+	}
+	if a := alertAfter(); a != app.AlertQuiet {
+		t.Fatalf("the category says all: %s", a)
+	}
+	// the channel's own rule is the nearest
+	if err := bob.app.SetChatNotify(dev, app.NotifyNone); err != nil {
+		t.Fatal(err)
+	}
+	if a := alertAfter(); a != app.AlertNone {
+		t.Fatalf("the channel says none: %s", a)
+	}
+	// being named is always heard
+	named, _ := alice.app.ChatSend(ctx, dev, app.SendReq{Text: "эй", Mentions: []string{bob.nodeHex()}})
+	w.drain()
+	got, _ := bob.app.ChatMessage(ctx, dev, named.ID)
+	if a := bob.app.ChatAlert(got); a != app.AlertLoud {
+		t.Fatalf("named under the rule none: %s", a)
+	}
+	// "inherit" takes the channel's rule away: the category's is back
+	if err := bob.app.SetChatNotify(dev, app.NotifyInherit); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := bob.app.ChatNotify(dev); m != app.NotifyInherit {
+		t.Fatalf("after inherit: %q", m)
+	}
+	if a := alertAfter(); a != app.AlertQuiet {
+		t.Fatalf("back to the category: %s", a)
+	}
+	// an explicit "all" in a channel beats a space that says mentions, and it is not the same as none
+	_ = bob.app.SetChatNotify(cat, app.NotifyInherit)
+	_ = bob.app.SetChatNotify(dev, app.NotifyAll)
+	if a := alertAfter(); a != app.AlertQuiet {
+		t.Fatalf("explicit all under a space that says mentions: %s", a)
+	}
+	// the rules are this device's
+	if m, _ := alice.app.ChatNotify(space); m != app.NotifyInherit {
+		t.Fatalf("another device's rule moved: %q", m)
+	}
+	if err := bob.app.SetChatNotify(gref(id, "no such channel!"), app.NotifyNone); err == nil {
+		t.Fatal("a rule for a channel that cannot exist")
+	}
+}
