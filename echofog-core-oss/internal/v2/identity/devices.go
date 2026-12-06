@@ -1,7 +1,9 @@
 package identity
 
 import (
+	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -219,6 +221,30 @@ func (a *Account) RenewDeviceList(known *objects.DeviceList, now time.Time) ([]b
 			continue
 		}
 		entries = append(entries, DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()})
+	}
+	return a.SealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
+}
+
+// IssueDeviceListWithout signs known without the devices with the keys of drop (a lost one), above known's number. self
+// is listed whatever known says, and is the primary one if none is left.
+func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, drop [][]byte, self keys.AKey, now time.Time) ([]byte, error) {
+	var entries []DeviceEntry
+	haveSelf, hasPrimary := false, false
+	for _, d := range known.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil || slices.ContainsFunc(drop, func(x []byte) bool { return bytes.Equal(x, k) }) {
+			continue
+		}
+		e := DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()}
+		haveSelf = haveSelf || k.Equal(self)
+		hasPrimary = hasPrimary || e.Primary
+		entries = append(entries, e)
+	}
+	if !haveSelf {
+		entries = append(entries, DeviceEntry{Key: self, Added: now})
+	}
+	for i := range entries {
+		entries[i].Primary = entries[i].Primary || !hasPrimary && entries[i].Key.Equal(self)
 	}
 	return a.SealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
 }
