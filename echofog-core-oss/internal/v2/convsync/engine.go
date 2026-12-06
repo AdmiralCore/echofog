@@ -36,6 +36,8 @@ const (
 	MaxFanout = 8
 	// PassOn is how many members a member of a large group passes a fresh event on to, once.
 	PassOn = 3
+	// AnnounceFanout is how many members with a session of a large group are told at once that an event exists.
+	AnnounceFanout = 24
 	// EventBurst is how many events one peer may hand us in an instant; more are dropped and come with
 	// the sync. EventRate is the refill per second.
 	EventBurst = 200
@@ -443,10 +445,13 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 		others = append(others, m)
 	}
 	// the one who left by this very event is told nothing more
-	if small && change && e.stays(ctx, c, from) && e.wide.AllowAt(from, 1, e.now()) {
+	switch {
+	case small && change && e.stays(ctx, c, from) && e.wide.AllowAt(from, 1, e.now()):
 		e.greet(ctx, c, from)
-	} else {
+	case small:
 		others = pick(others, PassOn)
+	default:
+		others = e.pickLive(others, PassOn) // who is away would only fill a queue
 	}
 	if !small && len(author) == 32 && NodeOf([32]byte(author)) == from {
 		// a first receiver: it took the event from its author, and announces it once

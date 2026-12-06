@@ -1628,9 +1628,11 @@ numbers per author) keeps its older meaning; a node of this version sends `event
 
 - **Who announces, and what.** Only an event just written or just taken: never one that came by
   `events`, and never one whose own time is more than 5 minutes from the announcer's clock.
-  **The author** announces to every member who is online and was not sent the event. **A first
+  **The author** announces to the members who are online and were not sent the event. **A first
   receiver**, a member that took the event as new from a session with its author, announces it once to
-  the members who are online, except the author and whoever it passes the event on to in full.
+  the members who are online, except the author and whoever it passes the event on to in full. In a
+  group of more than 50 members either of them tells at most 24 of those, chosen at random: the
+  others hear of it from those who took it, so what one node sends does not grow with the group.
   **Nobody else announces: an `IHave` is never forwarded**, and an event fetched because of one is not
   announced again. *Online* means a session with that member is up now: no session is opened, and
   nothing is put in a mailbox, for an announcement. Others learn of the event by sync.
@@ -1650,7 +1652,9 @@ numbers per author) keeps its older meaning; a node of this version sends `event
 
 While a group is **active** (the node wrote or took an event of it in the last 10 minutes) **and the
 application's window is open**, the node compares that group with one of its online members chosen at
-random every 30 seconds, plus or minus 5. This is at most once for a conversation, however many are
+random every 30 seconds, plus or minus 5. In a group of more than 100 members the period is longer
+in proportion (twice at 101 to 200, and so on), at most ten times: the request of a comparison names
+every author, and its size grows with the group. This is at most once for a conversation, however many are
 shown. The window says when it is open (on a change of visibility and on focus); until it has said so
 it counts as closed, and while it is closed the timer stands still. At each check the node sends its
 fingerprint (`hello`) and a `want`. Each side asks for what it lacks; two equal copies answer with nothing. This is a safeguard for what announcements and pushes
