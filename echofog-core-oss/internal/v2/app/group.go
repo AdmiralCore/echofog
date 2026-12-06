@@ -1194,8 +1194,11 @@ func (a *App) InspectGroupInvite(link string) (InvitePreview, error) {
 		return InvitePreview{}, err
 	}
 	p, err := b.parseInvite(link)
-	if err != nil || p.Exp <= a.cfg.Clock.Now().Unix() {
-		return InvitePreview{}, ErrInvite
+	if err != nil {
+		return InvitePreview{}, err
+	}
+	if p.Exp <= a.cfg.Clock.Now().Unix() {
+		return InvitePreview{}, ErrInviteExpired
 	}
 	g := p.Genesis
 	out := InvitePreview{GroupID: g.GroupID, Title: g.Title, Description: g.Description, Kind: groupKind(g.Type), Expires: p.Exp, Approval: p.Approval}
@@ -1286,8 +1289,11 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 		return GroupInfo{}, err
 	}
 	p, err := b.parseInvite(link)
-	if err != nil || p.Exp <= a.cfg.Clock.Now().Unix() {
-		return GroupInfo{}, ErrInvite
+	if err != nil {
+		return GroupInfo{}, err
+	}
+	if p.Exp <= a.cfg.Clock.Now().Unix() {
+		return GroupInfo{}, ErrInviteExpired
 	}
 	// the way to the maker, before anything is sent to it
 	if err := a.useInviteWay(p); err != nil {

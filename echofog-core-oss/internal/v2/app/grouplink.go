@@ -18,6 +18,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 const (
@@ -224,13 +225,16 @@ func (a *App) useInviteWay(p *invitePayload) error {
 	issuer, ok := keyOfHex(p.Issuer)
 	rt, has := a.cfg.Runtime.(linkRuntime)
 	if !ok {
-		return ErrInvite
+		return ErrInviteBroken
 	}
 	if !has {
 		return nil
 	}
 	if err := rt.AddLinkWay(p.C.Card, p.C.S, node.NodeID(convsync.NodeOf(issuer))); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvite, err)
+		if errors.Is(err, objects.ErrExpired) || errors.Is(err, objects.ErrLifetime) {
+			return fmt.Errorf("%w: %v", ErrInviteClock, err) // the card's term against this clock
+		}
+		return fmt.Errorf("%w: %v", ErrInviteWay, err)
 	}
 	return nil
 }
