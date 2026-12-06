@@ -398,3 +398,6 @@ func (l *Log) Lacks(c Conv, hashes [][]byte) bool {
 	}
 	return false
 }
+
+// Ask is what a node sends to learn what it lacks in c.
+func (l *Log) Ask(c Conv) *Sync { return l.Want(c) }
