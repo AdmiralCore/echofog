@@ -191,6 +191,7 @@ func (i *instance) start(ctx context.Context) error {
 	}
 	i.startCalls()
 	i.startKeeper()
+	i.takeLinkCopy() // the copy that came with a device link, once
 	return nil
 }
 
@@ -328,6 +329,11 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		MemCapMB: prof.MemCapMB,
 	}); err != nil {
 		return nil, fmt.Errorf("mobile: store: %w", err)
+	}
+	if !cfg.Ephemeral {
+		if err = applyLinkSeed(cfg.DataDir, ss, inst.store); err != nil {
+			return nil, fmt.Errorf("mobile: link: %w", err)
+		}
 	}
 	if inst.device, err = v2api.DeviceKeys(inst.store.Store(deviceNS), deviceKey, cfg.Ephemeral); err != nil {
 		return nil, fmt.Errorf("mobile: device: %w", err)

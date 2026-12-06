@@ -25,6 +25,9 @@ import (
 // ErrGuestOff reports that the guest is not running.
 var ErrGuestOff = errors.New("node: no guest for a device link is running")
 
+// guestReadyWait is how long the guest waits for a server before it gives up.
+const guestReadyWait = 90 * time.Second
+
 // linkCopyKey is where the copy of the account that came with a link waits for the first start of the real profile.
 const linkCopyKey = "linkcopy"
 
@@ -61,11 +64,18 @@ func StartLinkGuest(ctx context.Context) (*LinkGuest, string, error) {
 	if a == nil {
 		return fail(errors.New("guest: the node runs no protocol 2"))
 	}
-	text, err := a.GuestBegin()
-	if err != nil {
-		return fail(err)
+	// the guest needs a queue at a server for its link: the first moments of a node have none
+	deadline := time.Now().Add(guestReadyWait)
+	for {
+		text, err := a.GuestBegin()
+		if err == nil {
+			return g, text, nil
+		}
+		if !errors.Is(err, app.ErrGuestNotReady) || time.Now().After(deadline) || ctx.Err() != nil {
+			return fail(err)
+		}
+		time.Sleep(time.Second)
 	}
-	return g, text, nil
 }
 
 func (g *LinkGuest) app() (*app.App, error) {

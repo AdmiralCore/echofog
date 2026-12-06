@@ -20,6 +20,7 @@ cd "$here/app/src"
   main/java/org/echofog/android/PhraseProblem.java \
   main/java/org/echofog/android/PhraseQuiz.java \
   main/java/org/echofog/android/Sealing.java \
+  main/java/org/echofog/android/LinkSteps.java \
   main/java/org/echofog/android/Assets.java \
   main/java/org/echofog/android/AvatarPick.java \
   main/java/org/echofog/android/VoiceGate.java \

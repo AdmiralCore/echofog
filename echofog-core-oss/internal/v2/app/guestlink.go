@@ -7,6 +7,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
 // The new device before it has an account (MULTIDEVICE-2B-4). The host starts a guest node, a throwaway account kept for a few
@@ -16,6 +17,8 @@ import (
 var (
 	// ErrNoGuest reports a guest call on a node that cannot be a guest (no link for letters) or that has no invitation yet.
 	ErrNoGuest = errors.New("app: this node is not waiting for a link")
+	// ErrGuestNotReady reports that the guest node has no queue at a server yet: the invitation comes a little later, ask again.
+	ErrGuestNotReady = errors.New("app: the guest node is not ready yet")
 )
 
 // guestIntroRuntime is what of the runtime a guest node needs: a link of its own, to put into the invitation.
@@ -29,6 +32,14 @@ type guestState struct {
 	dev   *identity.Device
 	inbox devlink.Inbox
 	until time.Time
+	intro func(until time.Time) ([]byte, error) // tests: a link without a server
+}
+
+// SetGuestIntroForTest replaces the link the guest puts into its invitation (a test has no server to hold its queue).
+func (a *App) SetGuestIntroForTest(f func(until time.Time) ([]byte, error)) {
+	a.gu.mu.Lock()
+	defer a.gu.mu.Unlock()
+	a.gu.intro = f
 }
 
 // LinkPackage is what the new device got from the main one. Every slice is the caller's to wipe.
@@ -56,12 +67,21 @@ func (a *App) TakeLinkLetter(text string) bool {
 // GuestBegin makes the invitation of a new device: its key, a link of this guest node to write to, and the text to show as a QR
 // or to paste. A second call replaces the first.
 func (a *App) GuestBegin() (string, error) {
-	rt, ok := a.cfg.Runtime.(guestIntroRuntime)
-	if !ok {
-		return "", ErrNoGuest
-	}
 	now := a.cfg.Clock.Now()
-	raw, err := rt.LinkIntro("devlink", now.Add(devlink.GuestLife), false)
+	a.gu.mu.Lock()
+	intro := a.gu.intro
+	a.gu.mu.Unlock()
+	if intro == nil {
+		rt, ok := a.cfg.Runtime.(guestIntroRuntime)
+		if !ok {
+			return "", ErrNoGuest
+		}
+		intro = func(until time.Time) ([]byte, error) { return rt.LinkIntro("devlink", until, false) }
+	}
+	raw, err := intro(now.Add(devlink.GuestLife))
+	if errors.Is(err, node.ErrNoCard) {
+		return "", ErrGuestNotReady
+	}
 	if err != nil {
 		return "", err
 	}

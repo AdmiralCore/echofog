@@ -2403,8 +2403,26 @@ public final class HostTests {
         });
     }
 
+    /** MULTIDEVICE-2B-5: the steps of the first-run screen "Sign in from another device". */
+    private static void linkStepTests() {
+        current = "linkSteps";
+        check(LinkSteps.of("", "", false, "") == LinkSteps.Step.STARTING, "no invitation yet: starting");
+        check(LinkSteps.of(null, null, false, null) == LinkSteps.Step.STARTING, "nulls are no answer");
+        check(LinkSteps.of("echofog://link/1?x", "", false, "") == LinkSteps.Step.INVITATION, "an invitation, nobody answered");
+        check(LinkSteps.of("echofog://link/1?x", "482913", false, "") == LinkSteps.Step.CODE, "the digits are shown to compare");
+        check(LinkSteps.of("echofog://link/1?x", "482913", true, "") == LinkSteps.Step.CONFIRMED, "matched: wait for the main device");
+        check(LinkSteps.of("echofog://link/1?x", "482913", true, "copy") == LinkSteps.Step.DONE, "the profile is made");
+        check(LinkSteps.of("", "", false, "nocopy") == LinkSteps.Step.DONE, "done wins over the rest");
+        check("482 913".equals(LinkSteps.digits("482913")), "digits in two groups");
+        check("482 913".equals(LinkSteps.digits("482 913")), "digits already grouped");
+        check("".equals(LinkSteps.digits(null)), "no digits");
+        check(LinkSteps.withoutCopy("nocopy") && !LinkSteps.withoutCopy("copy"), "the notice is for a link without the copy only");
+        check(LinkSteps.POLL_MS >= 500, "the core is not asked in a tight loop");
+    }
+
     public static void main(String[] args) {
         linkTests();
+        linkStepTests();
         callTests();
         lifecycleTests();
         stateTests();
