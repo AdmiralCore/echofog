@@ -30,7 +30,7 @@ const (
 // fileMethods are the names of the page that answer about file transfers.
 func (i *instance) fileMethods() map[string]any {
 	return map[string]any{
-		"AccountCopyOpen": i.accountCopyOpen,
+		"AccountCopyOpen":      i.accountCopyOpen,
 		"AccountInvites":       i.msgs.AccountInvites,
 		"AccountInvitesRevoke": i.msgs.AccountInvitesRevoke,
 		"AcceptFile": func(id string) (dto.FileTransferDTO, error) {
