@@ -339,6 +339,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 			}
 			return nil
 		},
+		Waits: states.Awaits, Waited: states.Awaited,
 		TakeCard: func(envelope []byte, anchor [32]byte, hs []byte) bool {
 			r := ref.Get()
 			return r != nil && r.TakeAnchorCard(envelope, anchor, hs)
