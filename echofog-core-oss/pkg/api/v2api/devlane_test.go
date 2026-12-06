@@ -1,10 +1,16 @@
 package v2api
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"testing"
 
+	"github.com/dgraph-io/badger/v4"
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/storage"
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 type laneKV struct {
@@ -45,5 +51,46 @@ func TestADeviceKeepsItsLane(t *testing.T) {
 	// and after a restart
 	if got := deviceLane(kv, func() int { return 1 }, id)(); string(got) != string(id[:8]) {
 		t.Fatalf("after a restart the lane is %x", got)
+	}
+}
+
+// The log writes in the device's lane, keeps it when the list comes to name this device alone, and refuses a device the
+// list does not hold.
+func TestTheLogWritesInTheDevicesLane(t *testing.T) {
+	db, err := badger.Open(badger.DefaultOptions("").WithInMemory(true).WithLogger(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := storage.NewBadgerStorage(db)
+	t.Cleanup(st.Close)
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := convlog.New(st, pub, func(b []byte) ([]byte, error) { return ed25519.Sign(priv, b), nil })
+	role := identity.Role{Listed: true, Devices: 2} // a linked device, not the primary one
+	id := [32]byte{7}
+	wireDevices(log, laneKV{m: map[string][]byte{}}, func() identity.Role { return role }, id)
+	var self, peer types.PeerPublicKey
+	copy(self[:], pub)
+	peer[0] = 9
+	c := convlog.DM(types.PeerPubKeyToID(self), types.PeerPubKeyToID(peer))
+	write := func() (*convlog.Event, error) {
+		raw, _, err := log.AppendMessage(c, "hi", 0, "", convlog.EventID{}, convlog.EventID{})
+		if err != nil {
+			return nil, err
+		}
+		e, _, err := convlog.Decode(raw)
+		return e, err
+	}
+	for _, r := range []identity.Role{role, {Primary: true, Writer: true, Listed: true, Devices: 1}} {
+		role = r
+		if e, err := write(); err != nil || string(e.Lane) != string(id[:8]) {
+			t.Fatalf("%+v: %v %v", r, e, err)
+		}
+	}
+	role = identity.Role{Devices: 2}
+	if _, err := write(); !errors.Is(err, convlog.ErrReadOnlyDevice) {
+		t.Fatalf("a device off the list wrote: %v", err)
 	}
 }

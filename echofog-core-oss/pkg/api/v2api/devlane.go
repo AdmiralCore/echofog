@@ -3,6 +3,8 @@ package v2api
 import (
 	"sync/atomic"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
@@ -12,6 +14,18 @@ const (
 	DeviceLaneNS  = "v2/app/device-lane"
 	DeviceLaneKey = "on"
 )
+
+// wireDevices sets what the conversation log writes as, for an account that may be on several devices: each writes in
+// its own lane (services.md §10.1), and one the account's list does not hold only reads.
+func wireDevices(log *convlog.Log, kv node.KV, role func() identity.Role, id [32]byte) {
+	log.SetLane(deviceLane(kv, func() int { return role().Devices }, id))
+	log.SetWriteGuard(func() error {
+		if r := role(); r.Writer || r.Listed {
+			return nil
+		}
+		return convlog.ErrReadOnlyDevice
+	})
+}
 
 // deviceLane is the lane of this device's events: none while it has been the account's only device, and its own for
 // good from the first time the list names more than one.
