@@ -59,6 +59,8 @@ type lookup struct {
 	// of paths with at least one node that answered.
 	seen     map[string]*seenRec
 	answered uint32
+	// answeredNets are the /16 networks (or devices without an IP) of every node that answered.
+	answeredNets map[string]struct{}
 }
 
 type seenRec struct {
@@ -71,9 +73,10 @@ type seenRec struct {
 func (c *Client) newLookup(key [32]byte, nPaths int, value bool, accept func([]byte) (*objects.Envelope, error)) *lookup {
 	lk := &lookup{
 		c: c, key: key, value: value, accept: accept,
-		owner:     map[DeviceID]int{},
-		unitOwner: map[string]int{},
-		seen:      map[string]*seenRec{},
+		owner:        map[DeviceID]int{},
+		unitOwner:    map[string]int{},
+		seen:         map[string]*seenRec{},
+		answeredNets: map[string]struct{}{},
 	}
 	for i := 0; i < nPaths; i++ {
 		lk.paths = append(lk.paths, &lpath{lk: lk, idx: i, cands: map[DeviceID]*lcand{}})
@@ -233,11 +236,13 @@ func (p *lpath) verdict() (answered int, majorityNo bool) {
 // nodes of different /16 networks (the replicas of a key may all lie on one path), returned a
 // record of the key: the signer is the only one who can make a valid record, so the highest seq is the
 // answer, and the agreement says that more than one path vouches that the key holds records at all.
-// When fewer than two paths had an answering node there is nobody to agree with, and the best
-// record stands (a tiny network). When two or more paths answered but no record was seen by two of
+// When fewer than three paths had an answering node, or the answering nodes all lie in one /16, there is
+// nobody independent to agree with, and the best record stands (a small network, one hoster). When two or more paths answered but no record was seen by two of
 // them nor by two networks, the result is nil and lonely is true: one path's word is not an answer.
 func (lk *lookup) agreed() (best *objects.Envelope, lonely bool) {
-	if bits.OnesCount32(lk.answered) < 2 {
+	if bits.OnesCount32(lk.answered) < 3 || len(lk.answeredNets) < 2 {
+		// too few paths, or every answering node on one network (a small network, one hoster, a LAN):
+		// there is nobody independent to agree with, and the signature is what protects the record
 		return lk.best, false
 	}
 	for _, sr := range lk.seen {
@@ -391,6 +396,12 @@ func (p *lpath) take(a answer) {
 	lk.mu.Lock()
 	a.cd.state = candAnswered
 	lk.answered |= 1 << uint(p.idx)
+	if len(a.cd.wide) == 0 {
+		lk.answeredNets["dev:"+hex.EncodeToString(a.cd.id[:])] = struct{}{}
+	}
+	for _, w := range a.cd.wide {
+		lk.answeredNets[w] = struct{}{}
+	}
 	if env != nil {
 		a.cd.record = true
 		sr := lk.seen[string(env.Raw)]

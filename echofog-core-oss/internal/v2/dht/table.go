@@ -340,6 +340,20 @@ func (t *Table) add(card *objects.Card, session bool) bool {
 		return true
 	}
 
+	// A full bucket gives a place of a /16 that holds more than its share to a node of another /16.
+	if v := t.overRepresentedLocked(b, cand); v != nil {
+		removed := t.deleteKnownLocked(v)
+		state := cand.state()
+		t.insertLocked(b, cand)
+		t.beginWriteLocked()
+		if removed != nil {
+			t.deleteEntry(removed.device)
+		}
+		t.persist(state)
+		t.endWrite()
+		return true
+	}
+
 	// A full bucket replaces its least recently confirmed entry only after that entry fails a
 	// ping, and only one such check may run per bucket (dht.md §5, V4).
 	if t.pinger == nil || b.checking {
@@ -452,22 +466,23 @@ func (t *Table) fitsLocked(cand *entry, ignore *entry) bool {
 		}
 	}
 
-	// At most 2 entries of one /16 (IPv6 /24) per bucket: a hostile network spreads over many /24s
-	// and would fill a bucket with one per unit otherwise (T1028).
-	for _, wide := range cand.wide {
-		n := 0
-		for _, e := range b.entries {
-			if e != ignore && hasPrefix(e.wide, wide) {
-				n++
+	// A full bucket takes at most 2 entries of one public /16 (IPv6 /24): a hostile network spreads over
+	// many /24s and would fill a bucket with one per unit otherwise (T1028). The rule is soft: a bucket with
+	// room takes anybody (a small network, one hoster, a LAN is one /16), and private ranges do not count.
+	if len(b.entries) >= K {
+		for _, wide := range cand.wide {
+			if privateWide(wide) {
+				continue
 			}
-		}
-		for _, e := range t.cold {
-			if e != ignore && t.bucketOf(e.device) == idx && hasPrefix(e.wide, wide) {
-				n++
+			n := 0
+			for _, e := range b.entries {
+				if e != ignore && hasPrefix(e.wide, wide) {
+					n++
+				}
 			}
-		}
-		if n >= maxPerUnitPerBucket {
-			return false
+			if n >= maxPerUnitPerBucket {
+				return false
+			}
 		}
 	}
 
@@ -499,6 +514,44 @@ func (t *Table) fitsLocked(cand *entry, ignore *entry) bool {
 		}
 	}
 	return true
+}
+
+// privateWide reports a /16 that is not a network of its own: private, shared (CGNAT), loopback or link-local
+// space, where many nodes of one /16 are normal (a LAN, a hoster's internal network, a testbed).
+func privateWide(p netip.Prefix) bool {
+	a := p.Addr().Unmap()
+	if a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() {
+		return true
+	}
+	if a.Is4() {
+		b := a.As4()
+		return b[0] == 100 && b[1]&0xc0 == 64 // 100.64.0.0/10
+	}
+	return false
+}
+
+// overRepresentedLocked picks the entry a full bucket gives up for cand: the oldest of the public /16 that holds
+// more than its 2 places, when cand is not from that /16. nil when the bucket has no such /16.
+func (t *Table) overRepresentedLocked(b *bucket, cand *entry) *entry {
+	var victim *entry
+	most := maxPerUnitPerBucket
+	for _, e := range b.entries { // oldest confirmed first
+		for _, w := range e.wide {
+			if privateWide(w) || hasPrefix(cand.wide, w) {
+				continue
+			}
+			n := 0
+			for _, o := range b.entries {
+				if hasPrefix(o.wide, w) {
+					n++
+				}
+			}
+			if n > most {
+				victim, most = e, n
+			}
+		}
+	}
+	return victim
 }
 
 func hasPrefix(list []netip.Prefix, want netip.Prefix) bool {
