@@ -999,6 +999,25 @@ export namespace nativecap {
 }
 
 export namespace node {
+	
+	export class AccountImportInfo {
+	    contacts: number;
+	    rules: number;
+	    profile: boolean;
+	    spaces: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AccountImportInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.contacts = source["contacts"];
+	        this.rules = source["rules"];
+	        this.profile = source["profile"];
+	        this.spaces = source["spaces"];
+	    }
+	}
 	export class AvatarSetDTO {
 	    node: string;
 	    poses: string[];

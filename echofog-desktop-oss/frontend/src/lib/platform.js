@@ -4,6 +4,7 @@ export const NOT_ON_PHONE = [
   'videoCall', // a call with the camera
   'fileStore', // keeping a received file out of the clean-up
   'notify', // the notification settings of a chat
+  'accountCopy', // a copy of the account: the file dialogs of the phone are not there yet
   'sounds', // the sound pack of a space
   'wall', // the pixel wall
   'phoneGame', // starting a telephone game
@@ -52,6 +53,8 @@ export const NAMES_NOT_ON_PHONE = split({
     'PinFile',
   notify:
     'ChatMutedUntil ChatNotify SetChatMutedUntil SetChatNotify',
+  accountCopy:
+    'AccountCopyOpen AccountCopyPick AccountCopySave',
   sounds:
     'ChatSoundSet ChatSounds',
   wall:

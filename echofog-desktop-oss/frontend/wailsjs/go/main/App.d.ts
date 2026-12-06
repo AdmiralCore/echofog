@@ -632,4 +632,10 @@ export function AllowContactFromSpaces():Promise<boolean>;
 
 export function SetAllowContactFromSpaces(arg1:boolean):Promise<void>;
 
+export function AccountCopyOpen(arg1:string,arg2:string):Promise<node.AccountImportInfo>;
+
+export function AccountCopyPick():Promise<string>;
+
+export function AccountCopySave(arg1:string):Promise<string>;
+
 export function AddContactFromSpace(arg1:string,arg2:string):Promise<void>;
