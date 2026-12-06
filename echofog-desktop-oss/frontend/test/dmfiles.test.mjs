@@ -38,6 +38,12 @@ test('what is not a plain file of this chat is not a card', () => {
   assert.deepEqual(got.map((m) => m.id), ['m1', 'xfer:mine']);
 });
 
+test('the pictures of an album of the chat are in its grid, not cards of their own', () => {
+  const album = msg('m2', 1500, { album: { direct: true, items: [{ fid: 'p1' }, { fid: 'p2' }] } });
+  const got = withFiles([msg('m1', 500), album], { p1: x('p1'), p2: x('p2'), p3: x('p3') }, peer);
+  assert.deepEqual(got.map((m) => m.id), ['m1', 'xfer:p3', 'm2']);
+});
+
 test('the window draws the cards of the files in a direct chat', () => {
   const list = readFileSync(new URL('../src/lib/features/chat/MessageList.svelte', import.meta.url), 'utf8');
   assert.match(list, /withFiles\(/);
