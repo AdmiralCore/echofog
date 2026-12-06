@@ -114,7 +114,12 @@ final class AvatarPick {
             end++;
         }
         String authority = rest.substring(0, end);
-        return !authority.isEmpty() && !authority.contains(ownPackage);
+        // an escape or a user part could name a provider of this app after the system decodes it, and the
+        // system does not tell capitals apart
+        if (authority.isEmpty() || authority.indexOf('%') >= 0 || authority.indexOf('@') >= 0) {
+            return false;
+        }
+        return !authority.toLowerCase(java.util.Locale.ROOT).contains(ownPackage.toLowerCase(java.util.Locale.ROOT));
     }
 
     /** PNG, JPEG or WebP by the first bytes, as the screens check it. */
