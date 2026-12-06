@@ -76,6 +76,18 @@ func (s *Service) otherDevices() [][32]byte {
 		return out
 	}
 	s.mu.Unlock()
+	if f := s.cfg.OwnDevices; f != nil {
+		var out [][32]byte
+		for _, d := range f() {
+			if d != s.cfg.Self.Device && len(out) < maxOwnCopies {
+				out = append(out, d)
+			}
+		}
+		s.mu.Lock()
+		s.ownAt, s.ownDevs = now, out
+		s.mu.Unlock()
+		return append([][32]byte(nil), out...)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), ownAsk)
 	defer cancel()
 	var res *dht.Resolved

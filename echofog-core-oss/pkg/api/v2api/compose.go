@@ -334,7 +334,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	eng, err := convsync.New(convsync.Config{
 		Pub: pub, Sign: sign, Store: st.Store("v2/app/convs"), IDs: ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
-		Net: states.Wrap(LazyChat{ref}), Dir: directory, Now: rt.Clock().Now,
+		Net: states.Wrap(LazyChat{ref}), Own: LazyChat{ref}, Dir: directory, Now: rt.Clock().Now,
 		Letters: LazyChat{ref}, Joined: func() []convlog.Conv { return book.SharedGroups(pub) },
 		Live: func(account [32]byte) bool { r := ref.Get(); return r != nil && r.HasSession(node.NodeID(account)) },
 	})
