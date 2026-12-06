@@ -106,6 +106,7 @@ type Engine struct {
 	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
 	waiting []func()                  // letters that wait for a place there
 	stopped bool                      // Stop was called: nothing is checked or repeated
+	parked  parkedLetters             // letters that wait for the card of the anchor of their member (waiting.go)
 }
 
 // New opens the log.
