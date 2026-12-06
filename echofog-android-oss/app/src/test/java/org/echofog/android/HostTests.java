@@ -254,6 +254,14 @@ public final class HostTests {
             same(got.size(), 1, "answers");
         });
 
+        test("a picture of the work profile, written with the user before the provider, is read", () -> {
+            AvatarPick pick = new AvatarPick(new FakeChooser(), "org.echofog.android");
+            List<String> got = new ArrayList<>();
+            pick.request(got::add);
+            pick.picked("content://10@media/picker/0/photo.jpg", bytes(JPEG));
+            same(got, Arrays.asList(picture(JPEG)), "the answer");
+        });
+
         test("only a file the picker lends is read", () -> {
             for (String bad : new String[] {"file:///data/data/org.echofog.android/files/secret",
                     "content://org.echofog.android.files/secret", "content://10%40org.echofog.android/secret", "content://org%2Eechofog.android.files/secret",
