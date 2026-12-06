@@ -65,7 +65,9 @@ type Config struct {
 	// Rules tells the log about groups (founder, roles); nil means direct chats only.
 	Rules convlog.GroupRules
 	Net   Net
-	Dir   Directory
+	// Own writes what this device says in a direct chat to the other devices of the account; nil: nobody does.
+	Own Own
+	Dir Directory
 	// Groups resolves a conversation id a peer names to a group we are in.
 	Groups func(convlog.ConvID) (convlog.Conv, bool)
 	// Members lists the public keys of a group's members.
