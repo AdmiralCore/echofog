@@ -63,6 +63,13 @@ func (m *CallManager) handleIncomingSignaling(payload []byte, from types.PeerID)
 		return nil
 	}
 
+	if room.cut[env.Sender] && env.Action != signaling.ActionLeave {
+		m.debugOnce("cut:"+env.Sender.String(), "Ignored call signal of one who is out of the group",
+			"action", env.Action, "from", calllog.Peer(env.Sender))
+		m.mu.Unlock()
+		return nil
+	}
+
 	if flooded {
 		key := floodKey{env.Sender, env.MsgID}
 		if _, dup := room.seen[key]; dup {
@@ -158,6 +165,10 @@ const maxEpochLead = 1024
 // of the group that may speak in the room by that log.
 func (m *CallManager) mayLeadLocked(room *ActiveRoomState, id types.PeerID) bool {
 	if !m.knownInCallLocked(room, id) {
+		return false
+	}
+	// one who is out of the group claims nothing, also towards a node that was not told to read it again
+	if id != room.Coordinator && m.goneLocked(room, id) {
 		return false
 	}
 	// the coordinator we follow is not judged again by a log replica that may lag behind its seats
@@ -417,6 +428,10 @@ func (m *CallManager) applyUnicastLocked(room *ActiveRoomState, env *signaling.C
 		}
 		if room.banned[sender] {
 			m.rejectLocked(room, env, "banned", true)
+			return
+		}
+		if !m.gateAllowsLocked(room, sender) {
+			m.rejectLocked(room, env, "not a member", true)
 			return
 		}
 		if !m.doorAdmitLocked(room, env, jp) {

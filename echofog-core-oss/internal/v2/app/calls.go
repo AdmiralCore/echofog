@@ -136,6 +136,14 @@ func (c *Calls) DoorCoordinator(callID string) (types.PeerID, bool) {
 	return s.Coordinator, true
 }
 
+// SetMemberGate and EvictOutsiders keep the members of a group's call in step with the group.
+func (c *Calls) SetMemberGate(gate, gone func(roomID string, peer types.PeerID) bool) {
+	c.cm.SetMemberGate(gate, gone)
+}
+
+// EvictOutsiders takes out of the call of roomID those the gate does not allow now.
+func (c *Calls) EvictOutsiders(roomID string) { c.cm.EvictOutsiders(roomID) }
+
 // DoorNodeLeftGroup takes the seats of an account that left the group out of the call.
 func (c *Calls) DoorNodeLeftGroup(callID string, node [32]byte) { c.cm.DoorNodeLeftGroup(callID, node) }
 

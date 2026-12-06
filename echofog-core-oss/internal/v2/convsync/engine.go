@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math/big"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -347,6 +348,8 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
 		if c.Kind != convlog.KindGroup {
 			e.askSync(ctx, from, c, nil)
+		} else if e.banned(c, pub) {
+			// a banned account is told nothing, and not asked: the question names what we hold
 		} else if undo, ok := e.mayAsk(c, pub, false); ok {
 			e.askSync(ctx, from, c, undo)
 		}
@@ -357,6 +360,18 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		e.passOn(ctx, c, from, raw)
 	}
 	return nil
+}
+
+// banned says whether the log of the group bans the account now.
+func (e *Engine) banned(c convlog.Conv, pub [32]byte) bool {
+	id := peerIDOf(pub)
+	return slices.ContainsFunc(e.log.Banned(c), func(b convlog.GroupBan) bool { return b.Peer == id })
+}
+
+// stays says whether the account behind node is a member of the group by its log.
+func (e *Engine) stays(ctx context.Context, c convlog.Conv, node [32]byte) bool {
+	pub, ok := e.pubOf(ctx, node)
+	return ok && e.log.Participant(c, peerIDOf(pub))
 }
 
 // wideBurst is how many changes of the members of one author are carried to everybody in an
@@ -415,7 +430,8 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 		}
 		others = append(others, m)
 	}
-	if small && change && e.wide.AllowAt(from, 1, e.now()) {
+	// the one who left by this very event is told nothing more
+	if small && change && e.stays(ctx, c, from) && e.wide.AllowAt(from, 1, e.now()) {
 		e.greet(ctx, c, from)
 	} else {
 		others = pick(others, PassOn)
