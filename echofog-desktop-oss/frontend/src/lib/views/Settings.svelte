@@ -51,6 +51,7 @@
   import AutostartCard from '../components/AutostartCard.svelte';
   import { offers, onPhone } from '../platform.js';
   import AndroidConnectionCard from '../components/AndroidConnectionCard.svelte';
+  import NoticesCard from '../components/NoticesCard.svelte';
   import StorageCard from '../components/StorageCard.svelte';
   import ProtocolCard from '../components/ProtocolCard.svelte';
   import Logs from './Logs.svelte';
@@ -131,6 +132,7 @@
     { id: 'logs', g: 'diag', kw: ['settings.g.diag', 'logs.title', 'logs.subtitle', 'report.open'] },
     { id: 'autostart', g: 'app', kw: ['autostart.title'] },
     { id: 'connection', g: 'app', kw: ['android.connTitle', 'android.connHint'], android: true },
+    { id: 'notices', g: 'app', kw: ['android.noticesTitle', 'android.noticesText'], android: true },
     { id: 'links', g: 'app', kw: ['links.title', 'links.hint'] },
     { id: 'advanced', g: 'app', kw: ['advanced.title', 'advanced.hint', 'advanced.experimental', 'advanced.walletFunds'] },
     { id: 'storage', g: 'app', kw: ['storage.title', 'storage.hint', 'storage.cache', 'storage.clear', 'storage.limit', 'storage.auto'] },
@@ -444,6 +446,7 @@
       {#if shown('remember')}<div id="s-remember"><RememberCard on:state={(e) => (remembered = e.detail.enabled)} /></div>{/if}
       {#if shown('autostart')}<div id="s-autostart"><AutostartCard {remembered} /></div>{/if}
       {#if shown('connection')}<div id="s-connection"><AndroidConnectionCard /></div>{/if}
+      {#if onAndroid && shown('notices')}<div id="s-notices"><NoticesCard /></div>{/if}
 
       {#if shown('network') && settings}
         <section class="card stack" id="s-network">

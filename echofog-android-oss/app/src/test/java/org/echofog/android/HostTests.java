@@ -999,6 +999,77 @@ public final class HostTests {
         });
     }
 
+    // PHONE-NOTIFY-REPLY-1: one notification per chat, and the actions kept while the core is down
+    private static void chatNoticeTests() {
+        test("an event with its chat is a message, and makes one notice per chat with its last five lines", () -> {
+            String head = "{\"kind\":\"message.new\",\"source\":\"chat\"";
+            String hidden = head + ",\"chatKind\":\"dm\",\"chat\":\"c1\",\"msg\":\"m1\"}";
+            same(Alerts.of(hidden, false), Alerts.Notice.MESSAGE, "a message with its chat");
+            same(Alerts.of(head + ",\"loud\":true,\"chat\":\"c1\"}", false), Alerts.Notice.MENTION, "a mention");
+            same(Alerts.of(head + ",\"text\":\"\\\"loud\\\":true\"}", false), Alerts.Notice.MESSAGE, "words of the text are no flag");
+            ChatNotices chats = new ChatNotices();
+            ChatNotices.Chat a = chats.add(ChatNotices.parse(hidden));
+            check(a.name == null && a.lines.isEmpty() && a.count == 1, "nothing of the message without the choice");
+            ChatNotices.Chat last = null;
+            for (int i = 0; i < 7; i++) {
+                last = chats.add(ChatNotices.parse(head + ",\"chatKind\":\"dm\",\"chat\":\"c1\",\"msg\":\"m" + i
+                        + "\",\"name\":\"Ann\",\"text\":\"line \\\"" + i + "\\\"\\n!\"}"));
+            }
+            check(last == a && a.count == 8 && a.lines.size() == 5, "one chat, five lines");
+            same(a.lines.get(4).text, "line \"6\"\n!", "the newest, unescaped");
+            same(a.msg, "m6", "read up to the newest");
+            ChatNotices.Chat other = chats.add(ChatNotices.parse(head + ",\"chatKind\":\"group\",\"chat\":\"c1\"}"));
+            check(other != a && other.notificationId() != a.notificationId()
+                    && other.notificationId() >= ChatNotices.FIRST_ID, "another chat, another notice");
+            chats.add(ChatNotices.parse(hidden));
+            check(a.lines.isEmpty() && a.name == null, "the choice turned off hides the lines of before");
+            for (String bad : new String[] {null, "", "{", "{\"a\":}", "{\"a\":\"b\"} ", "{\"a\":{}}", "{\"a\":\"b\",}"}) {
+                check(ChatNotices.parse(bad) == null, "taken: " + bad);
+            }
+        });
+        test("an answer given while the core is down is kept and sent once, in order, after it starts", () -> {
+            final String[] kept = {""};
+            NoticeQueue queue = new NoticeQueue(new NoticeQueue.Kept() {
+                @Override
+                public String read() {
+                    return kept[0];
+                }
+
+                @Override
+                public void write(String value) {
+                    kept[0] = value;
+                }
+            });
+            final boolean[] up = {false};
+            final java.util.List<String> done = new java.util.ArrayList<>();
+            NoticeQueue.Core core = new NoticeQueue.Core() {
+                @Override
+                public void reply(String kind, String chat, String channel, String thread, String text) throws Exception {
+                    if (!up[0]) {
+                        throw new Exception("not started");
+                    }
+                    done.add("reply " + kind + " " + chat + " " + text);
+                }
+
+                @Override
+                public void markRead(String kind, String chat, String channel, String msg) throws Exception {
+                    if (!up[0]) {
+                        throw new Exception("not started");
+                    }
+                    done.add("read " + chat + " " + msg);
+                }
+            };
+            check(!queue.run(new NoticeQueue.Action(true, "dm", "c1", "", "", "a,b\nsecond"), core), "kept");
+            check(!queue.run(new NoticeQueue.Action(false, "dm", "c1", "", "m9", ""), core), "kept too");
+            queue.flush(core);
+            check(done.isEmpty() && !kept[0].isEmpty(), "still waits");
+            up[0] = true;
+            queue.flush(core);
+            queue.flush(core);
+            same(done, java.util.Arrays.asList("reply dm c1 a,b\nsecond", "read c1 m9"), "once, in order, the text whole");
+        });
+    }
+
     // PHONE-SHARE-IN-1: what another app shares with the app
     private static void shareTests() {
         test("a share carries text and addresses of the system's content, and nothing else is taken", () -> {
@@ -2420,6 +2491,7 @@ public final class HostTests {
         lifecycleTests();
         stateTests();
         alertTests();
+        chatNoticeTests();
         choiceTests();
         shareTests();
         hostRequestTests();

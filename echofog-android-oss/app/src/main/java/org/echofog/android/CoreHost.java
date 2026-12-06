@@ -119,6 +119,9 @@ final class CoreHost implements Bridge.Core {
         Mobile.start(config(context, as), callbacks(context), new KeystoreSecretStore());
         state.coreStarted(as); // once for each start that succeeded
         watchNetwork();
+        Context from = context;
+        // answers given from a notification while nothing ran; a thread of its own: it waits for sends
+        new Thread(() -> NoticeReceiver.queue(from).flush(NoticeReceiver.CORE), "echofog-queued").start();
     }
 
     /** The window is in front of the user, or not. */
@@ -266,10 +269,14 @@ final class CoreHost implements Bridge.Core {
                 CallHost.get().event(json);
                 switch (Alerts.of(json, state.windowVisible())) {
                     case MESSAGE:
-                        MessageNotice.message(context);
+                        if (!MessageNotice.chat(context, json)) {
+                            MessageNotice.message(context);
+                        }
                         break;
                     case MENTION:
-                        MessageNotice.mention(context);
+                        if (!MessageNotice.chat(context, json)) {
+                            MessageNotice.mention(context);
+                        }
                         break;
                     case REQUEST:
                         MessageNotice.request(context);
