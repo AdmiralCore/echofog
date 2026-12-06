@@ -417,6 +417,9 @@ func (d *KnownDir) dropDevice(account, dev [32]byte) {
 // there are none or a fresh one is wanted.
 func (d *KnownDir) known(ctx context.Context, account [32]byte, dl *objects.DeviceList, fresh bool, now time.Time) *dht.Resolved {
 	for _, dev := range d.candidates(dl) {
+		if only, ok := deviceOf(ctx); ok && dev != only {
+			continue
+		}
 		kd, stale := d.keptFor(account, dev, dl, now)
 		want := kd == nil || stale || (fresh && kd.used) || d.hashMismatch(dev, kd)
 		if want {
@@ -596,6 +599,9 @@ func (d *KnownDir) fromDHT(ctx context.Context, account [32]byte, now time.Time)
 
 	out := &dht.Resolved{Devices: dl, Cards: res.Cards}
 	for _, dev := range d.candidates(dl) {
+		if only, ok := deviceOf(ctx); ok && dev != only {
+			continue
+		}
 		if kd, _ := d.keptFor(account, dev, dl, now); kd != nil {
 			out.Prekeys = append(out.Prekeys, kd.pk)
 		}

@@ -381,7 +381,8 @@ func (s *Service) finish(l *letter) (status uint32, transient bool) {
 
 // taken is what follows a letter the application took, with the state of its ratchet saved.
 func (s *Service) taken(l *letter) {
-	confirm := confirmed(l.pm)
+	// what another device of this account wrote is not confirmed: its sender sees the answer of the session
+	confirm := confirmed(l.pm) && l.Node != s.cfg.Self.Node
 	if confirm {
 		_ = s.cfg.Store.PutTTL(receiptKey(l.hash), l.Node[:], seenFor+24*time.Hour)
 	}
