@@ -709,6 +709,175 @@ public final class HostTests {
         }
     }
 
+
+    // 985: the microphone of a voice message is the host's own: a press of the user, an indicator, the end in the background
+    private static final class FakeVoicePhone implements VoiceGate.Phone {
+        boolean allowed = true;
+        int asked;
+        final List<Boolean> indicator = new ArrayList<>();
+        final List<String> told = new ArrayList<>();
+        int dropped;
+
+        @Override
+        public boolean micAllowed() {
+            return allowed;
+        }
+
+        @Override
+        public void askMic() {
+            asked++;
+        }
+
+        @Override
+        public void indicator(boolean on) {
+            indicator.add(on);
+        }
+
+        @Override
+        public void tellPage(String event) {
+            told.add(event);
+        }
+
+        @Override
+        public void dropPage() {
+            dropped++;
+        }
+    }
+
+    private static final class FakeGrant implements CallGate.Grant {
+        final List<String> given = new ArrayList<>();
+        int denied;
+
+        @Override
+        public void grant(String[] resources) {
+            given.addAll(Arrays.asList(resources));
+        }
+
+        @Override
+        public void deny() {
+            denied++;
+        }
+    }
+
+    private static void voiceTests() {
+        final String mic = "android.webkit.resource.AUDIO_CAPTURE";
+        final String own = Assets.ORIGIN;
+        test("no recording begins without a press of the user", () -> {
+            Clockwork c = new Clockwork();
+            FakeVoicePhone phone = new FakeVoicePhone();
+            long[] now = {100_000};
+            VoiceGate gate = new VoiceGate(phone, c, () -> now[0]);
+            List<String> got = new ArrayList<>();
+            gate.arm(got::add); // the page asks on its own: no touch was ever made
+            same(got, Arrays.asList("{\"error\":\"gesture\"}"), "the answer");
+            gate.touch(true);
+            gate.touch(false);
+            now[0] += VoiceGate.GESTURE_MS + 1; // the press was long ago
+            got.clear();
+            gate.arm(got::add);
+            same(got, Arrays.asList("{\"error\":\"gesture\"}"), "an old press");
+            same(phone.indicator.size(), 0, "no indicator");
+            same(phone.asked, 0, "the permission is not asked for");
+            FakeGrant grant = new FakeGrant();
+            same(gate.microphone(own, new String[] {mic}, grant), false, "nothing is armed: the question is the call's");
+            same(grant.given.size(), 0, "nothing granted");
+        });
+        test("a press arms one recording: the indicator, one grant of the microphone only to the own page", () -> {
+            Clockwork c = new Clockwork();
+            FakeVoicePhone phone = new FakeVoicePhone();
+            long[] now = {100_000};
+            VoiceGate gate = new VoiceGate(phone, c, () -> now[0]);
+            gate.touch(true); // the finger is still down
+            List<String> got = new ArrayList<>();
+            gate.arm(got::add);
+            same(got, Arrays.asList("{\"ok\":true}"), "armed");
+            same(phone.indicator, Arrays.asList(true), "the indicator is on");
+            FakeGrant other = new FakeGrant();
+            same(gate.microphone("https://elsewhere.example", new String[] {mic}, other), false, "another origin");
+            same(gate.microphone(own, new String[] {mic, "android.webkit.resource.VIDEO_CAPTURE"}, other), false, "with a camera");
+            FakeGrant grant = new FakeGrant();
+            same(gate.microphone(own, new String[] {mic}, grant), true, "the voice takes it");
+            same(grant.given, Arrays.asList(mic), "the microphone only");
+            FakeGrant again = new FakeGrant();
+            same(gate.microphone(own, new String[] {mic}, again), false, "one grant for one press");
+            got.clear();
+            gate.done(got::add);
+            same(got, Arrays.asList("{\"ok\":true}"), "done");
+            same(phone.indicator, Arrays.asList(true, false), "the indicator is off");
+        });
+        test("the permission is asked for at the press, and a refusal is said", () -> {
+            Clockwork c = new Clockwork();
+            FakeVoicePhone phone = new FakeVoicePhone();
+            phone.allowed = false;
+            VoiceGate gate = new VoiceGate(phone, c, () -> 5L);
+            gate.touch(true);
+            List<String> got = new ArrayList<>();
+            gate.arm(got::add);
+            same(phone.asked, 1, "asked");
+            same(got.size(), 0, "waits for the answer");
+            same(phone.indicator.size(), 0, "no indicator before the yes");
+            phone.allowed = true;
+            gate.micAnswered();
+            same(got, Arrays.asList("{\"ok\":true}"), "armed after the yes");
+            gate.done(x -> {});
+            phone.allowed = false;
+            gate.touch(true);
+            got.clear();
+            gate.arm(got::add);
+            gate.micAnswered();
+            same(got, Arrays.asList("{\"error\":\"denied\"}"), "a no");
+            same(phone.indicator, Arrays.asList(true, false), "no indicator for a no");
+        });
+        test("the app leaving the front stops the recording: the page is told, and the page is dropped if it does not", () -> {
+            Clockwork c = new Clockwork();
+            FakeVoicePhone phone = new FakeVoicePhone();
+            VoiceGate gate = new VoiceGate(phone, c, () -> 5L);
+            gate.touch(true);
+            gate.arm(x -> {});
+            gate.microphone(own, new String[] {mic}, new FakeGrant());
+            gate.background();
+            same(phone.told, Arrays.asList("{\"event\":\"voice:stop\"}"), "the page is told");
+            same(phone.dropped, 0, "not yet");
+            c.pass(); // the page did not answer
+            same(phone.dropped, 1, "the page is loaded anew: what it captures stops");
+            same(phone.indicator, Arrays.asList(true, false), "the indicator is off");
+            FakeGrant late = new FakeGrant();
+            same(gate.microphone(own, new String[] {mic}, late), false, "nothing is armed any more");
+        });
+        test("a page that ends its recording after the stop is not dropped", () -> {
+            Clockwork c = new Clockwork();
+            FakeVoicePhone phone = new FakeVoicePhone();
+            VoiceGate gate = new VoiceGate(phone, c, () -> 5L);
+            gate.touch(true);
+            gate.arm(x -> {});
+            gate.microphone(own, new String[] {mic}, new FakeGrant());
+            gate.background();
+            gate.done(x -> {});
+            c.pass();
+            same(phone.dropped, 0, "left alone");
+        });
+        test("an armed press that the page never uses ends by itself", () -> {
+            Clockwork c = new Clockwork();
+            FakeVoicePhone phone = new FakeVoicePhone();
+            VoiceGate gate = new VoiceGate(phone, c, () -> 5L);
+            gate.touch(true);
+            gate.arm(x -> {});
+            c.pass();
+            same(phone.indicator, Arrays.asList(true, false), "the indicator is off");
+            same(gate.microphone(own, new String[] {mic}, new FakeGrant()), false, "no grant for it");
+        });
+        test("the voice does not touch the call: the gate of calls is not asked", () -> {
+            Clockwork c = new Clockwork();
+            FakeVoicePhone phone = new FakeVoicePhone();
+            VoiceGate gate = new VoiceGate(phone, c, () -> 5L);
+            gate.touch(true);
+            List<String> got = new ArrayList<>();
+            gate.arm(got::add);
+            gate.arm(got::add); // a second press while one recording runs
+            same(got, Arrays.asList("{\"ok\":true}", "{\"error\":\"busy\"}"), "one at a time");
+        });
+    }
+
     private static void stateTests() {
         test("the window in front is the foreground, at once", () -> {
             Clockwork c = new Clockwork();
@@ -1834,6 +2003,7 @@ public final class HostTests {
         bridgeTests();
         confirmTests();
         avatarTests();
+        voiceTests();
         quizTests();
         phraseTests();
         sealingTests();
