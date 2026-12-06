@@ -20,6 +20,9 @@ type StreamLink struct {
 	OpenExisting func(ctx context.Context, device [32]byte) (Stream, error)
 	// After is the timer (AD13); nil means time.After.
 	After func(d time.Duration) <-chan time.Time
+	// Now and PaceAfter are the clock of the pace of DELIVERs; nil: the time of the machine.
+	Now       func() time.Time
+	PaceAfter func(d time.Duration) <-chan time.Time
 
 	req  atomic.Uint64
 	pace pacer
