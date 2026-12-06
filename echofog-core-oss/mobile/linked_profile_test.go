@@ -96,3 +96,25 @@ func TestTheCopyOfALinkingIsAppliedToTheLinkedProfile(t *testing.T) {
 		t.Fatal("rubbish was applied")
 	}
 }
+
+// A refused call wipes the caller's root too: the slice is never left in memory, whatever the answer.
+func TestALinkedProfileRefusalWipesTheRootToo(t *testing.T) {
+	ss := &xorStore{}
+	root := bytes.Repeat([]byte{7}, 64)
+	dir := t.TempDir()
+	if err := CreateLinkedAccount(dir, append([]byte(nil), root...), ss); err != nil {
+		t.Fatal(err)
+	}
+	again := append([]byte(nil), root...)
+	if err := CreateLinkedAccount(dir, again, ss); err == nil {
+		t.Fatal("a second profile was made over the first")
+	}
+	if !bytes.Equal(again, make([]byte, 64)) {
+		t.Fatal("a refused call left the root in memory")
+	}
+	short := []byte("short")
+	_ = CreateLinkedAccount(t.TempDir(), short, ss)
+	if !bytes.Equal(short, make([]byte, len(short))) {
+		t.Fatal("a refused short root stays in memory")
+	}
+}
