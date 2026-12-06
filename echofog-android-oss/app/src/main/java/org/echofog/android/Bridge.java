@@ -153,6 +153,22 @@ final class Bridge {
         default void saveExport(String kind, Pick pick) {
             pick.no("files are not here");
         }
+
+        /**
+         * The page wants a copy of the account kept where the user chooses (ACCOUNT-EXPORT-PHONE-1). The password is the
+         * page's JSON string, passed to the core and nowhere else. file(name) tells which file was kept.
+         */
+        default void saveAccount(String passwordLiteral, Pick pick) {
+            pick.no("files are not here");
+        }
+
+        /**
+         * The page wants to open a copy of the account: the user chooses a file, the host copies it into the outbox and
+         * answers its name "folder/name"; the page gives that name to the core, which reads and removes it.
+         */
+        default void pickAccount(Pick pick) {
+            pick.no("files are not here");
+        }
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
@@ -181,6 +197,9 @@ final class Bridge {
     private static final Pattern PICKED_ONE_SPACE = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]+)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\"([^\"\\\\]*)\"\\s*,\\s*\"([^\"\\\\]+)\"\\s*]\\s*");
     // SaveTextFile: a suggested name and the text, both as JSON strings
     private static final Pattern SAVE_TEXT = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]{0,200})\"\\s*,\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
+    // AccountCopySave: the password of the copy, one JSON string
+    private static final Pattern ONE_JSON_STRING = Pattern.compile("\\s*\\[\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
+    private static final Pattern NO_ARGS = Pattern.compile("\\s*\\[\\s*]\\s*");
     private static final String UNREAD = "the call is not named plainly";
     private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
     private static final String OPEN = "open\n";
@@ -324,6 +343,73 @@ final class Bridge {
                 public void none() {
                     if (answered.compareAndSet(false, true)) {
                         ok(page, id, "null");
+                    }
+                }
+
+                @Override
+                public void no(String text) {
+                    if (answered.compareAndSet(false, true)) {
+                        err(page, id, text);
+                    }
+                }
+            });
+            return;
+        }
+        if ("AccountCopySave".equals(method)) {
+            // the password goes to the core by the host's own call; the file is kept where the user chooses
+            Matcher m = ONE_JSON_STRING.matcher(args);
+            if (!m.matches()) {
+                err(page, id, UNREAD);
+                return;
+            }
+            AtomicBoolean answered = new AtomicBoolean();
+            host.saveAccount(m.group(1), new Pick() {
+                @Override
+                public void file(String name) {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, name.matches("[A-Za-z0-9._-]{1,80}") ? "\"" + name + "\"" : "\"\"");
+                    }
+                }
+
+                @Override
+                public void none() {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, "\"\""); // the desktop answers "" when the dialog was closed
+                    }
+                }
+
+                @Override
+                public void no(String text) {
+                    if (answered.compareAndSet(false, true)) {
+                        err(page, id, text);
+                    }
+                }
+            });
+            return;
+        }
+        if ("AccountCopyPick".equals(method)) {
+            if (!NO_ARGS.matcher(args).matches()) {
+                err(page, id, UNREAD);
+                return;
+            }
+            AtomicBoolean answered = new AtomicBoolean();
+            host.pickAccount(new Pick() {
+                @Override
+                public void file(String rel) {
+                    if (answered.compareAndSet(false, true)) {
+                        // the name of a copy of the app, never an address of the system
+                        if (OutboxCopy.isCopyName(rel)) {
+                            ok(page, id, "\"" + rel + "\"");
+                        } else {
+                            err(page, id, "the file is not a copy of the app");
+                        }
+                    }
+                }
+
+                @Override
+                public void none() {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, "\"\"");
                     }
                 }
 

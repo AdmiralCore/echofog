@@ -41,3 +41,13 @@ test('the words exist in both languages and the Russian is plain', async () => {
   assert.ok(keys.length >= 10);
   for (const k of keys) assert.ok(mod.default.ru[k], 'ru ' + k);
 });
+
+test('the phone offers the copy: the host answers the dialogs, the core opens the chosen copy', async () => {
+  globalThis.window = { __efandroid: {} };
+  const { offers, NOT_ON_PHONE, NAMES_NOT_ON_PHONE, NAMES_ANSWERED_BY_HOST } = await import('../src/lib/platform.js?acc=phone');
+  assert.equal(offers('accountCopy'), true);
+  assert.ok(!NOT_ON_PHONE.includes('accountCopy') && !NAMES_NOT_ON_PHONE.accountCopy);
+  assert.ok(NAMES_ANSWERED_BY_HOST.includes('AccountCopySave') && NAMES_ANSWERED_BY_HOST.includes('AccountCopyPick'));
+  assert.ok(!NAMES_ANSWERED_BY_HOST.includes('AccountCopyOpen'), 'the core answers it');
+  delete globalThis.window;
+});

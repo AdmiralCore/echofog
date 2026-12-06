@@ -51,6 +51,7 @@ var screenNames = map[string]int{
 	"ChatChannels": 1, "ChatChannelSave": 2, "ChatChannelRemove": 2, "ChatChannelMove": 3, "ChatChannelPlace": 3,
 	"ChatCategoriesSetup": 3, "ChatMainChannel": 1, "ChatMainChannelSave": 2, "ChatGroupPhoto": 2,
 	// what a chat tells the user about (PHONE-NOTIFY-2)
+	"AccountCopyOpen": 2,
 	"ChatNotify": 1, "SetChatNotify": 2, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
 	// settings, storage, logs and the connection report (PHONE-SETTINGS-1)
 	"GetSettings": 0, "SetSettings": 1, "GetStorageUsage": 0, "ClearMediaCache": 0, "SetAutoDownload": 1,

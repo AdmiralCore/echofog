@@ -1980,6 +1980,18 @@ public final class HostTests {
             saved = text;
             last = pick;
         }
+
+        @Override
+        public void saveAccount(String passwordLiteral, Bridge.Pick pick) {
+            asked.add("account " + passwordLiteral);
+            last = pick;
+        }
+
+        @Override
+        public void pickAccount(Bridge.Pick pick) {
+            asked.add("account pick");
+            last = pick;
+        }
     }
 
     private static String[] left(File dir) {
@@ -2243,6 +2255,50 @@ public final class HostTests {
             bridge.onMessage("8\nSendPickedFile\n[\"abc\",\"k1/a.pdf\"]", out);
             host.confirmation.no("Cancelled");
             same(core.calls.size(), 2, "a no sends nothing");
+        });
+
+        test("a copy of the account: the password goes to the host as written, the page is told only a name", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nAccountCopySave\n[\"пароль \\\"x\\\"\"]", out);
+            same(host.asked, Arrays.asList("account \"пароль \\\"x\\\"\""), "the host got the password as the page wrote it");
+            host.last.file("echofog-account-2026-12-06-190000.fogacc");
+            same(out.sent, Arrays.asList("ok\n5\n\"echofog-account-2026-12-06-190000.fogacc\""), "kept");
+            bridge.onMessage("6\nAccountCopySave\n[\"p\"]", out);
+            host.last.none();
+            same(out.sent.get(1), "ok\n6\n\"\"", "cancelled");
+            bridge.onMessage("7\nAccountCopySave\n[\"p\"]", out);
+            host.last.file("/data/user/0/org.echofog/export/x");
+            same(out.sent.get(2), "ok\n7\n\"\"", "a path is not told to the page");
+            for (String args : new String[] {"[]", "[1]", "[\"a\",\"b\"]", "[\"a\"] [\"b\"]"}) {
+                bridge.onMessage("8\nAccountCopySave\n" + args, out);
+            }
+            same(host.asked.size(), 3, "reached the host");
+            same(core.calls.size(), 0, "calls of the core");
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("4\nAccountCopySave\n[\"p\"]", out);
+            check(out.sent.get(out.sent.size() - 1).startsWith("err\n4\n"), "a host with no dialog");
+        });
+
+        test("a copy of an account is chosen by the host and named by its copy in the outbox, never by an address", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nAccountCopyPick\n[]", out);
+            same(host.asked, Arrays.asList("account pick"), "asked the host");
+            host.last.file("abc_-12/account.fogacc");
+            same(out.sent, Arrays.asList("ok\n5\n\"abc_-12/account.fogacc\""), "the name of the copy");
+            bridge.onMessage("6\nAccountCopyPick\n[]", out);
+            host.last.file("content://media/external/file/1");
+            check(out.sent.get(1).startsWith("err\n6\n"), "an address of the system is refused");
+            bridge.onMessage("7\nAccountCopyPick\n[]", out);
+            host.last.none();
+            same(out.sent.get(2), "ok\n7\n\"\"", "nothing chosen");
+            bridge.onMessage("8\nAccountCopyPick\n[\"x\"]", out);
+            same(host.asked.size(), 3, "arguments are refused");
+            same(core.calls.size(), 0, "calls of the core");
         });
 
         test("SaveTextFile is the host's: it gets the text, the page is told only whether it was kept", () -> {
