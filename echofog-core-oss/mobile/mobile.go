@@ -442,6 +442,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			FileFree: filexfer.FreeSpace, FileLimits: app.FileLimits{GroupOfferTTL: groupOfferTTL},
 		},
 		FetchFiles: true,
+		VoiceRooms: true, // who is in a voice room: the calls tell it (PHONE-GROUP-CALL-1)
 	})
 	if err != nil {
 		return fmt.Errorf("mobile: %w", err)

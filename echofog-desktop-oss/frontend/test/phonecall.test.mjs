@@ -69,3 +69,16 @@ test('the store and the screens of a call follow the host', () => {
   assert.match(screen, /on:click=\{toggleMute\}/);
   assert.match(screen, /on:click=\{endCall\}/);
 });
+
+// PHONE-GROUP-CALL-1: a call of a group or of a voice room works on the phone; its screen lists who is in it and says "leave".
+test('the phone offers the calls of groups and rooms, and their screen lists the members', async () => {
+  const { offers } = await import('../src/lib/platform.js');
+  globalThis.window = { __efandroid: {} };
+  assert.equal(offers('groupCall'), true);
+  assert.equal(offers('videoCall'), false);
+  delete globalThis.window;
+  const screen = src('components/call/PhoneCall.svelte');
+  assert.match(screen, /\$: group = \(\$peerInfo\.chatId \|\| ''\)\.startsWith\('g:'\);/);
+  assert.match(screen, /\{#if group\}\s*<ul class="members"/);
+  assert.match(screen, /\$t\(group \? 'call\.phone\.leave' : 'call\.phone\.end'\)/);
+});

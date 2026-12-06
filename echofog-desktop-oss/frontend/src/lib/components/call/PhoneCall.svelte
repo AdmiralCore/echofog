@@ -4,6 +4,7 @@
     import { peerInfo, callDuration, formatDuration, waitingKey, toggleMute, endCall } from '../../stores/call.store.js';
     import { callState } from '../../services/call.service.js';
     import { callName } from '../../phonecall.js';
+    import { peerName } from '../../stores/peers.store.js';
     import Avatar from '../ui/Avatar.svelte';
     import Icon from '../ui/Icon.svelte';
     import { t } from '../../i18n/index.js';
@@ -15,6 +16,9 @@
 
     $: s = $callState;
     $: name = callName($peerInfo.alias, $t('call.phone.unnamed'));
+    // a call of a group or of a voice room: who is in it, and "leave" in place of "end"
+    $: group = ($peerInfo.chatId || '').startsWith('g:');
+    $: who = group ? (s.members || []).map((m) => ({ id: m, name: m === s.self ? $t('call.phone.you') : $peerName(m) })) : [];
 
     const take = (r) => { route = r?.route || ''; };
     async function look() {
@@ -37,6 +41,11 @@
         <p class="name">{name}</p>
         <p class="state" aria-live="polite">{s.inCall ? formatDuration($callDuration) : $t(waitingKey(s))}</p>
         <p class="route">{route ? $t('call.phone.route.' + route) : ''}</p>
+        {#if group}
+            <ul class="members" aria-label={$t('call.phone.members', { n: who.length })}>
+                {#each who as m (m.id)}<li>{m.name}</li>{/each}
+            </ul>
+        {/if}
     </div>
     <div class="buttons">
         <button class="round" class:on={s.isMicMuted} aria-pressed={s.isMicMuted} disabled={!s.inCall} on:click={toggleMute}>
@@ -49,7 +58,7 @@
         </button>
         <button class="round end" on:click={endCall}>
             <span class="disc"><Icon name="hangup" size={26} /></span>
-            <span>{$t('call.phone.end')}</span>
+            <span>{$t(group ? 'call.phone.leave' : 'call.phone.end')}</span>
         </button>
     </div>
 </div>
@@ -59,6 +68,8 @@
     .who { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; min-width: 0; max-width: 100%; }
     .name { margin: 8px 0 0; font-size: 1.6rem; font-weight: 600; overflow-wrap: anywhere; }
     .state, .route { margin: 0; opacity: 0.75; min-height: 1.4em; }
+    .members { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; max-height: 26vh; overflow-y: auto; max-width: 100%; }
+    .members li { max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.85; }
     .buttons { display: flex; gap: 28px; }
     .round { display: flex; flex-direction: column; align-items: center; gap: 8px; background: none; border: 0; padding: 0; color: inherit; font-size: 0.85rem; }
     .disc { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; background: var(--surface-2, #262a33); }
