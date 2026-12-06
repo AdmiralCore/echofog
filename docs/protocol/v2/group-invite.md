@@ -147,5 +147,16 @@ times a minute on the word of join messages.
 own join event naming the invitation (`via`), and the members weigh it. With approval the member who
 accepts writes the join event for the newcomer and hands the history over.
 
+**Refusal of an admission.** The one answer to a join message that is not a hand-over: a receiver for
+which everything above holds except that `p` is banned sends `p` one chat/2 message,
+`"fogjoinno2:" || {"v":1,"g":"<group_id>","n":"<nonce>"}`, at most 2048 bytes, once in 10 minutes for one
+group and key (the table is bounded). It names no ban, no moderator and no reason; the sender is
+authenticated by chat/2 like every message. The newcomer takes it only from the maker of the invitation it
+holds (or the creator, for a link with approval), for the invitation it holds, and while it is not in the
+group; then it stops repeating the join message and shows the wait as refused, until the person removes
+the line. Any other message of that prefix is dropped without an answer. A request that waits for approval,
+or is dropped for any other reason, still gets no answer (AD20); that a banned key learns of its ban is
+accepted.
+
 A hidden node publishes no records ([dht.md](dht.md) section 7), so a newcomer who does not know it
 cannot reach it with a join message.

@@ -30,8 +30,11 @@ func (l *Log) RebuildIfNeeded(c Conv) {
 	l.mu.Lock()
 	bc := l.bc(c.ID)
 	var ch *Change
-	if l.st.Exists(metaKey(bc)) && l.loadMeta(bc, c).Rebuild {
-		ch, _ = l.rebuildLocked(c, bc)
+	if l.st.Exists(metaKey(bc)) {
+		if m := l.loadMeta(bc, c); m.Rebuild || m.futureDue(l.now().UnixMilli()) {
+			l.dueAt.Delete(bc) // the rebuild notes again what still waits
+			ch, _ = l.rebuildLocked(c, bc)
+		}
 	}
 	l.mu.Unlock()
 	l.notify(ch)
@@ -163,8 +166,12 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 				meta.Pixels[peerHex(AuthorID(se.e))]++
 			}
 			l.keep(t, se.e, se.id.String(), se.raw, se.raw, mode)
-			if err != ErrClock && se.e.Lamport > meta.HeldLamport {
+			if err != ErrClock && err != ErrFuture && se.e.Lamport > meta.HeldLamport {
 				meta.HeldLamport = se.e.Lamport
+			}
+			if err == ErrFuture {
+				meta.holdUntil(se.e.TsMs)
+				l.dueAt.Store(bc, meta.FutureDue)
 			}
 		}
 		t.put(indexKey(bc, se.id.String()), l.marker(se.e, rejected))

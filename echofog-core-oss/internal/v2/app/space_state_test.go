@@ -31,8 +31,8 @@ func TestARemovedMemberSeesTheSpaceAsEnded(t *testing.T) {
 	}
 }
 
-// A banned member who opens the link asks anyway: the request goes to the maker, who answers nothing (AD20)
-// and decides by its own log. With no answer, the banned copy is told at once what its own log holds
+// A banned member who opens the link asks anyway: the request goes to the maker, who answers with one refusal
+// without detail (JOIN-REFUSE-NAMED-1) and decides by its own log. With no answer, the banned copy is told at once what its own log holds
 // (JOIN-REFUSE-1), and the line says so.
 func TestABannedMemberAsksByTheLinkAndIsToldOfTheBan(t *testing.T) {
 	app.SetBanAnswerWait(t, 100*time.Millisecond)
@@ -60,8 +60,8 @@ func TestABannedMemberAsksByTheLinkAndIsToldOfTheBan(t *testing.T) {
 	w.mu.Lock()
 	replies := w.toNode[bob.node] - base
 	w.mu.Unlock()
-	if replies != 0 {
-		t.Fatalf("the maker answered a banned member's request with %d frames, want none", replies)
+	if replies != 1 {
+		t.Fatalf("the maker answered a banned member's request with %d frames, want one refusal", replies)
 	}
 	if line := groupLine(t, bob, id); line.Ended != "banned" || line.Pending {
 		t.Fatalf("bob's line after the refused link: %+v, want ended (banned)", line)

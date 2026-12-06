@@ -44,6 +44,9 @@ const (
 	// maxLamportJump is how far an event may push the conversation clock in one step; more is
 	// clock-inflation spam (it would pin the author's messages to the bottom forever).
 	maxLamportJump = 1 << 24
+	// maxFutureSkewMs is how far ahead of this device's clock an event's own date may be (EVENT-CLOCK-SKEW-1): a
+	// device's clock is never exact, but an event dated later waits until its date is near, and has no effect before.
+	maxFutureSkewMs = int64(5 * 60 * 1000)
 	// MaxUnknownFields bounds the protobuf fields an event carries that this build does not know
 	// (the signature does not cover them, a relay could append more).
 	MaxUnknownFields = 1 << 10

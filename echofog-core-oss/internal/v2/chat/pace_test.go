@@ -109,7 +109,7 @@ func TestALetterGivenUpWhileItWaitsTakesNoTurn(t *testing.T) {
 	}
 	l.pace.mu.Lock()
 	defer l.pace.mu.Unlock()
-	if n := len(l.pace.turns[[32]byte{1}]); n != DeliverRate*4/5 || len(*streams) != n {
+	if n := len(l.pace.devices[[32]byte{1}].turns); n != DeliverRate*4/5 || len(*streams) != n {
 		t.Fatalf("%d turns taken, %d streams", n, len(*streams))
 	}
 }
@@ -119,7 +119,7 @@ func TestAWindowsWordIsSentAsUrgent(t *testing.T) {
 	w, a, b, l := racing(t)
 	established(t, w, a, b, l)
 	before := l.urgentSends()
-	if _, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, Metadata: "now"}); err != nil {
+	if _, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, Metadata: "fogcall2:{}"}); err != nil {
 		t.Fatal(err)
 	}
 	w.pass(a, 10*time.Second)
