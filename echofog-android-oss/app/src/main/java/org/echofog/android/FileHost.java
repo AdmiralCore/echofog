@@ -36,6 +36,7 @@ final class FileHost {
     private String chat;
     private String saving; // the file to keep, while the system's dialog for the place is shown
     private AlertDialog asked;
+    private String exportName; // the log or the report made for keeping or sharing, while the choice is shown
 
     FileHost(Activity activity, Executor work, Bridge.Core core) {
         this.activity = activity;
@@ -88,6 +89,111 @@ final class FileHost {
         }
     }
 
+    /**
+     * The page wants to keep or share the log or the connection report ("logs" or "report"). The core puts the text in
+     * a file of its own; the user chooses between a place for it (the system's dialog) and the system's sharing. The
+     * page is told the name of the file when it is done. Called on the main thread.
+     */
+    void saveExport(String kind, Bridge.Pick pick) {
+        if (picking != null || saving != null) {
+            pick.no(text(R.string.file_busy));
+            return;
+        }
+        picking = pick;
+        try {
+            work.execute(() -> {
+                JSONObject where;
+                try {
+                    where = new JSONObject(core.call("export_path", new JSONObject().put("kind", kind).toString()));
+                } catch (Exception e) {
+                    activity.runOnUiThread(() -> end().no(text(R.string.export_failed)));
+                    return;
+                }
+                activity.runOnUiThread(() -> offer(where));
+            });
+        } catch (RejectedExecutionException e) {
+            end().no(text(R.string.file_busy));
+        }
+    }
+
+    private static final java.util.regex.Pattern EXPORT_NAME = java.util.regex.Pattern.compile("echofog-[a-z]{1,8}-[0-9-]{17}\\.txt");
+    private static final int SHARE_MAX = 200 << 10; // what a share carries: the end of the text
+
+    private void offer(JSONObject where) {
+        String path = where.optString("path");
+        String name = where.optString("name");
+        if (path.isEmpty() || !EXPORT_NAME.matcher(name).matches()) {
+            end().no(text(R.string.export_failed));
+            return;
+        }
+        if (activity.isFinishing() || activity.isDestroyed()) {
+            end().none();
+            return;
+        }
+        boolean[] chose = new boolean[1];
+        asked = new AlertDialog.Builder(activity).setTitle(text(R.string.export_title))
+                .setItems(new CharSequence[] {text(R.string.export_save), text(R.string.export_share)}, (d, which) -> {
+                    chose[0] = true;
+                    if (which == 0) {
+                        saving = path;
+                        exportName = name;
+                        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType("text/plain").putExtra(Intent.EXTRA_TITLE, name);
+                        try {
+                            activity.startActivityForResult(intent, SAVE);
+                        } catch (ActivityNotFoundException e) {
+                            saving = null;
+                            exportName = null;
+                            end().no(text(R.string.file_no_picker));
+                        }
+                    } else {
+                        share(path, name);
+                    }
+                })
+                .setNegativeButton(R.string.confirm_no, null)
+                .setOnDismissListener(d -> {
+                    asked = null;
+                    if (!chose[0]) {
+                        end().none();
+                    }
+                }).create();
+        asked.show();
+    }
+
+    /** The system's sharing of the text (the end of it, when it is long): another app gets it, the core does not send it. */
+    private void share(String path, String name) {
+        try {
+            work.execute(() -> {
+                String body;
+                try (InputStream in = new FileInputStream(path)) {
+                    java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+                    byte[] buffer = new byte[16 << 10];
+                    for (int n; (n = in.read(buffer)) >= 0; ) {
+                        bytes.write(buffer, 0, n);
+                    }
+                    byte[] all = bytes.toByteArray();
+                    int from = Math.max(0, all.length - SHARE_MAX);
+                    body = new String(all, from, all.length - from, java.nio.charset.StandardCharsets.UTF_8);
+                } catch (IOException | RuntimeException e) {
+                    activity.runOnUiThread(() -> end().no(text(R.string.export_failed)));
+                    return;
+                }
+                activity.runOnUiThread(() -> {
+                    Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(Intent.EXTRA_SUBJECT, name).putExtra(Intent.EXTRA_TEXT, body);
+                    try {
+                        activity.startActivity(Intent.createChooser(send, text(R.string.export_share)));
+                        end().file(name);
+                    } catch (ActivityNotFoundException e) {
+                        end().no(text(R.string.file_no_picker));
+                    }
+                });
+            });
+        } catch (RejectedExecutionException e) {
+            end().no(text(R.string.file_busy));
+        }
+    }
+
     /** What the core said about the file: the dialog of the place is shown, after a warning for a kind that runs. */
     private void keep(JSONObject where) {
         String path = where.optString("path");
@@ -118,6 +224,7 @@ final class FileHost {
         Bridge.Pick pick = picking;
         picking = null;
         saving = null;
+        exportName = null;
         return pick == null ? new Bridge.Pick() {
             @Override
             public void file(String rel) {}
@@ -202,6 +309,7 @@ final class FileHost {
 
     private void copyOut(Uri uri) {
         String path = saving;
+        String made = exportName;
         try {
             work.execute(() -> {
                 try (InputStream in = new FileInputStream(path);
@@ -217,7 +325,14 @@ final class FileHost {
                     activity.runOnUiThread(() -> end().no(text(R.string.file_failed)));
                     return;
                 }
-                activity.runOnUiThread(() -> end().none());
+                activity.runOnUiThread(() -> {
+                    Bridge.Pick done = end();
+                    if (made != null) {
+                        done.file(made); // the page is told which file was kept
+                    } else {
+                        done.none();
+                    }
+                });
             });
         } catch (RejectedExecutionException e) {
             end().no(text(R.string.file_busy));

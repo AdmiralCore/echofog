@@ -52,6 +52,9 @@ var screenNames = map[string]int{
 	"ChatCategoriesSetup": 3, "ChatMainChannel": 1, "ChatMainChannelSave": 2, "ChatGroupPhoto": 2,
 	// what a chat tells the user about (PHONE-NOTIFY-2)
 	"ChatNotify": 1, "SetChatNotify": 2, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
+	// settings, storage, logs and the connection report (PHONE-SETTINGS-1)
+	"GetSettings": 0, "SetSettings": 1, "GetStorageUsage": 0, "ClearMediaCache": 0, "SetAutoDownload": 1,
+	"SetMediaLimit": 1, "ConnectionReport": 0, "GetLogs": 1, "GetLogsText": 0, "LogUI": 4,
 	"ChatThreads": 1, "ChatThread": 4, "ChatThreadTitle": 3, "ChatFollow": 3, "ChatFollowing": 1,
 	"ChatAttachments": 1, "RevokeContactLink": 0,
 	// files (E19-PHONE-FILES-1a); choosing, opening and saving are the host's, not the page's

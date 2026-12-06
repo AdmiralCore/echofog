@@ -525,6 +525,11 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void saveExport(String kind, Bridge.Pick pick) {
+                files().saveExport(kind, pick);
+            }
+
+            @Override
             public void callInvite(String args, Bridge.Confirmation answer) {
                 CallHost.get().gate().invite(args, waiter(answer));
             }

@@ -37,6 +37,7 @@ import (
 	"github.com/echofog/echofog-core/mobile/internal/bridge"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/api/v2api"
+	"github.com/echofog/echofog-core/pkg/logging"
 )
 
 // version is the binding version.
@@ -165,6 +166,9 @@ func Start(configJSON string, cb Callbacks, ss SecretStore) error {
 	var cfg config
 	if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
 		return fmt.Errorf("mobile: config: %w", err)
+	}
+	if cfg.DataDir != "" {
+		startLogs(cfg.DataDir)
 	}
 	inst, err := openFull(cfg, cb, ss, nil)
 	if err != nil {
@@ -489,6 +493,7 @@ func (i *instance) close() {
 		return
 	}
 	i.stopCalls()
+	logging.Close()
 	for _, c := range i.cancels {
 		c()
 	}

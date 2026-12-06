@@ -1862,6 +1862,12 @@ public final class HostTests {
             asked.add("save " + id);
             last = pick;
         }
+
+        @Override
+        public void saveExport(String kind, Bridge.Pick pick) {
+            asked.add("export " + kind);
+            last = pick;
+        }
     }
 
     private static String[] left(File dir) {
@@ -1977,6 +1983,27 @@ public final class HostTests {
             new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("4\nShowTransferFile\n[\"a\"]", out);
             check(out.sent.get(out.sent.size() - 1).startsWith("err\n4\n"), "a host with no dialog");
             same(core.calls.size(), 0, "calls of the core after");
+        });
+
+        // PHONE-SETTINGS-1: the log and the report are made by the core; the page cannot put text in a file or a share
+        test("keeping the log or the report is the host's, and nothing the page sends is read", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("3\nExportLogs\n[]", out);
+            host.last.file("echofog-logs-2026-12-06-150405.txt");
+            same(out.sent, Arrays.asList("ok\n3\n\"echofog-logs-2026-12-06-150405.txt\""), "the name of the file");
+            bridge.onMessage("4\nSaveConnectionReport\n[\"text of the page\"]", out);
+            host.last.none();
+            same(host.asked, Arrays.asList("export logs", "export report"), "asked the host, with the kind it means");
+            same(out.sent.get(out.sent.size() - 1), "ok\n4\nnull", "cancelled");
+            bridge.onMessage("5\nExportLogs\n[]", out);
+            host.last.file("../../x\"");
+            same(out.sent.get(out.sent.size() - 1), "ok\n5\nnull", "a name that is not plain is not passed on");
+            same(core.calls.size(), 0, "calls of the core");
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("6\nExportLogs\n[]", out);
+            check(out.sent.get(out.sent.size() - 1).startsWith("err\n6\n"), "a host with no dialog");
         });
 
         test("the calls to pick a file must be read plainly, and a host without a dialog refuses", () -> {

@@ -167,8 +167,9 @@ func (r refArg) ref() app.ChatRef { return app.ChatRef{Kind: r.Kind, ID: r.ID, C
 // commands are the domain commands of the binding. Results are the app layer's own types as JSON
 // (Go field names).
 var commands = map[string]command{
-	"file_send": fileSend,
-	"file_path": filePath,
+	"file_send":   fileSend,
+	"file_path":   filePath,
+	"export_path": exportPath,
 	"self": func(_ context.Context, i *instance, raw []byte) (any, error) {
 		if err := decode(raw, &none{}); err != nil {
 			return nil, err

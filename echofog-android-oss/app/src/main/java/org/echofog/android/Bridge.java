@@ -104,6 +104,14 @@ final class Bridge {
         default void saveFile(String id, Pick pick) {
             pick.no("files are not here");
         }
+
+        /**
+         * The page wants to keep or share the log ("logs") or the connection report ("report"). The core makes the file
+         * from its own text, the user chooses what to do with it; file(name) tells the page which file it was.
+         */
+        default void saveExport(String kind, Pick pick) {
+            pick.no("files are not here");
+        }
     }
 
     private static final Pattern ID = Pattern.compile("[1-9][0-9]{0,17}");
@@ -241,6 +249,34 @@ final class Bridge {
         }
         if ("PickAndSendFile".equals(method) || "PickAndSendGroupFile".equals(method)) {
             pickFile("PickAndSendGroupFile".equals(method), page, id, args);
+            return;
+        }
+        if ("ExportLogs".equals(method) || "SaveConnectionReport".equals(method)) {
+            // the text is the core's own: whatever the page sends with the call is not read, so nothing of the page's
+            // reaches a file or a share
+            AtomicBoolean answered = new AtomicBoolean();
+            host.saveExport("ExportLogs".equals(method) ? "logs" : "report", new Pick() {
+                @Override
+                public void file(String name) {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, name.matches("[A-Za-z0-9._-]{1,80}") ? "\"" + name + "\"" : "null");
+                    }
+                }
+
+                @Override
+                public void none() {
+                    if (answered.compareAndSet(false, true)) {
+                        ok(page, id, "null");
+                    }
+                }
+
+                @Override
+                public void no(String text) {
+                    if (answered.compareAndSet(false, true)) {
+                        err(page, id, text);
+                    }
+                }
+            });
             return;
         }
         if ("ShowTransferFile".equals(method)) {
