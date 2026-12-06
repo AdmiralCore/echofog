@@ -938,11 +938,13 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 		return ErrForbidden
 	}
 	if Stripped(e) {
+		t.noteBare(e, author)
 		return nil // it says nothing: an edit of a deleted message, or one whose full copy is to come
 	}
 	cur, had := v.Edits[author]
 	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}
 	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e, author)
 	v.applyEdit(nr, evRef{A: author, S: e.Seq})
 	if del, _ := v.deleted(); del {
 		if !Stripped(e) {
@@ -974,6 +976,10 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 		mod = true
 	}
 	v.applyDelete(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Mod: mod})
+	delete(t.meta.Bare, bareKey(author, KindEdit, target))
+	if del, _ := v.deleted(); del {
+		t.confirmDeleted(target)
+	}
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
 		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 		t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
@@ -990,6 +996,7 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 
 func (t *txn) applyReact(e *Event, author string, store *[]byte) error {
 	if Stripped(e) {
+		t.noteBare(e, author)
 		return nil // a tombstone of a reaction its author has replaced
 	}
 	var body ReactBody
@@ -1004,6 +1011,7 @@ func (t *txn) applyReact(e *Event, author string, store *[]byte) error {
 	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: body.On}
 	cur, had := v.Reacts[body.Emoji][author]
 	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e, author)
 	v.applyReact(body.Emoji, nr)
 	t.touch(target)
 	return nil

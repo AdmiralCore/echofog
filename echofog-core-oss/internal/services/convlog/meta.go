@@ -81,6 +81,8 @@ type Meta struct {
 	// HeldLamport is the highest clock of an event kept without effects (not allowed, yet): a
 	// membership event at or below it may change what that event was allowed to do.
 	HeldLamport uint64 `json:"held_lamport,omitempty"`
+	// Bare notes the tombstones whose replacement is not held (tombtrust.go): key author/kind/subject, the newest seq.
+	Bare map[string]uint64 `json:"bare,omitempty"`
 
 	// Unknown counts, per author, the events of kinds this build does not know that were taken.
 	Unknown map[string]uint32 `json:"unknown,omitempty"`

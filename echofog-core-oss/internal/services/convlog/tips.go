@@ -130,10 +130,12 @@ func authorsOf(meta *Meta, tips map[string]*authorTips) []string {
 
 func digestOf(meta *Meta, tips map[string]*authorTips) []byte {
 	h := sha256.New()
+	floors := meta.bareFloors()
 	for _, a := range authorsOf(meta, tips) {
 		h.Write([]byte(a))
 		h.Write(binary.BigEndian.AppendUint64(nil, meta.VV[a]))
 		h.Write(tips[a].state())
+		hashFloor(h, floors, a)
 	}
 	return h.Sum(nil)[:stateLen]
 }

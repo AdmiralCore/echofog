@@ -209,6 +209,7 @@ func (v *View) pollView(self string) *PollView {
 
 func (t *txn) applyPollVote(e *Event, author string, store *[]byte) error {
 	if Stripped(e) {
+		t.noteBare(e, author)
 		return nil // a tombstone of a vote its author has replaced
 	}
 	var body PollVoteBody
@@ -220,6 +221,7 @@ func (t *txn) applyPollVote(e *Event, author string, store *[]byte) error {
 	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}
 	cur, had := v.Votes[author]
 	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e, author)
 	v.applyPollVote(body.Choices, nr)
 	t.touch(target)
 	return nil
