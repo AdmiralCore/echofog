@@ -87,6 +87,14 @@ func (n *NodeApi) GetProxySettings() (ProxyStatus, error) {
 	return n.netDomain().GetProxySettings()
 }
 
+func (n *NodeApi) GetDeviceState() (DeviceStateDTO, error) {
+	return n.netDomain().GetDeviceState()
+}
+
+func (n *NodeApi) MakeDevicePrimary() error {
+	return n.netDomain().MakeDevicePrimary()
+}
+
 func (n *NodeApi) GetRelaySettings() (RelaySettingsDTO, error) {
 	return n.netDomain().GetRelaySettings()
 }

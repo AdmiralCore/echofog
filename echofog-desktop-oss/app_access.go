@@ -34,6 +34,24 @@ func windowAccessError(err error) error {
 	return err
 }
 
+// GetDeviceState tells whether this device may write or only reads, because the account is open on another one.
+func (a *App) GetDeviceState() (api.DeviceStateDTO, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return api.DeviceStateDTO{}, errNodeNotStarted
+	}
+	return nodeAPI.GetDeviceState()
+}
+
+// MakeDevicePrimary makes this device the main one of the account.
+func (a *App) MakeDevicePrimary() error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	return nodeAPI.MakeDevicePrimary()
+}
+
 // RotateAccessSecret makes a new invitation link; the old one lets nobody new in.
 func (a *App) RotateAccessSecret() (string, error) {
 	nodeAPI := a.getAPI()

@@ -834,6 +834,14 @@ export function RequestRelayChange(arg1) {
   return window['go']['main']['App']['RequestRelayChange'](arg1);
 }
 
+export function GetDeviceState() {
+  return window['go']['main']['App']['GetDeviceState']();
+}
+
+export function MakeDevicePrimary() {
+  return window['go']['main']['App']['MakeDevicePrimary']();
+}
+
 export function RotateAccessSecret() {
   return window['go']['main']['App']['RotateAccessSecret']();
 }

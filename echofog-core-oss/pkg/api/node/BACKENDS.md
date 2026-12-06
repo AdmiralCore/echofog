@@ -188,6 +188,8 @@ DHT/relay/выхода; нет — если работает только с л�
 | `RemoveJoinedPeer` | сеть и доступ | v1NetBackend | да | 1 | 0 |
 | `RemovePassDevice` | сеть и доступ | v1NetBackend | да | 0 | 0 |
 | `RevokePass` | сеть и доступ | v1NetBackend | да | 0 | 0 |
+| `GetDeviceState` | сеть и доступ | v1NetBackend | да | 0 | 0 |
+| `MakeDevicePrimary` | сеть и доступ | v1NetBackend | да | 0 | 0 |
 | `RotateAccessSecret` | сеть и доступ | v1NetBackend | да | 1 | 0 |
 | `SetAccessMode` | сеть и доступ | v1NetBackend | да | 4 | 1 |
 | `SetAnonymity` | сеть и доступ | v1NetBackend | да | 7 | 1 |

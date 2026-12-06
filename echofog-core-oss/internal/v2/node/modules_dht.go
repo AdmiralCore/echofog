@@ -188,7 +188,31 @@ func (r *Runtime) startDHTClient(tbl *dht.Table) {
 		defer r.wg.Done()
 		cl.Run(r.ctx)
 	}()
+	// another device of this account may have published a list that holds more than ours (MULTIDEVICE-1):
+	// read it a little after the start and then now and then, and issue ours over it
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		wait := ownListFirst
+		for {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			ctx, cancel := context.WithTimeout(r.ctx, 30*time.Second)
+			_, _ = r.AdoptOwnDeviceList(ctx)
+			cancel()
+			wait = ownListEvery
+		}
+	}()
 }
+
+// ownListFirst and ownListEvery pace the reading of the account's own device list from the DHT.
+const (
+	ownListFirst = 20 * time.Second
+	ownListEvery = 10 * time.Minute
+)
 
 // DHTMemoryNamespace is the store namespace of the DHT reader memory (dht.md §4.2, AD13).
 const DHTMemoryNamespace = "v2/dht/seen"

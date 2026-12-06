@@ -78,6 +78,7 @@ type Log struct {
 	selfPub []byte
 	sign    func([]byte) ([]byte, error)
 	now     func() time.Time
+	guard   atomic.Pointer[func() error] // see SetWriteGuard
 
 	mu sync.Mutex
 	// views is held for writing while a rebuild writes a conversation's views again. Readers
@@ -1269,6 +1270,11 @@ func (l *Log) AppendRole(c Conv, d *RoleDef) ([]byte, EventID, error) {
 }
 
 func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error) {
+	if g := l.guard.Load(); g != nil {
+		if err := (*g)(); err != nil {
+			return nil, EventID{}, err // nothing is written, so the author's sequence has no gap
+		}
+	}
 	l.mu.Lock()
 	bc := l.bc(c.ID)
 	meta := l.loadMeta(bc, c)

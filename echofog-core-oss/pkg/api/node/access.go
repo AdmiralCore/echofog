@@ -75,6 +75,14 @@ func (n *v1NetBackend) SetAccessMode(mode string) error {
 	return nil
 }
 
+// GetDeviceState: protocol 1 has one device per account, which always writes.
+func (n *v1NetBackend) GetDeviceState() (DeviceStateDTO, error) {
+	return DeviceStateDTO{Devices: 1, Primary: true}, nil
+}
+
+// MakeDevicePrimary: nothing to do on a lone device.
+func (n *v1NetBackend) MakeDevicePrimary() error { return nil }
+
 // RotateAccessSecret makes a new link: the old one stops letting new people in; those who joined
 // with it stay until removed.
 func (n *v1NetBackend) RotateAccessSecret() (string, error) {

@@ -2,6 +2,7 @@ package identity
 
 import (
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -88,4 +89,129 @@ func unix(t time.Time) uint64 {
 		return 0
 	}
 	return uint64(s)
+}
+
+// Role is what a device may do given the newest device list of its account that holds it (MULTIDEVICE-1): the primary
+// device is the one that writes to the logs; any other listed device only reads until its owner makes it the primary one.
+type Role struct {
+	Listed  bool // the list holds the device
+	Primary bool // the list marks it as the primary device
+	Writer  bool // it may write to the logs: it is the primary one, or the list names no primary at all
+	Devices int  // how many devices the list holds
+}
+
+// DeviceRole reads the role of the device with key self from dl (nil: unknown, a lone device that writes).
+func DeviceRole(dl *objects.DeviceList, self keys.AKey) Role {
+	if dl == nil {
+		return Role{Primary: true, Writer: true, Devices: 1}
+	}
+	r := Role{Devices: len(dl.Devices())}
+	anyPrimary := false
+	for _, d := range dl.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil {
+			continue
+		}
+		p := d.GetFlags()&objects.DevicePrimary != 0
+		anyPrimary = anyPrimary || p
+		if k.Equal(self) {
+			r.Listed, r.Primary = true, p
+		}
+	}
+	r.Writer = r.Listed && (r.Primary || !anyPrimary)
+	return r
+}
+
+// IssueDeviceList signs the device list that holds self beside the devices known already (known: the newest list of the
+// account that this node has seen, or nil). Nothing of known is dropped but, in a full list, the oldest entry that is neither
+// the primary one nor self. The first device of an account is the primary one; a later one is not, unless takeOver is set:
+// then self is the only primary and the others stay listed. The number goes above that of known (and is at least the time
+// of issue, so that a restored profile that knows no list still ends above the lost one). A list that already holds self in
+// the role asked for is returned as it is: nothing is signed again.
+func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now time.Time, takeOver bool) ([]byte, error) {
+	var entries []DeviceEntry
+	haveSelf, hasPrimary := false, false
+	if known != nil {
+		for _, d := range known.Devices() {
+			k, err := keys.Parse(d.GetKey())
+			if err != nil {
+				continue
+			}
+			e := DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()}
+			if k.Equal(self.Public()) {
+				haveSelf = true
+			}
+			entries = append(entries, e)
+		}
+		if haveSelf && !takeOver {
+			return known.Env.Raw, nil
+		}
+		for _, e := range entries {
+			hasPrimary = hasPrimary || e.Primary
+		}
+		if haveSelf {
+			if r := DeviceRole(known, self.Public()); takeOver && r.Primary {
+				others := false
+				for _, e := range entries {
+					others = others || e.Primary && !e.Key.Equal(self.Public())
+				}
+				if !others {
+					return known.Env.Raw, nil
+				}
+			}
+		}
+	}
+	if takeOver {
+		for i := range entries {
+			entries[i].Primary = entries[i].Key.Equal(self.Public())
+		}
+	}
+	if !haveSelf {
+		entries = append(entries, DeviceEntry{Key: self.Public(), Added: now, Primary: takeOver || !hasPrimary})
+		if takeOver {
+			for i := range entries[:len(entries)-1] {
+				entries[i].Primary = false
+			}
+		}
+	}
+	for len(entries) > MaxDevices {
+		drop := -1
+		for i, e := range entries {
+			if e.Primary || e.Key.Equal(self.Public()) {
+				continue
+			}
+			if drop < 0 || e.Added.Before(entries[drop].Added) {
+				drop = i
+			}
+		}
+		if drop < 0 {
+			break
+		}
+		entries = append(entries[:drop], entries[drop+1:]...)
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if !entries[i].Added.Equal(entries[j].Added) {
+			return entries[i].Added.Before(entries[j].Added)
+		}
+		return string(entries[i].Key) < string(entries[j].Key)
+	})
+	var last uint64
+	if known != nil {
+		last = known.Env.Seq
+	}
+	return a.SealDeviceList(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
+}
+
+// RenewDeviceList signs known again with the same devices, a higher number and a new term (the list is republished when
+// less than 10 days of its life remain, objects.md §6).
+func (a *Account) RenewDeviceList(known *objects.DeviceList, now time.Time) ([]byte, error) {
+	entries := make([]DeviceEntry, 0, len(known.Devices()))
+	for _, d := range known.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil {
+			continue
+		}
+		entries = append(entries, DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()})
+	}
+	return a.SealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
 }

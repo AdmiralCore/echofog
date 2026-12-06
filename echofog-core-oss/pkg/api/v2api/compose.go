@@ -337,6 +337,12 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)
 	}
+	eng.Log().SetWriteGuard(func() error { // a second device of the account only reads (MULTIDEVICE-1)
+		if rt.DeviceRole().Writer {
+			return nil
+		}
+		return convlog.ErrReadOnlyDevice
+	})
 	acfg := cfg.App
 	acfg.Runtime, acfg.Links, acfg.Clock = rt, ln, rt.Clock()
 	acfg.Self = acct.NodeID()

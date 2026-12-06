@@ -38,6 +38,7 @@
   import PanelHost from '../features/chat/PanelHost.svelte';
   import IconButton from '../components/ui/IconButton.svelte';
   import StayBanner from '../components/StayBanner.svelte';
+  import DeviceBanner from '../components/DeviceBanner.svelte';
   import ThemeLayers from '../components/ThemeLayers.svelte';
   import { chatsLayout, initialChatsWidth, clampList, LIST_DEFAULT } from '../layout/chats.js';
 
@@ -462,6 +463,7 @@
     {/if}
 
     {#if onPhone()}<StayBanner />{/if}
+    <DeviceBanner />
 
     {#if $restoredNote}
       <div class="restored" role="status">

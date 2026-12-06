@@ -73,13 +73,15 @@ func (i *instance) chatMethods() map[string]any {
 			return map[string]any{"peerCount": s.ConnectedPeers, "bytesRx": s.BytesRx, "bytesTx": s.BytesTx,
 				"status": status, "state": s.State, "reason": s.Reason, "sessions": s.Sessions}
 		},
-		"GetAccessStatus": net.GetAccessStatus,
-		"ParseInvite":     net.ParseInvite,
-		"JoinInvite":      net.JoinInvite,
-		"GetContactLink":  net.GetContactLink,
-		"GetContacts":     people.GetContacts,
-		"AddContactByKey": func(link, alias string) (dto.ContactDTO, error) { return addContact(net, people, link, alias) },
-		"DeleteContact":   people.DeleteContact,
+		"GetAccessStatus":   net.GetAccessStatus,
+		"GetDeviceState":    net.GetDeviceState,
+		"MakeDevicePrimary": net.MakeDevicePrimary,
+		"ParseInvite":       net.ParseInvite,
+		"JoinInvite":        net.JoinInvite,
+		"GetContactLink":    net.GetContactLink,
+		"GetContacts":       people.GetContacts,
+		"AddContactByKey":   func(link, alias string) (dto.ContactDTO, error) { return addContact(net, people, link, alias) },
+		"DeleteContact":     people.DeleteContact,
 		"SetContactProfile": func(peerID, alias, avatar string) error {
 			return people.SetContactProfile(peerID, alias, avatar)
 		},
