@@ -16,6 +16,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -104,6 +105,9 @@ type fakeRuntime struct {
 	revoked  []access.PassID
 	rotated  int
 	routes   map[node.DeviceID]node.RouteReport
+	// the device list of the account (devicelink_test.go); nil role: a lone device that writes
+	role   *identity.Role
+	linked [][]byte
 }
 
 func (f *fakeRuntime) Start(context.Context) error {

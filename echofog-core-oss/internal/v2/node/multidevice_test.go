@@ -94,3 +94,55 @@ func TestTwoDevicesOfOnePhraseShareTheListAndOnlyOneWrites(t *testing.T) {
 		t.Fatalf("the first device after the switch: %+v", r)
 	}
 }
+
+// The main device puts a device it links into the list (not as the primary one); a device that is not the primary one cannot.
+func TestTheMainDeviceAddsALinkedDevice(t *testing.T) {
+	oldIdentity, oldSeq := newIdentity, listSeq
+	defer func() { newIdentity, listSeq = oldIdentity, oldSeq }()
+	seeds, _ := identity.NewThrowawaySeeds()
+	second, _ := identity.NewThrowawaySeeds()
+	second.Account = seeds.Account
+	device := func(s identity.ThrowawaySeeds) *testNode {
+		newIdentity = func() (*identity.Throwaway, error) { return identity.ThrowawayFromSeeds(s) }
+		listSeq = 1
+		return newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, nil)
+	}
+	a, b := device(seeds), device(second)
+	newDev, err := identity.NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newDev.Destroy()
+
+	before, _ := node.CurrentDeviceListForTest(a.rt)
+	raw, err := a.rt.AddLinkedDevice(newDev.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, err := objects.VerifyDeviceList(raw, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, _ := objects.VerifyDeviceList(before, time.Now())
+	if dl.Env.Seq <= old.Env.Seq || !dl.Contains(a.device.Public()) || !dl.Contains(newDev.Public()) || len(dl.Devices()) != 2 {
+		t.Fatalf("list after linking: seq %d (was %d), %d devices", dl.Env.Seq, old.Env.Seq, len(dl.Devices()))
+	}
+	if r := identity.DeviceRole(dl, newDev.Public()); r.Primary || r.Writer {
+		t.Fatalf("the linked device is not to write: %+v", r)
+	}
+	if r := a.rt.DeviceRole(); !r.Primary {
+		t.Fatalf("the main device lost its role: %+v", r)
+	}
+	// linking the same device again changes nothing
+	again, err := a.rt.AddLinkedDevice(newDev.Public())
+	if err != nil || string(again) != string(raw) {
+		t.Fatalf("a second linking re-signed the list: %v", err)
+	}
+	// the second device of the phrase cannot link
+	if err := b.rt.AddOwnDeviceListForTest(raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.rt.AddLinkedDevice(newDev.Public()); err == nil {
+		t.Fatal("a device that is not the primary one linked another")
+	}
+}

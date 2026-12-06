@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/files"
 )
 
@@ -51,3 +52,6 @@ func SetBanAnswerWait(t testing.TB, d time.Duration) {
 func PublishMailAlone(a *App, group string) {
 	a.publishMail(context.Background(), mailRT{}, convlog.Group(group), a.cfg.Groups.cfg.Pub)
 }
+
+// SetLinkChannelForTest sets the channel the device link uses.
+func (a *App) SetLinkChannelForTest(ch devlink.Channel) { a.cfg.LinkChannel = ch }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -242,3 +243,57 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 	}
 	return raw, nil
 }
+
+// AddLinkedDevice puts a device that is being linked (devlink) into the account's device list, as a device that is not the
+// primary one, and publishes the list. It returns the list the new device is to hold. Only the device that is the primary one
+// does this; the list read–modify–write rule of MULTIDEVICE-1 applies (nothing is dropped, the number rises).
+func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
+	if !r.DeviceRole().Primary {
+		return nil, ErrNotPrimary
+	}
+	k, err := keys.Parse(key)
+	if err != nil {
+		return nil, err
+	}
+	d := &r.devList
+	d.mu.Lock()
+	now := r.clock.Now()
+	cur, err := r.deviceListLocked(now, false)
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	known, err := objects.VerifyDeviceList(cur, now)
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	raw, err := r.cfg.Account.IssueDeviceListFor(known, k, now, false)
+	if err == nil && !bytes.Equal(raw, cur) {
+		if r.cfg.Store != nil {
+			err = r.cfg.Store.Store(PublishNamespace).Put([]byte(devicesKey), raw)
+		}
+		if err == nil {
+			d.raw = raw
+			if r.cardBook != nil {
+				if dl, verr := objects.VerifyDeviceList(raw, now); verr == nil {
+					_ = r.cardBook.AddDeviceList(dl)
+				}
+			}
+		}
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if cl := r.DHT(); cl != nil && r.listed() {
+		cl.PublishNow()
+	}
+	return raw, nil
+}
+
+// AccountLinkSecret is the secret of the account for a device being linked (identity.LinkSecret); the caller wipes it.
+func (r *Runtime) AccountLinkSecret() ([]byte, error) { return r.cfg.Account.LinkSecret() }
+
+// ErrNotPrimary refuses to link a device from one that is not the primary device of the account.
+var ErrNotPrimary = errors.New("node: only the primary device links another one")

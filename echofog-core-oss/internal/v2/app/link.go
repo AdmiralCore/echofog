@@ -13,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	dialplan "github.com/echofog/echofog-core/internal/v2/carrier"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/exit"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -216,6 +217,16 @@ func UserMessage(err error) string {
 	}
 	var timeout *convlog.TimeoutError
 	switch {
+	case errors.Is(err, devlink.ErrExpired):
+		return "Срок приглашения истёк: покажите новый код на устройстве, которое привязывается"
+	case errors.Is(err, devlink.ErrReplay):
+		return "Это приглашение уже использовано: покажите новый код на устройстве, которое привязывается"
+	case errors.Is(err, devlink.ErrInvite):
+		return "Это не приглашение для привязки устройства"
+	case errors.Is(err, ErrNotPrimaryDevice):
+		return "Привязывать устройства можно только с основного: сделайте это устройство основным"
+	case errors.Is(err, ErrLinkOff):
+		return "Привязка устройств здесь недоступна"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):
 		return ReadOnlyDeviceText
 	case errors.Is(err, ErrBadProfile):

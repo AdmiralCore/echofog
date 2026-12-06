@@ -18,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/access"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
@@ -126,6 +127,8 @@ type Config struct {
 	// Groups is the register of the groups this node is in; the conversation engine is built with its
 	// rules (Rules, Conv, Members, SharedGroups). Nil turns the group calls off.
 	Groups *GroupBook
+	// LinkChannel is where a device being linked and this one meet (devlink); nil turns LinkScan off.
+	LinkChannel devlink.Channel
 	// Voice is the live roster of the voice rooms; nil turns GroupVoice off.
 	Voice VoiceRooms
 	// States tells the delivery state of the own messages; nil leaves them without one.
@@ -240,7 +243,8 @@ type App struct {
 	drmu      sync.Mutex                      // the drafts (drafts.go)
 	svn       int
 	svCounted bool
-	seen      seenSet // messages already told as new
+	seen      seenSet   // messages already told as new
+	lk        linkState // the device being linked (devicelink.go)
 }
 
 // New creates an App.

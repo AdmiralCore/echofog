@@ -145,34 +145,9 @@ func (a *App) ExportAccount(ctx context.Context, path, password string) error {
 	if password == "" {
 		return ErrAccountPassword
 	}
-	doc := &accountDoc{V: accVersion, Account: a.selfHex(), At: a.cfg.Clock.Now().Unix()}
-	own := a.ownProfile()
-	doc.Name, doc.Avatar = own.Name, own.Avatar
-	cs, err := a.Contacts()
+	doc, err := a.accountDocument(ctx)
 	if err != nil {
 		return err
-	}
-	for _, c := range cs {
-		doc.Contact = append(doc.Contact, accountContact{Node: c.Node, Device: c.Device, Alias: c.Alias, Added: c.Added.Unix()})
-	}
-	if a.cfg.Prefs != nil {
-		doc.Rules = a.cfg.Prefs.ExportRules()
-	}
-	if a.cfg.Groups != nil {
-		gs, err := a.Groups()
-		if err != nil && !errors.Is(err, ErrChatOff) {
-			return err
-		}
-		for _, g := range gs {
-			if g.Pending {
-				continue
-			}
-			sp := AccountSpace{ID: g.ID, Title: g.Title}
-			if link, err := a.accountInvite(ctx, g.ID); err == nil {
-				sp.Invite = link
-			}
-			doc.Spaces = append(doc.Spaces, sp)
-		}
 	}
 	sealed, err := sealAccount(doc, password)
 	if err != nil {
@@ -187,6 +162,40 @@ func (a *App) ExportAccount(ctx context.Context, path, password string) error {
 		return err
 	}
 	return nil
+}
+
+// accountDocument collects what a copy of the account holds.
+func (a *App) accountDocument(ctx context.Context) (*accountDoc, error) {
+	doc := &accountDoc{V: accVersion, Account: a.selfHex(), At: a.cfg.Clock.Now().Unix()}
+	own := a.ownProfile()
+	doc.Name, doc.Avatar = own.Name, own.Avatar
+	cs, err := a.Contacts()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cs {
+		doc.Contact = append(doc.Contact, accountContact{Node: c.Node, Device: c.Device, Alias: c.Alias, Added: c.Added.Unix()})
+	}
+	if a.cfg.Prefs != nil {
+		doc.Rules = a.cfg.Prefs.ExportRules()
+	}
+	if a.cfg.Groups != nil {
+		gs, err := a.Groups()
+		if err != nil && !errors.Is(err, ErrChatOff) {
+			return nil, err
+		}
+		for _, g := range gs {
+			if g.Pending {
+				continue
+			}
+			sp := AccountSpace{ID: g.ID, Title: g.Title}
+			if link, err := a.accountInvite(ctx, g.ID); err == nil {
+				sp.Invite = link
+			}
+			doc.Spaces = append(doc.Spaces, sp)
+		}
+	}
+	return doc, nil
 }
 
 // accountInvite is the way back into a space: an invitation of the longest term, as a group file makes one, or the
@@ -224,6 +233,12 @@ func (a *App) ImportAccountFile(ctx context.Context, path, password string) (Acc
 	if err != nil {
 		return res, err
 	}
+	return a.applyAccount(ctx, doc)
+}
+
+// applyAccount takes what a copy holds into this account; a copy of another account is refused.
+func (a *App) applyAccount(ctx context.Context, doc *accountDoc) (AccountImport, error) {
+	var res AccountImport
 	if !strings.EqualFold(doc.Account, a.selfHex()) {
 		return res, ErrAccountOther
 	}
@@ -321,4 +336,23 @@ func (a *App) ImportAccount(ctx context.Context, path, password string) (Account
 		}(res.Spaces)
 	}
 	return res, nil
+}
+
+// AccountCopyPlain is a copy of the account as bytes in memory, not sealed: it goes only through the sealed channel of
+// a device link (LINK), never to a file.
+func (a *App) AccountCopyPlain(ctx context.Context) ([]byte, error) {
+	doc, err := a.accountDocument(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(doc)
+}
+
+// ApplyAccountCopyPlain takes a copy made by AccountCopyPlain in, as ImportAccountFile does a file.
+func (a *App) ApplyAccountCopyPlain(ctx context.Context, raw []byte) (AccountImport, error) {
+	var doc accountDoc
+	if len(raw) > accMaxPlain || json.Unmarshal(raw, &doc) != nil || doc.V != accVersion || len(doc.Spaces) > accMaxSpaces {
+		return AccountImport{}, ErrAccountFile
+	}
+	return a.applyAccount(ctx, &doc)
 }
