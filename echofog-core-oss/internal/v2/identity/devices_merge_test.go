@@ -138,3 +138,40 @@ func TestRenewingKeepsTheDevicesAndRaisesTheNumber(t *testing.T) {
 		t.Fatalf("renewed %+v", renewed.Env)
 	}
 }
+
+// The rule of who writes, at its edges: a list that names no primary device lets every listed device write (nobody is
+// ahead of another), and a device that is not in the list never writes.
+func TestWhoWritesAtTheEdgesOfTheList(t *testing.T) {
+	a := mustAccount(t)
+	d1, d2, out := mustDevice(t), mustDevice(t), mustDevice(t)
+	now := time.Unix(1_700_000_000, 0)
+	raw, err := a.SealDeviceList(1, uint64(now.Add(identity.DeviceListLifetime).Unix()), []identity.DeviceEntry{
+		{Key: d1.Public(), Added: now}, {Key: d2.Public(), Added: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl := verify(t, raw, now)
+	for _, d := range []*identity.Device{d1, d2} {
+		if r := identity.DeviceRole(dl, d.Public()); !r.Listed || r.Primary || !r.Writer {
+			t.Fatalf("a listed device of a list without a primary one: %+v", r)
+		}
+	}
+	if r := identity.DeviceRole(dl, out.Public()); r.Listed || r.Writer || r.Primary {
+		t.Fatalf("a device outside the list: %+v", r)
+	}
+	// with a primary one named, only that one writes
+	raw, err = a.SealDeviceList(2, uint64(now.Add(identity.DeviceListLifetime).Unix()), []identity.DeviceEntry{
+		{Key: d1.Public(), Added: now, Primary: true}, {Key: d2.Public(), Added: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl = verify(t, raw, now)
+	if r := identity.DeviceRole(dl, d2.Public()); r.Writer {
+		t.Fatalf("a second device beside a named primary one writes: %+v", r)
+	}
+	if r := identity.DeviceRole(dl, d1.Public()); !r.Writer || !r.Primary {
+		t.Fatalf("the primary one: %+v", r)
+	}
+}

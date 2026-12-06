@@ -216,6 +216,8 @@ func UserMessage(err error) string {
 	}
 	var timeout *convlog.TimeoutError
 	switch {
+	case errors.Is(err, node.ErrNotCaughtUp):
+		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):
 		return ReadOnlyDeviceText
 	case errors.Is(err, ErrBadProfile):

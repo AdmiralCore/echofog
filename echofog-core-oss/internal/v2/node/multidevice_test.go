@@ -1,6 +1,7 @@
 package node_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -78,7 +79,15 @@ func TestTwoDevicesOfOnePhraseShareTheListAndOnlyOneWrites(t *testing.T) {
 		t.Fatalf("the first device re-signed the list (seq %d, not %d)", got, both.Env.Seq)
 	}
 
+	// a device that has not caught up with the primary one cannot take its place
+	if err := b.rt.MakeDevicePrimary(); !errors.Is(err, node.ErrNotCaughtUp) {
+		t.Fatalf("the switch without a caught-up log: %v", err)
+	}
+	if r := b.rt.DeviceRole(); r.Writer || r.Primary {
+		t.Fatalf("a refused switch changed the role: %+v", r)
+	}
 	// the person makes the second device the main one
+	b.rt.SetCaughtUpCheck(func() bool { return true })
 	if err := b.rt.MakeDevicePrimary(); err != nil {
 		t.Fatal(err)
 	}

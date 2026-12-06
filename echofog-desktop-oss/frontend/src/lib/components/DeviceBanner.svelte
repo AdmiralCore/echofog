@@ -1,33 +1,20 @@
 <script>
   // "This account is already open on another device: here it is read-only." Shows only on a device that the core
-  // refuses to write from (MULTIDEVICE-1); the button signs the list where this device is the main one.
+  // refuses to write from (MULTIDEVICE-1). There is no button "make this device the main one" yet: switching before this
+  // device holds the history of the main one would fork the log (the core refuses it too, ErrNotCaughtUp); it comes
+  // with the sync of the other devices (MULTIDEVICE-SPEC-1, steps 4–5).
   import { onMount } from 'svelte';
   import { t } from '../i18n/index.js';
-  import { App, errText } from '../api.js';
+  import { App } from '../api.js';
   import { showDeviceBanner } from '../devicebanner.js';
 
   let state = null;
-  let busy = false;
-  let error = '';
 
   async function refresh() {
     try {
       state = await App.GetDeviceState();
     } catch {
       state = null;
-    }
-  }
-
-  async function makePrimary() {
-    busy = true;
-    error = '';
-    try {
-      await App.MakeDevicePrimary();
-      await refresh();
-    } catch (e) {
-      error = errText(e);
-    } finally {
-      busy = false;
     }
   }
 
@@ -41,8 +28,6 @@
 {#if showDeviceBanner(state)}
   <div class="device" role="status">
     <p class="small grow">{$t('devices.readOnly')}</p>
-    <button class="primary small" disabled={busy} on:click={makePrimary}>{$t('devices.makePrimary')}</button>
-    {#if error}<p class="error small">{error}</p>{/if}
   </div>
 {/if}
 

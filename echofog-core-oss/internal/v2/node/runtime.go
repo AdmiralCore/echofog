@@ -415,6 +415,7 @@ type Runtime struct {
 	dhtClient         *dht.Client
 	releaseM          *release.Manager
 	devList           ownDevices
+	caughtUp          atomic.Pointer[func() bool] // SetCaughtUpCheck
 	chat              *chat.Service
 	knownOnce         sync.Once
 	known             *chat.KnownDir

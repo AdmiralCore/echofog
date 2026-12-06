@@ -143,7 +143,17 @@ func (r *Runtime) DeviceRole() identity.Role {
 }
 
 // MakeDevicePrimary signs the device list anew with this device as the only primary one; the others stay listed.
+//
+// It refuses (ErrNotCaughtUp) while another device holds the primary role and this one cannot show that its copy of the log
+// has reached the head of that device: two devices that wrote under one account key would make two events of one
+// (author, seq). Nothing tells the head of another device before the sync of MULTIDEVICE-SPEC-1 steps 4–5, so until a check is
+// set (SetCaughtUpCheck) the switch is refused whenever the list names another primary device.
 func (r *Runtime) MakeDevicePrimary() error {
+	if role := r.DeviceRole(); role.Devices > 1 && !role.Primary {
+		if f := r.caughtUp.Load(); f == nil || !(*f)() {
+			return ErrNotCaughtUp
+		}
+	}
 	d := &r.devList
 	d.mu.Lock()
 	_, err := r.deviceListLocked(r.clock.Now(), true)
@@ -241,4 +251,16 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 		}
 	}
 	return raw, nil
+}
+
+// ErrNotCaughtUp refuses to make this device the primary one before its log has reached the head of the primary device.
+var ErrNotCaughtUp = errors.New("node: this device has not caught up with the primary device")
+
+// SetCaughtUpCheck sets the answer to "has this device's log reached the head of the primary device?"; nil removes it.
+func (r *Runtime) SetCaughtUpCheck(f func() bool) {
+	if f == nil {
+		r.caughtUp.Store(nil)
+		return
+	}
+	r.caughtUp.Store(&f)
 }
