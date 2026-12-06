@@ -66,6 +66,16 @@ in its own dialog first.
   `call.earpiece` answer `route` (`bluetooth`, `wired`, `earpiece`, `speaker`, or empty outside a call), the last two
   after moving the sound. There is no request that accepts or starts a call. Events of the host: `call:accept` (ask
   for `call.accepted`) and `call:hangup` (the user ended the call outside the page: leave it).
+- Voice messages: `ChatSendVoice`, `ChatVoiceClip`, `SetVoiceAutoDownload`. The page records with the web view's
+  microphone, but the microphone has its own path in the host, apart from the calls' gate: the page first asks
+  `voice.arm`, and the host answers `{ok}` only while a finger is on the window or left it less than two seconds ago
+  (the page cannot make a touch), asks the system for the microphone at that moment if the app has none, and shows
+  its own bar over the page while the recording is armed. The web view's question about the microphone is then
+  answered once, to the app's own page, for the microphone alone; a question that comes with nothing armed is the
+  calls'. `voice.done` ends the recording. When the app leaves the front the page gets the event `voice:stop` and
+  drops the recording unsent; a page that does not end it within a second and a half is loaded anew. An armed press
+  nobody uses ends in ten seconds, a recording in five and a half minutes. Errors of `voice.arm`: `gesture`,
+  `denied`, `busy`.
 - Own profile: `SetOwnProfile`, `AllowContactFromSpaces`, `SetAllowContactFromSpaces`* (turning it on),
   `AddContactFromSpace`*. The picture comes through the host request `avatar.pick`: the host opens the
   system's picker and answers `{data}` (base64 of a PNG, JPEG or WebP of at most 8 MB), `{cancelled}` or

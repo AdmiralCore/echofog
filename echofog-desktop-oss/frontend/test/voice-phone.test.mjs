@@ -76,7 +76,7 @@ test('the names of a voice message are on the phone, not written down as lacking
   const lacking = new Set(Object.values(NAMES_NOT_ON_PHONE).flat());
   for (const n of ['ChatSendVoice', 'ChatVoiceClip', 'SetVoiceAutoDownload']) assert.ok(!lacking.has(n), n);
   const dir = new URL('../../../echofog-core-oss/mobile/', import.meta.url);
-  const text = ['screens_chat.go', 'screens_spaces.go', 'screens_settings.go', 'screens.go']
+  const text = ['screens_desktop.go', 'screens_spaces.go']
     .map((f) => { try { return readFileSync(new URL(f, dir), 'utf8'); } catch (_) { return ''; } }).join('\n');
   for (const n of ['ChatSendVoice', 'ChatVoiceClip', 'SetVoiceAutoDownload']) assert.match(text, new RegExp(`"${n}":`), n);
 });
@@ -84,5 +84,5 @@ test('the names of a voice message are on the phone, not written down as lacking
 test('the bridge gives the page the voice requests of the host', () => {
   const bridge = readFileSync(new URL('../src/lib/android/bridge.js', import.meta.url), 'utf8');
   assert.match(bridge, /voice: \{[\s\S]*arm: \(\) => ask\('voice\.arm'\)[\s\S]*done: \(\) => ask\('voice\.done'\)/);
-  assert.match(bridge, /on\('voice:stop'/);
+  assert.match(bridge, /EventsOnMultiple\('voice:stop'/);
 });

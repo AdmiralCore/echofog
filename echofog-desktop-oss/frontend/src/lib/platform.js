@@ -101,12 +101,12 @@ export const NAMES_NOT_ON_PHONE = split({
   later:
     'ChatVoiceRoster GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
     'AchievementsHidden AddRelay BuildDevReport ' +
-    'ChatAchievements ChatSendVoice ChatVoiceClip ChatWrapped ClearMediaCache ' +
+    'ChatAchievements ChatWrapped ClearMediaCache ' +
     'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText PickFiles SendPickedAlbum ' +
     'GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
     'RotateAccessSecret SaveConnectionReport SetAccessMode SetAchievementsHidden ' +
     'SetAutoDownload SetBootstrapNodeEnabled SetMediaLimit ' +
-    'SetRelaySettings SetSettings SetVoiceAutoDownload SetWrappedHidden ShowDevReport ' +
+    'SetRelaySettings SetSettings SetWrappedHidden ShowDevReport ' +
     'TransferPicture WrappedHidden',
 });
 
