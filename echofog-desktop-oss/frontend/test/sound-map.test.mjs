@@ -76,3 +76,32 @@ test('a WAV file: RIFF, 16-bit mono at the rate, the length of the data', () => 
   assert.equal(b.readUInt16LE(34), 16);
   assert.equal(b.readUInt32LE(40), b.length - 44);
 });
+
+test('a click is told apart: a switch by its state, a tab, a window that opens or closes, a plain button', async () => {
+  const { clickEventOf } = await import('../src/lib/soundMap.js');
+  assert.equal(clickEventOf({ role: 'switch', checked: 'false' }), 'ui.switch.on');
+  assert.equal(clickEventOf({ role: 'switch', checked: 'true' }), 'ui.switch.off');
+  assert.equal(clickEventOf({ role: 'tab' }), 'ui.tab');
+  assert.equal(clickEventOf({ inTabs: true }), 'ui.tab');
+  assert.equal(clickEventOf({ inNav: true }), 'ui.tab');
+  assert.equal(clickEventOf({ haspopup: 'dialog' }), 'ui.dialog.open');
+  assert.equal(clickEventOf({ expanded: 'false' }), 'ui.dialog.open');
+  assert.equal(clickEventOf({ expanded: 'true' }), 'ui.dialog.close');
+  assert.equal(clickEventOf({ label: 'Закрыть' }), 'ui.dialog.close');
+  assert.equal(clickEventOf({ label: 'Close' }), 'ui.dialog.close');
+  assert.equal(clickEventOf({ label: 'Отправить' }), 'ui.button');
+  assert.equal(clickEventOf({}), 'ui.button');
+});
+
+test('the settings carry the switches of clicks and of the ring, and the player asks the map', () => {
+  const s = src('sounds.js');
+  assert.match(s, /clicks: v\.clicks !== false/);
+  assert.match(s, /ringtone: v\.ringtone !== false/);
+  assert.match(s, /allowed\(name, s\)/);
+  const settings = src('views/Settings.svelte');
+  assert.match(settings, /bind:checked=\{\$soundSettings\.clicks\}/);
+  assert.match(settings, /bind:checked=\{\$soundSettings\.ringtone\}/);
+  const i18n = readFileSync(new URL('../src/lib/i18n/ns/settings.js', import.meta.url), 'utf8');
+  assert.match(i18n, /'settings\.soundClicks'/);
+  assert.match(i18n, /'settings\.soundRing'/);
+});
