@@ -40,6 +40,8 @@ type Entry struct {
 	dir string
 	// deliver serialises the delivery of such a list.
 	deliver *sync.Mutex
+	// retry keeps the pauses of the entries of the user that have no session (RetryEntries).
+	retry entryRetrier
 }
 
 // EntryConfig is what a host gives to NewEntry. Any part may be missing (a facade that has not
@@ -150,17 +152,18 @@ func (e *Entry) KeeperConfig(log *slog.Logger, onChange func(LinkStatus), option
 
 func (e *Entry) keeperConfig(log *slog.Logger, onChange func(LinkStatus), probe NetProbe) KeeperConfig {
 	return KeeperConfig{
-		log:         log,
-		now:         e.rt.Clock().Now,
-		probe:       probe,
-		sessions:    e.rt.LiveCount,
-		background:  e.rt.Background,
-		dialCards:   e.DialCards,
-		dialEntries: e.DialEntries,
-		hasRoute:    e.HasRoute,
-		onChange:    onChange,
-		beginRun:    e.rt.BeginDialRun,
-		entryRetry:  e.rt.FirstEntryRetry,
+		log:          log,
+		now:          e.rt.Clock().Now,
+		probe:        probe,
+		sessions:     e.rt.LiveCount,
+		background:   e.rt.Background,
+		dialCards:    e.DialCards,
+		dialEntries:  e.DialEntries,
+		retryEntries: e.RetryEntries,
+		hasRoute:     e.HasRoute,
+		onChange:     onChange,
+		beginRun:     e.rt.BeginDialRun,
+		entryRetry:   e.rt.FirstEntryRetry,
 		networkChanged: func(c context.Context) error {
 			return e.rt.NetworkChanged(c, v2node.DialOpt{})
 		},

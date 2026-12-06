@@ -233,6 +233,10 @@ type KeeperConfig struct {
 	// entryRetry is how long until a listed entry may be tried again while the node never had a
 	// session (v2node.Runtime.FirstEntryRetry). The keeper dials then, outside its pause and budget.
 	entryRetry func() (time.Duration, bool)
+	// retryEntries dials again an entry of the user that has no session while the node has others: its
+	// own pauses, outside the budget of the runs. It is called on a step with a session and a network.
+	// Nil: none.
+	retryEntries func(ctx context.Context, now time.Time)
 	// entrySession is the rule of a phone (E19-2, Р4): the keeper wants a session with the entry node,
 	// not any session. It says whether an entry node is named and whether a session with it lives, and
 	// gives the channel of that session's end. Nil: any session will do, as on the desktop.
@@ -361,7 +365,9 @@ type Keeper struct {
 	backoff time.Duration
 	next    time.Time
 	running bool
-	logged  string
+	// retrying is set while a retryEntries call is in flight: one at a time.
+	retrying bool
+	logged   string
 	// attempts are the start times of the dial runs, pruned to the last minute.
 	attempts []time.Time
 	// work counts the goroutines the keeper starts: the watcher, the dial runs and the
@@ -596,7 +602,36 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 	}
 	if dial {
 		k.beginDial(ctx)
+		return
 	}
+	if have && up && background != v2node.BackgroundSuspended && k.cfg.retryEntries != nil {
+		k.retryListed(ctx, now)
+	}
+}
+
+// retryListed lets the entries of the user that have no session be dialed again, one call at a time:
+// an entry that failed once is not forgotten while another node keeps the keeper content.
+func (k *Keeper) retryListed(ctx context.Context, now time.Time) {
+	k.mu.Lock()
+	if k.retrying {
+		k.mu.Unlock()
+		return
+	}
+	k.retrying = true
+	k.mu.Unlock()
+	call := func() {
+		defer func() {
+			k.mu.Lock()
+			k.retrying = false
+			k.mu.Unlock()
+		}()
+		k.cfg.retryEntries(ctx, now)
+	}
+	if k.cfg.syncDial {
+		call()
+		return
+	}
+	k.run(call)
 }
 
 func (k *Keeper) beginDial(ctx context.Context) {
