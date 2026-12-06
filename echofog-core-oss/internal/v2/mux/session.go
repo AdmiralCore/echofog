@@ -66,6 +66,10 @@ type Timers struct {
 	// PONG stays max(PongMin, 3 × RTT).
 	CallProbe time.Duration
 	CallTick  time.Duration
+	// RelayCallProbe is the same for the active relay path datagrams go on: a relay that hangs
+	// closes nothing, and a call must be on another one within three seconds (1 s). It is longer
+	// than CallProbe: here a mistake costs a new circuit.
+	RelayCallProbe time.Duration
 }
 
 // Idle-padding quiet windows (wire.md §6.4, §9). A padding train every half a second for hours is
@@ -104,6 +108,7 @@ func (t *Timers) fill() {
 	def(&t.LocalProbe, 1500*time.Millisecond)
 	def(&t.CallProbe, 500*time.Millisecond)
 	def(&t.CallTick, 200*time.Millisecond)
+	def(&t.RelayCallProbe, time.Second)
 }
 
 // Config configures a session.
@@ -1374,11 +1379,18 @@ func (s *Session) callOnDirectLocked(p *path, now time.Time) bool {
 	return p.kind == PathDirect && !p.isDead() && now.Sub(time.Unix(0, p.lastDgram.Load())) < callMedia && s.healthyRelayLocked()
 }
 
-func (s *Session) callOnDirect(now time.Time) bool {
+// callOnRelayLocked says whether p is the active path, through a relay, and datagrams go on it now.
+// s.mu is held.
+func (s *Session) callOnRelayLocked(p *path, now time.Time) bool {
+	return p.kind == PathRelay && p == s.active && !p.isDead() && now.Sub(time.Unix(0, p.lastDgram.Load())) < callMedia
+}
+
+// callGoing says whether a call is on a path whose death has to be noticed soon.
+func (s *Session) callGoing(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, p := range s.paths {
-		if s.callOnDirectLocked(p, now) {
+		if s.callOnDirectLocked(p, now) || s.callOnRelayLocked(p, now) {
 			return true
 		}
 	}
@@ -1396,7 +1408,7 @@ func (s *Session) tickLoop() {
 		}
 		s.tick(time.Now())
 		every := s.cfg.Timers.Tick
-		if s.callOnDirect(time.Now()) {
+		if s.callGoing(time.Now()) {
 			every = min(every, s.cfg.Timers.CallTick)
 		}
 		t.Reset(jitterTick(every))
@@ -1456,6 +1468,9 @@ func (s *Session) tick(now time.Time) {
 		calling := s.callOnDirectLocked(p, now)
 		if calling {
 			probeAfter = min(probeAfter, tm.CallProbe)
+		}
+		if s.callOnRelayLocked(p, now) {
+			probeAfter = min(probeAfter, tm.RelayCallProbe)
 		}
 		pongDeadline := max(tm.PongMin, 3*p.rtt)
 		overdue, pinging := false, len(p.pings) > 0
