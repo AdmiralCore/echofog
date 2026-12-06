@@ -45,6 +45,13 @@ type mailWorld struct {
 	// sender that holds no card of that anchor
 	needCard  bool
 	cardKnown map[[32]byte]bool
+	// sessions: which members hold a session with which (from, to); nil: every one, or none, as live says. wired are the
+	// messages of the log sent over a session, handed over by deliver. held: the cards of anchors each member holds.
+	sessions             map[[2]int]bool
+	wired                []wired
+	held                 map[int]map[[32]byte][]byte
+	asks, answers, takes int
+	outsider             []byte // a key that is no member but that Dir knows
 	// down: nothing leaves this machine; skew: how far the clock of the anchor is from ours
 	down   bool
 	skew   time.Duration
@@ -112,18 +119,53 @@ func (p mailPost) SendMember(_ context.Context, to chat.MemberAddress, m *chatpb
 	return nil
 }
 
-type mailNet struct{ w *mailWorld }
+type wired struct {
+	from int
+	to   [32]byte
+	pm   *chatpb.PersonalMessageProto
+}
 
-func (n mailNet) Send(context.Context, [32]byte, *chatpb.PersonalMessageProto) error {
+type mailNet struct {
+	w    *mailWorld
+	from int
+}
+
+func (n mailNet) Send(_ context.Context, to [32]byte, pm *chatpb.PersonalMessageProto) error {
 	n.w.mu.Lock()
 	defer n.w.mu.Unlock()
 	n.w.direct++
+	if n.w.sessions != nil {
+		if s, err := convlog.DecodeSync(pm.GetConvSync()); err == nil {
+			if s.GetCardAsk() != nil {
+				n.w.asks++
+			}
+			if s.GetCardAnswer() != nil {
+				n.w.answers++
+			}
+		}
+		n.w.wired = append(n.w.wired, wired{n.from, to, pm})
+	}
 	return nil // no contact of the receiver: it never arrives
+}
+
+func (w *mailWorld) liveFor(i int, node [32]byte) bool {
+	if w.sessions == nil {
+		return w.live
+	}
+	for j, m := range w.ms {
+		if NodeOf(m.pub) == node {
+			return w.sessions[[2]int{i, j}]
+		}
+	}
+	return false
 }
 
 type mailDir struct{ w *mailWorld }
 
 func (d mailDir) Pub(_ context.Context, node [32]byte) ([32]byte, error) {
+	if len(d.w.outsider) == 32 && NodeOf([32]byte(d.w.outsider)) == node {
+		return [32]byte(d.w.outsider), nil
+	}
 	for _, m := range d.w.ms {
 		if NodeOf(m.pub) == node {
 			return m.pub, nil
@@ -136,6 +178,18 @@ func (d mailDir) Pub(_ context.Context, node [32]byte) ([32]byte, error) {
 func (w *mailWorld) deliver() {
 	for n := 0; n < 5000; n++ {
 		w.mu.Lock()
+		if len(w.wired) > 0 {
+			x := w.wired[0]
+			w.wired = w.wired[1:]
+			w.mu.Unlock()
+			for j, m := range w.ms {
+				if NodeOf(m.pub) == x.to && len(x.pm.GetConvSync()) > 0 {
+					m.eng.onSync(context.Background(), NodeOf(w.ms[x.from].pub), x.pm.GetConvSync())
+					_ = j
+				}
+			}
+			continue
+		}
 		if len(w.mail) == 0 {
 			w.mu.Unlock()
 			return
@@ -214,9 +268,23 @@ func newMailWorld(t *testing.T, n int) *mailWorld {
 			Devices: func(time.Time) ([]byte, error) { return tw.DeviceList(1, time.Now()) }}
 		m.eng, err = New(Config{
 			Pub: m.pub, Sign: tw.Account.Sign, Store: st.Store(fmt.Sprintf("v2/convlog/%d", i)), IDs: ids, Rules: rules{founder: founder},
-			Net: mailNet{w}, Dir: mailDir{w}, Now: w.clock, After: w.after,
+			Net: mailNet{w, i}, Dir: mailDir{w}, Now: w.clock, After: w.after,
 			Letters: mailPost{w, i}, Spawn: func(f func()) { f() },
-			Live:    func([32]byte) bool { return w.live },
+			Live:   func(n [32]byte) bool { return w.liveFor(i, n) },
+			CardOf: func(node [32]byte, _ []byte) []byte { w.mu.Lock(); defer w.mu.Unlock(); return w.held[i][node] },
+			TakeCard: func(env []byte, node [32]byte, _ []byte) bool {
+				w.mu.Lock()
+				defer w.mu.Unlock()
+				w.takes++
+				if string(env) != "X!" { // the card the owner signed; anything else does not verify
+					return false
+				}
+				if w.cardKnown == nil {
+					w.cardKnown = map[[32]byte]bool{}
+				}
+				w.cardKnown[node] = true
+				return true
+			},
 			Groups:  func(id convlog.ConvID) (convlog.Conv, bool) { return w.group, id == w.group.ID },
 			Members: func(convlog.Conv) [][32]byte { return pubs },
 			Joined:  func() []convlog.Conv { return []convlog.Conv{w.group} },

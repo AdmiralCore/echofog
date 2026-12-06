@@ -84,6 +84,11 @@ type Config struct {
 	Joined func() []convlog.Conv
 	// Spawn runs a piece of sending aside; nil: a goroutine.
 	Spawn func(f func())
+	// CardOf returns the signed card of the anchor (node, handshake key) that this node holds, as its owner signed it;
+	// nil: none. It is what a neighbour who asks is answered with (cardask.go).
+	CardOf func(node [32]byte, hs []byte) []byte
+	// TakeCard verifies the card an answer brought for the anchor (node, hs) and keeps it; false: it is refused.
+	TakeCard func(envelope []byte, node [32]byte, hs []byte) bool
 }
 
 // Engine moves the events of one account's conversation log.
