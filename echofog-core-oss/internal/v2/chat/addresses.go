@@ -448,3 +448,7 @@ func addressRequest() *chatpb.PersonalMessageProto {
 	_, _ = rand.Read(nonce) // crypto/rand does not fail
 	return &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: nonce}}}}
 }
+
+// MailDeviceKey is the key under which a MailDirectory keeps the queue a device of an account
+// announced, beside the one under the account (MULTIDEVICE-4).
+func MailDeviceKey(node, device [32]byte) [32]byte { return [32]byte{} }

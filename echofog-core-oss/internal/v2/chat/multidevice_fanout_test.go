@@ -1,0 +1,164 @@
+package chat
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/secret"
+)
+
+// secondDevice adds a device to the account of p: its own device key and store, the account key of p,
+// and a device list of both that every peer of the world reads.
+func (w *world) secondDevice(p *peer) *peer {
+	t := w.t
+	t.Helper()
+	dev, err := identity.NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dev.Destroy)
+	now := w.clock.Now()
+	raw, err := p.tw.Account.SealDeviceList(uint64(now.Unix())+1, uint64(now.Add(identity.DeviceListLifetime).Unix()), []identity.DeviceEntry{
+		{Key: p.tw.Device.Public(), Added: now, Primary: true},
+		{Key: dev.Public(), Added: now},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := make([]byte, 32)
+	copy(k, p.self.Account)
+	k[0] ^= 0x5a
+	q := &peer{w: w, tw: &identity.Throwaway{Account: p.tw.Account, Device: dev}, key: secret.New(k), dir: t.TempDir(), dl: dl,
+		status: map[[16]byte]State{}, delivered: map[[16]byte]int{},
+		self: Self{Node: p.self.Node, Device: dev.ID(), Account: p.self.Account, DeviceKey: dev.Public()}}
+	t.Cleanup(func() { q.close(); q.key.Destroy() })
+	q.open()
+	p.dl = dl
+	w.mu.Lock()
+	if w.more == nil {
+		w.more = map[[32]byte][]*peer{}
+	}
+	w.more[p.self.Node] = append(w.more[p.self.Node], q)
+	w.byDev[q.self.Device] = q
+	w.mu.Unlock()
+	return q
+}
+
+// twoDeviceWorld is a, who deposits into per-device queues kept in dir, and b1 and b2 of one account.
+func twoDeviceWorld(t *testing.T) (w *world, a, b1, b2 *peer, m *anchors, dir *MemMailDirectory) {
+	t.Helper()
+	w = newWorld(t)
+	dir = NewMemMailDirectory()
+	m = &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{}}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.MailDir, sc.Reach = m, dir, m }
+	a = w.newPeer()
+	w.tune = nil
+	b1 = w.newPeer()
+	b2 = w.secondDevice(b1)
+	far := time.Unix(1_900_000_000, 0)
+	_ = dir.Put(MailDeviceKey(b1.self.Node, b1.self.Device), MailTarget{Relay: [32]byte{1}, Queue: [16]byte{1}, NotAfter: far})
+	_ = dir.Put(MailDeviceKey(b1.self.Node, b2.self.Device), MailTarget{Relay: [32]byte{2}, Queue: [16]byte{2}, NotAfter: far})
+	return
+}
+
+// A message to an account of two devices reaches both: the online one at once, the one that is away
+// from its own queue when it is back; the sender is told "delivered" once.
+func TestAMessageReachesEveryDeviceOfTheAccount(t *testing.T) {
+	w, a, b1, b2, m, _ := twoDeviceWorld(t)
+	w.down[b2.self.Device] = true
+	id := w.send(a, b1, "to both")
+	w.tick(a)
+	a.svc.Wait()
+	if got := b1.texts(); len(got) != 1 || got[0] != "to both" {
+		t.Fatalf("the online device got %v", got)
+	}
+	if st, _ := a.svc.Status(id); st != StateDelivered {
+		t.Fatalf("status %v after the receipt of the online device", st)
+	}
+	if len(m.at(2)) != 1 {
+		t.Fatalf("%d envelopes in the queue of the device that is away", len(m.at(2)))
+	}
+	if len(m.at(1)) != 0 {
+		t.Fatal("the online device's queue got a copy of what it was handed directly")
+	}
+	// the device that was away comes back and reads its queue
+	if st := b2.svc.Receive(context.Background(), m.at(2)[0]); st != chatpb.StatusOK {
+		t.Fatalf("the offline device: %d", st)
+	}
+	if got := b2.texts(); len(got) != 1 || got[0] != "to both" {
+		t.Fatalf("the device that was away got %v", got)
+	}
+	w.later(a, time.Minute)
+	if n := a.delivered[id]; n != 1 {
+		t.Fatalf("the sender was told delivered %d times", n)
+	}
+}
+
+// With both devices away each queue holds the envelope of its own device, and only that one opens.
+func TestEachDeviceQueueHoldsTheEnvelopeOfItsDevice(t *testing.T) {
+	w, a, b1, b2, m, _ := twoDeviceWorld(t)
+	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
+	id := w.send(a, b1, "per device")
+	w.later(a, 0)
+	if len(m.at(1)) != 1 || len(m.at(2)) != 1 {
+		t.Fatalf("queues hold %d and %d envelopes, want one each", len(m.at(1)), len(m.at(2)))
+	}
+	if st, _ := a.svc.Status(id); st != StateMailbox {
+		t.Fatalf("status %v", st)
+	}
+	if st := b2.svc.Receive(context.Background(), m.at(1)[0]); st == chatpb.StatusOK {
+		t.Fatal("the second device opened the envelope of the first")
+	}
+	if st := b1.svc.Receive(context.Background(), m.at(1)[0]); st != chatpb.StatusOK {
+		t.Fatalf("the first device could not open its own envelope: %d", st)
+	}
+	if st := b2.svc.Receive(context.Background(), m.at(2)[0]); st != chatpb.StatusOK {
+		t.Fatalf("the second device could not open its own envelope: %d", st)
+	}
+}
+
+// One device without a queue of its own is not given the queue of another: its envelope waits.
+func TestADeviceWithoutAQueueIsNotGivenTheQueueOfAnother(t *testing.T) {
+	w, a, b1, b2, m, dir := twoDeviceWorld(t)
+	dir.Delete(MailDeviceKey(b1.self.Node, b2.self.Device))
+	_ = dir.Put(b1.self.Node, MailTarget{Relay: [32]byte{1}, Queue: [16]byte{1}, NotAfter: time.Unix(1_900_000_000, 0)})
+	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
+	w.send(a, b1, "no address for the second")
+	w.later(a, 0)
+	if len(m.at(1)) != 1 {
+		t.Fatalf("%d envelopes for the first device", len(m.at(1)))
+	}
+	if len(m.at(2)) != 0 {
+		t.Fatal("deposited for a device that has no queue")
+	}
+}
+
+// What a device announces is kept for the device, and the newest of the account stays as it was.
+func TestAnAnnouncedQueueIsKeptPerDevice(t *testing.T) {
+	w, a, b1, b2, _, dir := twoDeviceWorld(t)
+	exp := w.clock.Now().Add(48 * time.Hour)
+	if err := b2.svc.AnnounceQueue(a.self.Node, mailbox.QueueRef{Relay: [32]byte{7}, Queue: [16]byte{7}, Expires: exp}, nil); err != nil {
+		t.Fatal(err)
+	}
+	w.tick(b2)
+	b2.svc.Wait()
+	got, ok := dir.Get(MailDeviceKey(b2.self.Node, b2.self.Device))
+	if !ok || got.Queue != [16]byte{7} {
+		t.Fatalf("the queue of the device: %v %v", got, ok)
+	}
+	if _, ok := dir.Get(MailDeviceKey(b1.self.Node, b1.self.Device)); !ok {
+		t.Fatal("the queue of the other device was dropped")
+	}
+	if acct, ok := dir.Get(b2.self.Node); !ok || acct.Queue != [16]byte{7} {
+		t.Fatalf("the queue of the account: %v %v", acct, ok)
+	}
+}
