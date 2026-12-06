@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
@@ -108,7 +109,34 @@ func (r *Runtime) retryLetters() {
 }
 
 // AnchorCardOf is the signed card of the anchor (node, hs) as this node holds it, to be handed to a neighbour that asks.
-func (r *Runtime) AnchorCardOf(node [32]byte, hs []byte) []byte { return nil }
+func (r *Runtime) AnchorCardOf(node [32]byte, hs []byte) []byte {
+	if len(hs) != 32 {
+		return nil
+	}
+	c := cardOfListed(r.cardBook.LatestCards(0), SignedAnchor{Node: node, HS: [32]byte(hs)})
+	if c == nil || !anchorCard(c) {
+		return nil // only the public card of a server that keeps mail travels this way
+	}
+	return c.Env.Raw
+}
 
 // TakeAnchorCard keeps the card of the anchor (node, hs) a neighbour sent, if its signature holds.
-func (r *Runtime) TakeAnchorCard(envelope []byte, node [32]byte, hs []byte) bool { return false }
+func (r *Runtime) TakeAnchorCard(envelope []byte, node [32]byte, hs []byte) bool {
+	if len(hs) != 32 {
+		return false
+	}
+	return r.takeAnchorCard(envelope, SignedAnchor{Node: node, HS: [32]byte(hs)}) != nil
+}
+
+// takeAnchorCard verifies a card offered for the anchor named (the signature, the term, its node and key, a server that
+// keeps mail) and keeps it; nil: refused.
+func (r *Runtime) takeAnchorCard(envelope []byte, named SignedAnchor) *objects.Card {
+	if len(envelope) == 0 || len(envelope) > convlog.MaxAnchorCard {
+		return nil
+	}
+	got, err := objects.VerifyCard(envelope, r.clock.Now())
+	if err != nil || !anchorCard(got) || cardOfListed([]*objects.Card{got}, named) == nil || !r.keepMailboxCard(got) {
+		return nil
+	}
+	return got
+}
