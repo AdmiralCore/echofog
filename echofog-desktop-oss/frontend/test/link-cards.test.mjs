@@ -54,3 +54,12 @@ test('the button opens the link through the same window as "Open a link"', () =>
   openCard(c, (text) => seen.push(text));
   assert.deepEqual(seen, [contact]);
 });
+
+test('the long string is left out of the text a card stands for, the words stay', async () => {
+  const { withoutCardLinks } = await import('../src/lib/linkcards.js');
+  const g = 'echofog-group:2:' + data;
+  assert.equal(withoutCardLinks('join us: ' + g + ' please'), 'join us: please');
+  assert.equal(withoutCardLinks('see https://example.com/a#b'), 'see https://example.com/a#b', 'other links stay');
+  assert.equal(withoutCardLinks('join ' + g, false), 'join ' + g, 'a group card not on screen: the link stays');
+  assert.equal(withoutCardLinks('hello'), 'hello');
+});

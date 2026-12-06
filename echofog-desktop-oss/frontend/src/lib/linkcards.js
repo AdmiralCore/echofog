@@ -45,6 +45,23 @@ export function onlyLinks(text) {
   return w.length > 0 && w.every((x) => cardOfToken(x));
 }
 
+/** The text without the long strings the cards stand for: `withGroups` says the group cards are on screen. */
+export function withoutCardLinks(text, withGroups = true) {
+  const s = String(text || '');
+  if (!/echofog|fogroup|fogcontact1|#/i.test(s)) return s;
+  let changed = false;
+  const lines = s.split('\n').map((line) => {
+    const words = line.split(/[ \t]+/).filter((w) => {
+      const c = cardOfToken(w);
+      const drop = !!c && (withGroups || c.kind !== 'group');
+      if (drop) changed = true;
+      return !drop;
+    });
+    return changed ? words.join(' ') : line;
+  });
+  return changed ? lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() : s;
+}
+
 /** The button of a card: the same window as "Open a link", which asks before anything is done. */
 export function openCard(card, open = openLinkDialog) {
   open(card.link);

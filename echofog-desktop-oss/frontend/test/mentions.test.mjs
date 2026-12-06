@@ -97,6 +97,6 @@ test('the window carries the mentions from the field to the core and sets them o
   assert.match(read('stores/chats.js'), /App\.ChatSend\(openRef\(conv\), \{ text, replyTo, thread: threadRoot, metadata, mentions, mentionAll \}\)/);
   assert.match(read('views/Conversation.svelte'), /send\(outgoing, \{[^}]*mentions, mentionAll[^}]*\}\)/);
   assert.match(read('features/chat/ThreadPanel.svelte'), /send\(outgoing, \{[^}]*mentions, mentionAll[^}]*\}\)/);
-  assert.match(read('features/chat/MessageBubble.svelte'), /highlight\(linkify\(m\.text\), m, /);
+  assert.match(read('features/chat/MessageBubble.svelte'), /highlight\(linkify\(shownText\), m, /);
   assert.match(read('features/chat/ThreadPanel.svelte'), /highlight\(linkify\(c\.text\), c, /);
 });
