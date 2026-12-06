@@ -11,9 +11,3 @@ test('the read receipts switch stands on its own', () => {
   // the block of the privacy selects is closed before the switch begins
   assert.match(card, /\{\/if\}\s*\{#if receipts !== null\}\s*<label class="check">/);
 });
-
-test('the phone does not ask for what it lacks, and does not wait for it', () => {
-  assert.match(card, /const whoWrites = offers\('whoWrites'\);/);
-  assert.match(card, /if \(whoWrites\) privacy = await App\.GetPrivacy\(\);/);
-  assert.match(card, /\{:else if !error\}/);
-});

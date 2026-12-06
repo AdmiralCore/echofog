@@ -93,11 +93,10 @@
   async function setFromSpaces(on) {
     busy = 'save';
     error = '';
-    fromSpaces = on; // what the switch shows already
     try {
       await App.SetAllowContactFromSpaces(on);
+      fromSpaces = on;
     } catch (err) {
-      fromSpaces = !on; // refused, also by the user in the phone's question
       error = errText(err);
     } finally {
       busy = '';
@@ -175,7 +174,13 @@
 
   {#if privacy}
     {#if $isV2 && fromSpaces !== null}
-      <Toggle label={$t('settings.allowFromSpaces')} hint={$t('settings.allowFromSpacesHint')} checked={fromSpaces} on:change={(e) => setFromSpaces(e.detail)} />
+      <div class="card-head">
+        <div class="grow">
+          <p>{$t('settings.allowFromSpaces')}</p>
+          <p class="small faint">{$t('settings.allowFromSpacesHint')}</p>
+        </div>
+        <Toggle label={$t('settings.allowFromSpaces')} checked={fromSpaces} on:change={(e) => setFromSpaces(e.detail)} />
+      </div>
     {/if}
 
     <div class="sub">
