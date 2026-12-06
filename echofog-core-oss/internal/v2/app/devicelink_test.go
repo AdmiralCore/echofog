@@ -1,15 +1,19 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"google.golang.org/protobuf/proto"
 )
 
 // MULTIDEVICE-2-LINK: the main device links a new one.
@@ -23,6 +27,12 @@ func (f *fakeRuntime) DeviceRole() identity.Role {
 	return *f.role
 }
 func (f *fakeRuntime) MakeDevicePrimary() error { return nil }
+func (f *fakeRuntime) OfferLink(account [32]byte, _ *chatpb.LinkIntro) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.offered = append(f.offered, account)
+	return nil
+}
 func (f *fakeRuntime) AddLinkedDevice(key []byte) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -142,5 +152,33 @@ func TestAnExpiredInvitationAndASecondDeviceLinkNothing(t *testing.T) {
 	fresh, _ := devlink.Begin([]byte("k"), now)
 	if _, err := alice.app.LinkScan(fresh.Invitation().String()); !errors.Is(err, app.ErrNotPrimaryDevice) {
 		t.Fatalf("a read-only device linked: %v", err)
+	}
+}
+
+// An invitation that names a guest node whose link is not a valid one is refused: nothing is taken in, nothing is written.
+func TestAGuestInvitationWithABadLinkIsRefused(t *testing.T) {
+	w, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { return []byte("the root of the tree"), nil })
+	alice.app.SetChatForTest(&gPort{w: alice.world, self: alice.node})
+	now := alice.world.clk.Now()
+	intro, err := proto.Marshal(&chatpb.LinkIntro{Devices: []byte("devices")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, _ := devlink.Begin([]byte("k"), now)
+	pending.SetGuest(bytes.Repeat([]byte{0x42}, 32), intro)
+	if _, err := alice.app.LinkScan(pending.Invitation().String()); !errors.Is(err, devlink.ErrInvite) {
+		t.Fatalf("a bad link of the guest: %v", err)
+	}
+	if len(alice.rig.rt.offered) != 0 {
+		t.Fatal("a bad link was taken in")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, l := range w.sentLog {
+		if strings.HasPrefix(l.pm.GetText(), "fogl1|") {
+			t.Fatal("a letter went out")
+		}
 	}
 }

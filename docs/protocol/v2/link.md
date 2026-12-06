@@ -26,6 +26,12 @@ the channel carries only names derived from the nonce and sealed blobs.
   per invitation. A package that is not sealed for this invitation, or was changed, does not open.
 - **After.** The new device starts as a device that only reads (MULTIDEVICE-1) until `lane` exists (MULTIDEVICE-SPEC-1 step 5);
   the person can make it the primary one. The phrase stays the fallback way to bring an account to a device.
-- **Not in this version:** the channel (a guest node of the new device that reaches the main device through the entry servers,
-  and its profile from `root`) is MULTIDEVICE-2B; the code and the tests use a channel interface. The new device must tell
-  the person "this device gets full access to the account" before it shows the invitation.
+- **Channel.** The new device has no account yet, so before it shows the invitation it starts a **guest node**: a node with a
+  throwaway account, held in memory, that reaches the entry servers like any new node and opens a link queue (a chat/2 `LinkIntro`
+  of its own). The invitation then also carries `a` (the node ID of the guest) and `g` (that `LinkIntro`, base64url). The main
+  device takes the link in and writes to the guest in **letters** of chat/2: the text of a letter is
+  `fogl1|<name>|<i>/<n>|<base64 chunk>`, at most 3000 characters of chunk; a blob over 512 KB is refused (a copy of the account that
+  does not fit is left out of the package; the account and the list still go). The guest puts letters together (first blob under a
+  name stays) and runs the same steps on it. The guest lives at most twice the term of the invitation; it is stopped, and its
+  throwaway key wiped, when the package is taken or the time is over; then the real node of the account starts.
+- **Not in this version:** the creation of the profile of the new device from `root` (2B-2) and the screens (2B-3).

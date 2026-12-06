@@ -28,12 +28,17 @@ import (
 const (
 	// Term is how long an invitation lives.
 	Term = 2 * time.Minute
+	// GuestLife is how long the guest node of a new device lives at most: the term of the invitation, then as long again for the
+	// package. After that (or at once when the package is taken) the host stops it and wipes its throwaway key.
+	GuestLife = 2 * Term
 	// Scheme starts an invitation string.
 	Scheme = "echofog://link/1"
 
 	nonceLen   = 16
 	maxPackage = 32 << 20
 	maxSeen    = 256
+	// maxInviteText bounds the text of a QR: the guest link of a node is a few hundred bytes.
+	maxInviteText = 8192
 )
 
 var (
@@ -68,6 +73,10 @@ type Invitation struct {
 	Eph    []byte // X25519 public key made for this one linking
 	Nonce  [nonceLen]byte
 	Expiry time.Time
+	// GuestAccount and GuestIntro say where the main device writes to the new device before it has an account: the node ID of
+	// its guest node and the link (chat LinkIntro) of that node. Both empty: the channel is given to Scan by other means.
+	GuestAccount []byte
+	GuestIntro   []byte
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -79,6 +88,10 @@ func (i Invitation) String() string {
 	q.Set("k", b64(i.Eph))
 	q.Set("n", b64(i.Nonce[:]))
 	q.Set("e", strconv.FormatInt(i.Expiry.Unix(), 10))
+	if len(i.GuestIntro) > 0 {
+		q.Set("a", b64(i.GuestAccount))
+		q.Set("g", b64(i.GuestIntro))
+	}
 	return Scheme + "?" + q.Encode()
 }
 
@@ -86,7 +99,7 @@ func (i Invitation) String() string {
 func ParseInvitation(s string) (Invitation, error) {
 	var inv Invitation
 	u, err := url.Parse(s)
-	if err != nil || len(s) > 512 || s[:min(len(s), len(Scheme))] != Scheme {
+	if err != nil || len(s) > maxInviteText || s[:min(len(s), len(Scheme))] != Scheme {
 		return inv, ErrInvite
 	}
 	q := u.Query()
@@ -101,6 +114,14 @@ func ParseInvitation(s string) (Invitation, error) {
 		return inv, ErrInvite
 	}
 	inv.Device, inv.Eph, inv.Expiry = dev, eph, time.Unix(exp, 0)
+	if g := q.Get("g"); g != "" {
+		acc, e1 := base64.RawURLEncoding.DecodeString(q.Get("a"))
+		gi, e2 := base64.RawURLEncoding.DecodeString(g)
+		if e1 != nil || e2 != nil || len(acc) != 32 || len(gi) == 0 {
+			return Invitation{}, ErrInvite
+		}
+		inv.GuestAccount, inv.GuestIntro = acc, gi
+	}
 	copy(inv.Nonce[:], n)
 	return inv, nil
 }
@@ -377,4 +398,12 @@ func (a *Approval) Send(ch Channel, p *Package, confirmed bool, now time.Time) e
 	}
 	a.sent = true
 	return nil
+}
+
+// SetGuest names the guest node of the new device in the invitation (before it is shown): the main device writes to it.
+func (p *Pending) SetGuest(account, intro []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.inv.GuestAccount = append([]byte(nil), account...)
+	p.inv.GuestIntro = append([]byte(nil), intro...)
 }

@@ -106,8 +106,9 @@ type fakeRuntime struct {
 	rotated  int
 	routes   map[node.DeviceID]node.RouteReport
 	// the device list of the account (devicelink_test.go); nil role: a lone device that writes
-	role   *identity.Role
-	linked [][]byte
+	role    *identity.Role
+	linked  [][]byte
+	offered [][32]byte
 }
 
 func (f *fakeRuntime) Start(context.Context) error {

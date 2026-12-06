@@ -58,3 +58,6 @@ func (a *App) SetLinkChannelForTest(ch devlink.Channel) { a.cfg.LinkChannel = ch
 
 // SetLinkRootForTest sets where the device link takes the root of the key tree from.
 func (a *App) SetLinkRootForTest(f func() ([]byte, error)) { a.cfg.LinkRoot = f }
+
+// SetChatForTest sets the chat the app sends letters with.
+func (a *App) SetChatForTest(c Chat) { a.cfg.Chat = c }
