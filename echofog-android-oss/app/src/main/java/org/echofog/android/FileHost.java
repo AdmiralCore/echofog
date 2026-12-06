@@ -32,6 +32,9 @@ final class FileHost {
     static final int SAVE = 4102;
     static final int PICK_MANY = 4103;
     static final int SAVE_TEXT = 4104;
+    static final int PICK_ACCOUNT = 4105;
+    /** The most a copy of an account may weigh: the core reads no more. */
+    static final long ACCOUNT_LIMIT = 16L << 20;
     private static final int MAX_ALBUM = 10;
 
     private final Activity activity;
@@ -45,6 +48,7 @@ final class FileHost {
     private String saving; // the file to keep, while the system's dialog for the place is shown
     private AlertDialog asked;
     private String exportName; // the log or the report made for keeping or sharing, while the choice is shown
+    private boolean dropSaved; // the file kept is a copy of the account: it is deleted when the keeping is over
 
     FileHost(Activity activity, Executor work, Bridge.Core core) {
         this.activity = activity;
@@ -213,6 +217,104 @@ final class FileHost {
         }
     }
 
+    private static final java.util.regex.Pattern ACCOUNT_NAME =
+            java.util.regex.Pattern.compile("echofog-account-[0-9-]{17}\\.fogacc");
+
+    /**
+     * A copy of the account kept where the user chooses: the core makes the file under the password (a JSON string
+     * literal as the page wrote it), the system's dialog asks for the place, the bytes are written there and the file of
+     * the app is deleted. Called on the main thread.
+     */
+    void saveAccount(String passwordLiteral, Bridge.Pick pick) {
+        if (busy()) {
+            pick.no(text(R.string.file_busy));
+            return;
+        }
+        String password;
+        try {
+            password = new JSONArray("[" + passwordLiteral + "]").getString(0);
+        } catch (Exception e) {
+            pick.no(text(R.string.export_failed));
+            return;
+        }
+        picking = pick;
+        try {
+            work.execute(() -> {
+                JSONObject where;
+                try {
+                    where = new JSONObject(core.call("account_export", new JSONObject().put("password", password).toString()));
+                } catch (Exception e) {
+                    activity.runOnUiThread(() -> end().no(text(R.string.export_failed)));
+                    return;
+                }
+                activity.runOnUiThread(() -> keepAccount(where));
+            });
+        } catch (RejectedExecutionException e) {
+            end().no(text(R.string.file_busy));
+        }
+    }
+
+    private void keepAccount(JSONObject where) {
+        String path = where.optString("path");
+        String name = where.optString("name");
+        if (path.isEmpty() || !ACCOUNT_NAME.matcher(name).matches()) {
+            end().no(text(R.string.export_failed));
+            return;
+        }
+        saving = path;
+        exportName = name;
+        dropSaved = true;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, name);
+        try {
+            activity.startActivityForResult(intent, SAVE);
+        } catch (ActivityNotFoundException e) {
+            end().no(text(R.string.file_no_picker));
+        }
+    }
+
+    /**
+     * A copy of an account chosen with the system's picker: copied into the outbox (no more than a copy may weigh) and
+     * answered by its name there. Called on the main thread.
+     */
+    void pickAccount(Bridge.Pick pick) {
+        if (busy()) {
+            pick.no(text(R.string.file_busy));
+            return;
+        }
+        picking = pick;
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try {
+            activity.startActivityForResult(intent, PICK_ACCOUNT);
+        } catch (ActivityNotFoundException e) {
+            end().no(text(R.string.file_no_picker));
+        }
+    }
+
+    private void copyAccount(Uri uri) {
+        try {
+            work.execute(() -> {
+                File outbox = new File(CoreHost.dataDir(activity), "outbox");
+                String rel;
+                try (InputStream in = activity.getContentResolver().openInputStream(uri)) {
+                    if (in == null) {
+                        throw new IOException("no stream");
+                    }
+                    rel = OutboxCopy.copy(outbox, "account.fogacc", in, ACCOUNT_LIMIT);
+                } catch (OutboxCopy.TooBig e) {
+                    activity.runOnUiThread(() -> end().no(text(R.string.file_too_big)));
+                    return;
+                } catch (IOException | RuntimeException e) {
+                    activity.runOnUiThread(() -> end().no(text(R.string.file_failed)));
+                    return;
+                }
+                activity.runOnUiThread(() -> end().file(rel));
+            });
+        } catch (RejectedExecutionException e) {
+            end().no(text(R.string.file_busy));
+        }
+    }
+
     private static final java.util.regex.Pattern EXPORT_NAME = java.util.regex.Pattern.compile("echofog-[a-z]{1,8}-[0-9-]{17}\\.txt");
     private static final int SHARE_MAX = 200 << 10; // what a share carries: the end of the text
 
@@ -318,6 +420,12 @@ final class FileHost {
     }
 
     private Bridge.Pick end() {
+        if (dropSaved) {
+            if (saving != null) {
+                new File(saving).delete(); // the copy of an account stays nowhere but where the user put it
+            }
+            dropSaved = false;
+        }
         Bridge.Pick pick = picking;
         picking = null;
         saving = null;
@@ -370,6 +478,15 @@ final class FileHost {
                 end().none();
             } else {
                 writeText(uri, body);
+            }
+            return true;
+        }
+        if (request == PICK_ACCOUNT) {
+            Uri chosen = code == Activity.RESULT_OK && data != null ? data.getData() : null;
+            if (chosen == null) {
+                end().none();
+            } else {
+                copyAccount(chosen);
             }
             return true;
         }

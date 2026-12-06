@@ -612,6 +612,16 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void saveAccount(String passwordLiteral, Bridge.Pick pick) {
+                files().saveAccount(passwordLiteral, pick);
+            }
+
+            @Override
+            public void pickAccount(Bridge.Pick pick) {
+                files().pickAccount(pick);
+            }
+
+            @Override
             public void callInvite(String args, Bridge.Confirmation answer) {
                 CallHost.get().gate().invite(args, waiter(answer));
             }
