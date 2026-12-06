@@ -36,6 +36,9 @@ type ownWire struct {
 	node  [32]byte
 	dev   [32]byte // this device
 	sent  []*chatpb.PersonalMessageProto
+	// peerDev is the device the wire leads to; cut, when set, loses a letter on the way.
+	peerDev [32]byte
+	cut     func(*chatpb.PersonalMessageProto) bool
 }
 
 func (w *ownWire) SendOwn(m *chatpb.PersonalMessageProto, _ time.Duration) int {
@@ -49,6 +52,18 @@ func (w *ownWire) SendOwn(m *chatpb.PersonalMessageProto, _ time.Duration) int {
 	cp := proto.Clone(m).(*chatpb.PersonalMessageProto)
 	_ = to.app.ChatEvents(to.st).Message(chat.Incoming{From: w.node, Device: w.dev, Message: cp})
 	return 1
+}
+
+// SendOwnTo hands m to the other device when it is the one named, as chat/2 would.
+func (w *ownWire) SendOwnTo(dev [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) bool {
+	w.mu.Lock()
+	cut := w.cut != nil && w.cut(m)
+	peerDev := w.peerDev
+	w.mu.Unlock()
+	if cut || dev != peerDev {
+		return false
+	}
+	return w.SendOwn(m, life) == 1
 }
 
 func (w *ownWire) count(prefix string) (n int) {
@@ -75,6 +90,7 @@ type ownPair struct {
 	net      *chatNet
 	a, a2, b *chatNode
 	w, w2    *ownWire
+	busy     bool // the second device is in a call
 }
 
 func deviceKey(t *testing.T) (keys.AKey, [32]byte) {
@@ -104,6 +120,7 @@ func newOwnPair(t *testing.T) *ownPair {
 	p.net, p.a, p.b = newChatPair(t)
 	chatPairConfig = nil
 	p.w.node, p.w2.node = p.a.node, p.a.node
+	p.w.peerDev, p.w2.peerDev = id2, id1
 
 	// the second device: the same account, a log, a store and an app of its own
 	key := make([]byte, 32)
@@ -129,6 +146,7 @@ func newOwnPair(t *testing.T) *ownPair {
 		Chat: ownChatPort{c.port, p.w2}, ReadAfter: c.timers.after,
 		Runtime: c.rig.rt, Links: c.rig.ln, Store: c.rig.kv, Clock: clock{}, Self: c.node, Mode: app.ModePublic, Version: "0.3.0",
 		Convs: c.eng, States: c.st, Prefs: convsync.NewPrefs(newKV()),
+		InCall: func() bool { return p.busy },
 		PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return p.net.Pub(ctx, n) },
 	}
 	if c.app, err = app.New(c.cfg); err != nil {

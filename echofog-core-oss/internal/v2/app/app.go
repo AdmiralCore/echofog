@@ -102,6 +102,8 @@ type Config struct {
 	// Store keeps the app's own records (contacts, the saved mode). Required.
 	Store store.KV
 	Clock Clock
+	// InCall says whether a call is going on here: the history sync between own devices waits then. Nil: never.
+	InCall func() bool
 	// MemberFresh says whether, by this node's own copy of the group log, a member joined the group less than 10
 	// minutes ago, in a group that was older than that when it joined (dice.md section 7.6); nil: nobody is fresh.
 	MemberFresh func(group string, node [32]byte) bool // nil: the node's own record (diceguard.go)
