@@ -1,9 +1,11 @@
 package convlog
 
 import (
+	"os"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFoldAndTerms(t *testing.T) {
@@ -77,7 +79,7 @@ func searchTexts(t *testing.T, l *Log, c Conv, channel, q string) []string {
 			t.Fatal(err)
 		}
 		for _, m := range ms {
-			out = append(out, m.Text)
+			out = append(out, m.Message.Text)
 		}
 		if next == "" {
 			return out
@@ -129,5 +131,49 @@ func TestSearchInAGroup(t *testing.T) {
 	}
 	if got := searchTexts(t, l, c, "", "новый"); !reflect.DeepEqual(got, []string{"новый текст"}) {
 		t.Fatalf("edited: %v", got)
+	}
+}
+
+// A search needs no index: one call looks at no more than searchBudget messages and ends in a fraction of a second on a
+// big log; a term found nowhere is looked for by several calls, each handing on the cursor.
+func TestSearchSpeed(t *testing.T) {
+	n := 12000 // 50 000 with SEARCH_FULL=1: building such a log takes about a minute and a half
+	if os.Getenv("SEARCH_FULL") != "" {
+		n = 50000
+	}
+	f := newAccount(t)
+	rules := testRules{founder: f.id}
+	c := Group("space")
+	l := groupReplica(t, f, rules)
+	ingest(t, l, c, member(t, l, c, roster(f, "owner")))
+	for i := 0; i < n; i++ {
+		say(t, l, c, "сообщение номер "+strings.Repeat("слово ", 6)+"конец")
+	}
+	cursor, calls := "", 0
+	var slowest time.Duration
+	for {
+		t0 := time.Now()
+		ms, next, err := l.SearchIn(c, "", SearchTerms("нетакого"), cursor, 50)
+		if d := time.Since(t0); d > slowest {
+			slowest = d
+		}
+		if err != nil || len(ms) != 0 {
+			t.Fatalf("%v %d", err, len(ms))
+		}
+		calls++
+		if next == "" {
+			break
+		}
+		cursor = next
+		if calls > n/searchBudget+3 {
+			t.Fatalf("too many calls: %d", calls)
+		}
+	}
+	t.Logf("%d messages: %d calls, the slowest %v", n, calls, slowest)
+	if want := (n + searchBudget - 1) / searchBudget; calls < want {
+		t.Fatalf("the budget is not kept: %d calls for %d messages", calls, n)
+	}
+	if slowest > 300*time.Millisecond {
+		t.Fatalf("one call took %v", slowest)
 	}
 }
