@@ -32,6 +32,11 @@ func TestAProfileMadeFromALinkStartsAsTheDeviceTheMainOneListed(t *testing.T) {
 	require.NoError(t, err)
 	list, err := mainAcct.IssueDeviceListFor(known, newDev.Public(), now, false)
 	require.NoError(t, err)
+	// as the main device hands it over: the lanes are numbered
+	both, err := objects.VerifyDeviceList(list, now)
+	require.NoError(t, err)
+	list, err = mainAcct.NumberDeviceList(both, mainDev.Public(), 0, now)
+	require.NoError(t, err)
 	var secrets []byte
 	require.NoError(t, newDev.WithSeed(func(b []byte) error { secrets = append(secrets, b...); return nil }))
 	require.NoError(t, newDev.Handshake().WithPrivate(func(b []byte) error { secrets = append(secrets, b...); return nil }))
