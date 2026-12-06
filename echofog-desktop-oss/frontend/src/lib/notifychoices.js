@@ -8,6 +8,11 @@ export const MUTE_CHOICES = ['1h', '8h', 'on'];
 
 const HOUR = 3600;
 
+/** The bell of a contact card: silenced until turned back on is a time far ahead (2100); off clears it. */
+export function bellMuteUntil(on) {
+  return on ? 4102444800 : 0;
+}
+
 /** The unix time a mute choice runs to, from `nowSec`; 0 turns the sound back on (or an unknown choice). */
 export function muteUntilFor(choice, nowSec) {
   if (choice === '1h') return nowSec + HOUR;
