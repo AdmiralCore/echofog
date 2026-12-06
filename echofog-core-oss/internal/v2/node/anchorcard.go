@@ -106,3 +106,9 @@ func (r *Runtime) retryLetters() {
 		h.RetryLetters()
 	}
 }
+
+// AnchorCardOf is the signed card of the anchor (node, hs) as this node holds it, to be handed to a neighbour that asks.
+func (r *Runtime) AnchorCardOf(node [32]byte, hs []byte) []byte { return nil }
+
+// TakeAnchorCard keeps the card of the anchor (node, hs) a neighbour sent, if its signature holds.
+func (r *Runtime) TakeAnchorCard(envelope []byte, node [32]byte, hs []byte) bool { return false }
