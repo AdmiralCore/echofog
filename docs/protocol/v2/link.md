@@ -17,8 +17,9 @@ the channel carries only names derived from the nonce and sealed blobs.
   Without a yes on the main device nothing is sent; a no on the new device means it never opens a package. An answer made by
   somebody who saw the invitation gives another code, so a person who compares sees it.
 - **Package** (on `H("echofog/link/1/pkg" ‖ n)`): XChaCha20-Poly1305, AAD = `"echofog/link/1/pkg" ‖ ctx`, of
-  `{v:1, phrase, copy?, list}`: `phrase` is the recovery phrase of the account (the new device makes an ordinary profile from
-  it, as a restore does, and the person sets its password), `copy` is the copy of the account of ACCOUNT-EXPORT-1 as bytes (no password: the seal is the channel's), `list` is
+  `{v:1, root, copy?, list}`: `root` is the root of the account's key tree, 64 bytes, key then chain code (`identity.FromMaster`;
+  a desktop keeps exactly this, a phone derives it from its phrase as the BIP-39 seed): the new device makes an ordinary
+  profile from it, as a restore does, and the person sets its password; a profile made so has no phrase to show, `copy` is the copy of the account of ACCOUNT-EXPORT-1 as bytes (no password: the seal is the channel's), `list` is
   the new device list that already holds the new device, signed by the account key with `seq` above the known one
   (MULTIDEVICE-1), the new device **not** the primary one.
 - **Once.** The main device remembers the nonce (an invitation is taken once; a second scan is refused) and sends one package
@@ -26,5 +27,5 @@ the channel carries only names derived from the nonce and sealed blobs.
 - **After.** The new device starts as a device that only reads (MULTIDEVICE-1) until `lane` exists (MULTIDEVICE-SPEC-1 step 5);
   the person can make it the primary one. The phrase stays the fallback way to bring an account to a device.
 - **Not in this version:** the channel (a guest node of the new device that reaches the main device through the entry servers,
-  and its profile from `phrase`) is MULTIDEVICE-2B; the code and the tests use a channel interface. The new device must tell
+  and its profile from `root`) is MULTIDEVICE-2B; the code and the tests use a channel interface. The new device must tell
   the person "this device gets full access to the account" before it shows the invitation.

@@ -52,12 +52,12 @@ type Channel interface {
 	Get(name string) ([]byte, bool, error)
 }
 
-// Package is what the main device hands over: the recovery phrase of the account (the new device makes an ordinary profile
-// from it, as a restore does), the copy of the account (app, ACCOUNT-EXPORT-1, in memory) and the device list that already
+// Package is what the main device hands over: the root of the account's key tree, 64 bytes (key and chain code; a desktop
+// keeps exactly this, a phone derives it from its phrase), from which the new device makes an ordinary profile as a restore does, the copy of the account (app, ACCOUNT-EXPORT-1, in memory) and the device list that already
 // holds the new device.
 type Package struct {
 	V      int    `json:"v"`
-	Phrase string `json:"phrase"`
+	Root   []byte `json:"root"`
 	Copy   []byte `json:"copy,omitempty"`
 	List   []byte `json:"list"`
 }

@@ -57,7 +57,7 @@ func TestTheMainDeviceLinksANewOneAndTheLifeOfTheAccountComesAlong(t *testing.T)
 	ctx := context.Background()
 	ch := &linkChan{}
 	alice.app.SetLinkChannelForTest(ch)
-	alice.app.SetLinkPhraseForTest(func() (string, error) { return "twelve words", nil })
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { return []byte("the root of the tree"), nil })
 	now := alice.world.clk.Now()
 
 	newKey := []byte("the key of the new device")
@@ -80,8 +80,8 @@ func TestTheMainDeviceLinksANewOneAndTheLifeOfTheAccountComesAlong(t *testing.T)
 	if err != nil || !ok {
 		t.Fatalf("package: %v %v", ok, err)
 	}
-	if pk.Phrase != "twelve words" || string(pk.List) != "the new list" {
-		t.Fatalf("package: %q %q", pk.Phrase, pk.List)
+	if string(pk.Root) != "the root of the tree" || string(pk.List) != "the new list" {
+		t.Fatalf("package: %q %q", pk.Root, pk.List)
 	}
 	if rt := alice.rig.rt; len(rt.linked) != 1 || string(rt.linked[0]) != string(newKey) {
 		t.Fatalf("devices added to the list: %q", rt.linked)
@@ -103,7 +103,7 @@ func TestSayingNoLinksNothing(t *testing.T) {
 	alice := ns[0]
 	ch := &linkChan{}
 	alice.app.SetLinkChannelForTest(ch)
-	alice.app.SetLinkPhraseForTest(func() (string, error) { return "twelve words", nil })
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { return []byte("the root of the tree"), nil })
 	now := alice.world.clk.Now()
 	pending, _ := devlink.Begin([]byte("k"), now)
 	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
@@ -129,7 +129,7 @@ func TestAnExpiredInvitationAndASecondDeviceLinkNothing(t *testing.T) {
 	_, ns, _, _ := aliceWithHerLife(t)
 	alice := ns[0]
 	alice.app.SetLinkChannelForTest(&linkChan{})
-	alice.app.SetLinkPhraseForTest(func() (string, error) { return "twelve words", nil })
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { return []byte("the root of the tree"), nil })
 	now := alice.world.clk.Now()
 	old, _ := devlink.Begin([]byte("k"), now.Add(-time.Hour))
 	if _, err := alice.app.LinkScan(old.Invitation().String()); !errors.Is(err, devlink.ErrExpired) {

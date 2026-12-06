@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/tyler-smith/go-bip39"
+
 	"github.com/echofog/echofog-core/internal/v2/identity"
 )
 
@@ -98,4 +100,14 @@ func sealPhrase(dir, phrase string, ss SecretStore) error {
 		return fmt.Errorf("mobile: the keystore did not seal the account: %w", err)
 	}
 	return writeAccountFile(dir, blob)
+}
+
+// linkRoot is the root of the account's key tree (the 64-byte BIP-39 seed of the phrase, as identity.FromClientMnemonic takes
+// it) for a device being linked. The caller wipes it.
+func linkRoot(dir string, ss SecretStore) ([]byte, error) {
+	phrase, err := sealedPhrase(dir, ss)
+	if err != nil {
+		return nil, err
+	}
+	return bip39.NewSeed(phrase, ""), nil
 }
