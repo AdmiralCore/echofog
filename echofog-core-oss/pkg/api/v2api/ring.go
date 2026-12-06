@@ -69,11 +69,11 @@ func (b *MsgBackend) ring() *app.Ring {
 
 // call turns what the Ring says of an incoming call into the event of the screen.
 func (r *ringer) call(e app.CallEvent) {
-	if e.State != app.CallIncoming && e.State != app.CallMissed {
+	if e.State != app.CallIncoming && e.State != app.CallMissed && e.State != app.CallElsewhere {
 		return
 	}
 	r.cb(IncomingCall{CallID: e.CallID, Coordinator: e.Coordinator, From: hex.EncodeToString(e.Peer[:]),
-		Timestamp: e.At.UnixMilli(), Missed: e.State == app.CallMissed})
+		Timestamp: e.At.UnixMilli(), Missed: e.State == app.CallMissed, Elsewhere: e.State == app.CallElsewhere})
 }
 
 // CallStateDTO is what the called side said about a call of ours: "ringing", "accepted", "declined"

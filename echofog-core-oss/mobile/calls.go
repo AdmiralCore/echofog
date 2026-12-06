@@ -77,6 +77,9 @@ func (i *instance) ring(c v2api.IncomingCall) {
 	if c.Missed {
 		name = "call:missed"
 	}
+	if c.Elsewhere {
+		name = "call:elsewhere"
+	}
 	i.ev.emit(callEvent("call.invite", name, map[string]any{"callId": c.CallID, "coordinator": c.Coordinator,
 		"from": c.From, "timestamp": c.Timestamp}))
 }
