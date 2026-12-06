@@ -29,15 +29,15 @@ test('the files in the repository are what the generator makes (a changed sound 
 });
 
 test('the host uses them: a channel for each kind, new ids (a channel keeps its sound once made), a repeating ring with vibration', () => {
+  const ids = java('NoticeSounds.java');
+  assert.match(ids, /MESSAGES = "messages_v2"/);
+  assert.match(ids, /MENTIONS = "mentions_v2"/);
+  assert.match(ids, /RING = "ring_v2"/);
   const notice = java('MessageNotice.java');
-  assert.match(notice, /"messages_v2"/);
-  assert.match(notice, /"mentions_v2"/);
-  assert.match(notice, /ef_message/);
-  assert.match(notice, /ef_mention/);
+  assert.match(notice, /NoticeSounds\.MESSAGE_RAW/);
+  assert.match(notice, /NoticeSounds\.MENTION_RAW/);
   const ring = java('RingNotice.java');
-  assert.match(ring, /"ring_v2"/);
-  assert.match(ring, /ef_ring/);
+  assert.match(ring, /NoticeSounds\.RING_RAW/);
   assert.match(ring, /setVibrationPattern/);
   assert.match(ring, /FLAG_INSISTENT/);
-  assert.ok(existsSync(java('NoticeSounds.java') ? new URL('../../../echofog-android-oss/app/src/main/java/org/echofog/android/NoticeSounds.java', import.meta.url) : ''));
 });

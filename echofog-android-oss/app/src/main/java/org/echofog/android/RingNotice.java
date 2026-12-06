@@ -7,7 +7,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.media.AudioAttributes;
-import android.media.RingtoneManager;
+import android.net.Uri;
 import android.os.Build;
 
 /**
@@ -15,7 +15,7 @@ import android.os.Build;
  * hides contents shows that somebody calls, not who.
  */
 final class RingNotice {
-    private static final String CHANNEL = "ring";
+    private static final String CHANNEL = NoticeSounds.RING;
     private static final int ID = 21;
 
     private RingNotice() {}
@@ -28,11 +28,14 @@ final class RingNotice {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(
                 CHANNEL, context.getString(R.string.channel_ring), NotificationManager.IMPORTANCE_HIGH);
-        channel.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), new AudioAttributes.Builder()
+        // the tune of the app, repeating until the call is answered (FLAG_INSISTENT), with a vibration of its own
+        channel.setSound(Uri.parse(NoticeSounds.uri(context.getPackageName(), NoticeSounds.RING_RAW)), new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                 .build());
         channel.enableVibration(true);
+        channel.setVibrationPattern(NoticeSounds.RING_VIBRATION);
+        manager.deleteNotificationChannel("ring"); // the channel of earlier builds had the system's ringtone
         manager.createNotificationChannel(channel);
         PendingIntent screen = PendingIntent.getActivity(context, 1,
                 RingActivity.intent(context, RingActivity.SHOW, ring.callId), flags());
