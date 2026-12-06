@@ -32,7 +32,7 @@ func TestHardenSixteenPerBucket(t *testing.T) {
 	}
 	for i := 0; i < K-2; i++ {
 		c := cardInBucket(t, testSelf, 0, uint64(100+i), now, testAddr(fmt.Sprintf("%d.1.0.1", 40+i), 443))
-		if !tbl.AddFromCard(c) {
+		if !tbl.AddFromSession(c) {
 			t.Fatalf("honest %d rejected by a bucket held by one /16", i)
 		}
 		honest = append(honest, c)
@@ -54,6 +54,34 @@ func TestHardenSixteenPerBucket(t *testing.T) {
 	more := cardInBucket(t, testSelf, 0, 5000, now, testAddr("77.9.200.1", 443))
 	if tbl.AddFromCard(more) {
 		t.Fatal("the full bucket took a third node of the same /16")
+	}
+}
+
+// Cards of other networks that nobody has talked to (a FIND_NODE answer) do not push out live entries of a bucket
+// held by one /16: anybody can sign cards with made-up addresses, so only an own session evicts without a ping.
+func TestHardenUnverifiedCardsEvictNothing(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	pg := &livePinger{}
+	tbl, err := Open(Config{Self: testSelf, Now: func() time.Time { return now }, Pinger: pg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tbl.Stop)
+	var own []*objects.Card
+	for i := 0; i < K; i++ {
+		c := cardInBucket(t, testSelf, 0, uint64(300+i), now, testAddr(fmt.Sprintf("77.9.%d.1", i), 443))
+		if !tbl.AddFromSession(c) {
+			t.Fatalf("own %d rejected", i)
+		}
+		own = append(own, c)
+	}
+	for i := 0; i < 18; i++ {
+		tbl.AddFromCard(cardInBucket(t, testSelf, 0, uint64(3000+i), now, testAddr(fmt.Sprintf("%d.3.0.1", 90+i), 443)))
+	}
+	for i, c := range own {
+		if !tbl.Has(DeviceID(c.DeviceID)) {
+			t.Fatalf("live entry %d was pushed out by an unverified card", i)
+		}
 	}
 }
 
