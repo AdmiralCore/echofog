@@ -308,6 +308,7 @@ final class AccountScreens {
         entry.setMaxLines(4);
         entry.setText(entryText);
         column.addView(entry, wide());
+        text(activity.getString(R.string.link_entry_hint), 13);
         Button go = button(R.string.link_start);
         go.setOnClickListener(v -> {
             entryText = entry.getText().toString();
