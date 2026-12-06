@@ -45,6 +45,9 @@ func TestInviteLinkOpensInEveryShapeItIsPasted(t *testing.T) {
 			"words before": "Приглашение: " + link,
 			"words after":  link + " вот ссылка",
 			"both":         "Вот: " + link[:70] + "\n" + link[70:] + "\nЖду!",
+			"latin after":  link + "\nthanks",
+			"digits after": link + " 42",
+			"latin both":   "see " + link[:70] + "\n" + link[70:] + "\nthanks 42",
 		} {
 			if _, err := bob.app.InspectGroupInvite(in); err != nil {
 				t.Errorf("%s %s: %v", form, name, err)
