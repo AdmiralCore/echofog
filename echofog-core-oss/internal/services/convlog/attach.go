@@ -189,7 +189,7 @@ func decodeClose(e *Event) (map[string]uint64, bool) {
 	var prev []byte
 	for _, en := range b.Last {
 		key := append(append([]byte(nil), en.Author...), en.Lane...)
-		if len(en.Author) != authorLen || (len(en.Lane) != 0 && len(en.Lane) != laneLen) || (prev != nil && bytes.Compare(prev, key) >= 0) {
+		if len(en.Author) != authorLen || (len(en.Lane) != 0 && !validLane(en.Lane)) || (prev != nil && bytes.Compare(prev, key) >= 0) {
 			return nil, false
 		}
 		prev = key

@@ -178,7 +178,7 @@ func (n *NodeApi) SeedLinked(pk *app.LinkPackage) error {
 		return err
 	}
 	// a linked device never writes in lane 0, whatever its list says later (services.md §10.1)
-	if err := st.Store(v2api.DeviceLaneNS).Put([]byte(v2api.DeviceLaneKey), []byte{1}); err != nil {
+	if err := st.Store(v2api.DeviceLaneNS).Put([]byte(v2api.DeviceLaneKey), []byte{0}); err != nil {
 		return err
 	}
 	if len(pk.Copy) > 0 {

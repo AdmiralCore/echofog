@@ -15,6 +15,7 @@ import (
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/exit"
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -229,6 +230,8 @@ func UserMessage(err error) string {
 		return "Привязка устройств здесь недоступна"
 	case errors.Is(err, node.ErrNotCaughtUp):
 		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
+	case errors.Is(err, identity.ErrLanesExhausted):
+		return "Лимит привязок исчерпан"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):
 		return ReadOnlyDeviceText
 	case errors.Is(err, ErrBadProfile):

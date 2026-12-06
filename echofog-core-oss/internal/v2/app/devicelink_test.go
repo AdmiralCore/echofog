@@ -271,7 +271,7 @@ func TestAListedDeviceShowsNoReadOnlyBanner(t *testing.T) {
 		alice.rig.rt.role = &r
 		alice.rig.rt.mu.Unlock()
 	}
-	role(identity.Role{Listed: true, Devices: 2})
+	role(identity.Role{Listed: true, Devices: 2, Lane: 2})
 	if st := alice.app.DeviceState(); st.ReadOnly || st.Banner != "" || st.Primary {
 		t.Fatalf("a listed second device: %+v", st)
 	}

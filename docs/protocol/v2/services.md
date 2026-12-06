@@ -1601,13 +1601,18 @@ without its body: a later kind that is to travel stripped needs a build that kno
 ### 10.1 Device lanes
 
 The devices of one account sign with one account key. So that two of them can write at once, an
-event may carry `lane` (field 14): 8 bytes, the front of the writing device's id. It is signed: a
-non-empty `lane` is appended to the signed bytes after `prev` as the ASCII bytes "lane" and then the
-lane, length-prefixed; an empty one adds nothing; any other length than 0 or 8 is refused. An event
-without it is in **lane 0**. A device writes in its lane while the account's device list holds more
-than one device. Having done so once, and from the start when it was linked to the account, it never
-goes back to lane 0, whatever the list says later; a device that was never one of several writes in
-lane 0. A device the list does not hold does not write.
+event may carry `lane` (field 14): one byte, the number 1..63 that the account's device list gives
+the writing device (objects.md §6). It is signed: a non-empty `lane` is appended to the signed bytes
+after `prev` as the ASCII bytes "lane" and then the lane, length-prefixed; an empty one adds nothing.
+An event whose `lane` is of another length or outside the range is refused, so an author has at most
+63 lanes besides lane 0 on every copy, whatever order events come in. An event without it is in
+**lane 0**.
+
+**Which lane a device writes in.** The account's only device writes in lane 0. Once it has a number
+it writes under it and never goes back to lane 0. A number the current list gives the device counts;
+without one it goes on with the number it had, unless the list has given that to another device. A
+device that is one of several and has no number does not write (a linked one from its first start),
+nor does one the list does not hold.
 
 **Per (author, lane):** `seq`, the chain `prev` continues, the numbers of the version vector, the
 tips and the fingerprint, and what makes a fork (two events of one writer under one number or with
@@ -1623,7 +1628,7 @@ not a fork.
 
 **Closing and timeouts.** `CloseBody.last` has one entry per author and lane (`SeqEntry.lane`,
 field 3), in ascending order of key then lane. A timeout says in `upto_seq` the last number seen in
-lane 0 and in `MemberBody.upto_lanes` (field 11, `lane` and `seq`, at most 16) those of the other
+lane 0 and in `MemberBody.upto_lanes` (field 11, `lane` and `seq`, at most 63) those of the other
 lanes; a lane it does not name had nothing before it.
 
 **Replaced votes, reactions and edits.** A copy drops the body only of an earlier one of the same

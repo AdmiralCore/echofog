@@ -46,7 +46,7 @@ func TestThePrimaryNumbersTheDevices(t *testing.T) {
 		t.Fatalf("main %+v, second %+v, last %d", m, s, two.Body.GetLastLane())
 	}
 	// numbers survive a renewal, and one known to be given out is not given again
-	renewed := read(acct.RenewDeviceList(two, now.Add(time.Hour)))
+	renewed := read(acct.RenewDeviceList(two, now))
 	if identity.DeviceRole(renewed, second.Public()).Lane != 2 || renewed.Body.GetLastLane() != 2 {
 		t.Fatal("a renewal lost the numbers")
 	}

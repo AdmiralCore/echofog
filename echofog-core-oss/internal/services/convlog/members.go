@@ -276,11 +276,11 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 			return nil, false
 		}
 	case MemberTimeout:
-		if len(b.Member) != authorLen || b.Until < 0 || len(b.UptoLanes) > maxSeen {
+		if len(b.Member) != authorLen || b.Until < 0 || len(b.UptoLanes) > maxLane {
 			return nil, false
 		}
 		for _, x := range b.UptoLanes {
-			if len(x.Lane) != laneLen {
+			if !validLane(x.Lane) {
 				return nil, false
 			}
 		}

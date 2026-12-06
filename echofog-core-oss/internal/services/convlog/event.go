@@ -220,7 +220,7 @@ func check(e *Event) error {
 		return errors.New("bad body hash")
 	case len(e.Prev) != 0 && len(e.Prev) != hashLen:
 		return errors.New("bad previous event")
-	case len(e.Lane) != 0 && len(e.Lane) != laneLen:
+	case len(e.Lane) != 0 && !validLane(e.Lane):
 		return errors.New("bad lane")
 	case len(e.Sig) != ed25519.SignatureSize:
 		return errors.New("bad signature size")

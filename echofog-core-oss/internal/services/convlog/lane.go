@@ -14,11 +14,14 @@ import (
 // keeps their sequences, chains and version vector apart, so two devices that write at once do not
 // make two events of one (author, seq) (services.md §10.1).
 
-// laneLen is the length of a lane; an event without one is in lane 0.
-const laneLen = 8
+// A lane is one byte, the number the account's device list gives the device (1..maxLane); an event without one is in
+// lane 0. The range bounds the lanes of an author alike on every copy.
+const laneLen = 1
+
+func validLane(lane []byte) bool { return len(lane) == laneLen && lane[0] >= 1 && lane[0] <= maxLane }
 
 // SetLane sets the lane of the events this log writes from now on: f is asked at every write and
-// returns laneLen bytes, or nothing for lane 0 (an account on one device). nil removes it.
+// returns one byte, the number, or nothing for lane 0 (an account on one device). nil removes it.
 func (l *Log) SetLane(f func() []byte) {
 	if f == nil {
 		l.lane.Store(nil)
@@ -96,7 +99,7 @@ func (m *Meta) own(lane string) *ownChain {
 // writeLane is the lane of the next event of this account.
 func (l *Log) writeLane() []byte {
 	if f := l.lane.Load(); f != nil {
-		if b := (*f)(); len(b) == laneLen {
+		if b := (*f)(); validLane(b) {
 			return append([]byte(nil), b...)
 		}
 	}
@@ -138,7 +141,7 @@ func (l *Log) withLanes(meta *Meta, body []byte) []byte {
 	}
 	for _, w := range meta.writers(target) {
 		_, lane := splitWriter(w)
-		if raw, err := hex.DecodeString(lane); err == nil && len(raw) == laneLen && len(b.UptoLanes) < maxSeen {
+		if raw, err := hex.DecodeString(lane); err == nil && validLane(raw) && len(b.UptoLanes) < maxLane {
 			b.UptoLanes = append(b.UptoLanes, &SeqEntry{Lane: raw, Seq: meta.Max[w]})
 		}
 	}
