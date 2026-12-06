@@ -987,6 +987,11 @@ public final class HostTests {
             same(Alerts.of(request, false), Alerts.Notice.REQUEST, "a stranger's request");
             same(Alerts.of(message, true), Alerts.Notice.NONE, "the window shows the message itself");
             same(Alerts.of(request, true), Alerts.Notice.NONE, "and the request");
+            // a message that names the user: its own event (mobile/delivery.go newMentionEvent), with nothing of the message
+            String named = "{\"kind\":\"message.new\",\"source\":\"chat\",\"loud\":true}";
+            same(Alerts.NEW_MENTION, named, "the event the core sends");
+            same(Alerts.of(named, false), Alerts.Notice.MENTION, "a message that names the user");
+            same(Alerts.of(named, true), Alerts.Notice.NONE, "the window shows it itself");
             for (String other : new String[] {null, "", "{}", "{\"kind\":\"chat.changed\",\"source\":\"chat\"}",
                     "{\"text\":\"message.new\"}", message + " "}) {
                 same(Alerts.of(other, false), Alerts.Notice.NONE, "announced " + other);

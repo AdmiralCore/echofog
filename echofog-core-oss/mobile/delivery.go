@@ -16,6 +16,10 @@ import (
 // compares the text.
 const newMessageEvent = `{"kind":"message.new","source":"chat"}`
 
+// newMentionEvent is the same for a message that names the user, or answers in a thread the user
+// follows, in a chat the user silenced: the app sounds for it. It says nothing of who or where.
+const newMentionEvent = `{"kind":"message.new","source":"chat","loud":true}`
+
 // newRequestEvent is the same for the message request of a stranger, which the app shows quietly.
 const newRequestEvent = `{"kind":"message.request","source":"chat"}`
 
@@ -47,7 +51,8 @@ type newsRules struct {
 	blocked func(author string) bool
 }
 
-// signalOf is the signal a change of a chat gives: newMessageEvent, newRequestEvent for a stranger's
+// signalOf is the signal a change of a chat gives: newMessageEvent, newMentionEvent (the user is named),
+// newRequestEvent for a stranger's
 // message request (the stranger wrote and the user has not answered), or "". The log calls a message
 // new when it first sees it in this run, so that alone is not news: history that comes by sync, or
 // an old message whose last reaction is taken back, would be. News is of somebody else, recent, not
@@ -63,6 +68,7 @@ func signalOf(c app.ConvChange, r newsRules) string {
 	for _, id := range c.Fresh {
 		fresh[id] = true
 	}
+	signal := ""
 	for _, m := range c.Messages {
 		if !fresh[m.ID] || m.Mine || m.Legacy || m.Kind == "system" || m.TS < oldest {
 			continue
@@ -77,9 +83,12 @@ func signalOf(c app.ConvChange, r newsRules) string {
 		if c.Conversation.Asks {
 			return newRequestEvent
 		}
-		return newMessageEvent
+		if alert == app.AlertLoud {
+			return newMentionEvent
+		}
+		signal = newMessageEvent // a later message of the same change may still name the user
 	}
-	return ""
+	return signal
 }
 
 // blockedAuthors answers whether the author of a message, named by peer id, is a blocked contact.

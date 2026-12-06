@@ -8,6 +8,8 @@ package org.echofog.android;
 final class Alerts {
     /** newMessageEvent of mobile/delivery.go, byte for byte. */
     static final String NEW_MESSAGE = "{\"kind\":\"message.new\",\"source\":\"chat\"}";
+    /** newMentionEvent of the same file: the user is named, so it sounds even in a silenced chat. */
+    static final String NEW_MENTION = "{\"kind\":\"message.new\",\"source\":\"chat\",\"loud\":true}";
     /** newRequestEvent of the same file. */
     static final String NEW_REQUEST = "{\"kind\":\"message.request\",\"source\":\"chat\"}";
 
@@ -16,6 +18,7 @@ final class Alerts {
     enum Notice {
         NONE,
         MESSAGE,
+        MENTION,
         REQUEST
     }
 
@@ -25,6 +28,9 @@ final class Alerts {
         }
         if (NEW_MESSAGE.equals(event)) {
             return Notice.MESSAGE;
+        }
+        if (NEW_MENTION.equals(event)) {
+            return Notice.MENTION;
         }
         return NEW_REQUEST.equals(event) ? Notice.REQUEST : Notice.NONE;
     }

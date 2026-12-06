@@ -142,7 +142,9 @@ of a change that brings a message of somebody else which is new to the reader, a
 sender's clock (the time a mailbox keeps an item), not silenced by the chat's local settings, in a chat that
 has unread messages (or a reply in a followed thread). It is `message.request` when the chat is a stranger's
 request the user has not answered, and the app SHOULD show that without sound or vibration; otherwise it is
-`message.new`. A blocked sender gives no signal. Recent history that arrives after joining a group can give
+`message.new`. A message that names the user (or answers in a followed thread) in a chat the user silenced is
+`{"kind":"message.new","source":"chat","loud":true}`: the app MAY sound for it, and shows the same fixed
+text, never the sender or the text. A blocked sender gives no signal. Recent history that arrives after joining a group can give
 one signal. The queue of events may drop a signal like any other event.
 
 **Not in this task:** `tun_fd`, calls, files/2, exit, the memory-lock fallback of §1.2 (all later tasks).

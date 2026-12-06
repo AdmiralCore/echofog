@@ -34,7 +34,10 @@ func change(fresh []string, msgs ...convlog.Message) app.ConvChange {
 }
 
 // announces says whether a change rings as a new message.
-func announces(c app.ConvChange, r newsRules) bool { return signalOf(c, r) == newMessageEvent }
+func announces(c app.ConvChange, r newsRules) bool {
+	s := signalOf(c, r)
+	return s == newMessageEvent || s == newMentionEvent
+}
 
 // rules are the news rules with a given alert and nobody blocked.
 func rules(alert func(convlog.Message) string) newsRules {
