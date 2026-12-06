@@ -48,6 +48,8 @@ type Meta struct {
 	Forks map[string]uint64 `json:"forks,omitempty"`
 
 	ownChain
+	// LaneFirst is, per writer in a lane, the lowest clock of its events held: which lanes of an author count (lane.go).
+	LaneFirst map[string]uint64 `json:"lane_first,omitempty"`
 	// OwnLanes: the same for the lanes of this account, by lane in hex (ownChain is lane 0's).
 	OwnLanes   map[string]*ownChain `json:"own_lanes,omitempty"`
 	MaxLamport uint64               `json:"max_lamport,omitempty"`
