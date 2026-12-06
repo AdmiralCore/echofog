@@ -12,7 +12,7 @@ test('restarts that answer but bring no link up escalate after maxAuto, not fore
   const k = createLinkKeeper({
     restart: async () => { restarts++; },
     alive: () => true,
-    wait: () => new Promise((r) => setImmediate(r)),
+    wait: () => new Promise((r) => setTimeout(r, 15)),
     timeout: () => new Promise(() => {}),
     maxAuto: 3,
     onFailed: () => failed++,
