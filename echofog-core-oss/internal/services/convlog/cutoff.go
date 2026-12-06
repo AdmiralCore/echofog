@@ -63,7 +63,7 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 			gone[string(en.Key)] = true
 			dels = append(dels, en.Key, indexKey(bc, id.String()), linkKey(bc, id))
 			if p := prevOfEvent(e); p != (chainHash{}) {
-				dels = append(dels, nextKey(bc, l.ba(peerHex(AuthorID(e))), p))
+				dels = append(dels, nextKey(bc, l.ba(writerOf(e)), p), nextKey(bc, l.ba(peerHex(AuthorID(e)))+laneMark, p))
 			}
 			if e.Kind == KindMember {
 				dels = append(dels, memberKey(bc, e.Lamport, id.String()))
@@ -89,7 +89,7 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 			if err != nil || gone[string(en.Key)] {
 				continue
 			}
-			k := eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq)
+			k := eventKey(bc, l.ba(writerOf(e)), e.Seq)
 			if gone[string(k)] {
 				delete(gone, string(k))
 				sets = append(sets, storage.Entry{Key: k, Value: en.Value})

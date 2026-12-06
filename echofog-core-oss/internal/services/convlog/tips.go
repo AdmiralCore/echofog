@@ -29,7 +29,7 @@ func tipKey(bc, kind string, h chainHash, ba string) []byte {
 	return bs(tipPrefix(bc) + kind + "/" + hex.EncodeToString(h[:]) + "/" + ba)
 }
 
-// noteTips takes the event into its author's tips, with the event's other writes. Call before its
+// noteTips takes the event into its writer's tips, with the event's other writes. Call before its
 // link is stored.
 func (l *Log) noteTips(t *txn, e *Event, author string) {
 	h, prev := hashOf(e), prevOfEvent(e)
@@ -40,7 +40,7 @@ func (l *Log) noteTips(t *txn, e *Event, author string) {
 			t.del(en.Key)
 		}
 	}
-	if !l.followed(t.bc, AuthorID(e), h) {
+	if !l.followedBy(t.bc, author, h) {
 		t.put(tipKey(t.bc, tipHead, h, ba), []byte(author))
 	}
 	if prev == (chainHash{}) {

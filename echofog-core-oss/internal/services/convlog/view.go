@@ -11,6 +11,7 @@ import (
 type Reg struct {
 	L    uint64 `json:"l"`            // Lamport clock of the operation
 	A    string `json:"a"`            // its author (peer id hex)
+	N    string `json:"n,omitempty"`  // its author's lane (hex)
 	S    uint64 `json:"s"`            // its author's sequence number
 	TS   int64  `json:"t"`            // its author's clock, ms (display)
 	On   bool   `json:"on,omitempty"` // reactions and pins: set or cleared
@@ -25,10 +26,13 @@ func (r Reg) after(o Reg) bool {
 	if r.A != o.A {
 		return r.A > o.A
 	}
+	if r.N != o.N {
+		return r.N > o.N
+	}
 	return r.S > o.S
 }
 
-// evRef points at an event in the log: author's peer id hex and sequence number.
+// evRef points at an event in the log: the writer (lane.go) and sequence number.
 type evRef struct {
 	A string `json:"a"`
 	S uint64 `json:"s"`
@@ -43,6 +47,7 @@ type View struct {
 
 	Author   string `json:"author,omitempty"` // peer id hex
 	Seq      uint64 `json:"seq,omitempty"`
+	Lane     string `json:"lane,omitempty"` // the lane Seq counts in (hex)
 	Lamport  uint64 `json:"lamport,omitempty"`
 	TS       int64  `json:"ts,omitempty"` // ms
 	Text     string `json:"text,omitempty"`

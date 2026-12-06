@@ -1598,6 +1598,34 @@ the fingerprint while a gap is left.
 old and new builds can differ until the old ones are updated. A kind a build does not know is refused
 without its body: a later kind that is to travel stripped needs a build that knows it.
 
+### 10.1 Device lanes
+
+The devices of one account sign with one account key. So that two of them can write at once, an
+event may carry `lane` (field 14): 8 bytes, the front of the writing device's id. It is signed: a
+non-empty `lane` is appended to the signed bytes after `prev` as the ASCII bytes "lane" and then the
+lane, length-prefixed; an empty one adds nothing; any other length than 0 or 8 is refused. An event
+without it is in **lane 0**. A device writes in its lane while the account's device list holds more
+than one device, and in lane 0 otherwise. A device the list does not hold does not write.
+
+**Per (author, lane):** `seq`, the chain `prev` continues, the numbers of the version vector, the
+tips and the fingerprint, and what makes a fork (two events of one writer under one number or with
+one `prev`). `Have` carries `lane` (field 5); the fingerprint of §10 goes over writers in ascending
+order of the peer id in hex followed by the lane in hex. **Per author, whatever the lane:** who may
+do what, the registers of edits, reactions and the like (equal clocks and authors: the higher lane
+wins), `MemberBody.seen` (the heads over all the target's lanes), and the causal past, which follows
+`prev` from one lane into another.
+
+**The first event of a lane** names the author's newest event held (the highest clock), or the join
+that let the author in where this lane has not named it yet. Two lanes may name one event: that is
+not a fork.
+
+**Closing and timeouts.** `CloseBody.last` has one entry per author and lane (`SeqEntry.lane`,
+field 3), in ascending order of key then lane. A timeout says in `upto_seq` the last number seen in
+lane 0 and in `MemberBody.upto_lanes` (field 11, `lane` and `seq`, at most 16) those of the other
+lanes; a lane it does not name had nothing before it.
+
+**Older builds** do not know `lane`: the signature of such an event does not verify for them.
+
 ## 11. Conversation sync (`conv_sync`)
 
 `PersonalMessageProto.conv_sync` (field 10) carries one `Sync` message: `hello`, `want`, `events`

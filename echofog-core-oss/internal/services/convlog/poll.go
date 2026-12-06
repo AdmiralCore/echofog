@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"encoding/hex"
 	"errors"
 	"sort"
 	"strconv"
@@ -214,7 +215,7 @@ func (t *txn) applyPollVote(e *Event, author string) error {
 		return ErrBadBody
 	}
 	target := hexRef(e.Target)
-	t.view(target).applyPollVote(body.Choices, Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs})
+	t.view(target).applyPollVote(body.Choices, Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs})
 	t.touch(target)
 	return nil
 }
@@ -224,7 +225,7 @@ func (t *txn) applyPollClose(e *Event, author string) error {
 		return ErrBadBody
 	}
 	target := hexRef(e.Target)
-	t.view(target).applyPollClose(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: true})
+	t.view(target).applyPollClose(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, On: true})
 	t.touch(target)
 	return nil
 }

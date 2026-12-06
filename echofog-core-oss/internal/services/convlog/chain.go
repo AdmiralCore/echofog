@@ -41,12 +41,16 @@ func linkRec(h, prev chainHash, ba string) []byte { return key(h[:], prev[:], bs
 // another event already names the same one.
 func (l *Log) storeLink(bc string, e *Event) (sets []storage.Entry, forked bool) {
 	h, prev := hashOf(e), prevOfEvent(e)
-	ba := l.ba(peerHex(AuthorID(e)))
-	sets = []storage.Entry{{Key: linkKey(bc, h.id()), Value: linkRec(h, prev, ba)}}
+	author := l.ba(peerHex(AuthorID(e)))
+	sets = []storage.Entry{{Key: linkKey(bc, h.id()), Value: linkRec(h, prev, author)}}
 	if prev == (chainHash{}) {
 		return sets, false
 	}
-	k := nextKey(bc, ba, prev)
+	if len(e.Lane) != 0 {
+		// two lanes may name one event: a fork is two of one writer; followed looks at this mark too
+		sets = append(sets, storage.Entry{Key: nextKey(bc, author+laneMark, prev), Value: h[:]})
+	}
+	k := nextKey(bc, l.ba(writerOf(e)), prev)
 	if l.st.Exists(k) {
 		raw, err := l.st.Get(k)
 		return sets, err == nil && !bytes.Equal(raw, h[:])
@@ -94,7 +98,16 @@ func (l *Log) eventByHash(bc string, h chainHash) (raw []byte, e *Event, fork bo
 
 // followed reports whether some stored event of author names h as the one before it.
 func (l *Log) followed(bc string, author types.PeerID, h chainHash) bool {
-	return l.st.Exists(nextKey(bc, l.ba(peerHex(author)), h))
+	ba := l.ba(peerHex(author))
+	return l.st.Exists(nextKey(bc, ba, h)) || l.st.Exists(nextKey(bc, ba+laneMark, h))
+}
+
+// laneMark sets apart what the lanes of an author name from what lane 0 does.
+const laneMark = "+"
+
+// followedBy is followed for the events of one writer.
+func (l *Log) followedBy(bc, writer string, h chainHash) bool {
+	return l.st.Exists(nextKey(bc, l.ba(writer), h))
 }
 
 // prevOf is the link of author's event with full hash h, among the events held (the one being
@@ -194,7 +207,7 @@ func (l *Log) heads(c Conv, bc string, author types.PeerID) ([][]byte, error) {
 	}
 	var counted []head
 	named := map[chainHash]bool{}
-	err := l.eventsOfAuthor(bc, author, func(e *Event) bool {
+	err := l.eventsOfAuthor(c, bc, author, func(e *Event) bool {
 		if !l.cutAway(c, bc, e) {
 			counted = append(counted, head{hashOf(e), e.Seq})
 			named[prevOfEvent(e)] = true
@@ -221,15 +234,20 @@ func (l *Log) heads(c Conv, bc string, author types.PeerID) ([][]byte, error) {
 
 // eventsOfAuthor calls f for every stored event of author until it returns false. They were
 // verified when they were taken, so they are not verified again.
-func (l *Log) eventsOfAuthor(bc string, author types.PeerID, f func(*Event) bool) error {
-	for i, prefix := range [][]byte{eventPrefix(bc, l.ba(peerHex(author))), forkPrefix(bc)} {
+func (l *Log) eventsOfAuthor(c Conv, bc string, author types.PeerID, f func(*Event) bool) error {
+	var prefixes [][]byte
+	for _, w := range l.loadMeta(bc, c).writers(author) {
+		prefixes = append(prefixes, eventPrefix(bc, l.ba(w)))
+	}
+	prefixes = append(prefixes, forkPrefix(bc))
+	for i, prefix := range prefixes {
 		entries, err := l.st.FindValues(prefix, 0)
 		if err != nil {
 			return err
 		}
 		for _, en := range entries {
 			e := &Event{}
-			if proto.Unmarshal(en.Value, e) != nil || (i == 1 && AuthorID(e) != author) {
+			if proto.Unmarshal(en.Value, e) != nil || (i == len(prefixes)-1 && AuthorID(e) != author) {
 				continue
 			}
 			if !f(e) {
@@ -257,7 +275,7 @@ func (l *Log) cutAway(c Conv, bc string, e *Event) bool {
 // anyCutAway reports whether some stored event of author is taken away.
 func (l *Log) anyCutAway(c Conv, bc string, author types.PeerID) bool {
 	found := false
-	err := l.eventsOfAuthor(bc, author, func(e *Event) bool {
+	err := l.eventsOfAuthor(c, bc, author, func(e *Event) bool {
 		found = l.cutAway(c, bc, e)
 		return !found
 	})
@@ -304,8 +322,9 @@ func (l *Log) refused(bc string, id EventID) bool {
 }
 
 // nextPrev is what the next event of this account names: the join that let it in last, while no
-// event of its own follows that one, and otherwise the last event it wrote. Call with l.mu held.
-func (l *Log) nextPrev(c Conv, bc string, meta *Meta) []byte {
+// event of its own follows that one, and otherwise the last event it wrote; per lane, the first
+// event of a lane naming the account's newest one. Call with l.mu held.
+func (l *Log) nextPrev(c Conv, bc string, meta *Meta, lane []byte) []byte {
 	if rules := l.groupRules(); c.Kind == KindGroup && rules != nil {
 		m := l.membersOf(bc)
 		var admission chainHash
@@ -315,12 +334,15 @@ func (l *Log) nextPrev(c Conv, bc string, meta *Meta) []byte {
 				admission = ev.hash
 			}
 		})
-		if admission != (chainHash{}) && !l.followed(bc, l.self, admission) {
+		if admission != (chainHash{}) && !l.followedBy(bc, writerName(l.self, lane), admission) {
 			return admission[:]
 		}
 	}
-	if b, err := hex.DecodeString(meta.OwnHead); err == nil && len(b) == hashLen {
+	if b, err := hex.DecodeString(meta.own(hex.EncodeToString(lane)).OwnHead); err == nil && len(b) == hashLen {
 		return b
+	}
+	if len(lane) != 0 {
+		return l.latestOwn(bc, meta)
 	}
 	return nil
 }
