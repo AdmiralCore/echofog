@@ -277,7 +277,7 @@
         </button>
         {#if sec.cat && offers('notify')}<button class="icon tiny" title={$t('chatnotify.title')} aria-label={$t('chatnotify.title')} on:click={(e) => openNotify(e, sec.cat.id, sec.name)}><Icon name="bell" size={13} /></button>{/if}
         {#if manage}
-          <Menu width={200} label={$t('chats.newChannel')} items={[{ id: 'text', label: $t('chats.newChannel'), icon: 'hash' }, { id: 'broadcast', label: $t('chats.newBroadcast'), icon: 'bell' }, { id: 'voice', label: $t('chats.newRoom'), icon: 'volume' }, { id: 'closedvoice', label: $t('chats.newClosedRoom'), icon: 'lock' }]} on:select={(e) => startAdd(e.detail, sec)}>
+          <Menu width={260} label={$t('chats.newChannel')} items={[{ id: 'text', label: $t('chats.newChannel'), icon: 'hash' }, { id: 'broadcast', label: $t('chats.newBroadcast'), icon: 'bell' }, { id: 'voice', label: $t('chats.newRoom'), icon: 'volume' }, { id: 'closedvoice', label: $t('chats.newClosedRoom'), icon: 'lock' }]} on:select={(e) => startAdd(e.detail, sec)}>
             <button slot="trigger" let:toggle class="icon tiny" title={$t('chats.newChannel')} aria-label={$t('chats.newChannel')} aria-haspopup="menu" on:click={toggle}><Icon name="plus" size={14} /></button>
           </Menu>
           <button class="icon tiny" title={$t('chats.categorySettings')} aria-label={$t('chats.categorySettings')} on:click={(e) => edit(e, null, sec)}><Icon name="settings" size={13} /></button>

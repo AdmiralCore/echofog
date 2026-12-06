@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/hex"
 	"errors"
 	"sync"
 	"time"
@@ -178,4 +179,13 @@ func (a *App) guestWipeLocked() {
 	}
 	a.gu.pend, a.gu.dev, a.gu.inbox = nil, nil, devlink.Inbox{}
 	a.gu.from, a.gu.pinned = [32]byte{}, false
+}
+
+// EarlyProfileForTest says whether the profile of a stranger, who is no contact, was taken and held: a message of his
+// reached TakeIncoming (a test of what is not swallowed on the way).
+func (a *App) EarlyProfileForTest(from [32]byte) bool {
+	a.chats.prof.mu.Lock()
+	defer a.chats.prof.mu.Unlock()
+	_, ok := a.chats.prof.early[hex.EncodeToString(from[:])]
+	return ok
 }
