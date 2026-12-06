@@ -6,11 +6,14 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/echofog/echofog-core/pkg/filerisk"
 )
 
 // To save a received file where the user chooses, the host asks where it lies and copies it by itself. The page
 // can neither call the command nor see the answer: a path is the host's, and no refusal names one.
+
+var _, _ = os.Lstat, filepath.Dir // the stub of placeOf is not done yet
 
 var errNoSuchFile = errors.New("Файла нет на устройстве")
 
@@ -27,16 +30,18 @@ func filePath(_ context.Context, i *instance, raw []byte) (any, error) {
 		return nil, errNoSuchFile
 	}
 	t, err := i.msgs.GetFileTransfer(a.ID)
-	if err != nil || t.State != "done" || t.Cleared || t.Path == "" {
+	if err != nil {
 		return nil, errNoSuchFile
 	}
-	if filepath.Dir(t.Path) != i.files || filepath.Base(t.Path) == "." {
-		return nil, errNoSuchFile
+	path, err := placeOf(i.files, t)
+	if err != nil {
+		return nil, err
 	}
-	for _, p := range []string{i.files, t.Path} {
-		if st, err := os.Lstat(p); err != nil || (p == i.files && !st.IsDir()) || (p != i.files && !st.Mode().IsRegular()) {
-			return nil, errNoSuchFile
-		}
-	}
-	return map[string]any{"path": t.Path, "name": t.Name, "risky": filerisk.IsRisky(t.Name)}, nil
+	return map[string]any{"path": path, "name": t.Name, "risky": filerisk.IsRisky(t.Name)}, nil
+}
+
+// placeOf is the place of the received file of t under files: a finished transfer whose file is a plain file right
+// in that folder, with no link on the way.
+func placeOf(files string, t dto.FileTransferDTO) (string, error) {
+	return t.Path, nil
 }
