@@ -1,28 +1,46 @@
 package v2api
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
+	"context"
 	"encoding/hex"
 	"fmt"
-	"github.com/echofog/echofog-core/internal/services/convlog"
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/dht"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
+
+// knows is a directory that knows one account.
+type knows struct{ dl *objects.DeviceList }
+
+func (k knows) Resolve(context.Context, [32]byte) (*dht.Resolved, error) {
+	return &dht.Resolved{Devices: k.dl}, nil
+}
 
 // What another device of the account writes goes in through the events Compose builds, which is the way of the desktop
 // and the phone (MULTIDEVICE-3-SYNC).
 func TestComposeTakesWhatAnotherDeviceOfTheAccountSays(t *testing.T) {
-	h := newHost(t, nil)
+	h, friend := newHost(t, nil), newHost(t, nil)
 	var seen node.Config
 	h.cfg.OnConfig = func(c *node.Config) { seen = *c }
+	// a contact whose account key the node can look up
+	list, err := friend.account.SealSingleDeviceList(friend.device, uint64(time.Now().Unix()), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dl, err := objects.VerifyDeviceList(list, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.cfg.ChatDir = knows{dl}
 	c, err := Compose(h.cfg)
 	if err != nil {
 		t.Fatalf("Compose: %v", err)
@@ -43,14 +61,47 @@ func TestComposeTakesWhatAnotherDeviceOfTheAccountSays(t *testing.T) {
 		}
 	}
 
-	pubRaw, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	contact := [32]byte(pubRaw)
+	contact, _ := AccountPub(friend.account.Public())
 	contactNode := convsync.NodeOf(contact)
 	hexNode := hex.EncodeToString(contactNode[:])
 	dm := c.Convs.DM(contact)
+
+	// the contact writes, and the person takes the request: a contact, with a message not read yet
+	theirs, err := convsync.New(convsync.Config{
+		Pub: contact, Sign: friend.account.Sign, Store: friend.store.Store("v2/test-friend"), IDs: c.IDs,
+		Net: c.States.Wrap(LazyChat{&RuntimeRef{}}), Dir: Directory{Ref: &RuntimeRef{}, Own: contact}, Now: time.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := AccountPub(h.account.Public())
+	hello, helloID, err := theirs.Log().AppendMessage(theirs.DM(mine), "привет", 0, "", convlog.EventID{}, convlog.EventID{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seen.ChatEvents.Message(chat.Incoming{From: contactNode, Message: &chatpb.PersonalMessageProto{ConvEvent: hello}, Stored: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.App.AcceptRequest(hexNode, "друг"); err != nil {
+		t.Fatal(err)
+	}
+	unread := func() int {
+		t.Helper()
+		l, err := c.App.Conversations()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range l {
+			if e.Ref.ID == hexNode {
+				return e.Unread
+			}
+		}
+		t.Fatalf("no chat with the contact: %+v", l)
+		return 0
+	}
+	if unread() != 1 {
+		t.Fatalf("unread %d before the word", unread())
+	}
 
 	// a copy of what the other device wrote: its log is its own, the account key signs
 	pub, _ := AccountPub(h.account.Public())
@@ -67,8 +118,7 @@ func TestComposeTakesWhatAnotherDeviceOfTheAccountSays(t *testing.T) {
 	}
 	cp := &chatpb.PersonalMessageProto{ConvEvent: raw, Metadata: convsync.OwnCopyPrefix + hexNode}
 
-	stranger := [32]byte{9}
-	say(stranger, cp)
+	say([32]byte{9}, cp)
 	if _, ok := c.Convs.Log().Message(dm, id); ok {
 		t.Fatal("a device that is not in the list was heard")
 	}
@@ -85,6 +135,11 @@ func TestComposeTakesWhatAnotherDeviceOfTheAccountSays(t *testing.T) {
 	say(sibling.Public().ID(), word(fmt.Sprintf(`{"k":"mute","t":%q,"i":%q,"u":%d}`, app.KindDM, hexNode, until)))
 	if got, err := c.App.ChatMutedUntil(ref); err != nil || got != until {
 		t.Fatalf("muted until %d, %v", got, err)
+	}
+
+	say(sibling.Public().ID(), word(fmt.Sprintf(`{"k":"read","t":%q,"i":%q,"e":%q}`, app.KindDM, hexNode, hex.EncodeToString(helloID[:]))))
+	if unread() != 0 {
+		t.Fatalf("unread %d after the other device read", unread())
 	}
 
 	var states []app.CallState
