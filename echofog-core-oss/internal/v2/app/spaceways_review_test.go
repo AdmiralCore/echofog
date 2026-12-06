@@ -52,7 +52,7 @@ func (g *gNode) restart(t *testing.T) (*app.App, *spaceFake) {
 	rg := newRig(t, app.ModePublic)
 	f := &spaceFake{fakeRuntime: rg.rt, self: g.node}
 	a, err := app.New(app.Config{Runtime: f, Links: rg.ln, Store: g.rig.kv, Clock: w.clk, Self: g.node, Mode: app.ModePublic,
-		Convs: g.eng, Groups: book, PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return w.Pub(ctx, n) }})
+		Convs: g.eng, Groups: book, Prefs: g.prefs, PubOf: func(ctx context.Context, n [32]byte) ([32]byte, error) { return w.Pub(ctx, n) }})
 	if err != nil {
 		t.Fatal(err)
 	}

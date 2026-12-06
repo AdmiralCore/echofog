@@ -86,6 +86,9 @@ type ChanStat struct {
 	ReadLamport    uint64   `json:"read_lamport,omitempty"`
 }
 
+// ValidChannelID reports whether s can be the id of a channel or a category.
+func ValidChannelID(s string) bool { return validChannelID(s) }
+
 func validChannelID(s string) bool {
 	if s == "" || len(s) > maxChannelID {
 		return false
@@ -134,6 +137,15 @@ func (m *Meta) UnreadAll() int {
 	n := m.Unread
 	for _, s := range m.Chans {
 		n += s.Unread
+	}
+	return n
+}
+
+// MentionsAll is the unread messages that name the reader, in every channel.
+func (m *Meta) MentionsAll() int {
+	n := m.Mentions
+	for _, s := range m.Chans {
+		n += s.Mentions
 	}
 	return n
 }

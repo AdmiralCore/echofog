@@ -393,7 +393,7 @@
       </div>
     {/if}
     {#if offers('notify')}
-    <NotifyChoice {conv} />
+    <NotifyChoice {conv} channel={group ? '*' : ''} />
     {/if}
     {#if group && offers('wall')}<button type="button" class="ghost wide" on:click={() => (wallOpen = true)}>{$t('chats.wall.open')}</button>{/if}
     {#if group && conv.can.send !== false && offers('phoneGame')}<button type="button" class="ghost wide" on:click={() => (phoneOpen = true)}>{$t('telephone.menu')}</button>{/if}

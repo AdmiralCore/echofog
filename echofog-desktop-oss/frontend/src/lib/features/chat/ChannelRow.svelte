@@ -11,6 +11,7 @@
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
   import { useChat } from './context.js';
+  import { badgeLabels } from '../../notifychoices.js';
 
   /** One text channel or voice room of a space's column (ChannelBar), with who is in a room. The
    *  column handles its settings (edit) and the dragging. */
@@ -32,6 +33,7 @@
     ? [...new Set([selfId, ...($callState.members?.length ? $callState.members : ch.call?.members || [])])]
     : $voiceRoster[ch.id] || ch.call?.members || [];
   $: people = members.length;
+  $: lab = badgeLabels(ch.unread, ch.mentions);
   // the last message of a text channel (T11.3e): who wrote it and the start of it, so a column says what is new
   $: lastLine = ch.last && !ch.voice
     ? (ch.last.author && !ch.last.mine ? $nameOf(ch.last.author) + ': ' : '') + (ch.last.deleted ? $t('chats.deletedMsg') : ch.last.text || (ch.last.file ? ch.last.file.name : ''))
@@ -63,11 +65,12 @@
     <button class="chan" class:on={$activeChannel === ch.id} class:unread={ch.unread > 0} title={ch.topic || ch.name} on:click={openText}>
       <span class="ci"><Icon name="hash" size={16} /></span>
       <span class="cb"><span class="nm">{ch.name}</span>{#if lastLine}<span class="pv">{lastLine}</span>{:else if ch.topic}<span class="pv">{ch.topic}</span>{/if}</span>
-      {#if ch.unread > 0 && $activeChannel !== ch.id}{#if ch.mentions > 0}<span class="badge mention" title={$t('chats.mentionsTitle', { n: ch.mentions })}>@</span>{/if}<span class="badge">{ch.unread}</span>
+      {#if (ch.unread > 0 || ch.mentions > 0) && $activeChannel !== ch.id}{#if lab.at}<span class="badge mention" title={$t('chats.mentionsTitle', { n: ch.mentions })}>{lab.at}</span>{/if}{#if lab.n}<span class="badge">{lab.n}</span>{/if}
       {:else if ch.readOnly}<span class="ro-ic" title={$t('chats.readOnlyChannel')}><Icon name="lock" size={12} /></span>
       {:else if ch.slowSecs}<span class="ro-ic" title={$t('chats.slowOn', { s: ch.slowSecs })}><Icon name="clock" size={12} /></span>{/if}
     </button>
   {/if}
+  {#if offers('notify')}<button class="icon tiny gear" title={$t('chatnotify.title')} aria-label={$t('chatnotify.title')} on:click={(e) => dispatch('notify', e)}><Icon name="bell" size={13} /></button>{/if}
   {#if manage}<button class="icon tiny gear" title={$t('chats.channelSettings')} aria-label={$t('chats.channelSettings')} on:click={(e) => dispatch('edit', e)}><Icon name="settings" size={13} /></button>{/if}
 </div>
 {#if ch.voice && members.length}

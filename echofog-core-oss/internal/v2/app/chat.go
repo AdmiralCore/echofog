@@ -536,7 +536,7 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 	if !ok {
 		return ConvEntry{}, false
 	}
-	e := ConvEntry{Ref: ref, Conv: meta.Conv, LastTS: meta.LastTS, Unread: meta.UnreadAll(), Mentions: meta.Mentions, Upgraded: true}
+	e := ConvEntry{Ref: ref, Conv: meta.Conv, LastTS: meta.LastTS, Unread: meta.UnreadAll(), Mentions: meta.MentionsAll(), Upgraded: true}
 	cv, _ := a.convs()
 	if p, err := a.prefs(); err == nil {
 		e.MutedUntil = a.mutedUntil(p, c.ID, "")
