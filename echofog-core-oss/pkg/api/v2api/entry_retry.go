@@ -119,6 +119,19 @@ func (e *Entry) RetryEntries(ctx context.Context, now time.Time) {
 	if e.boot == nil || e.rt == nil {
 		return
 	}
+	live := func(dev [32]byte) bool {
+		_, ok := e.rt.SessionEnd(v2node.DeviceID(dev))
+		return ok
+	}
+	dial := func(ctx context.Context, en bootstrap.Entry) bool {
+		rep := bootstrap.New(&keeperHost{rt: e.rt}, []bootstrap.Entry{en}, time.Now).Log(e.log).Run(ctx)
+		return rep.Joined > 0
+	}
+	e.retry.retryTargets(ctx, now, listedTargets(e.boot, live, dial))
+}
+
+// listedTargets are the entries of the user (lines and links) that name a device and are on.
+func listedTargets(boot *bootstrap.Manager, live func([32]byte) bool, dial func(context.Context, bootstrap.Entry) bool) []retryTarget {
 	var targets []retryTarget
 	add := func(o bootstrap.Origin) {
 		if !o.Enabled {
@@ -135,22 +148,16 @@ func (e *Entry) RetryEntries(ctx context.Context, now time.Time) {
 		}
 		en := o.Entry
 		targets = append(targets, retryTarget{
-			key: en.Line,
-			live: func() bool {
-				_, ok := e.rt.SessionEnd(v2node.DeviceID(dev))
-				return ok
-			},
-			dial: func(ctx context.Context) bool {
-				rep := bootstrap.New(&keeperHost{rt: e.rt}, []bootstrap.Entry{en}, time.Now).Log(e.log).Run(ctx)
-				return rep.Joined > 0
-			},
+			key:  en.Line,
+			live: func() bool { return live(dev) },
+			dial: func(ctx context.Context) bool { return dial(ctx, en) },
 		})
 	}
-	for _, o := range e.boot.Custom() {
+	for _, o := range boot.Custom() {
 		add(o)
 	}
-	for _, o := range e.boot.Linked() {
+	for _, o := range boot.Linked() {
 		add(o)
 	}
-	e.retry.retryTargets(ctx, now, targets)
+	return targets
 }

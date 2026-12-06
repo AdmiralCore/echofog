@@ -2,9 +2,11 @@ package v2api
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/stretchr/testify/require"
 )
 
@@ -101,4 +103,29 @@ func TestKeeperRetriesListedEntriesWhileConnected(t *testing.T) {
 	probe.up = false
 	k.step(ctx, now.Add(time.Second))
 	require.Equal(t, 1, calls, "no network, no dial")
+}
+
+// The list the retry is built from: a line that names a device is a target, a bare address is not,
+// and a line taken off the list is gone.
+func TestListedTargetsFollowTheEntryList(t *testing.T) {
+	mask := strings.Repeat("ab", 32)
+	dev := strings.Repeat("cd", 32)
+	device := "noise3://203.0.113.5:8443?mask=" + mask + "&device=" + dev
+	bare := "noise3://203.0.113.6:8443?mask=" + mask
+	boot := bootstrap.OpenManager(bootstrap.ManagerConfig{Now: time.Now})
+	_, err := boot.AddCustom(device)
+	require.NoError(t, err)
+	_, err = boot.AddCustom(bare)
+	require.NoError(t, err)
+
+	var dialed []string
+	live := func([32]byte) bool { return false }
+	dial := func(_ context.Context, e bootstrap.Entry) bool { dialed = append(dialed, e.Line); return true }
+	targets := listedTargets(boot, live, dial)
+	require.Len(t, targets, 1, "the bare address names no device")
+	require.True(t, targets[0].dial(context.Background()))
+	require.Equal(t, []string{device}, dialed)
+
+	require.NoError(t, boot.RemoveCustom(device))
+	require.Empty(t, listedTargets(boot, live, dial))
 }
