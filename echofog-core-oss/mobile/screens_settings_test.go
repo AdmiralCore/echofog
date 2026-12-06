@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -93,7 +94,8 @@ func TestTheHostIsGivenALogAndAReportToKeep(t *testing.T) {
 		if filepath.Dir(got.Path) != filepath.Join(dir, "export") || !strings.HasPrefix(got.Name, "echofog-"+kind+"-") {
 			t.Fatalf("%s: path %q name %q", kind, got.Path, got.Name)
 		}
-		if st, _ := os.Stat(got.Path); st.Mode().Perm()&0o077 != 0 {
+		// POSIX permission bits are not kept on Windows
+		if st, _ := os.Stat(got.Path); runtime.GOOS != "windows" && st.Mode().Perm()&0o077 != 0 {
 			t.Fatalf("%s: others may read it: %v", kind, st.Mode())
 		}
 	}
