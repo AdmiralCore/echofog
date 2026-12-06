@@ -13,8 +13,6 @@ import (
 // To save a received file where the user chooses, the host asks where it lies and copies it by itself. The page
 // can neither call the command nor see the answer: a path is the host's, and no refusal names one.
 
-var _, _ = os.Lstat, filepath.Dir // the stub of placeOf is not done yet
-
 var errNoSuchFile = errors.New("Файла нет на устройстве")
 
 // filePath tells the host the place of the finished transfer id: a plain file of the folder of received files, with
@@ -43,5 +41,17 @@ func filePath(_ context.Context, i *instance, raw []byte) (any, error) {
 // placeOf is the place of the received file of t under files: a finished transfer whose file is a plain file right
 // in that folder, with no link on the way.
 func placeOf(files string, t dto.FileTransferDTO) (string, error) {
+	if files == "" || t.State != "done" || t.Cleared || t.Path == "" || !filepath.IsAbs(t.Path) {
+		return "", errNoSuchFile
+	}
+	if filepath.Dir(t.Path) != filepath.Clean(files) {
+		return "", errNoSuchFile
+	}
+	if st, err := os.Lstat(files); err != nil || !st.IsDir() {
+		return "", errNoSuchFile
+	}
+	if st, err := os.Lstat(t.Path); err != nil || !st.Mode().IsRegular() {
+		return "", errNoSuchFile
+	}
 	return t.Path, nil
 }
