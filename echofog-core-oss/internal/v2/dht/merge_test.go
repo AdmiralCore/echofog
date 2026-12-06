@@ -33,7 +33,7 @@ func TestUnavailableReplacementKeepsVictim(t *testing.T) {
 
 	const bucket = 0
 	for i := uint64(0); i < K; i++ {
-		c := cardInBucket(t, testSelf, bucket, i+500, now, testAddr(fmt.Sprintf("10.71.%d.1", i+1), 443))
+		c := cardInBucket(t, testSelf, bucket, i+500, now, testAddr(fmt.Sprintf("%d.71.0.1", 20+i), 443))
 		if !tbl.AddFromSession(c) {
 			t.Fatalf("entry %d was rejected", i)
 		}

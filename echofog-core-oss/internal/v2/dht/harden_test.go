@@ -167,4 +167,3 @@ func TestHardenAgreedRecordFoundAmongHostile(t *testing.T) {
 		}
 	}
 }
-

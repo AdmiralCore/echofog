@@ -3,6 +3,7 @@ package dht
 import (
 	"context"
 	"encoding/hex"
+	"math/bits"
 	"net/netip"
 	"sort"
 	"sync"
@@ -54,6 +55,17 @@ type lookup struct {
 	owner     map[DeviceID]int
 	unitOwner map[string]int
 	best      *objects.Envelope
+	// seen maps a record (its raw bytes) to the set of paths that received it; answered is the set
+	// of paths with at least one node that answered.
+	seen     map[string]*seenRec
+	answered uint32
+}
+
+type seenRec struct {
+	env   *objects.Envelope
+	paths uint32
+	// nets are the /16 (IPv6 /24) networks, or devices without an IP, of the nodes that returned it.
+	nets map[string]struct{}
 }
 
 func (c *Client) newLookup(key [32]byte, nPaths int, value bool, accept func([]byte) (*objects.Envelope, error)) *lookup {
@@ -61,6 +73,7 @@ func (c *Client) newLookup(key [32]byte, nPaths int, value bool, accept func([]b
 		c: c, key: key, value: value, accept: accept,
 		owner:     map[DeviceID]int{},
 		unitOwner: map[string]int{},
+		seen:      map[string]*seenRec{},
 	}
 	for i := 0; i < nPaths; i++ {
 		lk.paths = append(lk.paths, &lpath{lk: lk, idx: i, cands: map[DeviceID]*lcand{}})
@@ -216,6 +229,25 @@ func (p *lpath) verdict() (answered int, majorityNo bool) {
 	return len(set), len(set) > 0 && no*2 > len(set)
 }
 
+// agreed returns the best record of the lookup when at least two disjoint paths, or at least two
+// nodes of different /16 networks (the replicas of a key may all lie on one path), returned a
+// record of the key: the signer is the only one who can make a valid record, so the highest seq is the
+// answer, and the agreement says that more than one path vouches that the key holds records at all.
+// When fewer than two paths had an answering node there is nobody to agree with, and the best
+// record stands (a tiny network). When two or more paths answered but no record was seen by two of
+// them nor by two networks, the result is nil and lonely is true: one path's word is not an answer.
+func (lk *lookup) agreed() (best *objects.Envelope, lonely bool) {
+	if bits.OnesCount32(lk.answered) < 2 {
+		return lk.best, false
+	}
+	for _, sr := range lk.seen {
+		if bits.OnesCount32(sr.paths) >= 2 || len(sr.nets) >= 2 {
+			return lk.best, false
+		}
+	}
+	return nil, lk.best != nil
+}
+
 // notFound reports whether every path concluded "not found" (dht.md §4.2).
 func (lk *lookup) notFound() bool {
 	if lk.best != nil {
@@ -358,8 +390,21 @@ func (p *lpath) take(a answer) {
 
 	lk.mu.Lock()
 	a.cd.state = candAnswered
+	lk.answered |= 1 << uint(p.idx)
 	if env != nil {
 		a.cd.record = true
+		sr := lk.seen[string(env.Raw)]
+		if sr == nil {
+			sr = &seenRec{env: env, nets: map[string]struct{}{}}
+			lk.seen[string(env.Raw)] = sr
+		}
+		sr.paths |= 1 << uint(p.idx)
+		if len(a.cd.wide) == 0 {
+			sr.nets["dev:"+hex.EncodeToString(a.cd.id[:])] = struct{}{}
+		}
+		for _, w := range a.cd.wide {
+			sr.nets[w] = struct{}{}
+		}
 		if better(env, lk.best) {
 			lk.best = env
 		}

@@ -146,9 +146,10 @@ type Server struct {
 	cache    map[[32]byte]*list.Element
 	lru      *list.List
 
-	rateMu sync.Mutex
-	stores map[[16]byte]*storeRate
-	reqs   map[[16]byte]*reqRate
+	rateMu  sync.Mutex
+	stores  map[[16]byte]*storeRate
+	reqs    map[[16]byte]*reqRate
+	devReqs map[[32]byte]*reqRate
 }
 
 // NewServer returns a storing server.
@@ -167,6 +168,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		lru:      list.New(),
 		stores:   map[[16]byte]*storeRate{},
 		reqs:     map[[16]byte]*reqRate{},
+		devReqs:  map[[32]byte]*reqRate{},
 		cacheMax: CacheRecords,
 	}
 	if s.max <= 0 {
@@ -848,6 +850,40 @@ func (s *Server) checkInvariantsErr() error {
 	return nil
 }
 
-// AllowFrom is Allow keyed by the device as well as the session: a peer that opens many sessions
-// shares one request budget (T1028).
-func (s *Server) AllowFrom(device [32]byte, sid [16]byte, now time.Time) bool { return true }
+// AllowFrom is Allow with one more budget per device: a peer that opens many sessions shares one
+// request budget (T1028).
+func (s *Server) AllowFrom(device [32]byte, sid [16]byte, now time.Time) bool {
+	if !s.allowDevice(device, now) {
+		return false
+	}
+	return s.Allow(sid, now)
+}
+
+func (s *Server) allowDevice(device [32]byte, now time.Time) bool {
+	s.rateMu.Lock()
+	defer s.rateMu.Unlock()
+	b := s.devReqs[device]
+	if b == nil {
+		if len(s.devReqs) > 1024 {
+			for k, v := range s.devReqs {
+				if now.Sub(v.last) > time.Minute {
+					delete(s.devReqs, k)
+				}
+			}
+		}
+		b = &reqRate{tokens: RequestBurst, last: now}
+		s.devReqs[device] = b
+	}
+	if d := now.Sub(b.last); d > 0 {
+		b.tokens += d.Seconds() * RequestRate
+		if b.tokens > RequestBurst {
+			b.tokens = RequestBurst
+		}
+		b.last = now
+	}
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}

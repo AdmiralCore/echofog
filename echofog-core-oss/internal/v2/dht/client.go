@@ -217,9 +217,16 @@ func (c *Client) get(ctx context.Context, label string, signer [32]byte, keyOf f
 
 	var best *objects.Envelope
 	concluded := true
+	unconfirmed := false
 	for _, lk := range lookups {
-		if lk.best != nil && better(lk.best, best) {
-			best = lk.best
+		found := lk.best
+		if RequiresPathAgreement(label) {
+			var lonely bool
+			found, lonely = lk.agreed()
+			unconfirmed = unconfirmed || lonely
+		}
+		if found != nil && better(found, best) {
+			best = found
 		}
 		if !lk.notFound() {
 			concluded = false
@@ -230,6 +237,11 @@ func (c *Client) get(ctx context.Context, label string, signer [32]byte, keyOf f
 			return nil, err
 		}
 		return best, nil
+	}
+	if unconfirmed {
+		// Some record came back, but no two paths agree on any: it is not trusted, and it is not
+		// "not found" either.
+		return nil, ErrInconclusive
 	}
 	if concluded {
 		return nil, ErrNotFound
@@ -431,4 +443,10 @@ func pickReplicas(closest []*objects.Card, n int) []*objects.Card {
 
 // RequiresPathAgreement reports whether a value lookup of the label accepts a record only when at
 // least two disjoint paths returned it (T1028).
-func RequiresPathAgreement(label string) bool { return false }
+func RequiresPathAgreement(label string) bool {
+	switch label {
+	case objects.LabelPrekeys, objects.LabelCard, objects.LabelMailboxHint, objects.LabelDevices, objects.LabelAnchors:
+		return true
+	}
+	return false
+}

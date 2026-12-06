@@ -452,6 +452,25 @@ func (t *Table) fitsLocked(cand *entry, ignore *entry) bool {
 		}
 	}
 
+	// At most 2 entries of one /16 (IPv6 /24) per bucket: a hostile network spreads over many /24s
+	// and would fill a bucket with one per unit otherwise (T1028).
+	for _, wide := range cand.wide {
+		n := 0
+		for _, e := range b.entries {
+			if e != ignore && hasPrefix(e.wide, wide) {
+				n++
+			}
+		}
+		for _, e := range t.cold {
+			if e != ignore && t.bucketOf(e.device) == idx && hasPrefix(e.wide, wide) {
+				n++
+			}
+		}
+		if n >= maxPerUnitPerBucket {
+			return false
+		}
+	}
+
 	if t.maxPer16 > 0 {
 		for _, wide := range cand.wide {
 			n := 0

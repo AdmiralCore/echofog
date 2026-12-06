@@ -291,11 +291,11 @@ func TestAsyncCheckDoesNotBlockTheCaller(t *testing.T) {
 	t.Cleanup(tbl.Stop)
 	const bucket = 0
 	for i := uint64(0); i < K; i++ {
-		if !tbl.AddFromSession(cardInBucket(t, testSelf, bucket, i+1, now, testAddr(fmt.Sprintf("10.4.%d.1", i+1), 443))) {
+		if !tbl.AddFromSession(cardInBucket(t, testSelf, bucket, i+1, now, testAddr(fmt.Sprintf("%d.4.0.1", 20+i), 443))) {
 			t.Fatalf("entry %d was rejected", i)
 		}
 	}
-	cand := cardInBucket(t, testSelf, bucket, K+1, now, testAddr("10.5.1.1", 2000))
+	cand := cardInBucket(t, testSelf, bucket, K+1, now, testAddr("60.5.1.1", 2000))
 	done := make(chan bool, 1)
 	go func() { done <- tbl.AddFromSession(cand) }()
 	select {
@@ -312,7 +312,7 @@ func TestAsyncCheckDoesNotBlockTheCaller(t *testing.T) {
 		t.Fatal("the check never started")
 	}
 	// A second candidate of the same bucket while the check runs starts no second one.
-	other := cardInBucket(t, testSelf, bucket, K+2, now, testAddr("10.6.1.1", 2001))
+	other := cardInBucket(t, testSelf, bucket, K+2, now, testAddr("61.6.1.1", 2001))
 	tbl.AddFromSession(other)
 	if bp.count() != 1 {
 		t.Fatalf("%d checks in flight for one bucket", bp.count())
@@ -336,9 +336,9 @@ func TestStopEndsAnInFlightCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := uint64(0); i < K; i++ {
-		tbl.AddFromSession(cardInBucket(t, testSelf, 0, i+1, now, testAddr(fmt.Sprintf("10.4.%d.1", i+1), 443)))
+		tbl.AddFromSession(cardInBucket(t, testSelf, 0, i+1, now, testAddr(fmt.Sprintf("%d.4.0.1", 20+i), 443)))
 	}
-	go tbl.AddFromSession(cardInBucket(t, testSelf, 0, K+1, now, testAddr("10.5.1.1", 2000)))
+	go tbl.AddFromSession(cardInBucket(t, testSelf, 0, K+1, now, testAddr("60.5.1.1", 2000)))
 	select {
 	case <-bp.started:
 	case <-time.After(2 * time.Second):
