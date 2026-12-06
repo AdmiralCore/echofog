@@ -23,7 +23,9 @@
   import { parseTone } from '../../tones.js';
   import ToneText from '../../components/ToneText.svelte';
   import { parseForward } from '../../forward.js';
-  import { findGroupLink, onlyGroupLink } from '../../links.js';
+  import { findGroupLink } from '../../links.js';
+  import { linkCards, onlyLinks } from '../../linkcards.js';
+  import LinkCard from './LinkCard.svelte';
   import { useChat, stateOf } from './context.js';
   import { deliveryView, deliveryText, resendHow } from '../../delivery.js';
   import { reactionTargets } from '../../album.js';
@@ -101,7 +103,8 @@
   $: groupLink = !m.deleted && !m.file ? findGroupLink(m.text) : '';
   // a message that is only an invitation shows its card instead of the long link, once the card read it
   let cardShown = false;
-  $: cardOnly = !!groupLink && cardShown && onlyGroupLink(m.text);
+  $: otherCards = !m.deleted && !m.file ? linkCards(m.text).filter((c) => c.kind !== 'group') : [];
+  $: cardOnly = (!!groupLink || otherCards.length > 0) && (!groupLink || cardShown) && onlyLinks(m.text);
   // a drawing (docs/protocol/v2/doodles.md): the original (layer 0) shows the whole chain of
   // layers; an edit itself is a compact line that leads back to the original
   let doodleOpen = false;
@@ -234,6 +237,7 @@
       <span class="text">{#if tone}<ToneText still={reduced} {tone} parts={mark(withNames(highlight(linkify(m.text), m, atNames(m, $nameOf, $mentionPeople[conv.id])), m, $nameOf, $me.id, $t('chats.You')), q).map((p) => ({ ...p, title: p.href ? linkHost(p.href) : undefined, cls: p.mention ? (m.mentioned ? 'at me' : 'at') : undefined }))} openLink={(e, href) => chat.openLink(e, href)} />{:else}{#each mark(withNames(highlight(linkify(m.text), m, atNames(m, $nameOf, $mentionPeople[conv.id])), m, $nameOf, $me.id, $t('chats.You')), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mention}<span class="at" class:me={m.mentioned}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</span>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}</span>
     {/if}
     {#if groupLink}<InviteCard link={groupLink} mine={m.mine} bind:shown={cardShown} />{/if}
+    {#each otherCards.slice(0, 3) as c (c.link)}<LinkCard card={c} mine={m.mine} />{/each}
   {/if}
   <span class="meta">
     {#if m.pinned}<span class="saved-mark" title={$t('chats.pinned')}><Icon name="pin" size={11} stroke={2.4} /></span>{/if}
