@@ -35,3 +35,21 @@ test('the question follows the node, says where the suggestion is from, and save
 test('the mock answers with a suggestion for the preview', () => {
   assert.match(read('../src/lib/dev/mock.js'), /suggested/);
 });
+
+// The question is polled again every 30 s (Shell): a country the person chose stays, whatever the node says later.
+test('a chosen country is not taken back when the status comes again', async () => {
+  const { createAsk } = await import('../src/lib/country.js');
+  const ask = createAsk(['de-DE']);
+  assert.deepEqual(ask.update({ protocol: 2, suggested: '' }), { value: 'DE', from: 'system' });
+  assert.deepEqual(ask.update({ protocol: 2, suggested: 'UA' }), { value: 'UA', from: 'core' }, 'before a choice it follows the node');
+  assert.deepEqual(ask.pick('PL'), { value: 'PL', from: '' });
+  assert.deepEqual(ask.update({ protocol: 2, suggested: 'UA' }), { value: 'PL', from: '' }, 'the 30 s poll keeps the choice');
+  assert.deepEqual(ask.update({ protocol: 2, suggested: 'FR' }), { value: 'PL', from: '' });
+});
+
+test('the question hands every change of the field to the choice', () => {
+  const ask = read('../src/lib/components/CountryAsk.svelte');
+  assert.match(ask, /createAsk\(/);
+  assert.match(ask, /ask\.pick\(/);
+  assert.match(ask, /on:change=/);
+});
