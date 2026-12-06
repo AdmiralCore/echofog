@@ -1542,6 +1542,12 @@ const reactWith = (m, emoji, ...by) => {
     lmsg('d:' + ALICE, { author: ALICE, ts: root.ts + 34 * min, text: 'Thanks! Ping me when it is up', thread: root.id }),
   );
   clog['d:' + ALICE].unread = 2;
+  // link cards (CHAT-LINK-CARDS-1): a contact link, a join link, and one's own group invitation
+  al.push(
+    lmsg('d:' + ALICE, { author: ALICE, ts: now - 6 * min, text: 'fogcontact1:eyJuIjogIkFubmEgSXZhbm92YSIsICJrIjogImFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWJhYmFiYWIifQ' }),
+    lmsg('d:' + ALICE, { author: ALICE, ts: now - 5 * min, text: 'Enter here: echofog://join?v=2&a=203.0.113.5:443&id=cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd thanks' }),
+    lmsg('d:' + ALICE, { author: SELF, ts: now - 4 * min, text: 'echofog-group:2:eyJnIjoiZ3gifQ' }),
+  );
   // ?tones (or ?tones=200): toned messages at the end of the chat with Alice, to look at the tones and measure a long feed
   const toned = new URLSearchParams(location.search).get('tones');
   if (toned !== null) {
