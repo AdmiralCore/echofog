@@ -53,6 +53,7 @@ func (r *Runtime) keepMailboxCard(card *objects.Card) bool {
 	}
 	if !known {
 		r.RetryChat(nil) // letters wait for this key
+		r.retryLetters() // and so do the letters to members
 	}
 	return true
 }

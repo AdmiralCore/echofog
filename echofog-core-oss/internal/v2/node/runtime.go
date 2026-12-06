@@ -434,6 +434,8 @@ type Runtime struct {
 	card            cardState // the account card (card.go)
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
+	// anchorLookup finds the cards of an account by its node ID (the DHT); a test sets it.
+	anchorLookup func(context.Context, [32]byte) ([]*objects.Card, error)
 	// anchorDialTerm replaces ownAnchorDialTerm in tests; 0: the built one.
 	anchorDialTerm time.Duration
 	// dialTerm replaces dialFlightTerm in tests; 0: the built one.

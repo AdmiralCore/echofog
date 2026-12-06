@@ -85,6 +85,15 @@ type Config struct {
 	Joined func() []convlog.Conv
 	// Spawn runs a piece of sending aside; nil: a goroutine.
 	Spawn func(f func())
+	// CardOf returns the signed card of the anchor (node, handshake key) that this node holds, as its owner signed it;
+	// nil: none. It is what a neighbour who asks is answered with (cardask.go).
+	CardOf func(node [32]byte, hs []byte) []byte
+	// TakeCard verifies the card an answer brought for the anchor (node, hs) and keeps it; false: it is refused.
+	TakeCard func(envelope []byte, node [32]byte, hs []byte) bool
+	// Waits and Waited tell of a letter with an event that waits for the card of the anchor of the member node: that it
+	// began to, and that it stopped, sent or given up (waiting.go).
+	Waits  func(node [32]byte, event string)
+	Waited func(node [32]byte, event string, sent bool)
 }
 
 // Engine moves the events of one account's conversation log.
@@ -107,6 +116,8 @@ type Engine struct {
 	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
 	waiting []func()                  // letters that wait for a place there
 	stopped bool                      // Stop was called: nothing is checked or repeated
+	cardq   cardAsks                  // the questions to the neighbours for a card (cardask.go)
+	parked  parkedLetters             // letters that wait for the card of the anchor of their member (waiting.go)
 }
 
 // New opens the log.
@@ -123,6 +134,7 @@ func New(cfg Config) (*Engine, error) {
 		aside:   make(chan struct{}, asideSends),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
 		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
+		cardq:   newCardAsks(),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -525,6 +537,14 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		return
 	}
 	dlSync("in", from, m, len(raw))
+	if a := m.GetCardAsk(); a != nil {
+		e.onCardAsk(ctx, from, pub, a)
+		return
+	}
+	if a := m.GetCardAnswer(); a != nil {
+		e.onCardAnswer(from, a)
+		return
+	}
 	e.heard(m, pub)
 	// an announcement (the older form of IHave names only numbers, and the log answers it)
 	if ih := m.GetIhave(); ih != nil && (len(ih.Event) > 0 || len(ih.Heads) > 0 || len(ih.Have) == 0) {

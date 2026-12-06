@@ -407,10 +407,12 @@ func (r *Runtime) namedRelay(node [32]byte, hs, offered []byte) ([32]byte, []byt
 	c := cardOfListed(r.cardBook.LatestCards(0), named)
 	if c == nil {
 		if len(offered) == 0 || len(offered) > convlog.MaxAnchorCard {
+			r.wantAnchorDHT(node, hs) // no card in the record either: the DHT is asked, the letter waits
 			return [32]byte{}, nil, false
 		}
-		got, err := objects.VerifyCard(offered, r.clock.Now()) // the signature and the term
-		if err != nil || !anchorCard(got) || cardOfListed([]*objects.Card{got}, named) == nil || !r.keepMailboxCard(got) {
+		got := r.takeAnchorCard(offered, named)
+		if got == nil {
+			r.wantAnchorDHT(node, hs)
 			return [32]byte{}, nil, false
 		}
 		c = got

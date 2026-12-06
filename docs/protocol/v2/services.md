@@ -1612,7 +1612,7 @@ without its body: a later kind that is to travel stripped needs a build that kno
 ## 11. Conversation sync (`conv_sync`)
 
 `PersonalMessageProto.conv_sync` (field 10) carries one `Sync` message: `hello`, `want`, `events`
-(§10, "The fingerprint") or `ihave`. It travels inside the chat/2 plaintext (§4.3), so it is sealed to
+(§10, "The fingerprint"), `ihave`, or `card_ask` / `card_answer` (§11.3). It travels inside the chat/2 plaintext (§4.3), so it is sealed to
 the one member it goes to, like an event. A node answers only a participant of the conversation named
 and says nothing to anybody else.
 
@@ -1660,3 +1660,31 @@ it.
 **What this shows.** An announcement tells a member that the announcer holds an event, which the event
 itself would have told. The check tells one member at a time that the node is online and has the group
 open; it goes only over a session that is already up. No presence is published to anybody else.
+
+### 11.3 Asking the neighbours for the card of an anchor
+
+A record of a member (§4.2.1) may name its anchor by node ID and handshake key without the card, and
+the sender of a letter may hold none. The sender looks in its card book, in the records of the other
+members of the space that name the same node ID and key, and in the DHT. While the letter waits it
+also asks neighbours.
+
+`Sync.card_ask` (5) is `CardAsk{conv (1): the space, 16 bytes; node (2): the anchor's node ID; hs (3):
+its handshake key}`. `Sync.card_answer` (6) is `CardAnswer{conv (1); node (2); hs (3); card (4): the
+card envelope as its owner signed it, at most 1536 bytes}`.
+
+- **Asking.** Only members of the space with whom a session is up, at most 3 at a time, never the
+  member the letter is for, and at most one question per anchor in 60 s. The 3 are chosen at random
+  among those not yet asked about this anchor; once all were asked, the turn starts again. No session is opened and
+  nothing is put in a mailbox for a question; neither message is carried by a letter to a member.
+- **Answering.** Only to a participant of the space, only about an anchor (node ID and key) that some
+  record of that space names, and only with the public card of a server that keeps mail which the node
+  holds. In every other case nothing is sent: having none is silence, not "no". A node takes at most
+  10 questions a minute from one peer and drops the rest.
+- **Taking an answer.** Only from a peer asked about that anchor in the last 2 minutes, once. The
+  card is verified like any card: signature, term, node ID and handshake key as asked, a server that
+  keeps mail. A card that fails is dropped and the letter goes on waiting; a card that holds is kept
+  and the waiting letters are sent.
+- A build that does not know fields 5 and 6 sees an empty `Sync` and does nothing.
+
+**What this shows.** The question tells up to three members of the space that the sender is trying to
+reach someone whose anchor it is. They already hold the records that name the anchor.
