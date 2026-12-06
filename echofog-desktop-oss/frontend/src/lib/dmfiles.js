@@ -38,7 +38,8 @@ const card = (x, peer) => ({
 
 /** The rows of the chat with peer with a card for each of its transfers, in time order. */
 export function withFiles(rows, transfers, peer) {
-  const have = new Set(rows.map((m) => m.file?.fid).filter(Boolean));
+  // what a message already shows: its file, and the pictures of its album
+  const have = new Set(rows.flatMap((m) => [m.file?.fid, ...(m.album?.items || []).map((i) => i.fid)]).filter(Boolean));
   const out = rows.slice();
   const mine = Object.values(transfers || {})
     .filter((x) => x && x.peer === peer && !x.group && !x.voiceNote && !have.has(x.id))
