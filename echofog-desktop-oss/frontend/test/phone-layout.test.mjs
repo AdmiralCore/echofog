@@ -34,8 +34,19 @@ test('the card of my contact fits the screen: the code is at most 60 % of the wi
 
 test('hints for a computer are not shown on the phone', () => {
   const link = src('components/OpenLink.svelte');
-  assert.match(link, /\{#if !onPhone\(\)\}[\s\S]{0,400}links\.filePick/);
+  assert.match(link, /\{:else if !onPhone\(\)\}[\s\S]{0,200}links\.filePick/);
   assert.match(link, /\{#if !onPhone\(\)\}<p class="small faint hint">/);
   assert.match(src('features/chat/SpacesRail.svelte'), /\{#if !onPhone\(\)\}<kbd class="small faint">Ctrl\+L<\/kbd>\{\/if\}/);
   assert.match(src('views/Shell.svelte'), /hint: onPhone\(\) \? '' : 'Ctrl\+,'/);
+});
+
+test('a segmented control fits the card on a narrow screen, and the head of a card lets the control drop under the text', () => {
+  const tabs = src('components/ui/Tabs.svelte');
+  const block = tabs.match(/@media \(max-width: 599px\) \{[\s\S]*?\n    \}/);
+  assert.ok(block, 'no block for narrow screens in Tabs');
+  assert.match(block[0], /\.segment \{[^}]*max-width:\s*100%/);
+  assert.match(block[0], /\.segment button \{[^}]*flex:\s*1 1 auto[^}]*min-width:\s*0/);
+  const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
+  const head = css.match(/@media \(max-width: 599px\) \{\s*\.card-head \{[^}]*flex-wrap:\s*wrap[^}]*\}\s*\.card-head > \.grow \{[^}]*flex:\s*1 1 12rem[^}]*min-width:\s*0/);
+  assert.ok(head, 'the head of a card does not wrap on a narrow screen');
 });
