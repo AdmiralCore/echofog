@@ -1957,6 +1957,29 @@ public final class HostTests {
             asked.add("export " + kind);
             last = pick;
         }
+
+        Bridge.PickMany many;
+        Bridge.Confirmation confirmation;
+        String saved;
+
+        @Override
+        public void pickFiles(boolean group, String id, Bridge.PickMany pick) {
+            asked.add((group ? "many group " : "many contact ") + id);
+            many = pick;
+        }
+
+        @Override
+        public void confirmAlbum(boolean group, String id, int count, Bridge.Confirmation answer) {
+            asked.add("album " + (group ? "group " : "contact ") + id + " " + count);
+            confirmation = answer;
+        }
+
+        @Override
+        public void saveText(String name, String text, Bridge.Pick pick) {
+            asked.add("text " + name);
+            saved = text;
+            last = pick;
+        }
     }
 
     private static String[] left(File dir) {
@@ -2110,6 +2133,138 @@ public final class HostTests {
             new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("4\nPickAndSendFile\n[\"a\"]", out);
             check(out.sent.get(out.sent.size() - 1).startsWith("err\n4\n"), "a host with no dialog");
             same(core.calls.size(), 0, "calls of the core");
+        });
+
+        // PHONE-SAVED-ALBUM-1: an album is chosen by the host and sent by the command the page cannot call
+        test("PickFiles answers the copies the host made, by name and size, and nothing else", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nPickFiles\n[\"dm\",\"abc\"]", out);
+            same(host.asked, Arrays.asList("many contact abc"), "asked the host");
+            host.many.files(Arrays.asList("k1/a.jpg", "k2/b.jpg"), Arrays.asList(10L, 20L));
+            same(out.sent, Arrays.asList("ok\n5\n[{\"token\":\"k1/a.jpg\",\"name\":\"a.jpg\",\"size\":10},{\"token\":\"k2/b.jpg\",\"name\":\"b.jpg\",\"size\":20}]"), "the answer");
+            same(core.calls.size(), 0, "calls of the core");
+        });
+
+        test("a copy that is not one of the outbox, or a choice that is cancelled, is not passed on", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nPickFiles\n[\"dm\",\"abc\"]", out);
+            host.many.files(Arrays.asList("k1/a.jpg", "../x"), Arrays.asList(1L, 1L));
+            check(out.sent.get(0).startsWith("err\n5\n"), "a name outside the outbox: " + out.sent);
+            bridge.onMessage("6\nPickFiles\n[\"dm\",\"abc\"]", out);
+            host.many.none();
+            same(out.sent.get(1), "ok\n6\nnull", "cancelled");
+            for (String args : new String[] {"[]", "[\"dm\"]", "[\"x\",\"abc\"]", "[\"dm\",\"a\\\"b\"]", "[\"dm\",\"a\",\"b\"]"}) {
+                bridge.onMessage("7\nPickFiles\n" + args, out);
+            }
+            same(host.asked.size(), 2, "reached the host");
+        });
+
+        test("SendPickedAlbum asks the user, then tells the core with the names the page was given", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nSendPickedAlbum\n[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k2/b.jpg\"],\"три \\\"фото\\\"\\n\"]", out);
+            same(host.asked, Arrays.asList("album contact abc 2"), "asked the user");
+            same(core.calls.size(), 0, "calls before the yes");
+            host.confirmation.yes();
+            same(core.calls, Arrays.asList("album_send {\"contact\":\"abc\",\"files\":[\"k1/a.jpg\",\"k2/b.jpg\"],\"caption\":\"три \\\"фото\\\"\\n\"}"), "the core");
+            host.confirmation.yes(); // a second answer counts for nothing
+            same(core.calls.size(), 1, "a second yes");
+
+            bridge.onMessage("6\nSendPickedAlbum\n[\"group\",\"g1\",\"c1\",\"t1\",[\"k1/a.jpg\",\"k2/b.jpg\",\"k3/c.jpg\"],\"\"]", out);
+            host.confirmation.yes();
+            same(core.calls.get(1), "album_send {\"group\":\"g1\",\"channel\":\"c1\",\"thread\":\"t1\",\"files\":[\"k1/a.jpg\",\"k2/b.jpg\",\"k3/c.jpg\"],\"caption\":\"\"}", "a space");
+            bridge.onMessage("7\nSendPickedAlbum\n[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k2/b.jpg\"],\"\"]", out);
+            host.confirmation.no("Cancelled");
+            same(core.calls.size(), 2, "a no sends nothing");
+            check(out.sent.get(out.sent.size() - 1).startsWith("err\n7\n"), "the page is told");
+        });
+
+        test("SendPickedAlbum takes only 2 to 10 plain copies, once each, and a caption it can read", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            StringBuilder eleven = new StringBuilder();
+            for (int i = 0; i < 11; i++) {
+                eleven.append(i == 0 ? "" : ",").append("\"k").append(i).append("/a.jpg\"");
+            }
+            String[] bad = {
+                "[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\"],\"\"]", // one is no album
+                "[\"dm\",\"abc\",\"\",\"\",[],\"\"]",
+                "[\"dm\",\"abc\",\"\",\"\",[" + eleven + "],\"\"]",
+                "[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k1/a.jpg\"],\"\"]", // the same twice
+                "[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"../files/x.jpg\"],\"\"]",
+                "[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"/data/x.jpg\"],\"\"]",
+                "[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k2\\\\b.jpg\"],\"\"]",
+                "[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k2/b.jpg\"],7]", // the caption is no string
+                "[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k2/b.jpg\"],\"a\nb\"]", // a raw line break
+                "[\"dm\",\"abc\",[\"k1/a.jpg\",\"k2/b.jpg\"],\"\"]",
+                "[\"x\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k2/b.jpg\"],\"\"]",
+                "[\"dm\",\"a\\\"c\",\"\",\"\",[\"k1/a.jpg\",\"k2/b.jpg\"],\"\"]",
+            };
+            for (String args : bad) {
+                bridge.onMessage("8\nSendPickedAlbum\n" + args, out);
+            }
+            same(host.asked.size(), 0, "reached the host");
+            same(out.sent.size(), bad.length, "answers");
+            same(core.calls.size(), 0, "calls of the core");
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("4\nSendPickedAlbum\n[\"dm\",\"abc\",\"\",\"\",[\"k1/a.jpg\",\"k2/b.jpg\"],\"\"]", out);
+            check(out.sent.get(out.sent.size() - 1).startsWith("err\n4\n"), "a host with no dialog");
+            same(core.calls.size(), 0, "calls of the core after");
+        });
+
+        test("SendPickedFile asks the user and tells the core of one copy, in a chat or in a space", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nSendPickedFile\n[\"abc\",\"k1/a.pdf\"]", out);
+            same(host.asked, Arrays.asList("album contact abc 1"), "asked the user");
+            same(core.calls.size(), 0, "calls before the yes");
+            host.confirmation.yes();
+            same(core.calls, Arrays.asList("file_send {\"contact\":\"abc\",\"file\":\"k1/a.pdf\"}"), "the core");
+            bridge.onMessage("6\nSendPickedGroupFile\n[\"g1\",\"c1\",\"\",\"k2/b.pdf\"]", out);
+            host.confirmation.yes();
+            same(core.calls.get(1), "file_send {\"group\":\"g1\",\"channel\":\"c1\",\"thread\":\"\",\"file\":\"k2/b.pdf\"}", "a space");
+            for (String args : new String[] {"[\"abc\",\"../x\"]", "[\"abc\",\"/data/x\"]", "[\"abc\"]",
+                    "[\"abc\",\"k1/a.pdf\",\"k2/b.pdf\"]", "[\"a\\\"c\",\"k1/a.pdf\"]"}) {
+                bridge.onMessage("7\nSendPickedFile\n" + args, out);
+            }
+            same(host.asked.size(), 2, "reached the host");
+            same(core.calls.size(), 2, "calls of the core");
+            bridge.onMessage("8\nSendPickedFile\n[\"abc\",\"k1/a.pdf\"]", out);
+            host.confirmation.no("Cancelled");
+            same(core.calls.size(), 2, "a no sends nothing");
+        });
+
+        test("SaveTextFile is the host's: it gets the text, the page is told only whether it was kept", () -> {
+            FakeCore core = new FakeCore();
+            Picking host = new Picking();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("5\nSaveTextFile\n[\"note.txt\",\"привет\\n\\\"мир\\\"\"]", out);
+            same(host.asked, Arrays.asList("text note.txt"), "asked the host");
+            same(host.saved, "\"привет\\n\\\"мир\\\"\"", "the text as the page wrote it");
+            host.last.file("message.txt");
+            same(out.sent, Arrays.asList("ok\n5\n\"message.txt\""), "kept");
+            bridge.onMessage("6\nSaveTextFile\n[\"a.txt\",\"x\"]", out);
+            host.last.none();
+            same(out.sent.get(1), "ok\n6\n\"\"", "cancelled: the empty name, as on the computer");
+            for (String args : new String[] {"[]", "[\"a.txt\"]", "[\"a\\\\b\",\"x\"]", "[\"a.txt\",1]", "[\"a.txt\",\"x\",\"y\"]"}) {
+                bridge.onMessage("7\nSaveTextFile\n" + args, out);
+            }
+            same(host.asked.size(), 2, "reached the host");
+            same(core.calls.size(), 0, "calls of the core");
+            new Bridge(core, NOW, url -> {}, NO_HOST).onMessage("4\nSaveTextFile\n[\"a.txt\",\"x\"]", out);
+            check(out.sent.get(out.sent.size() - 1).startsWith("err\n4\n"), "a host with no dialog");
         });
     }
 

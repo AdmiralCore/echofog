@@ -83,6 +83,9 @@
     <string name="file_this_chat">этот чат</string>
     <string name="file_this_space">это пространство</string>
     <string name="file_risky">Файл %1$s такого вида может запускать код. Сохранить всё равно?</string>
+    <string name="file_album_ask">Отправить файлов: %1$d одним альбомом в %2$s?</string>
+    <string name="file_one_ask">Отправить выбранный файл в %1$s?</string>
+    <string name="file_too_many">В один альбом помещается не больше 10 файлов.</string>
     <string name="file_busy">Другой файл ещё обрабатывается. Можно повторить через минуту.</string>
     <string name="file_no_picker">На устройстве нет способа выбрать файл.</string>
     <string name="file_too_big">Файл слишком велик для отправки с телефона.</string>

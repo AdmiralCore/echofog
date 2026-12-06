@@ -142,3 +142,23 @@ func countEvents(cb *appCallbacks, want string) (n int) {
 	}
 	return n
 }
+
+// Saved messages: kept, listed and removed through the names of the page (PHONE-SAVED-ALBUM-1).
+func TestSavedMessagesAreKeptListedAndRemoved(t *testing.T) {
+	startApp(t, t.TempDir(), &fakeCallbacks{}, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	if l := must[[]dto.SavedMessageDTO](t, "ListSavedMessages"); len(l) != 0 {
+		t.Fatalf("a new account has %+v saved", l)
+	}
+	saved := must[dto.SavedMessageDTO](t, "SaveMessage", dto.SavedMessageDTO{ChatID: "d:" + strings.Repeat("ab", 32), ChatName: "Друг", MsgID: "m1", Text: "заметка"})
+	if saved.ID == "" || saved.Text != "заметка" {
+		t.Fatalf("SaveMessage = %+v", saved)
+	}
+	if l := must[[]dto.SavedMessageDTO](t, "ListSavedMessages"); len(l) != 1 || l[0].ID != saved.ID {
+		t.Fatalf("ListSavedMessages = %+v", l)
+	}
+	must[any](t, "UnsaveMessage", saved.ID)
+	if l := must[[]dto.SavedMessageDTO](t, "ListSavedMessages"); len(l) != 0 {
+		t.Fatalf("after UnsaveMessage: %+v", l)
+	}
+}

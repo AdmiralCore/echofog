@@ -83,6 +83,9 @@
     <string name="file_this_chat">this chat</string>
     <string name="file_this_space">this space</string>
     <string name="file_risky">The file %1$s is a kind that can run code. Keep it anyway?</string>
+    <string name="file_album_ask">Send %1$d files as one album to %2$s?</string>
+    <string name="file_one_ask">Send the chosen file to %1$s?</string>
+    <string name="file_too_many">At most 10 files go in one album.</string>
     <string name="file_busy">Another file is being handled. Try again in a moment.</string>
     <string name="file_no_picker">This device has no way to choose a file.</string>
     <string name="file_too_big">The file is too large to send from a phone.</string>

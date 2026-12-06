@@ -5,7 +5,6 @@ import { ask } from './dialog.js';
 import { isV2 } from './protocol.js';
 import { albumDraft, clearAlbums } from './album.js';
 import { makesAlbum } from '../album.js';
-import { onPhone } from '../platform.js';
 import { playEvent } from '../sounds.js';
 
 /**
@@ -77,10 +76,10 @@ function postInGroup(conv, send) {
 const target = (conv) => (conv.kind === 'group' ? ['group', conv.groupId] : ['dm', conv.pubKey]);
 
 /** Lets the user pick files and offers them to the contact, or posts them in the group: in a space, in
- *  the channel shown ('' the main one) or the thread under root. Protocol 1 and the phone pick one file. */
+ *  the channel shown ('' the main one) or the thread under root. Protocol 1 picks one file. */
 export async function pickAndSend(conv, channel = '', thread = '') {
-  // the phone's host has its own dialog, of one file
-  if (!get(isV2) || onPhone()) {
+  // protocol 1 picks one file; the phone's host lets the user choose several, copies them and gives the names back
+  if (!get(isV2)) {
     return conv.kind === 'group'
       ? postInGroup(conv, () => App.PickAndSendGroupFile(conv.groupId, channel, thread))
       : act(() => App.PickAndSendFile(conv.pubKey));
