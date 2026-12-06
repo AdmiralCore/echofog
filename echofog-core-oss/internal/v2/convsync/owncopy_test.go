@@ -74,8 +74,9 @@ func TestAMessageInADirectChatIsCopiedToTheOtherDevices(t *testing.T) {
 	if want := OwnCopyPrefix + hex.EncodeToString(b.a.node[:]); cp.GetMetadata() != want {
 		t.Fatalf("metadata %q, want %q", cp.GetMetadata(), want)
 	}
-	if taken, err := a2.Take(context.Background(), a.a.node, cp); taken || err != nil {
-		t.Fatalf("an ordinary Take took a copy: %v %v", taken, err)
+	a2.Receive(context.Background(), a.a.node, cp) // taken as a letter of a contact it is nothing: there is no chat with oneself
+	if _, ok := a2.Log().Message(a2.DM(b.a.pub), id); ok {
+		t.Fatal("an ordinary Receive stored a copy")
 	}
 	taken, err := a2.TakeOwn(context.Background(), cp)
 	if !taken || err != nil {

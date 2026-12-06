@@ -233,6 +233,9 @@ func (e *Engine) pickLive(list [][32]byte, n int) [][32]byte {
 func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error {
 	e.markActive(c)
 	e.repeatNews(c, raw, true)
+	if c.Kind == convlog.KindDM && e.cfg.Own != nil {
+		e.copyOwn(c, raw)
+	}
 	members := e.recipients(c)
 	pm := &chatpb.PersonalMessageProto{ConvEvent: raw}
 	if c.Kind == convlog.KindGroup && e.cfg.Letters != nil && len(members) <= MailLimit {
