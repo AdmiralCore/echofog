@@ -417,10 +417,13 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 		}
 		others = append(others, m)
 	}
-	if small && change && e.wide.AllowAt(from, 1, e.now()) {
+	switch {
+	case small && change && e.wide.AllowAt(from, 1, e.now()):
 		e.greet(ctx, c, from)
-	} else {
+	case small:
 		others = pick(others, PassOn)
+	default:
+		others = e.pickLive(others, PassOn) // who is away would only fill a queue
 	}
 	if !small && len(author) == 32 && NodeOf([32]byte(author)) == from {
 		// a first receiver: it took the event from its author, and announces it once
