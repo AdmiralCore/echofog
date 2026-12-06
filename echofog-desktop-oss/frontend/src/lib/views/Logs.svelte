@@ -176,6 +176,11 @@
   .logs.embedded { padding: var(--sp-4); border-radius: var(--r-xl); background: var(--surface-1); border: 1px solid var(--border); height: max(520px, calc(100vh - 150px)); }
   .embedded h1 { font-size: var(--fs-lg); line-height: var(--lh-lg); }
   .head { display: flex; align-items: flex-end; gap: var(--sp-3); }
+  /* a narrow screen (a phone): the button goes under the text, which keeps the width of the screen */
+  @media (max-width: 599px) {
+    .head { flex-wrap: wrap; align-items: stretch; }
+    .head > .grow { flex: 1 1 12rem; min-width: 0; }
+  }
   .bar { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; }
   .search { flex: 1; min-width: 180px; }
   .btns { gap: var(--sp-1); }

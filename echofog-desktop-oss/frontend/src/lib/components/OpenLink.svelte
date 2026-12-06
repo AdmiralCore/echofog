@@ -2,6 +2,7 @@
   // "Open an EchoFog link": takes any link the app knows (see lib/links.js), says what it is and
   // offers what can be done with it. Opened with Ctrl+L, by pasting a link anywhere outside a text
   // field, from the menus, or by a clicked echofog:// link that started or reached the app.
+  import { onPhone } from '../platform.js';
   import { backLayer } from '../back.js';
   import { tick, onDestroy } from 'svelte';
   import { veil, popOrigin, anchorNow } from '../motion.js';
@@ -194,14 +195,14 @@
           <span class="small grow mono clip" title={file}><Icon name="file" size={13} /> {fileName(file)}</span>
           <input type="password" bind:value={filePass} placeholder={$t('links.filePass')} on:keydown={(e) => e.key === 'Enter' && openFile()} />
           <button class="primary" disabled={!!busy} on:click={openFile}>{#if busy === 'file'}<span class="spinner light"></span>{/if}{$t('links.fileOpen')}</button>
-        {:else}
+        {:else if !onPhone()}
           <button class="ghost small with-icon" on:click={pickFile}><Icon name="folder" size={14} /> {$t('links.filePick')}</button>
         {/if}
       </div>
 
       {#if error}<p class="small error">{error}</p>{/if}
       {#if done}<p class="small ok"><Icon name="check" size={14} stroke={2.4} /> {done}</p>{/if}
-      <p class="small faint hint">{$t('links.hint')}</p>
+      {#if !onPhone()}<p class="small faint hint">{$t('links.hint')}</p>{/if}
     </div>
   </div>
 {/if}

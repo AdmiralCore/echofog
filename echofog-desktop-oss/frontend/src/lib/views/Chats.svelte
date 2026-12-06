@@ -433,7 +433,7 @@
             <div class="stack tight">
               <p class="small muted">{$t($protocolKnown && !$isV2 ? 'chats.meHint' : 'chats.meHintV2', { name: currentDisplayName($profile) })}</p>
               {#if qr && myLink}<img class="qr" src={qr} alt={$t('chats.qrAlt')} />{/if}
-              <div class="row">
+              <div class="row mine-actions">
                 <button class="grow with-icon center" disabled={!myLink} on:click={() => copyText('link', myLink)}><Icon name={copied === 'link' ? 'check' : 'link'} size={15} />{copied === 'link' ? $t('common.copied') : $t('chats.copyLink')}</button>
                 {#if $protocolKnown && !$isV2}
                   <button class="grow with-icon center" on:click={() => copyText('key', $me.pubKey)}><Icon name={copied === 'key' ? 'check' : 'key'} size={15} />{copied === 'key' ? $t('common.copied') : $t('chats.copyKey')}</button>
@@ -622,7 +622,12 @@
   .more textarea { margin-top: 6px; background: var(--surface-1); }
   .icon.tiny { width: var(--ctl-xs); height: var(--ctl-xs); border-radius: var(--r-md); }
   .center { justify-content: center; }
-  .qr { width: 176px; height: 176px; border-radius: var(--r-xl); align-self: center; padding: 8px; background: #fff; box-shadow: var(--shadow-sm); }
+  /* a narrow screen (a phone): the buttons under my code are rows of the width of the card */
+  @media (max-width: 599px) {
+    .mine-actions { flex-direction: column; align-items: stretch; }
+    .mine-actions > button { width: 100%; }
+  }
+  .qr { width: min(176px, 60%); height: auto; aspect-ratio: 1;  border-radius: var(--r-xl); align-self: center; padding: 8px; background: #fff; box-shadow: var(--shadow-sm); }
 
   .search {
     flex: none;
