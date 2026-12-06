@@ -95,26 +95,29 @@ export const NAMES_NOT_ON_PHONE = split({
     'AppVersion CheckForUpdate ForgetLastCrash GetAutostart GetDeviceGuard GroupFileOpen GroupFilePick ' +
     'LastCrash OpenDownloadDir OpenLogFolder SaveCrashReport SetAutostart SetDeviceGuard SetWindowOpen ' +
     'TakeStartLink ' +
+    // the report for the developer is a zip on a computer; the window does not offer it on a phone (DevReport.svelte)
+    'BuildDevReport ShowDevReport ' +
     'GetHidePresence RevokePublicLink SetHidePresence ' +
     // files dropped on the window
     'OfferDroppedFiles SendPickedFile SendPickedGroupFile',
   later:
     'ChatVoiceRoster GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
-    'AchievementsHidden AddRelay BuildDevReport ' +
-    'ChatAchievements ChatWrapped ClearMediaCache ' +
-    'ConnectionReport DismissAllMessageRequests ExportLogs GetLogs GetLogsText PickFiles SendPickedAlbum ' +
-    'GetRelayStatus GetSettings GetStorageUsage LogUI PutGroupLookFile RemoveJoinedPeer ' +
-    'RotateAccessSecret SaveConnectionReport SetAccessMode SetAchievementsHidden ' +
-    'SetAutoDownload SetBootstrapNodeEnabled SetMediaLimit ' +
-    'SetRelaySettings SetSettings SetWrappedHidden ShowDevReport ' +
+    'AchievementsHidden AddRelay ' +
+    'ChatAchievements ChatWrapped ' +
+    'DismissAllMessageRequests PickFiles SendPickedAlbum ' +
+    'GetRelayStatus PutGroupLookFile RemoveJoinedPeer ' +
+    'RotateAccessSecret SetAccessMode SetAchievementsHidden ' +
+    'SetBootstrapNodeEnabled ' +
+    'SetRelaySettings SetWrappedHidden ' +
     'TransferPicture WrappedHidden',
 });
 
 /**
  * Names the Android host answers itself, in its own dialogs, before the call reaches the core (Bridge.java): choosing
- * a file to send, and keeping a received one where the user chooses (E19-PHONE-FILES-1b). The core has no such name.
+ * a file to send, and keeping a received one where the user chooses (E19-PHONE-FILES-1b), and keeping or sharing the log and the connection report
+ * (PHONE-SETTINGS-1). The core has no such name.
  */
-export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile'];
+export const NAMES_ANSWERED_BY_HOST = ['PickAndSendFile', 'PickAndSendGroupFile', 'ShowTransferFile', 'ExportLogs', 'SaveConnectionReport'];
 
 function split(groups) {
   return Object.fromEntries(Object.entries(groups).map(([key, names]) => [key, names.split(' ')]));
