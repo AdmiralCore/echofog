@@ -3,7 +3,7 @@ import { dropDrafts, reviveDrafts } from './drafts.js';
 import { messageThumb } from '../thumb.js';
 import { App, on, errText } from '../api.js';
 import { playEvent } from '../sounds.js';
-import { soundFor, toggleBell } from '../notifychoices.js';
+import { soundFor, toggleBell, resolveMode } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
 import { tr } from '../i18n/index.js';
@@ -241,8 +241,17 @@ export async function loadChats() {
 // a change of one chat: its row in the list and, when it is open, its messages
 /** The node's choice for a chat: its mode and the unix time it is silenced until (WIRE-CHAT-NOTIFY-1c). */
 async function chatNotifyState(ref) {
-  const [mode, mutedUntil] = await Promise.all([App.ChatNotify(ref), App.ChatMutedUntil(ref)]);
-  return { mode: mode || 'all', mutedUntil: mutedUntil || 0 };
+  const [own, mutedUntil] = await Promise.all([App.ChatNotify(ref), App.ChatMutedUntil(ref)]);
+  let mode = own || 'all';
+  if (mode === 'inherit') {
+    // a channel follows its category, then its space ('*'); the nearest one that is set (CHANNEL-UNREAD-NOTIFY-1)
+    const parent = ref.channel ? (get(channels).find((c) => c.id === ref.channel) || {}).parent : '';
+    const above = [];
+    if (parent) above.push(await App.ChatNotify({ ...ref, channel: parent }));
+    above.push(await App.ChatNotify({ ...ref, channel: '*' }));
+    mode = resolveMode(above);
+  }
+  return { mode, mutedUntil: mutedUntil || 0 };
 }
 
 /** A new message's sound, by the user's choice for the chat (WIRE-CHAT-NOTIFY-1c/1d); a node that does not answer keeps the sound. */

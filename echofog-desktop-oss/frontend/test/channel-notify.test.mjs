@@ -40,7 +40,7 @@ test('the counters and the rule are drawn: channel row, space rail, channel menu
   assert.match(read('features/chat/SpacesRail.svelte'), /badgeLabels\(/);
   assert.match(read('features/chat/ChannelBar.svelte'), /NotifyChoice/);
   assert.match(read('features/chat/NotifyChoice.svelte'), /export let channel/);
-  assert.match(read('features/chat/ChatInfo.svelte'), /channel="\*"/);
+  assert.match(read('features/chat/ChatInfo.svelte'), /channel=\{group \? '\*'/);
 });
 
 test('the words exist in both languages', async () => {

@@ -8,6 +8,8 @@
   import Icon from '../../components/ui/Icon.svelte';
   import Popover from '../../components/ui/Popover.svelte';
   import ChannelRow from './ChannelRow.svelte';
+  import NotifyChoice from './NotifyChoice.svelte';
+  import { offers } from '../../platform.js';
   import ChannelSettings from './ChannelSettings.svelte';
   import { nameOk } from './channelText.js';
   import IconButton from '../../components/ui/IconButton.svelte';
@@ -138,6 +140,14 @@
     if (e.key === 'Escape') { e.preventDefault(); adding = null; }
   }
 
+  // ---- the notification rule of a channel or a category: this device's, so anyone may set it --------
+  let notifyAt = null; // { id, name, anchor }
+  function openNotify(e, id, name) {
+    e.preventDefault();
+    e.stopPropagation();
+    notifyAt = { id, name, anchor: e.currentTarget };
+  }
+
   // ---- settings of a channel, a category (a heading) or the main channel -------------------------
   let editing = null; // { ch, sec, main, name, topic, readOnly, slowSecs, parent, open, overrides }
   let roles = []; // the group's roles but the owner's, for a channel's permissions
@@ -265,6 +275,7 @@
         <button class="cat-fold grow" aria-expanded={!folded.has(sec.key)} on:click={() => fold(sec.key)}>
           <Icon name={folded.has(sec.key) ? 'chevronRight' : 'chevronDown'} size={12} /><span class="nm">{sec.name}</span>
         </button>
+        {#if sec.cat && offers('notify')}<button class="icon tiny" title={$t('chatnotify.title')} aria-label={$t('chatnotify.title')} on:click={(e) => openNotify(e, sec.cat.id, sec.name)}><Icon name="bell" size={13} /></button>{/if}
         {#if manage}
           <Menu width={200} label={$t('chats.newChannel')} items={[{ id: 'text', label: $t('chats.newChannel'), icon: 'hash' }, { id: 'voice', label: $t('chats.newRoom'), icon: 'volume' }, { id: 'closedvoice', label: $t('chats.newClosedRoom'), icon: 'lock' }]} on:select={(e) => startAdd(e.detail, sec)}>
             <button slot="trigger" let:toggle class="icon tiny" title={$t('chats.newChannel')} aria-label={$t('chats.newChannel')} aria-haspopup="menu" on:click={toggle}><Icon name="plus" size={14} /></button>
@@ -284,11 +295,12 @@
               {#if $mainChannel.readOnly}<span class="ro-ic" title={$t('chats.readOnlyChannel')}><Icon name="lock" size={12} /></span>
               {:else if $mainChannel.slowSecs}<span class="ro-ic" title={$t('chats.slowOn', { s: $mainChannel.slowSecs })}><Icon name="clock" size={12} /></span>{/if}
             </button>
+            {#if offers('notify')}<button class="icon tiny gear" title={$t('chatnotify.title')} aria-label={$t('chatnotify.title')} on:click={(e) => openNotify(e, '', mainName)}><Icon name="bell" size={13} /></button>{/if}
             {#if manage}<button class="icon tiny gear" title={$t('chats.mainSettings')} aria-label={$t('chats.mainSettings')} on:click={(e) => edit(e, MAIN)}><Icon name="settings" size={13} /></button>{/if}
           </div>
         {:else}
           <ChannelRow {ch} {conv} {manage} {inRoom} over={over === ch.id} on:dragstart={(e) => dragStart(e, ch)} on:dragover={(e) => dragOver(e, ch)}
-            on:dragleave={() => (over = '')} on:drop={(e) => drop(e, ch)} on:edit={(e) => edit(e.detail, ch)} on:room />
+            on:dragleave={() => (over = '')} on:drop={(e) => drop(e, ch)} on:edit={(e) => edit(e.detail, ch)} on:notify={(e) => openNotify(e.detail, ch.id, ch.name)} on:room />
         {/if}
       {:else}
         {#if !sec.loose && adding?.sec?.key !== sec.key}<p class="small faint empty-rooms">{sec.virtual === 'voice' ? $t('chats.roomEmpty') : $t('chats.categoryEmpty')}</p>{/if}
@@ -311,6 +323,12 @@
   </div>
   <SelfCard />
 </nav>
+
+{#if notifyAt}
+  <Popover anchor={notifyAt.anchor} width={264} label={$t('chatnotify.title')} on:close={() => (notifyAt = null)}>
+    <div class="notify-pop"><p class="small"><b>{notifyAt.name}</b></p>{#key notifyAt.id}<NotifyChoice {conv} channel={notifyAt.id} />{/key}</div>
+  </Popover>
+{/if}
 
 {#if switching}
   <Popover anchor={switchBtn} width={264} label={$t('layout.switch')} on:close={() => (switching = false)}>
@@ -336,6 +354,7 @@
 {/if}
 
 <style>
+  .notify-pop { display: flex; flex-direction: column; gap: 6px; padding: 10px; }
   .switch { display: flex; flex-direction: column; gap: 1px; padding: 4px; max-height: 340px; overflow-y: auto; }
   .sw-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: none; border-radius: var(--r-md); background: transparent; text-align: left; font-weight: var(--fw-medium); font-size: var(--fs-md); }
   .sw-item:hover:not(:disabled) { background: var(--hover); border: none; }

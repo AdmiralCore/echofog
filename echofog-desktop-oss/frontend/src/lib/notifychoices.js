@@ -50,3 +50,19 @@ export function soundFor({ mode, mutedUntil, nowSec, mention }) {
   if (mode === 'mentions') return !!mention;
   return true;
 }
+
+/** The choices of a channel, a category or a space: the rule of the one above, or one of its own (CHANNEL-UNREAD-NOTIFY-1). */
+export const SCOPE_MODES = ['inherit', ...NOTIFY_MODES];
+
+const capped = (n) => (n > 99 ? '99+' : String(n));
+
+/** The two badges of a channel or a space: the unread count "N" and the mentions "@N", each empty when there is none. */
+export function badgeLabels(unread, mentions) {
+  return { n: unread > 0 ? capped(unread) : '', at: mentions > 0 ? '@' + capped(mentions) : '' };
+}
+
+/** The rule a channel lives by: the nearest of [channel, category, space] that is set (not inherit, not empty), else all. */
+export function resolveMode(modes) {
+  for (const m of modes || []) if (NOTIFY_MODES.includes(m)) return m;
+  return 'all';
+}

@@ -2,6 +2,7 @@
 export default {
   en: {
     'chatnotify.title': 'Notifications',
+    'chatnotify.inherit': 'As the level above',
     'chatnotify.all': 'All messages',
     'chatnotify.mentions': 'Mentions only',
     'chatnotify.none': 'Nothing',
@@ -13,6 +14,7 @@ export default {
   },
   ru: {
     'chatnotify.title': 'Уведомления',
+    'chatnotify.inherit': 'Как на уровне выше',
     'chatnotify.all': 'Все сообщения',
     'chatnotify.mentions': 'Только упоминания',
     'chatnotify.none': 'Ничего',
