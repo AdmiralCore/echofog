@@ -1624,6 +1624,11 @@ field 3), in ascending order of key then lane. A timeout says in `upto_seq` the 
 lane 0 and in `MemberBody.upto_lanes` (field 11, `lane` and `seq`, at most 16) those of the other
 lanes; a lane it does not name had nothing before it.
 
+**Replaced votes, reactions and edits.** A copy drops the body only of an earlier one of the same
+(author, lane) on the same subject, and takes a bodyless one at its word only when a later one of that
+writer is held (for an edit, also the deletion of the message). What another lane of the author wrote,
+whatever its number, replaces and confirms nothing.
+
 **Older builds** do not know `lane`: the signature of such an event does not verify for them.
 
 ## 11. Conversation sync (`conv_sync`)

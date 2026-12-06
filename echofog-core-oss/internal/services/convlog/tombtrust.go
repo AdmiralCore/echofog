@@ -26,26 +26,35 @@ func (t *txn) noteBare(e *Event, author string) {
 	}
 	target := hexRef(e.Target)
 	v := t.view(target)
+	writer := writerOf(e)
 	switch e.Kind {
 	case KindEdit:
 		// the author's own deletion counts before its message has come
 		_, mine := v.Deletes[author]
-		if del, _ := v.deleted(); del || mine || v.Edits[author].S > e.Seq {
+		slot, had := v.Edits[author]
+		newer, ok := v.newestOf(writer, KindEdit, "", slot, had)
+		if del, _ := v.deleted(); del || mine || ok && newer.S > e.Seq {
 			return
 		}
 	case KindPollVote:
-		if v.Votes[author].S > e.Seq {
+		slot, had := v.Votes[author]
+		if newer, ok := v.newestOf(writer, KindPollVote, "", slot, had); ok && newer.S > e.Seq {
 			return
 		}
 	case KindReact:
-		// the emoji was in the body: any later reaction of the author on the message counts as the replacement
+		// the emoji was in the body: any later reaction of this lane on the message counts as the replacement
 		for _, by := range v.Reacts {
-			if by[author].S > e.Seq {
+			if r, ok := by[author]; ok && r.A+r.N == writer && r.S > e.Seq {
+				return
+			}
+		}
+		for k, r := range v.Aside {
+			if asideKind(k) == KindReact && r.A+r.N == writer && r.S > e.Seq {
 				return
 			}
 		}
 	}
-	k := bareKey(writerOf(e), e.Kind, target)
+	k := bareKey(writer, e.Kind, target)
 	if _, ok := t.meta.Bare[k]; !ok && len(t.meta.Bare) >= maxBare {
 		return
 	}

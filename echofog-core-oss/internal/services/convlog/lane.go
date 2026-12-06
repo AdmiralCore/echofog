@@ -3,6 +3,8 @@ package convlog
 import (
 	"encoding/hex"
 	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"google.golang.org/protobuf/proto"
@@ -149,4 +151,33 @@ func (l *Log) withLanes(meta *Meta, body []byte) []byte {
 		return body
 	}
 	return out
+}
+
+// asideKey names in View.Aside the register of one writer on one subject.
+func asideKey(writer string, kind uint32, emoji string) string {
+	return strconv.FormatUint(uint64(kind), 10) + "/" + writer + "/" + emoji
+}
+
+func asideKind(key string) uint32 {
+	k, _, _ := strings.Cut(key, "/")
+	n, _ := strconv.ParseUint(k, 10, 32)
+	return uint32(n)
+}
+
+// newestOf is the newest register of writer on a subject of v: the author's (slot; had: there is one) when that writer
+// holds it, and the one set aside otherwise.
+func (v *View) newestOf(writer string, kind uint32, emoji string, slot Reg, had bool) (Reg, bool) {
+	if had && slot.A+slot.N == writer {
+		return slot, true
+	}
+	r, ok := v.Aside[asideKey(writer, kind, emoji)]
+	return r, ok
+}
+
+func (v *View) setAside(kind uint32, emoji string, r Reg) {
+	if v.Aside == nil {
+		v.Aside = map[string]Reg{}
+	}
+	r.Text = "" // only its place counts
+	v.Aside[asideKey(r.A+r.N, kind, emoji)] = r
 }

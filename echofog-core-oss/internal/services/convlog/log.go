@@ -457,24 +457,39 @@ func (t *txn) stripEdits(v *View) {
 		r.Text = ""
 		v.Edits[k] = r
 	}
-}
-
-// supersede keeps one body per (author, subject): a register that replaces cur (the author's earlier one)
-// takes the body of that event away (a tombstone: header and body hash stay, so the chain and the signature still
-// check); one that loses to cur is stored as a tombstone itself. The verdict is not touched, only what is stored.
-func (t *txn) supersede(had bool, cur, r Reg, e *Event, store *[]byte) {
-	if !had {
-		return
-	}
-	if r.after(cur) {
-		t.strip(eventKey(t.bc, t.l.ba(cur.A+cur.N), cur.S))
-		return
-	}
-	if !Stripped(e) {
-		if out, err := Encode(Strip(e)); err == nil {
-			*store = out
+	for k, r := range v.Aside { // and the newest of every other lane
+		if asideKind(k) == KindEdit {
+			t.strip(eventKey(t.bc, t.l.ba(r.A+r.N), r.S))
 		}
 	}
+}
+
+// supersede keeps one body per (writer, subject): a register that replaces the writer's earlier one takes the body of
+// that event away (a tombstone: header and body hash stay, so the chain and the signature still check); one that loses
+// to it is stored as a tombstone itself. Another lane of the same author replaces nothing here, whatever the view
+// shows: its register is set aside (View.Aside). The verdict is not touched, only what is stored.
+// slot is the author's register on the subject (had: there is one), r the new one, which the caller then applies.
+func (t *txn) supersede(v *View, kind uint32, emoji string, slot Reg, had bool, r Reg, e *Event, store *[]byte) {
+	writer := r.A + r.N
+	if cur, ok := v.newestOf(writer, kind, emoji, slot, had); ok {
+		if !r.after(cur) {
+			if !Stripped(e) {
+				if out, err := Encode(Strip(e)); err == nil {
+					*store = out
+				}
+			}
+			return
+		}
+		t.strip(eventKey(t.bc, t.l.ba(writer), cur.S))
+	}
+	if !had || r.after(slot) { // r takes the slot
+		delete(v.Aside, asideKey(writer, kind, emoji))
+		if had && slot.A+slot.N != writer {
+			v.setAside(kind, emoji, slot)
+		}
+		return
+	}
+	v.setAside(kind, emoji, r)
 }
 
 // applyMode says how an event reaches apply.
@@ -970,7 +985,7 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 	}
 	cur, had := v.Edits[author]
 	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Text: body.Text}
-	t.supersede(had, cur, nr, e, store)
+	t.supersede(v, KindEdit, "", cur, had, nr, e, store)
 	t.confirmBare(e)
 	v.applyEdit(nr, evRef{A: writerOf(e), S: e.Seq})
 	if del, _ := v.deleted(); del {
@@ -1037,7 +1052,7 @@ func (t *txn) applyReact(e *Event, author string, store *[]byte) error {
 	}
 	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, On: body.On}
 	cur, had := v.Reacts[body.Emoji][author]
-	t.supersede(had, cur, nr, e, store)
+	t.supersede(v, KindReact, body.Emoji, cur, had, nr, e, store)
 	t.confirmBare(e)
 	v.applyReact(body.Emoji, nr)
 	t.touch(target)

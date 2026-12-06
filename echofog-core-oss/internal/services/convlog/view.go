@@ -45,18 +45,21 @@ type View struct {
 	Present bool   `json:"present"`
 	Legacy  bool   `json:"legacy,omitempty"` // imported from the old storage, not synced
 
-	Author   string `json:"author,omitempty"` // peer id hex
-	Seq      uint64 `json:"seq,omitempty"`
-	Lane     string `json:"lane,omitempty"` // the lane Seq counts in (hex)
-	Lamport  uint64 `json:"lamport,omitempty"`
-	TS       int64  `json:"ts,omitempty"` // ms
-	Text     string `json:"text,omitempty"`
-	Type     uint32 `json:"type,omitempty"`
-	Metadata string `json:"meta,omitempty"`
-	ReplyTo  string `json:"reply_to,omitempty"`
-	Thread   string `json:"thread,omitempty"`
-	Channel  string `json:"channel,omitempty"`  // a group's channel ("" the main one)
-	Withheld bool   `json:"withheld,omitempty"` // arrived without its body and no delete explains it
+	Author string `json:"author,omitempty"` // peer id hex
+	Seq    uint64 `json:"seq,omitempty"`
+	Lane   string `json:"lane,omitempty"` // the lane Seq counts in (hex)
+	// Aside holds the newest edit, vote or reaction of a lane where another lane of the same author holds the register
+	// shown: it is what a later one of that lane replaces (lane.go).
+	Aside    map[string]Reg `json:"aside,omitempty"`
+	Lamport  uint64         `json:"lamport,omitempty"`
+	TS       int64          `json:"ts,omitempty"` // ms
+	Text     string         `json:"text,omitempty"`
+	Type     uint32         `json:"type,omitempty"`
+	Metadata string         `json:"meta,omitempty"`
+	ReplyTo  string         `json:"reply_to,omitempty"`
+	Thread   string         `json:"thread,omitempty"`
+	Channel  string         `json:"channel,omitempty"`  // a group's channel ("" the main one)
+	Withheld bool           `json:"withheld,omitempty"` // arrived without its body and no delete explains it
 	// Mentions are the peer ids (hex) the message names, MentionsAll that it names everybody.
 	Mentions    []string `json:"mentions,omitempty"`
 	MentionsAll bool     `json:"mentions_all,omitempty"`

@@ -222,7 +222,7 @@ func (t *txn) applyPollVote(e *Event, author string, store *[]byte) error {
 	v := t.view(target)
 	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}
 	cur, had := v.Votes[author]
-	t.supersede(had, cur, nr, e, store)
+	t.supersede(v, KindPollVote, "", cur, had, nr, e, store)
 	t.confirmBare(e)
 	v.applyPollVote(body.Choices, nr)
 	t.touch(target)
