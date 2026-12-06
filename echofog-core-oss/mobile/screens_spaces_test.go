@@ -184,3 +184,35 @@ func TestALostEventIsSaid(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// SPACE-WEBLINK-3b: the phone has no listener of its own, so the invitation it makes is a :3 one, and it
+// has its https form on the build's join page (mobile.go gives the core the page).
+func TestASpaceInvitationOfThePhoneHasItsHttpsForm(t *testing.T) {
+	_, line := entryHost(t)
+	cb := newAppCallbacks()
+	startApp(t, t.TempDir(), cb, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	must[any](t, "SetCountry", "de")
+	must[any](t, "AddBootstrapNode", line)
+	g := must[groupView](t, "CreateGroup", "Тайное место", "", "group")
+	var inv struct {
+		Link    string `json:"link"`
+		WebLink string `json:"webLink"`
+	}
+	eventually(t, "an invitation with a link", func() bool {
+		out, err := page[struct {
+			Link    string `json:"link"`
+			WebLink string `json:"webLink"`
+		}](t, "GroupInviteCreate", g.ID, map[string]any{"hours": 1})
+		inv = out
+		return err == nil && out.Link != ""
+	})
+	data, three := strings.CutPrefix(inv.Link, "echofog-group:3:")
+	if !three {
+		t.Fatalf("an invitation of a phone is %.24q, want a :3 one", inv.Link)
+	}
+	want := "https://admiralcore.github.io/echofog/join/#group/v3_" + data
+	if inv.WebLink != want {
+		t.Fatalf("web link %.80q, want %.80q", inv.WebLink, want)
+	}
+}
