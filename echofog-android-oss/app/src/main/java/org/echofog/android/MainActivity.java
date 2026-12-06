@@ -120,7 +120,9 @@ public final class MainActivity extends Activity {
                     }
                 };
                 String origin = String.valueOf(request.getOrigin());
-                if (!voice.microphone(origin, request.getResources(), answer)) {
+                if (java.util.Arrays.asList(request.getResources()).contains("android.webkit.resource.VIDEO_CAPTURE")) {
+                    CallHost.get().gate().camera(origin, request.getResources(), answer); // the camera of a call, alone
+                } else if (!voice.microphone(origin, request.getResources(), answer)) {
                     CallHost.get().gate().microphone(origin, request.getResources(), answer);
                 }
             }
@@ -280,6 +282,10 @@ public final class MainActivity extends Activity {
             voice.micAnswered();
             return;
         }
+        if (code == CallHost.REQUEST_CAMERA) {
+            CallHost.get().gate().cameraAnswered();
+            return;
+        }
         if (code == CallHost.REQUEST_PERMISSIONS) {
             CallHost.get().gate().micAnswered();
             if (CoreHost.choice(this).granted()) {
@@ -385,6 +391,16 @@ public final class MainActivity extends Activity {
             case "connection":
                 reply.ok(Boolean.toString(CoreHost.choice(this).granted()));
                 break;
+            case "app.settings":
+                // where the user allows a camera that was refused: the system's page of this app
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (ActivityNotFoundException e) {
+                    // a device without it: the user finds the page in the system's settings
+                }
+                reply.ok("null");
+                break;
             case "connection.ask":
                 askConsent(reply);
                 break;
@@ -421,6 +437,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         voice.background(); // a recording does not go on behind another app
+        CallHost.get().windowHidden(); // nor does the camera of a call
         CoreHost.get().window(false);
         super.onStop();
     }

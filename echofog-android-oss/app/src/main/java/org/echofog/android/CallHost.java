@@ -24,6 +24,7 @@ import org.json.JSONObject;
 final class CallHost implements CallGate.Phone {
     /** The code of the permission question asked for a call. */
     static final int REQUEST_PERMISSIONS = 2;
+    static final int REQUEST_CAMERA = 5;
     private static final String TAG = "EchoFog";
     private static final String INCOMING = "\"event\":\"call:incoming\"";
     private static final String ACCEPTED = "{\"event\":\"call:accept\"}";
@@ -239,6 +240,33 @@ final class CallHost implements CallGate.Phone {
     @Override
     public boolean windowVisible() {
         return window != null && CoreHost.get().windowVisible();
+    }
+
+    @Override
+    public boolean cameraAllowed() {
+        return context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void askCamera() {
+        Activity at = window;
+        main.post(() -> {
+            if (at == null || at.isFinishing() || at.isDestroyed()) {
+                gate.cameraAnswered();
+                return;
+            }
+            at.requestPermissions(new String[] {Manifest.permission.CAMERA}, REQUEST_CAMERA);
+        });
+    }
+
+    @Override
+    public void cameraService(boolean on) {
+        context.startForegroundService(new Intent(context, CallService.class).putExtra(CallService.CAMERA, on));
+    }
+
+    /** The window went behind others. */
+    void windowHidden() {
+        gate.windowHidden();
     }
 
     @Override
