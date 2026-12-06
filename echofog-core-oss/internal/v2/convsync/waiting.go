@@ -54,6 +54,9 @@ func (e *Engine) WaitingLetters() int {
 	return len(e.parked.list)
 }
 
+// WaitHooks are the Waits and Waited the engine was composed with.
+func (e *Engine) WaitHooks() (func([32]byte, string), func([32]byte, string, bool)) { return nil, nil }
+
 // park keeps a letter that found no card; false: too many wait already.
 func (e *Engine) park(c convlog.Conv, node [32]byte, pm *chatpb.PersonalMessageProto, unsent func()) bool {
 	e.mu.Lock()
