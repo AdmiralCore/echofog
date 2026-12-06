@@ -455,3 +455,8 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 
 // CurrentDeviceListForTest is the device list the runtime would publish now.
 func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDeviceList(r.clock.Now()) }
+
+// OfferKeys hands the node the keys of a device of account without its addresses.
+func OfferKeys(r *Runtime, account [32]byte, in *chatpb.Intro) error {
+	return r.chatDirectory().(*chat.KnownDir).OfferKeys(account, in)
+}

@@ -1001,3 +1001,8 @@ func (d *KnownDir) loadIntroductions() error {
 		last = page[len(page)-1].Key
 	}
 }
+
+// IntroducedBy is the introduction a device of an account gave of itself (MULTIDEVICE-4).
+func (d *KnownDir) IntroducedBy(account, device [32]byte) (Introduction, bool) {
+	return Introduction{}, false
+}

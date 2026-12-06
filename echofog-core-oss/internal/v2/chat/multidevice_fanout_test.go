@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -213,5 +214,77 @@ func TestTheConfirmationOfOneDeviceDoesNotStopTheEnvelopeOfAnother(t *testing.T)
 	}
 	if a.delivered[id] != 1 {
 		t.Fatalf("told delivered %d times", a.delivered[id])
+	}
+}
+
+// The copy for a device that has announced no queue waits with the sender, and goes as soon as the
+// announcement comes, however long its pauses have grown.
+func TestAWaitingCopyGoesWhenTheDeviceAnnouncesItsQueue(t *testing.T) {
+	w, a, b1, b2, m, dir := twoDeviceWorld(t)
+	dir.Delete(MailDeviceKey(b1.self.Node, b2.self.Device))
+	w.down[b2.self.Device] = true
+	id := w.send(a, b1, "when you say where")
+	for range 12 {
+		w.later(a, 10*time.Minute)
+	}
+	if st, _ := a.svc.Status(id); st != StateDelivered {
+		t.Fatalf("status %v: the first device has it", st)
+	}
+	if len(m.at(7)) != 0 {
+		t.Fatal("deposited before the announcement")
+	}
+	exp := w.clock.Now().Add(48 * time.Hour)
+	if err := b2.svc.AnnounceQueue(a.self.Node, mailbox.QueueRef{Relay: [32]byte{7}, Queue: [16]byte{7}, Expires: exp}, nil); err != nil {
+		t.Fatal(err)
+	}
+	w.tick(b2)
+	b2.svc.Wait()
+	w.later(a, 0)
+	if len(m.at(7)) != 1 {
+		t.Fatalf("%d envelopes in the announced queue", len(m.at(7)))
+	}
+	if st := b2.svc.Receive(context.Background(), m.at(7)[0]); st != chatpb.StatusOK {
+		t.Fatalf("the second device: %d", st)
+	}
+	if got := b2.texts(); len(got) != 1 || got[0] != "when you say where" {
+		t.Fatalf("the second device got %v", got)
+	}
+}
+
+// With several devices the queue of the account may be that of any of them: the first device is not
+// given it either, its envelope waits for its own queue.
+func TestTheFirstDeviceIsNotGivenTheQueueOfTheAccount(t *testing.T) {
+	w, a, b1, b2, m, dir := twoDeviceWorld(t)
+	dir.Delete(MailDeviceKey(b1.self.Node, b1.self.Device))
+	// the account's queue is the one the second device announced last
+	_ = dir.Put(b1.self.Node, MailTarget{Relay: [32]byte{2}, Queue: [16]byte{2}, NotAfter: time.Unix(1_900_000_000, 0)})
+	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
+	w.send(a, b1, "not into the other's queue")
+	w.later(a, 0)
+	w.later(a, 0)
+	if n := len(m.at(2)); n != 1 {
+		t.Fatalf("%d envelopes in the queue of the second device, want its own only", n)
+	}
+}
+
+// The queue an introduction names is that of the device that introduced itself.
+func TestAnIntroductionNamesTheQueueOfItsDevice(t *testing.T) {
+	w := newWorld(t)
+	b1 := w.newPeer()
+	b2 := w.secondDevice(b1)
+	e := &kenv{w: w, books: map[[32]byte]*objects.CardBook{}, kvs: map[[32]byte]*memKV{}, dirs: map[[32]byte]*KnownDir{}}
+	d := e.dirFor([32]byte{0xa})
+	for i, p := range []*peer{b1, b2} {
+		in := introOf(t, p, 5)
+		in.Private.Queue = bytes.Repeat([]byte{byte(i + 1)}, 16)
+		if err := d.Offer(b1.self.Node, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, p := range []*peer{b1, b2} {
+		got, ok := d.IntroducedBy(b1.self.Node, p.self.Device)
+		if !ok || got.Private.GetQueue()[0] != byte(i+1) {
+			t.Fatalf("device %d: %v %v", i+1, got.Private, ok)
+		}
 	}
 }
