@@ -94,3 +94,36 @@ func TestAChannelInheritsItsRuleFromCategoryAndSpace(t *testing.T) {
 		t.Fatal("a rule for a channel that cannot exist")
 	}
 }
+
+// The space in the list carries the sum: the unread messages and those that name the reader, in every channel.
+func TestTheSpaceCountsTheMentionsOfEveryChannel(t *testing.T) {
+	w, ns, id := team(t, 2)
+	alice, bob := ns[0], ns[1]
+	ctx := context.Background()
+	if _, err := alice.app.GroupChannelSave(ctx, id, convlog.ChannelSpec{ID: "dev", Name: "dev"}); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	named, err := bob.app.ChatSend(ctx, gref(id, "dev"), app.SendReq{Text: "тебе", Mentions: []string{alice.nodeHex()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, bob, gref(id, ""), "просто")
+	w.drain()
+	row := func() app.ConvEntry {
+		list, err := alice.app.Conversations()
+		if err != nil || len(list) != 1 {
+			t.Fatalf("the list: %+v, %v", list, err)
+		}
+		return list[0]
+	}
+	if r := row(); r.Unread != 2 || r.Mentions != 1 {
+		t.Fatalf("the sum over the channels: unread %d, mentions %d, want 2 and 1", r.Unread, r.Mentions)
+	}
+	if err := alice.app.ChatMarkRead(ctx, gref(id, "dev"), named.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := row(); r.Unread != 1 || r.Mentions != 0 {
+		t.Fatalf("after reading the channel: unread %d, mentions %d, want 1 and 0", r.Unread, r.Mentions)
+	}
+}

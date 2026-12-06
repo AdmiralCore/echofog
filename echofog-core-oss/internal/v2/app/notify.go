@@ -17,6 +17,8 @@ const (
 	NotifyAll      = "all"
 	NotifyMentions = "mentions"
 	NotifyNone     = "none"
+	// NotifyInherit: no rule of its own; a channel follows its category, then its space (CHANNEL-UNREAD-NOTIFY-1)
+	NotifyInherit = "inherit"
 )
 
 // How loud a new message is for this user.
@@ -46,13 +48,32 @@ func (a *App) ChatNotify(ref ChatRef) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	switch p.Mode(c.ID, ref.Channel) {
-	case convsync.ModeMentions:
-		return NotifyMentions, nil
-	case convsync.ModeNone:
-		return NotifyNone, nil
+	if c.Kind == convlog.KindGroup {
+		if !validNotifyScope(ref.Channel) {
+			return "", ErrBadMode
+		}
+		m, set := p.Rule(c.ID, ref.Channel)
+		if !set {
+			return NotifyInherit, nil // a channel, a category or the space that follows the one above it
+		}
+		return modeName(m), nil
 	}
-	return NotifyAll, nil
+	return modeName(p.Mode(c.ID, ref.Channel)), nil
+}
+
+func modeName(m convsync.Mode) string {
+	switch m {
+	case convsync.ModeMentions:
+		return NotifyMentions
+	case convsync.ModeNone:
+		return NotifyNone
+	}
+	return NotifyAll
+}
+
+// validNotifyScope: the main channel, the whole space ("*") or a channel (or category) id.
+func validNotifyScope(channel string) bool {
+	return channel == "" || channel == convsync.SpaceScope || convlog.ValidChannelID(channel)
 }
 
 // SetChatNotify sets what a chat's channel tells the user about.
@@ -63,6 +84,15 @@ func (a *App) SetChatNotify(ref ChatRef, mode string) error {
 	}
 	var m convsync.Mode
 	switch mode {
+	case NotifyInherit:
+		c, err := a.resolve(context.Background(), ref, false)
+		if err != nil {
+			return err
+		}
+		if c.Kind == convlog.KindGroup && !validNotifyScope(ref.Channel) {
+			return ErrBadMode
+		}
+		return p.ClearMode(c.ID, ref.Channel)
 	case NotifyAll:
 		m = convsync.ModeAll
 	case NotifyMentions:
@@ -76,6 +106,12 @@ func (a *App) SetChatNotify(ref ChatRef, mode string) error {
 	if err != nil {
 		return err
 	}
+	if c.Kind == convlog.KindGroup {
+		if !validNotifyScope(ref.Channel) {
+			return ErrBadMode
+		}
+		return p.SetModeExplicit(c.ID, ref.Channel, m) // "all" in a channel is a rule too, above its category's
+	}
 	return p.SetMode(c.ID, ref.Channel, m)
 }
 
@@ -87,7 +123,7 @@ func (a *App) ChatAlert(m convlog.Message) string {
 	if err != nil {
 		return AlertQuiet
 	}
-	switch p.Alert(m) {
+	switch p.AlertIn(m, a.channelParent(m.Conv, m.Channel)) {
 	case convsync.AlertLoud:
 		return AlertLoud
 	case convsync.AlertQuiet:
@@ -98,6 +134,29 @@ func (a *App) ChatAlert(m convlog.Message) string {
 		return AlertQuiet
 	}
 	return AlertNone
+}
+
+// channelParent is the category of a channel of the group whose conversation is conv ("" for none, for the main
+// channel and for what cannot be found).
+func (a *App) channelParent(conv, channel string) string {
+	if channel == "" {
+		return ""
+	}
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return ""
+	}
+	for _, id := range b.ids() {
+		c := convlog.Group(id)
+		if c.ID.String() != conv {
+			continue
+		}
+		if ch, ok := cv.Log().ChannelOf(c, channel); ok {
+			return ch.Parent
+		}
+		return ""
+	}
+	return ""
 }
 
 // ChatFollow follows the thread under message root of a chat, or leaves it.
