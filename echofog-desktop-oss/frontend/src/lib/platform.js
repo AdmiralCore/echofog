@@ -17,10 +17,21 @@ export const NOT_ON_PHONE = [
   'proxy', // a proxy or Tor
   'volunteer', // a mail server for others: a phone holds none
   'signOut', // signing out: the phone has one account, opened by the host
+  'achievements', // the count of achievements and the recap of a group
 ];
 
 /** True in the Android app. */
 export const onPhone = () => typeof window !== 'undefined' && !!window.__efandroid;
+
+/**
+ * A text with the hint of a key left out where there is no keyboard: " · Ctrl+B", " (Ctrl+F)", "Ctrl+Alt+3".
+ * A phone has none; the text is returned as it is elsewhere.
+ */
+export const keyHint = (text) => {
+  const s = String(text ?? '');
+  if (!onPhone()) return s;
+  return s.replace(/\s*[·(]\s*(?:Ctrl|⌘|Cmd)[^)·]*\)?/g, '').trim();
+};
 
 /** True where the app can do `what`. Android is told apart by what boot.js puts there. */
 export const offers = (what) => typeof window === 'undefined' || !window.__efandroid || !NOT_ON_PHONE.includes(what);

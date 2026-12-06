@@ -1,4 +1,5 @@
 <script>
+  import { keyHint } from '../../platform.js';
   import { createEventDispatcher, tick } from 'svelte';
   import { listedChats, activeId, openChat, channels, activeChannel, mainChannel, openChannel, createChannel, createCategory, removeChannel, saveChannel, saveMainChannel, moveChannel, placeChannel, setupCategories, loadVoiceRoster } from '../../stores/chats.js';
   import { isCallActive, peerInfo, stageExpanded } from '../../stores/call.store.js';
@@ -239,7 +240,7 @@
       <span class="space-name" title={conv.name}>{conv.name}</span><Icon name="chevronDown" size={15} />
     </button>
     <span class="grow"></span>
-    <IconButton icon="panel" size="sm" label={$t($hid ? 'panel.pin' : 'panel.hide') + ' · Ctrl+B'} pressed={$hid} on:click={() => togglePanel('space')} />
+    <IconButton icon="panel" size="sm" label={keyHint($t($hid ? 'panel.pin' : 'panel.hide') + ' · Ctrl+B')} pressed={$hid} on:click={() => togglePanel('space')} />
     <span class="space-sub">{$t('layout.membersLine', { n: conv.members })}</span>
   </div>
   <div class="chips" role="group" aria-label={$t('chats.channels')}>

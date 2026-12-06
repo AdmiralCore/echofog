@@ -45,6 +45,7 @@ export default {
     'links.relayAdded': 'Added to your relays.',
     'links.bootAdded': 'Added to the nodes the app enters the network through.',
     'links.hint': 'Ctrl+L opens this window; a link pasted anywhere outside a text field opens it too, and so does an echofog:// link clicked in a browser.',
+    'links.hintPhone': 'A link pasted anywhere outside a text field opens this window, and so does an echofog:// link tapped in another app.',
   },
   ru: {
     'links.web': 'Для мессенджеров',
@@ -91,5 +92,6 @@ export default {
     'links.relayAdded': 'Добавлен в ваши релеи.',
     'links.bootAdded': 'Добавлен в узлы, через которые приложение входит в сеть.',
     'links.hint': 'Ctrl+L открывает это окно. Ссылка, вставленная вне поля ввода, и ссылка echofog://, нажатая в браузере, тоже открывают его.',
+    'links.hintPhone': 'Ссылка, вставленная вне поля ввода, и ссылка echofog://, нажатая в другом приложении, тоже открывают это окно.',
   },
 };

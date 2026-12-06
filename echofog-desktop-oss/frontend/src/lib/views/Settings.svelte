@@ -48,7 +48,7 @@
   import DeviceGuardCard from '../components/DeviceGuardCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
-  import { offers } from '../platform.js';
+  import { offers, onPhone } from '../platform.js';
   import AndroidConnectionCard from '../components/AndroidConnectionCard.svelte';
   import StorageCard from '../components/StorageCard.svelte';
   import ProtocolCard from '../components/ProtocolCard.svelte';
@@ -112,7 +112,7 @@
     { id: 'avatars', g: 'calls', kw: ['avatarLive.title', 'avatarLive.hint', 'avatarLive.switch', 'avatarLive.overStream'] },
     { id: 'screen', g: 'calls', kw: ['settings.screen', 'settings.screenHint'] },
     { id: 'privacy', g: 'privacy', kw: ['settings.privacy', 'settings.privacyHint', 'settings.blocked', 'chats.receipts.switch'] },
-    { id: 'achieve', g: 'privacy', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
+    { id: 'achieve', g: 'privacy', lacks: 'achievements', kw: ['settings.achieveTitle', 'settings.achieveHint', 'ach.title'] },
     { id: 'password', g: 'privacy', kw: ['password.title'] },
     { id: 'remember', g: 'privacy', kw: ['remember.title'] },
     { id: 'devguard', g: 'privacy', kw: ['devguard.title', 'devguard.capture'] },
@@ -466,7 +466,7 @@
             <span class="ico"><Icon name="link" size={16} /></span>
             <div class="grow">
               <h2>{$t('links.title')}</h2>
-              <p class="small muted">{$t('links.hint')}</p>
+              <p class="small muted">{$t(onPhone() ? 'links.hintPhone' : 'links.hint')}</p>
             </div>
             <Button variant="primary" on:click={() => openLinkDialog('')}>{$t('links.open')}</Button>
           </div>

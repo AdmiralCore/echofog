@@ -1,5 +1,5 @@
 <script>
-  import { onPhone } from '../../platform.js';
+  import { onPhone, keyHint } from '../../platform.js';
   import { chats, listedChats, activeId, openChat, activeGroupCalls } from '../../stores/chats.js';
   import { view, chatsAction } from '../../stores/nav.js';
   import { openLinkDialog } from '../../links.js';
@@ -95,18 +95,18 @@
 <svelte:window on:keydown={onKey} />
 
 <div class="spaces" class:wide role="navigation" aria-label={$t('spaces.title')} use:slideIndicator={{ active: '.sp.on', cls: 'rail-ind', key: railKey, fit: bar }}>
-  <Tooltip text={wide ? '' : $t('spaces.personal') + ' · Ctrl+1'} placement="right">
-    <button class="sp personal" class:on={inPersonal} title={wide ? $t('spaces.personal') + ' · Ctrl+1' : undefined} aria-current={inPersonal ? 'page' : undefined} aria-label={$t('spaces.personal')} on:click={goPersonal}>
+  <Tooltip text={wide ? '' : keyHint($t('spaces.personal') + ' · Ctrl+1')} placement="right">
+    <button class="sp personal" class:on={inPersonal} title={wide ? keyHint($t('spaces.personal') + ' · Ctrl+1') : undefined} aria-current={inPersonal ? 'page' : undefined} aria-label={$t('spaces.personal')} on:click={goPersonal}>
       <span class="av home"><Icon name="message" size={18} />{#if personalUnread}<span class="cnt">{personalUnread > 99 ? '99+' : personalUnread}</span>{/if}{#if personalCall}<span class="call" title={$t('shell.inCall')}></span>{/if}</span>
-      {#if wide}<span class="nm">{$t('spaces.personal')}</span><kbd class="small faint">Ctrl+1</kbd>{/if}
+      {#if wide}<span class="nm">{$t('spaces.personal')}</span>{#if !onPhone()}<kbd class="small faint">Ctrl+1</kbd>{/if}{/if}
     </button>
   </Tooltip>
   {#if spaces.length}<span class="sep" aria-hidden="true"></span>{/if}
   {#each spaces as c, i (c.id)}
     {@const here = inSpace && c.id === $activeId && $view === 'chats'}
-    <Tooltip text={wide ? '' : i < 9 ? `${c.name} · Ctrl+Alt+${i + 1}` : c.name} placement="right">
+    <Tooltip text={wide ? '' : i < 9 ? keyHint(`${c.name} · Ctrl+Alt+${i + 1}`) : c.name} placement="right">
       <!-- svelte-ignore a11y-no-static-element-interactions -->
-      <button class="sp" data-drop-chat={c.id} class:on={here} class:over={over === c.id} draggable="true" title={wide ? (i < 9 ? `${c.name} · Ctrl+Alt+${i + 1}` : c.name) : undefined} aria-current={here ? 'page' : undefined} aria-label={c.name}
+      <button class="sp" data-drop-chat={c.id} class:on={here} class:over={over === c.id} draggable="true" title={wide ? (i < 9 ? keyHint(`${c.name} · Ctrl+Alt+${i + 1}`) : c.name) : undefined} aria-current={here ? 'page' : undefined} aria-label={c.name}
         on:click={() => goSpace(c)} on:dragstart={(e) => dragStart(e, c)} on:dragover={(e) => dragOver(e, c)} on:dragleave={() => (over = '')}
         on:drop={(e) => drop(e, c)} on:dragend={() => (dragged = over = '')}>
         <span class="av">
@@ -114,7 +114,7 @@
           {#if c.unread}<span class="cnt" class:ment={c.mentions} in:badgeIn out:badgeOut use:bump={c.unread}>{c.unread > 99 ? '99+' : c.unread}</span>{/if}
           {#if $activeGroupCalls[c.id]}<span class="call" title={$t('chats.callActive')}></span>{/if}
         </span>
-        {#if wide}<span class="nm" class:unread={c.unread}>{c.name}</span>{#if i < 9}<kbd class="small faint">Ctrl+Alt+{i + 1}</kbd>{/if}{/if}
+        {#if wide}<span class="nm" class:unread={c.unread}>{c.name}</span>{#if i < 9 && !onPhone()}<kbd class="small faint">Ctrl+Alt+{i + 1}</kbd>{/if}{/if}
       </button>
     </Tooltip>
   {/each}

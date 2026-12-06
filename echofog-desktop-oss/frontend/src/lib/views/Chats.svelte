@@ -1,6 +1,6 @@
 <script>
   import { backLayer } from '../back.js';
-  import { offers, onPhone } from '../platform.js';
+  import { offers, onPhone, keyHint } from '../platform.js';
   import { listSections } from '../requests.js';
   import { onMount, tick, onDestroy } from 'svelte';
   import { rowIn, rowMove, badgeIn, badgeOut, bump, veil } from '../motion.js';
@@ -367,7 +367,7 @@
       <h2 class="grow">{$t('chats.title')}</h2>
       <button class="icon new" bind:this={newBtn} class:on={newMenu || ['contact', 'group', 'join'].includes(panel)} title={$t('chats.new')} aria-label={$t('chats.new')} on:click={() => (newMenu = !newMenu)}><Icon name="edit" size={17} /></button>
       <button class="icon" class:on={panel === 'me'} title={$t('chats.myContact')} aria-label={$t('chats.myContact')} on:click={() => toggle('me')}><Icon name="qr" size={17} /></button>
-      {#if !narrow}<IconButton icon="panel" label={$t($listHidden ? 'panel.pin' : 'panel.hide') + ' · Ctrl+B'} pressed={$listHidden} size="sm" on:click={() => togglePanel('personal')} />{/if}
+      {#if !narrow}<IconButton icon="panel" label={keyHint($t($listHidden ? 'panel.pin' : 'panel.hide') + ' · Ctrl+B')} pressed={$listHidden} size="sm" on:click={() => togglePanel('personal')} />{/if}
     </div>
 
     {#if newMenu}
@@ -376,7 +376,7 @@
           <button class="nm-item" on:click={() => startNew('contact')}><Icon name="userPlus" size={17} /><span>{$t('chats.newContact')}</span></button>
           <button class="nm-item" on:click={() => startNew('group')}><Icon name="users" size={17} /><span>{$t('chats.newSpace')}</span></button>
           <button class="nm-item" on:click={() => startNew('join')}><Icon name="link" size={17} /><span>{$t('chats.joinInvite')}</span></button>
-          <button class="nm-item" on:click={() => { newMenu = false; openLinkDialog(''); }}><Icon name="link" size={17} /><span>{$t('links.title')}</span><kbd class="small faint">Ctrl+L</kbd></button>
+          <button class="nm-item" on:click={() => { newMenu = false; openLinkDialog(''); }}><Icon name="link" size={17} /><span>{$t('links.title')}</span>{#if !onPhone()}<kbd class="small faint">Ctrl+L</kbd>{/if}</button>
         </div>
       </Popover>
     {/if}

@@ -62,6 +62,16 @@ export function withoutCardLinks(text, withGroups = true) {
   return changed ? lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() : s;
 }
 
+/** The text with each link that is a card replaced by `label(card)`: the line of a chat in the list says what it is. */
+export function labelCardLinks(text, label) {
+  const s = String(text || '');
+  if (!/echofog|fogroup|fogcontact1|#/i.test(s)) return s;
+  return s.replace(/\S+/g, (w) => {
+    const c = cardOfToken(w);
+    return c ? label(c) : w;
+  });
+}
+
 /** The button of a card: the same window as "Open a link", which asks before anything is done. */
 export function openCard(card, open = openLinkDialog) {
   open(card.link);

@@ -67,7 +67,7 @@
       <button class="icon" title={$t('chats.videoCall')} aria-label={$t('chats.videoCall')} on:click={() => dispatch('call', true)} disabled={$isCallActive || !conv.can.call}><Icon name="video" size={19} /></button>
       {/if}
     {/if}
-    <button class="icon" title={$t('ach.open')} aria-label={$t('ach.open')} on:click={() => dispatch('achievements')}><Icon name="trophy" size={18} /></button>
+    {#if offers('achievements')}<button class="icon" title={$t('ach.open')} aria-label={$t('ach.open')} on:click={() => dispatch('achievements')}><Icon name="trophy" size={18} /></button>{/if}
     <button class="icon" class:on={searching} title={$t('chats.searchChat')} aria-label={$t('chats.searchChat')} on:click={() => dispatch('search')}><Icon name="search" size={18} /></button>
     {#if space}
       <button class="icon" class:on={threadsOpen} title={$t('chats.threads')} aria-label={$t('chats.threads')} on:click={() => dispatch('threads')}><Icon name="message" size={18} /></button>
