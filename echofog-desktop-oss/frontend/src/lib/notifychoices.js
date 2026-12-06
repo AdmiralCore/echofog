@@ -8,9 +8,24 @@ export const MUTE_CHOICES = ['1h', '8h', 'on'];
 
 const HOUR = 3600;
 
-/** The bell of a contact card: silenced until turned back on is a time far ahead (2100); off clears it. */
-export function bellMuteUntil(on) {
-  return on ? 4102444800 : 0;
+/** The longest silence the core gives a chat is 365 days (app/chatlocal.go maxMute); the bell stays a day inside it. */
+export const BELL_MUTE_SECS = 364 * 24 * HOUR;
+
+/** The bell of a contact card: silenced is a year ahead of `nowSec`, never past the core's limit; off clears it. */
+export function bellMuteUntil(on, nowSec) {
+  return on ? nowSec + BELL_MUTE_SECS : 0;
+}
+
+/**
+ * Flips the bell of a chat: the node is told first (`call(ref, until)`), and the set of silenced chats changes only
+ * when it accepted; a refusal is thrown, so the button stays as it was. Without a ref only the window is told.
+ */
+export async function toggleBell(set, id, ref, call, nowSec) {
+  const next = new Set(set);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  if (ref) await call(ref, bellMuteUntil(next.has(id), nowSec));
+  return next;
 }
 
 /** The unix time a mute choice runs to, from `nowSec`; 0 turns the sound back on (or an unknown choice). */
