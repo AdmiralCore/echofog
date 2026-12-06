@@ -101,6 +101,7 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[[16]byte][]time.Time
 	units    map[netip.Prefix][]time.Time
+	opkHours map[string][]time.Time   // bundles with a one-time prekey of the last hour, by network unit or pass
 	passes   map[string][]time.Time   // BUNDLE_GETs of the last day over relayed sessions, by pass
 	delivers map[[16]byte][]time.Time // DELIVER times of the last second, by session
 }
@@ -119,6 +120,7 @@ func New(cfg Config) *Server {
 		sessions: map[[16]byte][]time.Time{},
 		units:    map[netip.Prefix][]time.Time{},
 		passes:   map[string][]time.Time{},
+		opkHours: map[string][]time.Time{},
 		delivers: map[[16]byte][]time.Time{},
 	}
 }
@@ -150,6 +152,41 @@ func (s *Server) allow(p Peer) bool {
 	if unit.IsValid() {
 		s.units[unit] = append(s.units[unit], now)
 	}
+	return true
+}
+
+// allowOPK counts one bundle with a one-time prekey against the network unit of the peer (the pass for
+// a relayed session) and says whether it may have one: BundleOPKPerHour in any hour. Past it the bundle
+// comes without one, so that a node that takes them all cannot use up what an honest peer would need.
+func (s *Server) allowOPK(p Peer) bool {
+	key := p.PassKey
+	switch {
+	case key != "":
+		key = "pass/" + key
+	case p.Remote.IsValid():
+		key = "unit/" + dht.UnitOf(p.Remote.Addr()).String()
+	default:
+		key = "sid/" + string(p.SID[:])
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, ts := range s.opkHours {
+		i := 0
+		for i < len(ts) && now.Sub(ts[i]) >= time.Hour {
+			i++
+		}
+		if ts = ts[i:]; len(ts) == 0 {
+			delete(s.opkHours, k)
+		} else {
+			s.opkHours[k] = ts
+		}
+	}
+	ts := s.opkHours[key]
+	if len(ts) >= BundleOPKPerHour || (len(ts) == 0 && len(s.opkHours) >= maxTracked) {
+		return false
+	}
+	s.opkHours[key] = append(ts, now)
 	return true
 }
 
@@ -328,7 +365,13 @@ func (s *Server) handleBundleGet(p Peer, st Stream, f frame.Frame) bool {
 	}
 	done := make(chan result, 1)
 	go func() {
-		raw, err := s.bundles.Bundle()
+		var raw []byte
+		var err error
+		if pb, ok := s.bundles.(PlainBundler); ok && !s.allowOPK(p) {
+			raw, err = pb.BundlePlain()
+		} else {
+			raw, err = s.bundles.Bundle()
+		}
 		done <- result{raw, err}
 	}()
 	var r result
