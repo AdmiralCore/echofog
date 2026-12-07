@@ -106,7 +106,7 @@ func (a *App) Report() string {
 	line("running: %s", yesNo(ns.Running))
 	if sh, ok := a.cfg.Runtime.(interface{ SingleHopMail() uint64 }); ok {
 		if n := sh.SingleHopMail(); n > 0 {
-			line("mail: single-hop-mail %d (no other relay to forward through)", n)
+			line("mail: single-hop-mail %d (sent to the mailbox relay itself: no other relay would carry it)", n)
 		}
 	}
 	line("sessions: %d  direct %d  relay %d  paths: %d  standby: %d", ns.Sessions, ns.Direct, ns.Relay, paths, standby)

@@ -131,7 +131,7 @@ func TestADepositThatFailsNamesItsClass(t *testing.T) {
 	class := func(what, want string) {
 		t.Helper()
 		err := m.DepositTo(context.Background(), to, []byte("e"))
-		if got := ErrorClass(err); got != want {
+		if got := ErrorClass(heldBy(err)); got != want {
 			t.Errorf("%s: %v is %q, want %q", what, err, got, want)
 		}
 	}

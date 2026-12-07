@@ -483,8 +483,13 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	return fmt.Errorf("%w: %w", ErrSingleHopHeld, last)
 }
 
+// holdGap ends a hold nothing was retried for: a waiting letter is tried about once a minute, and the
+// time before the single hop is a time of retries.
+const holdGap = 3 * time.Minute
+
 type heldHop struct {
 	since time.Time
+	last  time.Time // of the last failure
 	tried map[[32]byte]bool
 }
 
@@ -495,6 +500,10 @@ func (m *MailboxMail) afterHold(relay [32]byte, others [][32]byte) ([][32]byte, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	h := m.held[relay]
+	if h != nil && m.Now().Sub(h.last) > holdGap {
+		delete(m.held, relay)
+		h = nil
+	}
 	if h == nil {
 		return others, true
 	}
@@ -523,6 +532,7 @@ func (m *MailboxMail) hold(relay [32]byte, tried [][32]byte) {
 		}
 		m.held[relay] = h
 	}
+	h.last = m.Now()
 	for _, v := range tried {
 		h.tried[v] = true
 	}
