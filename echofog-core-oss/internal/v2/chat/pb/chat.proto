@@ -22,6 +22,10 @@ message RatchetHeader {
   bytes ratchet_key = 1;
   uint32 pn = 2;
   uint32 n = 3;
+  // Reserved for the periodic post-quantum step (services.md 4.0). A sender leaves both empty;
+  // a receiver authenticates them with the header and otherwise ignores a version it does not know.
+  bytes pq = 4;
+  uint32 pq_version = 5;
 }
 
 message SecureMessage {
