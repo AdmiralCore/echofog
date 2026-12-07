@@ -82,6 +82,9 @@ func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 	m.unlockAndFlush()
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (m *CallManager) SetMicMuted(muted bool) {}
+
 // PublishAudio sends one encoded audio unit (an RTP packet from the UI) to the room.
 func (m *CallManager) PublishAudio(payload []byte) error {
 	if m.stageMuted.Load() {

@@ -305,7 +305,9 @@ type CallManager struct {
 	whispering atomic.Bool
 	// voiceConstant: the window's microphone encodes at a constant bitrate (voice_cbr.go), as its answer said.
 	voiceConstant atomic.Bool
-	mu            sync.RWMutex
+	// micMuted: the window closed its microphone.
+	micMuted atomic.Bool
+	mu       sync.RWMutex
 	// beforeLayers makes this node report the way nodes from before temporal layers do (tests)
 	beforeLayers bool
 	logger       *slog.Logger
