@@ -224,6 +224,7 @@ type Service struct {
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
 	perPeer  map[[32]byte]int
+	dirN     int // records of contacts queued for own devices
 	receipts map[[32]byte]int
 	bytes    int
 	// remembered incoming IDs: in all and by sender device
@@ -313,6 +314,9 @@ type item struct {
 	Call bool `json:"call,omitempty"`
 	// Space: an event or a comparison of a space not yet tried over an open session (space.go).
 	Space bool `json:"space,omitempty"`
+	// Low: a wire that takes the room of catch-up; Dir: a record of a contact, which has room of its own
+	Low bool `json:",omitempty"`
+	Dir bool `json:",omitempty"`
 	// Until, unix nanoseconds, bounds a call signal and an announcement of a room; zero: unbounded.
 	Until int64 `json:"until,omitempty"`
 }
@@ -440,7 +444,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 
 // putTo is put with a device that alone is written to (only; zero: any), and a term after which the item is let go
 // (life; zero: none of its own).
-func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool) ([16]byte, error) {
+func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool, mark ...func(*item)) ([16]byte, error) {
 	var id [16]byte
 	if m == nil {
 		return id, errors.New("chat: no message")
@@ -467,6 +471,10 @@ func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.Persona
 		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
 	if only != ([32]byte{}) {
 		it.Only = only[:]
+	}
+	it.Dir = len(it.Only) == 32 && strings.HasPrefix(msg.GetMetadata(), ContactWirePrefix)
+	for _, f := range mark {
+		f(it)
 	}
 	// a call and the word of a window go ahead of the pace; any other wire (a forward, an album, a voice message) is
 	// counted in it like a letter

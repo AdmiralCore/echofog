@@ -34,6 +34,9 @@ base64.
 | `c` | cards of the contact's devices, at most 8 |
 | `p` | passes the contact gave, at most 8: `d` device ID, `s` secret (16 bytes), `t` end (unix seconds), `h` others hold it too |
 
+In the outbox the records have room of their own, and copies of what came in take the room of catch-up: neither shuts
+out a copy of what was written on this device.
+
 A record that does not fit goes without `l` (when `i` is there), then with fewer cards.
 
 - **Sent** for the contacts the user keeps, never for strangers or blocked accounts: all of them to a device that has just

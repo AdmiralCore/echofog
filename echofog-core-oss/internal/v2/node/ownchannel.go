@@ -833,7 +833,7 @@ func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) e
 			if err == nil {
 				err = r.takeOwnCard(c, raw)
 			}
-		} else if b, ok := strings.CutPrefix(meta, devlink.ContactPrefix); ok {
+		} else if b, ok := strings.CutPrefix(meta, chat.ContactWirePrefix); ok {
 			err = r.takeContact([]byte(b))
 		} else if b, ok := strings.CutPrefix(meta, devlink.ListPrefix); ok {
 			var raw []byte

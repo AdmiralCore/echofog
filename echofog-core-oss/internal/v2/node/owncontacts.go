@@ -16,7 +16,6 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
-	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -55,7 +54,7 @@ func (c *contactRecord) wire() (string, bool) {
 		case err != nil:
 			return "", false
 		case len(raw) <= maxContactRecord:
-			return devlink.ContactPrefix + string(raw), true
+			return chat.ContactWirePrefix + string(raw), true
 		case len(w.List) > 0 && len(w.Intro) > 0:
 			w.List = nil
 		case len(w.Cards) > 0:
