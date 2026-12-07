@@ -121,8 +121,8 @@ type ServiceConfig struct {
 	Reach Reacher
 	// MailDir remembers the queues contacts announce (Control.mailbox); nil ignores announcements.
 	MailDir MailDirectory
-	// IsContact says whether an account may announce a queue; nil accepts every account that got through
-	// the authentication of a session (the directory is bounded either way).
+	// IsContact says whether an account is a contact that is not blocked: only such a one may announce a queue
+	// or ask for our address in a letter to a member. Nil: nobody is, and the journal says so.
 	IsContact func(node [32]byte) bool
 	// Renews says whether a session with this account may be started anew when its letters stop opening:
 	// a contact that is not blocked. Nil: never.
@@ -868,7 +868,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		if q := c.GetMailbox(); q != nil {
 			// where the contact receives mail while away; the newest announcement wins, one that has
 			// ended is ignored
-			if s.cfg.MailDir != nil && (s.cfg.IsContact == nil || s.cfg.IsContact(node)) {
+			if s.cfg.MailDir != nil && s.Contact(node) {
 				var t MailTarget
 				copy(t.Relay[:], q.GetRelay())
 				copy(t.Queue[:], q.GetQueue())
@@ -1201,4 +1201,13 @@ func (s *Service) Expires(id [16]byte) (time.Time, bool) {
 		return time.Unix(it.Since, 0).Add(mailboxFor), true
 	}
 	return time.Unix(it.Created, 0).Add(outboxLife), true
+}
+
+// Contact says whether the account is a contact, as the host tells it.
+func (s *Service) Contact(node [32]byte) bool {
+	if s.cfg.IsContact == nil {
+		Journal(s.cfg.Log, "contact", "state", "refused", "from", ShortID(node[:]), "reason", "no-contact-check")
+		return false
+	}
+	return s.cfg.IsContact(node)
 }

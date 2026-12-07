@@ -21,7 +21,7 @@ func TestChatStartsASessionAnewForAContactAlone(t *testing.T) {
 		a := chatNode(t, cards.Hidden, nil)
 		b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(c *node.Config) {
 			c.Chat = true
-			c.ChatRenews = func(n [32]byte) bool { return contact && n == [32]byte(a.id.NodeID) }
+			c.ChatIsContact = func(n [32]byte) bool { return contact && n == [32]byte(a.id.NodeID) }
 		})
 		b.start(t)
 		a.start(t)

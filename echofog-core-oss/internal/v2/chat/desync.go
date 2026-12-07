@@ -76,6 +76,3 @@ func (s *Service) noteDesync(ctx context.Context, node, device [32]byte, id [16]
 	s.invalidate(node) // what waits here was made for the session that is no good
 	_, _ = s.enqueue(node, &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Reset_{Reset_: &chatpb.Reset{}}}}, true)
 }
-
-// Contact says whether the account is a contact, as the host tells it.
-func (s *Service) Contact(node [32]byte) bool { return false }
