@@ -96,8 +96,16 @@ func say(t *testing.T, p *v2Peer, to, text string) {
 	require.NoError(t, err)
 }
 
+// takeOverAccount is what the person does on a profile restored from the phrase when the primary device is lost, and
+// the restart after which the cards carry the new list.
+func takeOverAccount(t *testing.T, p *v2Peer) {
+	t.Helper()
+	require.NoError(t, deviceOf(t, p).rt.ResetDevices())
+	require.NoError(t, p.api.restartV2())
+}
+
 // A has run several times and B holds its device list. A is lost and restored from the phrase into
-// an empty directory: B takes the list of the new device, and messages go both ways.
+// an empty directory and takes the account over: B takes the list of the new device, and messages go both ways.
 func TestV2ContactTakesTheDeviceListOfARestoredAccount(t *testing.T) {
 	a, b := newV2Peer(t, "a"), newV2Peer(t, "b")
 	a.other, b.other = b, a
@@ -130,6 +138,7 @@ func TestV2ContactTakesTheDeviceListOfARestoredAccount(t *testing.T) {
 	restored.api.v2h.ChatDir = nil
 	restored.start()
 	require.Equal(t, account, deviceOf(t, restored).account.NodeID(), "the same account")
+	takeOverAccount(t, restored)
 
 	againSeesB, bSeesAgain := befriend(t, restored, b)
 	require.Equal(t, bSeesA, bSeesAgain)

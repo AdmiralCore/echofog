@@ -450,6 +450,7 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	r.sawList(dl.Env.Seq)
 	return r.cardBook.AddDeviceList(dl)
 }
 
@@ -458,3 +459,6 @@ func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDevi
 
 // MarkLinkedForTest marks the profile of r as a copy made by a device link.
 func MarkLinkedForTest(r *Runtime) { _ = r.publishKV().Put([]byte(LinkedKey), []byte{1}) }
+
+// AccountListForTest is the accepted list of the account; nil: none.
+func AccountListForTest(r *Runtime) (*objects.DeviceList, error) { return r.accountList() }

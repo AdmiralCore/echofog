@@ -11,103 +11,57 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
-// two devices of the account of one phrase (MULTIDEVICE-1): the second does not wipe the first from the list, takes no
-// writing role while the first is the main one, and can be made the main one by the person.
+// two devices of the account of one phrase (MULTIDEVICE-1): the second does not wipe the first from the list and does not
+// sign itself in; the first one links it, and only the first one hands the primary role over.
 func TestTwoDevicesOfOnePhraseShareTheListAndOnlyOneWrites(t *testing.T) {
-	oldIdentity, oldSeq := newIdentity, listSeq
-	defer func() { newIdentity, listSeq = oldIdentity, oldSeq }()
-	seeds, err := identity.NewThrowawaySeeds()
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := identity.NewThrowawaySeeds()
-	if err != nil {
-		t.Fatal(err)
-	}
-	second.Account = seeds.Account // the same phrase, another device
-	device := func(s identity.ThrowawaySeeds) *testNode {
-		newIdentity = func() (*identity.Throwaway, error) { return identity.ThrowawayFromSeeds(s) }
-		listSeq = 1
-		return newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {})
-	}
-	a, b := device(seeds), device(second)
+	w := newRevokeWorld(t)
+	a := w.a
+	b := w.another(node.RestoredKey)
 	if a.id.NodeID != b.id.NodeID || a.id.DeviceID == b.id.DeviceID {
 		t.Fatal("the test needs two devices of one account")
 	}
-	list := func(n *testNode) *objects.DeviceList {
-		t.Helper()
-		raw, err := node.CurrentDeviceListForTest(n.rt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dl, err := objects.VerifyDeviceList(raw, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		return dl
-	}
-	hand := func(from, to *testNode) {
-		t.Helper()
-		if err := to.rt.AddOwnDeviceListForTest(list(from).Env.Raw); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	if r := a.rt.DeviceRole(); !r.Writer || !r.Primary || r.Devices != 1 {
-		t.Fatalf("a lone device: %+v", r)
-	}
-	first := list(a)
-
-	// the second device meets the list of the first, and adds itself
-	hand(a, b)
-	both := list(b)
-	if both.Env.Seq <= first.Env.Seq {
-		t.Fatalf("seq %d did not grow from %d", both.Env.Seq, first.Env.Seq)
-	}
-	if !both.Contains(a.device.Public()) || !both.Contains(b.device.Public()) {
-		t.Fatal("the second device wiped the first from the list, or is not in it")
-	}
-	if r := b.rt.DeviceRole(); r.Writer || r.Primary || !r.Listed || r.Devices != 2 {
-		t.Fatalf("the second device: %+v", r)
-	}
-	// the first device sees the new list and keeps writing
-	hand(b, a)
 	if r := a.rt.DeviceRole(); !r.Writer || !r.Primary || r.Devices != 2 {
-		t.Fatalf("the first device after the list grew: %+v", r)
+		t.Fatalf("the first device: %+v", r)
 	}
-	// the primary device numbers the lanes, itself first; the second one takes its number from that list
-	numbered := list(a)
-	if m, s := identity.DeviceRole(numbered, a.device.Public()).Lane, identity.DeviceRole(numbered, b.device.Public()).Lane; m != 1 || s != 2 || numbered.Env.Seq <= both.Env.Seq {
-		t.Fatalf("lanes %d and %d, seq %d after %d", m, s, numbered.Env.Seq, both.Env.Seq)
+	first := w.list(a)
+	w.hand(a, b)
+	if got := w.list(b); got.Env.Seq != first.Env.Seq || got.Contains(b.device.Public()) {
+		t.Fatal("the second device of the phrase signed itself into the list")
 	}
-	hand(a, b)
-	if r := b.rt.DeviceRole(); r.Lane != 2 || r.Taken != 1<<1 {
-		t.Fatalf("the second device does not see its number: %+v", r)
-	}
-	both = numbered
-
-	// a device that has not caught up with the primary one cannot take its place
-	if err := b.rt.MakeDevicePrimary(); !errors.Is(err, node.ErrNotCaughtUp) {
-		t.Fatalf("the switch without a caught-up log: %v", err)
-	}
-	if r := b.rt.DeviceRole(); r.Writer || r.Primary {
-		t.Fatalf("a refused switch changed the role: %+v", r)
-	}
-	// the person makes the second device the main one
-	b.rt.SetCaughtUpCheck(func() bool { return true })
-	if err := b.rt.MakeDevicePrimary(); err != nil {
+	if _, err := a.rt.AddLinkedDevice(b.device.Public()); err != nil {
 		t.Fatal(err)
 	}
-	swapped := list(b)
-	if swapped.Env.Seq <= both.Env.Seq || !swapped.Contains(a.device.Public()) {
-		t.Fatalf("the switch: seq %d after %d, first still listed: %v", swapped.Env.Seq, both.Env.Seq, swapped.Contains(a.device.Public()))
+	// the primary device numbers the lanes, itself first
+	numbered := w.list(a)
+	if m, s := identity.DeviceRole(numbered, a.device.Public()).Lane, identity.DeviceRole(numbered, b.device.Public()).Lane; m != 1 || s != 3 {
+		t.Fatalf("lanes %d and %d", m, s)
 	}
+	w.hand(a, b)
+	if r := b.rt.DeviceRole(); r.Writer || r.Primary || !r.Listed || r.Lane != 3 || r.Devices != 3 {
+		t.Fatalf("the second device: %+v", r)
+	}
+	// it does not take the role itself
+	b.rt.SetCaughtUpCheck(func() bool { return true })
+	if err := b.rt.MakeDevicePrimary(); !errors.Is(err, node.ErrNotCaughtUp) {
+		t.Fatalf("the switch from the second device: %v", err)
+	}
+	if err := b.rt.HandOverPrimary(b.device.Public()); !errors.Is(err, node.ErrNotPrimary) {
+		t.Fatalf("a hand over from the second device: %v", err)
+	}
+	// the main one hands it over
+	if err := a.rt.HandOverPrimary(b.device.Public()); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.rt.DeviceRole(); r.Writer || r.Primary || !r.Listed {
+		t.Fatalf("the first device after the switch: %+v", r)
+	}
+	w.hand(a, b)
 	if r := b.rt.DeviceRole(); !r.Writer || !r.Primary {
 		t.Fatalf("the second device after the switch: %+v", r)
 	}
-	hand(b, a)
-	if r := a.rt.DeviceRole(); r.Writer || r.Primary || !r.Listed || r.Devices != 2 {
-		t.Fatalf("the first device after the switch: %+v", r)
+	w.hand(b, a)
+	if r := a.rt.DeviceRole(); r.Writer || r.Primary || !r.Listed || r.Devices != 3 {
+		t.Fatalf("the first device after the new one signed: %+v", r)
 	}
 }
 
@@ -121,7 +75,11 @@ func TestTheMainDeviceAddsALinkedDevice(t *testing.T) {
 	device := func(s identity.ThrowawaySeeds) *testNode {
 		newIdentity = func() (*identity.Throwaway, error) { return identity.ThrowawayFromSeeds(s) }
 		listSeq = 1
-		return newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, nil)
+		return newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
+			if s.Device != seeds.Device {
+				_ = c.Store.Store(node.PublishNamespace).Put([]byte(node.RestoredKey), []byte{1})
+			}
+		})
 	}
 	a, b := device(seeds), device(second)
 	newDev, err := identity.NewDevice()
