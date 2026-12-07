@@ -42,7 +42,7 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 				_ = st.CloseWithCode(protocolViolation, "")
 				return
 			}
-			if !s.Allow(p.SID, now) {
+			if !s.AllowFrom(p.Device, p.SID, now) {
 				continue
 			}
 			typ = TypeNodes
@@ -57,7 +57,7 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 				_ = st.CloseWithCode(protocolViolation, "")
 				return
 			}
-			if !s.Allow(p.SID, now) {
+			if !s.AllowFrom(p.Device, p.SID, now) {
 				continue
 			}
 			rec, cards := s.FindValueAt([32]byte(m.Key), now)
@@ -73,7 +73,7 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 				_ = st.CloseWithCode(protocolViolation, "")
 				return
 			}
-			if !s.Allow(p.SID, now) {
+			if !s.AllowFrom(p.Device, p.SID, now) {
 				continue
 			}
 			res := s.StoreAt(p, m.Record, now)
