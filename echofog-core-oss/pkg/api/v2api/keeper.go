@@ -208,19 +208,19 @@ type KeeperConfig struct {
 	// returnSpread draws the moment of the dial after the network or the entry node came back, so
 	// that the clients of one entry node do not all dial it at once; nil: at once. returned is told
 	// of a return of the network.
-	returnSpread    func(time.Duration) time.Duration
-	returned        func(now time.Time)
-	log             *slog.Logger
-	now             func() time.Time
-	probe           NetProbe
-	sessions        func() int
-	background      func() v2node.Background
-	dialCards       func(context.Context) (joined int, class string)
-	dialEntries     func(context.Context) (joined int, class string)
+	returnSpread func(time.Duration) time.Duration
+	returned     func(now time.Time)
+	log          *slog.Logger
+	now          func() time.Time
+	probe        NetProbe
+	sessions     func() int
+	background   func() v2node.Background
+	dialCards    func(context.Context) (joined int, class string)
+	dialEntries  func(context.Context) (joined int, class string)
 	// dialRemembered dials the nodes reached before, when no entry answers; remember notes the trusted
 	// nodes that have a session now.
-	dialRemembered func(context.Context) (joined int)
-	remember       func(context.Context)
+	dialRemembered  func(context.Context) (joined int)
+	remember        func(context.Context)
 	networkChanged  func(context.Context) error
 	interval        time.Duration
 	timeout         time.Duration
@@ -523,6 +523,9 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 	}
 	fp, up := k.cfg.probe.Snapshot()
 
+	if k.cfg.remember != nil && k.cfg.liveSessions() > 0 {
+		k.cfg.remember(ctx)
+	}
 	k.mu.Lock()
 	changed := k.seen && fp != k.lastFP
 	cameOnline := k.seen && up && !k.up
@@ -761,6 +764,11 @@ func (k *Keeper) dial(ctx context.Context) {
 		}
 		if c != "" {
 			class = c
+		}
+	}
+	if joined == 0 && k.cfg.dialRemembered != nil {
+		if joined = k.cfg.dialRemembered(dctx); joined > 0 {
+			class = ""
 		}
 	}
 

@@ -2,6 +2,7 @@ package v2api
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,11 +19,10 @@ func TestWithDeadEntriesTheRememberedNodesAreDialed(t *testing.T) {
 			if phone {
 				k.cfg.entrySession = func() (<-chan struct{}, bool, bool) { return nil, false, true }
 			}
-			asked := 0
-			k.cfg.dialRemembered = func(context.Context) int { asked++; return 1 }
+			var asked atomic.Int32
+			k.cfg.dialRemembered = func(context.Context) int { asked.Add(1); return 1 }
 			k.step(context.Background(), now)
-			require.Equal(t, 1, asked)
-			require.Equal(t, LinkConnected, k.Status().State)
+			require.Eventually(t, func() bool { return asked.Load() == 1 && k.Status().State == LinkConnected }, 2*time.Second, 10*time.Millisecond)
 		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/entrymem"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -43,6 +44,8 @@ type Entry struct {
 	deliver *sync.Mutex
 	// retry keeps the pauses of the entries of the user that have no session (RetryEntries).
 	retry entryRetrier
+	// mem keeps the nodes reached before (nil: no runtime, or the anonymous mode).
+	mem *entrymem.Memory
 }
 
 // EntryConfig is what a host gives to NewEntry. Any part may be missing (a facade that has not
@@ -64,7 +67,11 @@ func NewEntry(c EntryConfig) *Entry {
 	if d == nil {
 		d = &sync.Mutex{}
 	}
-	return &Entry{rt: c.Runtime, boot: c.Boot, log: c.Log, host: c.Host, dir: c.Dir, deliver: d}
+	e := &Entry{rt: c.Runtime, boot: c.Boot, log: c.Log, host: c.Host, dir: c.Dir, deliver: d}
+	if c.Runtime != nil && c.Boot != nil && !c.Boot.Anonymous() {
+		e.mem = entrymem.Open(c.Runtime.Store(entryMemoryNamespace), c.Runtime.Clock().Now)
+	}
+	return e
 }
 
 // Runtime is the runtime of the service, or nil.
@@ -127,6 +134,14 @@ func (e *Entry) entrySession() (end <-chan struct{}, live, named bool) {
 			end, live = ch, true
 		}
 	}
+	// with the entry nodes away, a node remembered from before stands in for them
+	if named && !live && e.mem != nil {
+		for _, r := range e.mem.List() {
+			if ch, ok := e.rt.SessionEnd(v2node.DeviceID(r.Device)); ok {
+				return ch, true, true
+			}
+		}
+	}
 	return end, live, named
 }
 
@@ -156,20 +171,22 @@ func (e *Entry) keeperConfig(log *slog.Logger, onChange func(LinkStatus), probe 
 	e.retry.jitter = retry.Jitter
 	e.retry.mu.Unlock()
 	return KeeperConfig{
-		returnSpread: retry.Spread,
-		returned:     func(now time.Time) { e.retry.returned(now, retry.Spread) },
-		log:          log,
-		now:          e.rt.Clock().Now,
-		probe:        probe,
-		sessions:     e.rt.LiveCount,
-		background:   e.rt.Background,
-		dialCards:    e.DialCards,
-		dialEntries:  e.DialEntries,
-		retryEntries: e.RetryEntries,
-		hasRoute:     e.HasRoute,
-		onChange:     onChange,
-		beginRun:     e.rt.BeginDialRun,
-		entryRetry:   e.rt.FirstEntryRetry,
+		returnSpread:   retry.Spread,
+		returned:       func(now time.Time) { e.retry.returned(now, retry.Spread) },
+		log:            log,
+		now:            e.rt.Clock().Now,
+		probe:          probe,
+		sessions:       e.rt.LiveCount,
+		background:     e.rt.Background,
+		dialCards:      e.DialCards,
+		dialEntries:    e.DialEntries,
+		retryEntries:   e.RetryEntries,
+		dialRemembered: e.DialRemembered,
+		remember:       e.Remember,
+		hasRoute:       e.HasRoute,
+		onChange:       onChange,
+		beginRun:       e.rt.BeginDialRun,
+		entryRetry:     e.rt.FirstEntryRetry,
 		networkChanged: func(c context.Context) error {
 			return e.rt.NetworkChanged(c, v2node.DialOpt{})
 		},
@@ -374,6 +391,9 @@ func (e *Entry) HasRoute() bool {
 	if e.boot != nil && len(e.boot.Entries()) > 0 {
 		return true
 	}
+	if e.mem != nil && len(e.mem.Lines()) > 0 {
+		return true
+	}
 	return len(e.KnownCards()) > 0
 }
 
@@ -487,6 +507,3 @@ func (e *Entry) SetCountry(choice string) error {
 	}
 	return nil
 }
-
-// trustedDevices are the devices that may be remembered, with their role.
-func (e *Entry) trustedDevices(anchors [][32]byte) map[[32]byte]string { return nil }

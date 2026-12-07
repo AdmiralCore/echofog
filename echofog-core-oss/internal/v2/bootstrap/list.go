@@ -403,6 +403,9 @@ func (m *Manager) Listed(line string) bool {
 	return m.hasCustom(strings.TrimSpace(line))
 }
 
+// Anonymous says that the node meets everyone at a relay and keeps to what is pinned.
+func (m *Manager) Anonymous() bool { return m.cfg.Anonymous }
+
 // Entries returns what is dialed: the user's entries, then the enabled official ones, then those of links.
 func (m *Manager) Entries() []Entry {
 	m.mu.Lock()

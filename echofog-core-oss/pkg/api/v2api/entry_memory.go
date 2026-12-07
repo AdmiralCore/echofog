@@ -1,0 +1,115 @@
+package v2api
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/entrymem"
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
+)
+
+// The nodes reached before (ENTRY-MEMORY): a way back into the network when no entry node answers.
+// Only a node of a trusted source is noted: what the user or the build named, the own mailbox relays,
+// and what is remembered already. An address a contact gave is none of these.
+
+const (
+	entryMemoryNamespace = "v2/entrymem"
+	// rememberedDials lines are tried in one run.
+	rememberedDials = 8
+)
+
+// trustedDevices are the devices that may be remembered, with their role.
+func (e *Entry) trustedDevices(anchors [][32]byte) map[[32]byte]string {
+	out := map[[32]byte]string{}
+	for _, a := range anchors {
+		out[a] = entrymem.RoleMailbox
+	}
+	if e.mem != nil {
+		for _, r := range e.mem.List() {
+			out[r.Device] = r.Role
+		}
+	}
+	if e.boot == nil {
+		return out
+	}
+	for _, en := range e.boot.Entries() {
+		switch {
+		case en.Kind == bootstrap.KindCard && en.Card != nil:
+			out[en.Card.DeviceID] = entrymem.RoleEntry
+		case en.Kind == bootstrap.KindDevice:
+			out[en.Device] = entrymem.RoleEntry
+		}
+	}
+	return out
+}
+
+// Remember notes the trusted nodes that have a session now.
+func (e *Entry) Remember(ctx context.Context) {
+	if e.mem == nil || e.rt == nil {
+		return
+	}
+	var anchors [][32]byte
+	if r := e.rt.MailReceiver(); r != nil {
+		anchors = r.Anchors()
+	}
+	for device, role := range e.trustedDevices(anchors) {
+		if _, ok := e.rt.SessionEnd(v2node.DeviceID(device)); !ok {
+			continue
+		}
+		dctx, cancel := context.WithTimeout(ctx, time.Second)
+		peer, _, err := e.rt.Session(dctx, v2node.DeviceID(device), v2node.DialOpt{})
+		cancel()
+		if err == nil {
+			e.mem.Note(peer.Card, role)
+		}
+	}
+}
+
+// DialRemembered dials the nodes reached before and says how many answered. They get no exemption of
+// the user's own entries: the country policy holds for them.
+func (e *Entry) DialRemembered(ctx context.Context) int {
+	if e.mem == nil || e.rt == nil {
+		return 0
+	}
+	lines := e.mem.Lines()
+	if len(lines) > rememberedDials {
+		lines = lines[:rememberedDials]
+	}
+	var text []string
+	for _, l := range lines {
+		text = append(text, l.Text)
+	}
+	entries, err := bootstrap.Parse(strings.Join(text, "\n"), e.rt.Clock().Now())
+	if err != nil || len(entries) == 0 {
+		return 0
+	}
+	for i := range entries {
+		entries[i].FromLink = true
+	}
+	joined, _ := dialBootstrapEntries(ctx, &keeperHost{rt: e.rt}, entries, e.log)
+	if joined == 0 {
+		for _, l := range lines {
+			e.mem.Failed(l.Device)
+		}
+		return 0
+	}
+	e.Remember(ctx)
+	return joined
+}
+
+// Remembered is what the node keeps for the days its entries are silent.
+func (e *Entry) Remembered() []entrymem.Remembered {
+	if e.mem == nil {
+		return nil
+	}
+	return e.mem.List()
+}
+
+// Forget removes a remembered node.
+func (e *Entry) Forget(device [32]byte) {
+	if e.mem != nil {
+		e.mem.Forget(device)
+	}
+}
