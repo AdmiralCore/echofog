@@ -27,6 +27,10 @@ export function deliveryView(state, reason = '') {
   if (state === 'expired' || state === 'notSent') {
     return { icon: 'alert', key: 'chats.dlv.failed', params: { why: WHY[reason] || 'chats.why.other' }, error: true };
   }
+  // the core tells a mailbox that takes nothing as it tells an old address: the letter waits and is not taken
+  if (state === 'stale' && reason === 'the mailbox of the recipient is unavailable') {
+    return { icon: 'alert', key: 'chats.dlv.boxDown', note: 'chats.dlv.boxDown' };
+  }
   const v = MARKS[state] || MARKS.waiting;
   return { ...v, note: v.note || v.key };
 }
