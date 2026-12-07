@@ -3,6 +3,7 @@ package node
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,7 +67,7 @@ func TestLANDiscoveryOffInTheWholeComputerMode(t *testing.T) {
 		require.NoError(t, api.SetLANDiscovery(mode))
 		require.False(t, api.lanSettings().Strict, "mode off: nothing locks")
 		require.NoError(t, api.SetWholeComputer(true))
-		api.lanRefresh()
+		api.nearby().Refresh()
 		s := api.lanSettings()
 		assert.True(t, s.Strict, "%s: strict while the whole-computer mode runs", mode)
 		assert.True(t, s.FullTunnel, "%s: full tunnel", mode)
@@ -77,7 +78,7 @@ func TestLANDiscoveryOffInTheWholeComputerMode(t *testing.T) {
 		assert.Equal(t, mode, st.Mode, "the choice is kept")
 		// the mode off again: unlocked
 		require.NoError(t, api.SetWholeComputer(false))
-		api.lanRefresh()
+		api.nearby().Refresh()
 		assert.False(t, api.lanSettings().Strict)
 		_ = f
 	}
@@ -116,7 +117,7 @@ func TestLANDiscoveryTorRunningWithTheVPNAttached(t *testing.T) {
 func TestLANDiscoveryOutsideSessions(t *testing.T) {
 	api := newFacadeNode(t, config.ProtocolV2)
 	api.AttachV2(&egressApp{st: app.NetStatus{Running: true, Sessions: 1, Peers: []app.PeerStatus{{Device: "aabbccdd", Path: "direct"}}}})
-	api.lanSink(lan.PublicEvent{Name: "lan.nearby", Device: "aabbccdd" + strings.Repeat("00", 28), On: true})
+	api.nearby().Sink(lan.PublicEvent{Name: "lan.nearby", Device: "aabbccdd" + strings.Repeat("00", 28), On: true})
 	st, err := api.GetLANDiscovery()
 	require.NoError(t, err)
 	assert.Equal(t, 0, st.Outside, "the only session is with a device nearby")
@@ -139,19 +140,43 @@ func TestLANNetworkMark(t *testing.T) {
 	api.lan.here = func() []string { return []string{"cafe"} }
 	st, _ = api.GetLANDiscovery()
 	assert.Equal(t, "other", st.Network)
-	assert.False(t, api.lanOwn("cafe"), "nothing is marked by default")
+	assert.False(t, api.nearby().Own("cafe"), "nothing is marked by default")
 
-	opts := api.lanOptions(nil)
+	opts := api.nearby().Options()
 	require.NotNil(t, opts.Own, "without it the auto mode opens nothing anywhere")
 
 	require.NoError(t, api.SetLANNetwork(true))
-	assert.True(t, api.lanOwn("cafe"))
+	assert.True(t, api.nearby().Own("cafe"))
 	assert.True(t, opts.Own("cafe"), "the feature is asked about the networks the user marked")
 	st, _ = api.GetLANDiscovery()
 	assert.Equal(t, "own", st.Network)
-	assert.Equal(t, []string{"cafe"}, api.lanMarked())
+	assert.Equal(t, []string{"cafe"}, api.lanSaved().Networks)
 
 	require.NoError(t, api.SetLANNetwork(false))
-	assert.False(t, api.lanOwn("cafe"))
-	assert.Empty(t, api.lanMarked())
+	assert.False(t, api.nearby().Own("cafe"))
+	assert.Empty(t, api.lanSaved().Networks)
+}
+
+// A stop holds the lock of the stack while it waits for the goroutine of the feature: nothing that goroutine asks
+// may take the lock.
+func TestLANDiscoveryAsksNothingUnderTheStackLock(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV2)
+	api.AttachV2(&egressApp{})
+	api.v2l.Lock()
+	defer api.v2l.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		opt := api.nearby().Options()
+		opt.Settings()
+		opt.Own("home")
+		opt.Marked()
+		opt.Contacts()
+		opt.Sink(lan.PublicEvent{Name: "lan.nearby", Device: strings.Repeat("00", 32), On: true})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("the feature waits for the lock of the stack")
+	}
 }

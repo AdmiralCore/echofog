@@ -48,6 +48,7 @@ final class CoreHost implements Bridge.Core {
                 return () -> main.removeCallbacks(task);
             });
     private volatile Context context; // the application's, set before the first start
+    private volatile LanHost lan;
     private volatile Bridge.Page page;
     private boolean watching; // guarded by this
     private final Runnable networkSettled =
@@ -146,6 +147,10 @@ final class CoreHost implements Bridge.Core {
     /** The window is in front of the user, or not. */
     void window(boolean visible) {
         state.window(visible);
+        LanHost nearby = lan;
+        if (nearby != null) {
+            nearby.window(); // the core may not run again until the app is back
+        }
     }
 
     /** A call runs, or not. */
@@ -269,7 +274,25 @@ final class CoreHost implements Bridge.Core {
 
     private Callbacks callbacks(Context context) {
         ConnectivityManager net = context.getSystemService(ConnectivityManager.class);
+        if (lan == null) {
+            lan = new LanHost(context, state::windowVisible); // one for the life of the process
+        }
         return new Callbacks() {
+            @Override
+            public String nearbyNetwork() {
+                return lan.network();
+            }
+
+            @Override
+            public void bindNearby(long fd) throws Exception {
+                lan.bind((int) fd);
+            }
+
+            @Override
+            public void nearbyListening(boolean open) {
+                lan.listening(open);
+            }
+
             @Override
             public void protect(long fd) {
                 // the app runs no VpnService: there is no tunnel a socket could loop into

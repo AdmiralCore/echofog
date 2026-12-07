@@ -1180,6 +1180,7 @@ export namespace node {
 	    state: string;
 	    locked?: string;
 	    nearby: string[];
+	    overLan: string[];
 	    outside: number;
 	
 	    static createFrom(source: any = {}) {
@@ -1192,6 +1193,7 @@ export namespace node {
 	        this.state = source["state"];
 	        this.locked = source["locked"];
 	        this.nearby = source["nearby"];
+	        this.overLan = source["overLan"];
 	        this.outside = source["outside"];
 	    }
 	}

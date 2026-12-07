@@ -359,6 +359,7 @@ func (r *Runtime) lanEndpoints(ctx context.Context, ev lan.Event, card *objects.
 			// The address answered with a valid ack on the node's own link: it is not "foreign", and a node
 			// without internet has no country at all, so the country policy must not cut it (auto-lan.md §5.2).
 			Explicit: true,
+			lanLink:  true,
 		})
 		cancel()
 		if err == nil {

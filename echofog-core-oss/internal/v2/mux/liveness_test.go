@@ -194,7 +194,11 @@ func TestSealedCarrierIsOnePipeOfRecords(t *testing.T) {
 		if err != nil {
 			t.Fatalf("record %d: %v", nrec, err)
 		}
-		plain = append(plain, pt...)
+		data, err := unpadRecord(pt)
+		if err != nil {
+			t.Fatalf("record %d: %v", nrec, err)
+		}
+		plain = append(plain, data...)
 		nrec++
 	}
 	if nrec == 0 || bytes.Contains(wire, []byte("SECRET")) {

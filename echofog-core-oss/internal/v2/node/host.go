@@ -68,6 +68,8 @@ type DialOpt struct {
 	sharedSecret bool
 	// oneRelay keeps a relayed dial to the first relay it would try: it sends one CONNECT.
 	oneRelay bool
+	// lanLink marks a dial of a neighbour on the local link: its socket goes through Profile.BindLAN.
+	lanLink bool
 
 	// Card is the verified peer card to dial. When nil the runtime takes the newest card of the
 	// peer from its card book.
@@ -125,6 +127,9 @@ type DialOpt struct {
 	// relayHop marks the dial of a relay to go through, dhtNode that of a node the node's own DHT found.
 	relayHop bool
 	dhtNode  bool
+	// hidden marks a relayed dial that must not tie this node to the peer: no addresses are asked
+	// or punched, and the peer's node is not the relay.
+	hidden bool
 }
 
 // PeerStore is Host.Peers(): the new/tried candidate table of pex/2 (services.md §3). A candidate

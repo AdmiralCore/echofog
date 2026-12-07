@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 // ageKeysForTest makes the current signed prekey and KEM prekey look d older to the v1 key manager,
@@ -50,4 +52,23 @@ func (c *Crypto) ageKeysForTest(t *testing.T, d time.Duration) {
 // failJITForTest makes the handing out of one-time prekeys fail as a full table does.
 func (c *Crypto) failJITForTest(err error) {
 	c.jit = func() (*keymanager.PublicBundle, error) { return nil, err }
+}
+
+// EncryptPQ is Encrypt with the reserved post-quantum field set, as a later sender might.
+func (c *Crypto) EncryptPQ(device [32]byte, plain []byte, version uint32, pq []byte) (*chatpb.SecureMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sess, err := c.sm.Load(types.PeerID(device))
+	if err != nil {
+		return nil, err
+	}
+	msg, err := sess.RatchetEncryptPQ(plain, version, pq)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.sm.Save(types.PeerID(device), sess); err != nil {
+		return nil, err
+	}
+	return &chatpb.SecureMessage{Header: &chatpb.RatchetHeader{RatchetKey: msg.Header.DH[:], Pn: msg.Header.PN,
+		N: msg.Header.N, Pq: []byte(msg.Header.PQ), PqVersion: msg.Header.PQVersion}, Ciphertext: msg.Ciphertext}, nil
 }

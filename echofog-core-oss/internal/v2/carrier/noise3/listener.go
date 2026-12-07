@@ -622,7 +622,6 @@ func (l *Listener) handleInit(d []byte, src netip.AddrPort, keys []maskKey, now 
 			l.mu.Unlock()
 		case succ != nil && !newerInitTS(succ.firstTimestamp(), init.TS):
 			// A sibling Init of the successor handshake.
-			succ.addKeys(matched)
 			succ.acceptInit(len(d), now)
 			l.inner.deliver(init.Inner, succ.vaddr)
 			return
@@ -639,7 +638,6 @@ func (l *Listener) handleInit(d []byte, src netip.AddrPort, keys []maskKey, now 
 		}
 	}
 	if f != nil {
-		f.addKeys(matched)
 		f.acceptInit(len(d), now)
 		l.inner.deliver(init.Inner, f.vaddr)
 		return
@@ -692,13 +690,21 @@ func (l *Listener) newFlowFor(src netip.AddrPort, keys packet.Keys, initial int,
 	if l.pendingIP[ip] >= l.maxPendingPerIP || l.pending >= l.maxPending || (parent == nil && len(l.flows) >= l.maxFlows) {
 		return nil
 	}
+	var nonce [packet.NonceLen]byte
+	_, _ = rand.Read(nonce[:]) // crypto/rand does not fail
+	data, err := keys.Data(nonce)
+	if err != nil {
+		return nil
+	}
 	id := l.nextID
 	l.nextID++
 	f := &flow{
 		l:           l,
 		vaddr:       flowAddr{id: id},
 		src:         src,
-		keys:        []packet.Keys{keys},
+		keys:        keys,
+		nonce:       nonce,
+		data:        data,
 		firstTS:     ts,
 		inBytes:     int64(initial),
 		createdAt:   now,
@@ -976,8 +982,12 @@ type flow struct {
 	vaddr flowAddr
 	src   netip.AddrPort
 
-	keys    []packet.Keys // first Init keys, then siblings
-	firstTS uint32        // ts of the first Init of the flow
+	// keys are those of the first Init of the flow, nonce is ours, data are the keys both give (wire.md §2.6).
+	// The dialer sends nothing but Inits until it has the nonce, so no other keys ever carry data.
+	keys    packet.Keys
+	nonce   [packet.NonceLen]byte
+	data    packet.DataKeys
+	firstTS uint32 // ts of the first Init of the flow
 
 	sender *shape.Sender
 
@@ -1080,21 +1090,6 @@ func (f *flow) markEstablished() bool {
 	return true
 }
 
-func (f *flow) addKeys(k packet.Keys) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.closed {
-		return
-	}
-	f.keys = append(f.keys, k)
-	if len(f.keys) > 4 {
-		// Keep the first Init's keys: the responder always answers with them, and they
-		// select the flow (wire.md §2.5 step 6). The three newest siblings are enough to
-		// decrypt a fresh Init.
-		f.keys = append(f.keys[:1], f.keys[len(f.keys)-3:]...)
-	}
-}
-
 func (f *flow) acceptInit(size int, now time.Time) {
 	f.mu.Lock()
 	f.inBytes += int64(size)
@@ -1102,7 +1097,7 @@ func (f *flow) acceptInit(size int, now time.Time) {
 	f.mu.Unlock()
 }
 
-// openData tries the Init key set and its siblings and the replay window. The returned prev is
+// openData opens a packet of the dialer against the replay window. The returned prev is
 // the highest number seen before this packet, which the reply-address rule needs.
 func (f *flow) openData(d []byte, now time.Time) (n uint64, inner []byte, prev uint64, status dataStatus) {
 	f.mu.Lock()
@@ -1111,20 +1106,16 @@ func (f *flow) openData(d []byte, now time.Time) (n uint64, inner []byte, prev u
 		return 0, nil, 0, dataNoMatch
 	}
 	highest := f.replay.Highest()
-	for i := range f.keys {
-		k := &f.keys[i]
-		n, inner, err := packet.OpenData(k.KI2R, k.HPI2R, d, highest)
-		if err != nil {
-			continue
-		}
-		if !f.replay.Check(n) {
-			return 0, nil, highest, dataDuplicate
-		}
-		f.replay.Commit(n)
-		f.lastActive = now
-		return n, inner, highest, dataOK
+	n, inner, err := packet.OpenData(f.data.KI2R, f.data.HPI2R, d, highest)
+	if err != nil {
+		return 0, nil, highest, dataNoMatch
 	}
-	return 0, nil, highest, dataNoMatch
+	if !f.replay.Check(n) {
+		return 0, nil, highest, dataDuplicate
+	}
+	f.replay.Commit(n)
+	f.lastActive = now
+	return n, inner, highest, dataOK
 }
 
 // acceptFrom applies the address rules and returns the previous address when the reply address
@@ -1173,19 +1164,26 @@ func (f *flow) send(inner []byte, now time.Time) (int, error) {
 		f.mu.Unlock()
 		return len(inner), nil
 	}
-	if packet.DataOverhead+len(inner) > f.maxDatagram {
+	// Until the dialer has spoken it may lack the nonce, so every packet carries it.
+	overhead := packet.DataOverhead
+	if !f.established {
+		overhead += packet.NonceLen
+	}
+	if overhead+len(inner) > f.maxDatagram {
 		f.mu.Unlock()
 		return 0, packet.ErrMalformed
 	}
-	pad := f.sender.PadFor(packet.DataOverhead + len(inner))
-	if room := f.maxDatagram - packet.DataOverhead - len(inner); pad > room {
+	pad := f.sender.PadFor(overhead + len(inner))
+	if room := f.maxDatagram - overhead - len(inner); pad > room {
 		pad = room
 	}
-	key := &f.keys[0]
-	dg, err := packet.SealData(key.KR2I, key.HPR2I, f.sendN, inner, pad)
+	dg, err := packet.SealData(f.data.KR2I, f.data.HPR2I, f.sendN, inner, pad)
 	if err != nil {
 		f.mu.Unlock()
 		return 0, err
+	}
+	if !f.established {
+		dg = append(f.nonce[:packet.NonceLen:packet.NonceLen], dg...)
 	}
 	if !f.maySendLocked(len(dg)) {
 		f.mu.Unlock()

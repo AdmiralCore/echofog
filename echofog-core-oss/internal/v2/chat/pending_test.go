@@ -333,3 +333,26 @@ func TestAHandedLetterIsErasedAfterAWeek(t *testing.T) {
 		t.Fatalf("shown again: %v", got)
 	}
 }
+
+// keysFail is a Crypto whose sealing keys cannot be read or written for now.
+type keysFail struct{ Crypto }
+
+func (keysFail) OpenEnvelope([32]byte, []byte) ([]byte, error) {
+	return nil, errors.New("disk full")
+}
+
+func TestALetterStaysWhileTheSealingKeysCannotBeKept(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.newPeer(), w.newPeer()
+	_, env := boxedLetter(t, w, a, b, "on the day of a rotation")
+
+	good := b.svc.cfg.Crypto
+	b.svc.cfg.Crypto = keysFail{good}
+	if b.svc.ReceiveItem(context.Background(), env) {
+		t.Fatal("a letter that could not be opened for now was acknowledged")
+	}
+	b.svc.cfg.Crypto = good
+	if !b.svc.ReceiveItem(context.Background(), env) || len(b.inbox) != 1 {
+		t.Fatalf("it comes again: %d taken", len(b.inbox))
+	}
+}

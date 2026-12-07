@@ -55,8 +55,7 @@ func newReplayCache(kv KV, now time.Time, rnd *mrand.Rand) *replayCache {
 }
 
 // The filter of a masking key that is kept (it has a store) is one for all listeners of the process that take
-// Inits for that key: the answers of a flow are keyed by the Init and the masking key alone, so an Init taken
-// twice, on whatever address, makes two flows that seal with the same keys from packet number 0.
+// Inits for that key: a node answers an Init once, on whatever address, or a replay tells that it is there.
 var shared = struct {
 	sync.Mutex
 	m map[[32]byte]*sharedReplay

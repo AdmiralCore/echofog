@@ -40,12 +40,19 @@ func parse(b []byte, m proto.Message) error {
 	return nil
 }
 
+// MaxHeaderPQ bounds the reserved post-quantum field of a ratchet header: room for an ML-KEM-768
+// encapsulation key (1184) and ciphertext (1088) with their framing.
+const MaxHeaderPQ = 4096
+
 func checkMessage(m *SecureMessage) error {
 	if m == nil || m.GetHeader() == nil {
 		return invalid("no header")
 	}
 	if n := len(m.GetHeader().GetRatchetKey()); n != KeyLen {
 		return invalid("ratchet key of %d bytes", n)
+	}
+	if n := len(m.GetHeader().GetPq()); n > MaxHeaderPQ {
+		return invalid("post-quantum field of %d bytes", n)
 	}
 	if n := len(m.GetCiphertext()); n < MinCiphertext || n > MaxCiphertext {
 		return invalid("ciphertext of %d bytes", n)

@@ -345,6 +345,7 @@ func (n *NodeApi) stopV2Locked() {
 	if s.lan != nil {
 		s.lan.Stop()
 	}
+	n.lan.stack.CompareAndSwap(s, nil)
 	steps.Done("lan")
 	if s.keep != nil {
 		s.keep.Stop()
@@ -593,6 +594,9 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 
 	// the mode saved by the last SetMode decides how the cards are built
 	appKV := s.st.Store(v2AppNS)
+	if err := n.takeV2AccessChoice(appKV); err != nil {
+		return nil, err
+	}
 	s.mode = app.ModePublic
 	if v, err := appKV.Get([]byte("mode")); err == nil && app.Mode(v) == app.ModeHidden {
 		s.mode = app.ModeHidden
@@ -843,12 +847,54 @@ var ErrAccessNoListen error = &v2UserError{Msg: "Скрытый режим тр�
 // v2CheckMode refuses a mode the runtime cannot run in before it is saved: a hidden node needs the
 // address its invitations are answered on.
 func (n *NodeApi) v2CheckMode(m app.Mode) error {
-	if m != app.ModeHidden || n.v2h.Listen != nil || !n.V2Running() {
+	if m != app.ModeHidden || !n.V2Running() {
+		return nil
+	}
+	return n.v2CanHide()
+}
+
+// v2CanHide refuses the hidden mode on a node with no address for its invitations.
+func (n *NodeApi) v2CanHide() error {
+	if n.v2h.Listen != nil {
 		return nil
 	}
 	set, err := loadV2Settings(n.v2Dir())
 	if err != nil || set.Listen == "" {
 		return ErrAccessNoListen
+	}
+	return nil
+}
+
+// chooseV2Access keeps the choice of the welcome screen for the first start. It is refused here, not at that start,
+// when the node could not run in it.
+func (n *NodeApi) chooseV2Access(mode string) error {
+	m := app.Mode(strings.TrimSpace(mode))
+	if m != app.ModePublic && m != app.ModeHidden {
+		return &v2UserError{Msg: "Этот режим доступа недоступен в протоколе 2"}
+	}
+	if m == app.ModeHidden {
+		if err := n.v2CanHide(); err != nil {
+			return err
+		}
+	}
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	return saveSettingsLocked(n.node.Cfg, func(p *persistedSettings) { p.V2AccessChoice = string(m) })
+}
+
+// takeV2AccessChoice moves the choice of the welcome screen into the store of the runtime, once.
+func (n *NodeApi) takeV2AccessChoice(appKV store.KV) error {
+	m := app.Mode(savedSettings(n.node.Cfg).V2AccessChoice)
+	if m != app.ModePublic && m != app.ModeHidden {
+		return nil
+	}
+	if err := appKV.Put([]byte("mode"), []byte(m)); err != nil {
+		return fmt.Errorf("save the access mode: %w", err)
+	}
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	if err := saveSettingsLocked(n.node.Cfg, func(p *persistedSettings) { p.V2AccessChoice = "" }); err != nil {
+		return fmt.Errorf("save the settings: %w", err)
 	}
 	return nil
 }
