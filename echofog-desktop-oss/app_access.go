@@ -78,6 +78,19 @@ func (a *App) LinkDeviceConfirm(yes bool, appPassword string) error {
 	return nodeAPI.LinkDeviceConfirm(yes, appPassword)
 }
 
+// TakeOverAccount makes this device the main one when the old one is gone: every other device is removed. It takes the
+// app password again, under the same slow-down as the login.
+func (a *App) TakeOverAccount(appPassword string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	if err := a.checkPassword(appPassword); err != nil {
+		return err
+	}
+	return nodeAPI.TakeOverAccount(appPassword)
+}
+
 // MakeDevicePrimary makes this device the main one of the account.
 func (a *App) MakeDevicePrimary() error {
 	nodeAPI := a.getAPI()

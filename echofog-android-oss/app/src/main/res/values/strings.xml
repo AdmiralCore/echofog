@@ -128,5 +128,7 @@
     <string name="link_owner_why">The new device gets full access to the account</string>
     <string name="link_owner_no_lock">This phone has no screen lock. Anyone holding the phone can link a device to the account. Continue?</string>
     <string name="link_owner_continue">Continue</string>
+    <string name="take_over_why">Every other device of the account will be disconnected</string>
+    <string name="take_over_no_lock">Set a screen lock first: without it this phone cannot take the account over</string>
     <string name="link_owner_refused">Not confirmed: nothing was sent</string>
 </resources>

@@ -152,6 +152,10 @@ func (PendingNet) MakeDevicePrimary() error {
 	return ErrNotBuilt
 }
 
+func (PendingNet) TakeOverAccount(password string) error {
+	return ErrNotBuilt
+}
+
 func (PendingNet) RotateAccessSecret() (string, error) {
 	return "", ErrNotBuilt
 }

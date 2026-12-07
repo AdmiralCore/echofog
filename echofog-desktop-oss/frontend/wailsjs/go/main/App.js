@@ -862,6 +862,10 @@ export function GetDeviceState() {
   return window['go']['main']['App']['GetDeviceState']();
 }
 
+export function TakeOverAccount(arg1) {
+  return window['go']['main']['App']['TakeOverAccount'](arg1);
+}
+
 export function MakeDevicePrimary() {
   return window['go']['main']['App']['MakeDevicePrimary']();
 }

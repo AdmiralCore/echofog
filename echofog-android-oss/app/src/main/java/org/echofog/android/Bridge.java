@@ -103,6 +103,11 @@ final class Bridge {
             answer.no("this needs the owner of the phone");
         }
 
+        /** The same before the account is taken over (1052); a phone with no screen lock cannot. */
+        default void proveTakeOver(Confirmation answer) {
+            answer.no("this needs the owner of the phone");
+        }
+
         /** The page leaves its call. */
         default void callLeft() {}
 
@@ -206,6 +211,8 @@ final class Bridge {
     private static final Pattern ONE_JSON_STRING = Pattern.compile("\\s*\\[\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
     // LinkDeviceConfirm on a phone: the answer, and no password (there is none)
     private static final Pattern LINK_ANSWER = Pattern.compile("\\s*\\[\\s*(true|false)\\s*,\\s*\"\"\\s*]\\s*");
+    // TakeOverAccount on a phone: no password (there is none)
+    private static final Pattern TAKE_OVER = Pattern.compile("\\s*\\[\\s*\"\"\\s*]\\s*");
     private static final Pattern NO_ARGS = Pattern.compile("\\s*\\[\\s*]\\s*");
     private static final String UNREAD = "the call is not named plainly";
     private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
@@ -319,6 +326,15 @@ final class Bridge {
                 host.proveOwner(once(page, id, method, args, result -> {}));
                 return;
             }
+        }
+        if ("TakeOverAccount".equals(method)) {
+            // it removes every other device of the account: only for somebody the phone knows as its owner
+            if (!TAKE_OVER.matcher(args).matches()) {
+                err(page, id, UNREAD);
+                return;
+            }
+            host.proveTakeOver(once(page, id, method, args, result -> {}));
+            return;
         }
         if ("InviteToCall".equals(method)) {
             // ringing somebody is the user's act: the host asks, whatever in the page called

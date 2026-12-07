@@ -236,6 +236,10 @@ func UserMessage(err error) string {
 		return "Привязка устройств здесь недоступна"
 	case errors.Is(err, node.ErrNotCaughtUp):
 		return "Роль основного передаёт само основное устройство"
+	case errors.Is(err, node.ErrRevoked):
+		return RevokedDeviceText
+	case errors.Is(err, node.ErrLinkedCopy):
+		return "Привязанная копия не может забрать аккаунт"
 	case errors.Is(err, identity.ErrLanesExhausted):
 		return "Лимит привязок исчерпан"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):

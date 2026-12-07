@@ -2646,6 +2646,28 @@ public final class HostTests {
             bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"\"]", out); // a host that cannot ask refuses
             same(core.calls.size(), 1, "no yes without a host that asks");
         });
+        test("taking the account over reaches the core only after the owner confirmed", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<Bridge.Confirmation> asked = new ArrayList<>();
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {}
+
+                @Override
+                public void proveTakeOver(Bridge.Confirmation answer) {
+                    asked.add(answer);
+                }
+            };
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nTakeOverAccount\n[\"\"]", out);
+            same(core.calls, new ArrayList<String>(), "nothing before the answer");
+            asked.get(0).yes();
+            same(core.calls, Arrays.asList("TakeOverAccount [\"\"]"), "confirmed: it goes");
+            Bridge bare = new Bridge(core, NOW, url -> {}, NO_HOST);
+            bare.onMessage("2\nTakeOverAccount\n[\"\"]", out);
+            same(core.calls.size(), 1, "a host that cannot ask refuses");
+        });
         current = "linkOwner";
         check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
         check(LinkOwner.way(true, 30) == LinkOwner.Way.PROMPT, "Android 11: the system prompt");
