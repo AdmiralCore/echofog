@@ -136,7 +136,7 @@ creator and from `k` too.
 **What the anchor sees.** An anchor of `q` never learns the newcomer's node ID. The newcomer reads the
 pointer and deposits the join message under a one-time identity, as a hidden node: it reaches the
 anchor through a relay and takes part in no hole punching. It uses an anchor only when the signed
-anchor list (handshake.md) names it; an entry with another anchor is passed over. The account of the
+anchor list (handshake.md) names it; an entry with another anchor is passed over. Letters into the queue go to its anchor alone: nothing else the introduction names is dialed. The account of the
 newcomer is inside the sealed letter, for the admitter alone: `p` of §2 is checked against it.
 
 **Admitter.** A join message that came through the admission queue is read as any other (§2), from a

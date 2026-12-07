@@ -135,6 +135,15 @@ func (r *Runtime) OfferAdmit(ctx context.Context, account, anchor [32]byte, toke
 	return nil
 }
 
+// admitQueue says whether this node writes into queue as into an admission queue.
+func (r *Runtime) admitQueue(queue []byte) bool {
+	if r.cfg.Store == nil {
+		return false
+	}
+	at, err := r.cfg.Store.Store(admitNS).Get([]byte(admitToKey + string(queue)))
+	return err == nil && len(at) == 32
+}
+
 // depositUnnamed takes the deposits into an admission queue: through a relay, to an anchor of the signed
 // list, under an identity made for this one (chat.MailboxMail.Unnamed).
 func (r *Runtime) depositUnnamed(ctx context.Context, t chat.MailTarget, envelope []byte) (uint32, bool, error) {
