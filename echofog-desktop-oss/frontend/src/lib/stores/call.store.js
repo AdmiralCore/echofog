@@ -234,6 +234,9 @@ export function initCallEvents() {
         EventsOn('call:elsewhere', (ev) => {
             if (!ev) return;
             elsewhere.add(ev.callId);
+            // answered here too late: the caller went on with the other device
+            const st = get(callState);
+            if (st.callId === ev.callId && (st.inCall || st.connecting)) endCall();
             if (get(incomingCall)?.callId !== ev.callId) return;
             stopRingtone();
             incomingCall.set(null);
