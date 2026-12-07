@@ -155,8 +155,8 @@ func (i *instance) startNearby() {
 }
 
 // nearbyTransport is the UDP transport over the network the host names, every socket bound to it by the host.
-func (i *instance) nearbyTransport() lan.NetTransport {
-	return lan.NetTransport{List: i.nearbyInterfaces, Control: i.bindNearby}
+func (i *instance) nearbyTransport() lan.Transport {
+	return &listening{Transport: lan.NetTransport{List: i.nearbyInterfaces, Control: i.bindNearby}, tell: i.cb.NearbyListening}
 }
 
 func (i *instance) bindNearby(fd uintptr) error { return i.cb.BindNearby(int(fd)) }
@@ -165,6 +165,39 @@ func (i *instance) bindNearby(fd uintptr) error { return i.cb.BindNearby(int(fd)
 type listening struct {
 	lan.Transport
 	tell func(open bool)
+
+	mu   sync.Mutex // also held while telling: the host hears the changes in their order
+	open int
+}
+
+func (l *listening) Open(ifc lan.IfaceInfo) (lan.Conn, error) {
+	conn, err := l.Transport.Open(ifc)
+	if err != nil {
+		return nil, err
+	}
+	l.count(1)
+	return &listeningConn{Conn: conn, closed: sync.OnceFunc(func() { l.count(-1) })}, nil
+}
+
+func (l *listening) count(by int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	was := l.open
+	l.open += by
+	if (was == 0) != (l.open == 0) {
+		l.tell(l.open > 0)
+	}
+}
+
+type listeningConn struct {
+	lan.Conn
+	closed func()
+}
+
+func (c *listeningConn) Close() error {
+	err := c.Conn.Close()
+	c.closed()
+	return err
 }
 
 // pokeNearby makes the feature look at the network and the settings now. It does not wait: a tick opens sockets

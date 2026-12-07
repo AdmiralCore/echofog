@@ -147,6 +147,10 @@ final class CoreHost implements Bridge.Core {
     /** The window is in front of the user, or not. */
     void window(boolean visible) {
         state.window(visible);
+        LanHost nearby = lan;
+        if (nearby != null) {
+            nearby.window(); // the core may not run again until the app is back
+        }
     }
 
     /** A call runs, or not. */
@@ -285,7 +289,9 @@ final class CoreHost implements Bridge.Core {
             }
 
             @Override
-            public void nearbyListening(boolean open) {}
+            public void nearbyListening(boolean open) {
+                lan.listening(open);
+            }
 
             @Override
             public void protect(long fd) {

@@ -32,7 +32,7 @@ final class LanHost {
     private final BooleanSupplier visible;
     private Network wifi;
     private LinkProperties link;
-    private boolean captive;
+    private final LanHold hold = new LanHold();
 
     LanHost(Context context, BooleanSupplier visible) {
         this.visible = visible;
@@ -55,20 +55,17 @@ final class LanHost {
             @Override
             public void onCapabilitiesChanged(Network network, NetworkCapabilities has) {
                 synchronized (LanHost.this) {
-                    if (network.equals(wifi)) {
-                        captive = has.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL);
-                    }
+                    hold.signIn(network, has.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL));
                 }
             }
 
             @Override
             public void onLost(Network network) {
                 synchronized (LanHost.this) {
+                    hold.lost(network);
                     if (network.equals(wifi)) {
                         wifi = null;
                         link = null;
-                        captive = false;
-                        release();
                     }
                 }
             }
@@ -78,11 +75,10 @@ final class LanHost {
     /** The Wi-Fi network as the core takes it, or "" when there is none to look on. */
     synchronized String network() {
         if (!visible.getAsBoolean()) {
-            release();
             return "";
         }
         // a network that asks to sign in on a page is a public one
-        if (wifi == null || link == null || captive || link.getInterfaceName() == null) {
+        if (wifi == null || link == null || hold.signIn(wifi) || link.getInterfaceName() == null) {
             return "";
         }
         try {
@@ -127,7 +123,7 @@ final class LanHost {
         }
     }
 
-    /** Ties a socket of the core to the Wi-Fi network; it also lets multicast in, which costs battery. */
+    /** Ties a socket of the core to the Wi-Fi network. */
     synchronized void bind(int fd) throws Exception {
         if (wifi == null) {
             throw new Exception("there is no Wi-Fi network");
@@ -135,11 +131,19 @@ final class LanHost {
         try (ParcelFileDescriptor copy = ParcelFileDescriptor.fromFd(fd)) {
             wifi.bindSocket(copy.getFileDescriptor());
         }
-        lock.acquire();
     }
 
-    private void release() {
-        if (lock.isHeld()) {
+    /** The core has a socket of nearby contacts open, or not. */
+    synchronized void listening(boolean open) {
+        hold.listening(open);
+        window();
+    }
+
+    /** The window came to the front or left it, or the sockets changed: the lock follows. */
+    synchronized void window() {
+        if (hold.multicast(visible.getAsBoolean())) {
+            lock.acquire();
+        } else if (lock.isHeld()) {
             lock.release();
         }
     }
