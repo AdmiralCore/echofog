@@ -100,6 +100,7 @@ type Log struct {
 	// upgraded notes the conversations already checked for views of an older build
 	upgraded map[string]bool
 	healed   map[string]bool // conversations looked at for copies an older build kept (heal)
+	mended   sync.Map        // blinded conversation id -> looked over for damaged records (mend)
 	// dueAt is, by blinded conversation id, when the first event kept back for its date may count (Meta.FutureDue):
 	// a read looks here, so it costs nothing while nothing waits
 	dueAt sync.Map
@@ -320,6 +321,7 @@ func (l *Log) loadMeta(bc string, c Conv) *Meta {
 
 // Open makes sure the conversation exists (so it shows in the list before its first message).
 func (l *Log) Open(c Conv) error {
+	l.mend(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
@@ -1657,7 +1659,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1765,6 +1767,7 @@ func (l *Log) Kept(c Conv) int {
 
 // releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
 func (l *Log) releaseDue(c Conv) {
+	l.mend(c)
 	v, ok := l.dueAt.Load(l.bc(c.ID))
 	if !ok || l.now().UnixMilli() < v.(int64) {
 		return

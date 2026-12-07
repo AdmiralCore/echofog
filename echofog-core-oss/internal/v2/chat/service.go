@@ -343,15 +343,8 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
 	var after []byte
 	for {
-		var (
-			page []store.Entry
-			err  error
-		)
-		if after == nil {
-			page, err = cfg.Store.Scan([]byte(outPrefix), store.MaxScanLimit)
-		} else {
-			page, err = cfg.Store.ScanFrom([]byte(outPrefix), after, store.MaxScanLimit)
-		}
+		// a damaged record costs its message, not the start of the chat
+		page, next, err := store.ScanReadable(cfg.Store, []byte(outPrefix), after, store.MaxScanLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -371,10 +364,10 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 				s.addLocked(&it)
 			}
 		}
-		if len(page) < store.MaxScanLimit {
+		if next == nil {
 			break
 		}
-		after = page[len(page)-1].Key
+		after = next
 	}
 	if err := s.loadSeen(); err != nil {
 		return nil, err

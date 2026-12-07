@@ -204,7 +204,12 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		page = &Events{Conv: append([]byte(nil), c.ID[:]...)}
 		size = 0
 	}
+	unsound := false
 	add := func(raw []byte) bool {
+		if !sound(c, raw, true) {
+			unsound = true // not handed on; set aside below
+			return true
+		}
 		if total+len(raw) > syncAnswerBytes {
 			return false
 		}
@@ -277,6 +282,12 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 	flush()
 	if full && len(out) > 0 {
 		out[len(out)-1].GetEvents().More = true
+	}
+	if unsound {
+		l.mu.Lock()
+		ch := l.mendLocked(c, bc, true)
+		l.mu.Unlock()
+		l.notify(ch)
 	}
 	return out
 }

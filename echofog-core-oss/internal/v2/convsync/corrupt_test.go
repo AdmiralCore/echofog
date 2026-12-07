@@ -95,7 +95,9 @@ func (s *spoilt) damage(match func(key []byte) bool) {
 
 func eventNo(seq uint64) func([]byte) bool {
 	tail := binary.BigEndian.AppendUint64(nil, seq)
-	return func(k []byte) bool { return bytes.Contains(k, []byte("cl/e/")) && bytes.HasSuffix(k, tail) }
+	return func(k []byte) bool {
+		return bytes.Contains(k, []byte("v2/app/convs")) && bytes.Contains(k, []byte("cl/e/")) && bytes.HasSuffix(k, tail)
+	}
 }
 
 func under(prefix string) func([]byte) bool {
@@ -158,6 +160,8 @@ func exchange(from, to *convlog.Log, fromID, toID types.PeerID, first []*convlog
 func resync(t *testing.T, l, src *convlog.Log, a, b who) {
 	t.Helper()
 	cb := convlog.DM(b.id(), a.id())
+	// each side greets the other, as on a new connection
+	exchange(src, l, a.id(), b.id(), []*convlog.Sync{src.Hello([]convlog.Conv{convlog.DM(a.id(), b.id())})})
 	exchange(l, src, b.id(), a.id(), []*convlog.Sync{l.Hello([]convlog.Conv{cb})})
 	m, _ := l.Meta(cb)
 	if n := shown(t, l, cb); n != talk || len(m.Forks) != 0 || len(m.ChainForks) != 0 {
@@ -238,6 +242,36 @@ func TestCorruptSignature(t *testing.T) {
 	exchange(fresh, l, a.id(), b.id(), []*convlog.Sync{fresh.Want(c)})
 	if got := wantSeq(l.Want(cb), a.id()); got != 249 {
 		t.Fatalf("version vector %d, want 249", got)
+	}
+	resync(t, l, src, a, b)
+}
+
+// A rebuild that meets an event that does not verify sets it aside too: the copy a peer hands over is not a second
+// event under its number.
+func TestCorruptSignatureMetByRebuild(t *testing.T) {
+	s, src, a, b, raws := twoSides(t)
+	var e convlog.Event
+	if err := proto.Unmarshal(raws[249], &e); err != nil {
+		t.Fatal(err)
+	}
+	e.Sig[0] ^= 1
+	bad, err := proto.Marshal(&e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.kv().Scan([]byte("cl/e/"), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.kv().Put(entries[249].Key, bad); err != nil {
+		t.Fatal(err)
+	}
+	// a damaged view makes the conversation be computed again
+	s.damage(func(k []byte) bool { return bytes.Contains(k, []byte("v2/app/convs")) && under("cl/s/")(k) })
+	src = logOn(s.st.Store("writer"), s.ids, a)
+	l := logOn(s.kv(), s.ids, b)
+	if n := shown(t, l, convlog.DM(b.id(), a.id())); n != talk-1 {
+		t.Fatalf("%d messages shown, want %d", n, talk-1)
 	}
 	resync(t, l, src, a, b)
 }

@@ -206,21 +206,27 @@ func (am *AccountManager) GetTemporaryKey() (*memguard.Enclave, []byte, error) {
 func (am *AccountManager) GetSignedPreKey() (*memguard.Enclave, []byte, error) {
 	am.purgeOld()
 	name := []byte(spkCurrentKey)
-	if data, err := am.storage.Get(name); err == nil {
+	data, err := am.storage.Get(name)
+	if err != nil && am.storage.Exists(name) {
+		return nil, nil, damagedKey(name, err)
+	}
+	if err == nil {
 		plain, err := am.open(name, data, 40)
-		if err == nil && len(plain) == 40 {
-			created := time.Unix(int64(binary.BigEndian.Uint64(plain[:8])), 0)
-			if time.Since(created) < SignedPreKeyTTL {
-				priv, pub := x25519Pair(plain[8:])
-				memguard.WipeBytes(plain)
-				return priv, pub, nil
-			}
-			// retire it: still needed for sessions started from bundles that name it
-			_, pub := x25519Pair(plain[8:])
-			oldName := append([]byte(spkOldPrefix), pub...)
-			if sealed, err := am.seal(oldName, timedSecret(time.Now(), plain[8:])); err == nil {
-				_ = am.storage.Set(oldName, sealed)
-			}
+		if err != nil || len(plain) != 40 {
+			memguard.WipeBytes(plain)
+			return nil, nil, damagedKey(name, err)
+		}
+		created := time.Unix(int64(binary.BigEndian.Uint64(plain[:8])), 0)
+		if time.Since(created) < SignedPreKeyTTL {
+			priv, pub := x25519Pair(plain[8:])
+			memguard.WipeBytes(plain)
+			return priv, pub, nil
+		}
+		// retire it: still needed for sessions started from bundles that name it
+		_, pub := x25519Pair(plain[8:])
+		oldName := append([]byte(spkOldPrefix), pub...)
+		if sealed, err := am.seal(oldName, timedSecret(time.Now(), plain[8:])); err == nil {
+			_ = am.storage.Set(oldName, sealed)
 		}
 		memguard.WipeBytes(plain)
 	}
