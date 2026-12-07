@@ -72,19 +72,18 @@ func TestAThreadNameIsHeldToItsChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.spread(ch)
+	// a role with no right to manage channels, so only the right to delete lets it name a thread
+	w.spread(member(t, w.lo, w.c, &MemberBody{Action: MemberDefine, Def: &RoleDef{Id: "admin", Perms: PermSend | PermDelete}}))
 	raw, id, err := w.ly.AppendMessageIn(w.c, "quiet", "root", 0, "", EventID{}, EventID{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.spread(raw)
-	// a role with no right to manage channels, so only the right to delete lets it name a thread
-	def := member(t, w.lo, w.c, &MemberBody{Action: MemberDefine, Def: &RoleDef{Id: "admin", Perms: PermSend | PermDelete}})
-	w.spread(def)
-	title, _, err := w.la.AppendThreadTitle(w.c, id, "named")
+	// the admin has not got the message, so its own copy lets the name out
+	title, _, err := w.la.AppendKept(w.c, Draft{Kind: KindThread, Target: id, Body: encodeBody(&ThreadBody{Title: "named"})})
 	if err != nil {
-		t.Skip("the writer refuses it itself")
+		t.Fatal(err)
 	}
-	l := w.receiver(raw, def, title)
+	l := w.receiver(raw, title)
 	if m, _ := l.Message(w.c, id); m.ThreadTitle != "" {
 		t.Fatalf("named: %q", m.ThreadTitle)
 	}
