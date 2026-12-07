@@ -331,7 +331,8 @@ func openIdentity(h *api.NodeApi, echoNode *node.Node, o options, pass string) {
 			fatal("%v", err)
 		}
 		fmt.Println("Restoring the identity from the recovery phrase")
-		if err := echoNode.Recover(phrase, nil, []byte(pass)); err != nil {
+		// as "restore" does: the profile is marked, so it signs no device list of its own
+		if err := h.Recover(phrase, "", pass); err != nil {
 			fatal("cannot restore the identity: %v", err)
 		}
 	case o.noCreate:
