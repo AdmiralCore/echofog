@@ -9,6 +9,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
@@ -29,6 +30,9 @@ func TestDialFailureClassesOfARedial(t *testing.T) {
 		{"carrier ran out of time", fmt.Errorf("%w: %w", errCarrierDial, context.DeadlineExceeded), FailTimeout},
 		{"rejected by the peer", fmt.Errorf("session: %w", &session.ErrRejected{Reason: handshake.ReasonPolicy}), FailRejected},
 		{"policy before carrier", fmt.Errorf("%w: %w", errCarrierDial, errPolicyBlocked), FailPolicy},
+		{"refused by the relay", throughRelayToo(fmt.Errorf("%w: %w", errCarrierDial, carrier.ErrNeedRelay), &relay.RefusedError{Reason: relay.ReasonUnavailable}), FailRelayRefused},
+		{"over the relay's limit", throughRelayToo(errPolicyBlocked, &relay.RefusedError{Reason: relay.ReasonLimit}), FailRelayLimit},
+		{"no relay to ask", throughRelayToo(fmt.Errorf("%w: %w", errCarrierDial, carrier.ErrNeedRelay), relay.ErrNoRelay), FailNeedRelay},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
