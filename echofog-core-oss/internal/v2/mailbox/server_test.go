@@ -1268,8 +1268,12 @@ func TestDiversityUnitPrefixes(t *testing.T) {
 			t.Fatalf("%s: unit %q, want %q", tc.addr, got, tc.want)
 		}
 	}
-	if got := diversityUnit(Peer{Path: mux.PathRelay, Remote: netip.MustParseAddrPort("203.0.113.7:443")}); got != "" {
-		t.Fatalf("a relayed path has a diversity unit: %q", got)
+	// a known address counts on any path; a peer without one has no unit of its own
+	if got := diversityUnit(Peer{Path: mux.PathRelay, Remote: netip.MustParseAddrPort("203.0.113.7:443")}); got != "203.0.113.0/24" {
+		t.Fatalf("a relayed path with an address: unit %q", got)
+	}
+	if got := diversityUnit(Peer{Path: mux.PathRelay}); got != "" {
+		t.Fatalf("a peer without an address has a unit of its own: %q", got)
 	}
 }
 
