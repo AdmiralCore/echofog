@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/clock"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -139,6 +140,14 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 		if opt.Timers != (mux.Timers{}) {
 			extra = append(extra, session.WithTimers(opt.Timers))
 		}
+		if r.onlyByRelay(card, opt) {
+			est, err := r.dialViaRelay(ctx, card, local, opt, extra)
+			if err != nil && ctx.Err() == nil {
+				err = fmt.Errorf("%w: %w", ErrRelayRequired, err)
+			}
+			note(est, err)
+			return est, err
+		}
 		if opt.ViaRelay && opt.Carrier == nil && opt.CarrierFunc == nil {
 			est, err := r.dialViaRelay(ctx, card, local, opt, extra)
 			note(est, err)
@@ -174,6 +183,16 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 	r.bindInitiatorKey(est, card)
 	r.ensureServing(est)
 	return est, r.peerOf(est), nil
+}
+
+// onlyByRelay says that a new connection of this dial may only go through a relay: the route is relay-only and the
+// other end is a contact. Every new session of the node passes here. The nodes it works through are dialed as
+// before: a server, a relay to go through, an entry node, a bootstrap address, a dial under a throwaway identity.
+func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
+	if r.CallRoute() != route.Relay || opt.Carrier != nil || opt.CarrierFunc != nil || opt.CarrierCard != nil {
+		return false
+	}
+	return !opt.relayHop && !opt.EntryNode && !opt.ListEntry && opt.Local == nil && card.Role() != objects.RoleServer
 }
 
 // dialIdentity returns the local identity of the handshake: the main one, or the one supplied by

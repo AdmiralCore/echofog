@@ -9,24 +9,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
-// listedClient is a reach client whose card names an address, and which counts what it dials itself.
-func listedClient(t *testing.T, dials *atomic.Int32, got func(string)) *reachClient {
+// closedClient is a client without a listener which counts what it dials itself.
+func closedClient(t *testing.T, dials *atomic.Int32, got func(string)) *reachClient {
 	t.Helper()
-	c := &reachClient{}
-	c.testNode = newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(cfg *node.Config) {
-		m, err := access.New(access.Config{KV: cfg.Store.Store(access.Namespace), Cards: cfg.Cards, NoListener: true})
-		if err != nil {
-			t.Fatalf("access without a listener: %v", err)
-		}
-		c.mgr, cfg.Access, cfg.Chat = m, m, true
+	return reachClientWith(t, func(cfg *node.Config) {
 		cfg.DialContext = func(context.Context, string, string) (net.Conn, error) {
 			dials.Add(1)
 			return nil, errors.New("the test lets nothing out")
@@ -36,9 +30,6 @@ func listedClient(t *testing.T, dials *atomic.Int32, got func(string)) *reachCli
 			return nil
 		}}
 	})
-	t.Cleanup(c.mgr.Close)
-	c.start(t)
-	return c
 }
 
 // With a relay-only route a node never dials a contact itself: it goes through a relay, and with none it says so, keeps
@@ -53,7 +44,7 @@ func TestARelayOnlyRouteNeverDialsAContact(t *testing.T) {
 	has := func(s string) bool { mu.Lock(); defer mu.Unlock(); return got[s] }
 	var dials, ownerDials atomic.Int32
 	relay := newReachRelay(t, nil)
-	owner, guest := listedClient(t, &ownerDials, hears), listedClient(t, &dials, hears)
+	owner, guest := closedClient(t, &ownerDials, hears), closedClient(t, &dials, hears)
 	owner.rt.SetCallRoute(route.Relay)
 	guest.rt.SetCallRoute(route.Relay)
 	owner.join(t, relay)
@@ -64,28 +55,34 @@ func TestARelayOnlyRouteNeverDialsAContact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secret := openLink(t, link)
-	card := owner.peerCard(t) // the full card, with its address
-	if len(card.Addrs()) == 0 {
-		t.Fatal("the card names no address: the test proves nothing")
-	}
-	dial := func() error {
+	card, secret := openLink(t, link)
+	dial := func(to *testNode, card *objects.Card, secret []byte) error {
 		dctx, dcancel := context.WithTimeout(ctx, 15*time.Second)
 		defer dcancel()
-		_, _, err := guest.rt.Session(dctx, owner.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true})
+		_, _, err := guest.rt.Session(dctx, to.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true})
 		return err
 	}
-
-	// no relay yet
-	if err := dial(); !errors.Is(err, node.ErrRelayRequired) {
-		t.Errorf("dial with no relay: %v, want relay-required", err)
+	// a contact whose card names an address, so that there is something to dial directly
+	listed := newTestNodeFull(t, cards.Visible, false, nil, nil, nil, nil)
+	listed.start(t)
+	direct := listed.peerCard(t)
+	if len(direct.Addrs()) == 0 {
+		t.Fatal("the card names no address: the test proves nothing")
 	}
-	if n := dials.Load(); n != 0 {
-		t.Fatalf("%d direct dials with no relay", n)
+	refused := func(when string) {
+		t.Helper()
+		if err := dial(listed, direct, nil); !errors.Is(err, node.ErrRelayRequired) {
+			t.Errorf("%s: %v, want relay-required", when, err)
+		}
+		if n := dials.Load(); n != 0 {
+			t.Fatalf("%s: %d direct dials", when, n)
+		}
 	}
+	refused("with no relay")
 
-	pair := guest.joinPair(t, relay)
-	if err := dial(); err != nil {
+	guest.join(t, relay)
+	refused("with a relay the contact is not at")
+	if err := dial(owner.testNode, card, secret); err != nil {
 		t.Fatalf("dial through a relay: %v", err)
 	}
 	send := func(text string) {
@@ -97,17 +94,21 @@ func TestARelayOnlyRouteNeverDialsAContact(t *testing.T) {
 	send("by the relay")
 	waitFor(t, 10*time.Second, "the letter by the relay", func() bool { return has("by the relay") })
 
-	// the relay is gone from the guest's side: the letter waits
-	_ = pair.Client.Close()
-	waitFor(t, 20*time.Second, "no session left", func() bool { return len(guest.rt.Status().Sessions) == 0 })
+	// the relay is gone: the letter waits
+	stop, stopped := context.WithTimeout(ctx, 10*time.Second)
+	defer stopped()
+	_ = relay.rt.Stop(stop)
+	time.Sleep(time.Second)
 	send("kept")
 	time.Sleep(3 * time.Second)
 	if has("kept") || dials.Load() != 0 {
 		t.Fatalf("with no relay: arrived=%v, direct dials=%d", has("kept"), dials.Load())
 	}
 
-	guest.join(t, relay)
-	waitFor(t, 45*time.Second, "the kept letter", func() bool { return has("kept") })
+	other := newReachRelay(t, nil)
+	owner.join(t, other)
+	guest.join(t, other)
+	waitFor(t, 60*time.Second, "the kept letter", func() bool { return has("kept") })
 	if n := dials.Load() + ownerDials.Load(); n != 0 {
 		t.Fatalf("%d direct dials", n)
 	}

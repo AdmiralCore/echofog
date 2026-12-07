@@ -325,7 +325,7 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 			card := card
 			hops = append(hops, relay.Hop{Node: card.NodeID, Device: card.DeviceID,
 				Open: func(ctx context.Context) (*mux.Stream, error) {
-					_, sess, err := r.Session(ctx, DeviceID(card.DeviceID), DialOpt{Card: card})
+					_, sess, err := r.Session(ctx, DeviceID(card.DeviceID), DialOpt{Card: card, relayHop: true})
 					if err != nil {
 						return nil, err
 					}
@@ -413,7 +413,7 @@ next:
 			if keep != nil && !keep(card) {
 				return nil, relay.ErrNoRelay
 			}
-			_, sess, err := r.Session(ctx, DeviceID(card.DeviceID), DialOpt{Card: card})
+			_, sess, err := r.Session(ctx, DeviceID(card.DeviceID), DialOpt{Card: card, relayHop: true})
 			if err != nil {
 				return nil, err
 			}
