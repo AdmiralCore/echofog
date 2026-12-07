@@ -44,14 +44,15 @@ the channel carries only names derived from the nonce and sealed blobs.
 
 ## Removing a device (a lost phone)
 
-No new object and no new field. The main device signs `devices/2` without the lost key (number above the newest it knows)
-and publishes it.
+The main device signs `devices/2` that names the lost key in `revoked` ([objects.md](objects.md) §6), with a number above
+the newest it knows, and publishes it.
 
-- The device that removed keeps the removed keys and signs over any later list that names one again.
-- A device keeps the keys of the last list that held it. A newer list without it that still names one of those devices has
-  removed it: it signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. A list that
-  shares no device (a profile restored on an empty directory) removes nobody; a full list (16) drops its oldest for room and
-  removes nobody either.
+- Whoever signs a later list carries `revoked` and `reset_seq` on: a device that had not heard of the removal cannot undo
+  it by renewing an older list, which the others sign over.
+- A removed device signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. It is
+  removed only as [objects.md](objects.md) §6 says. A linked device that is simply not in the newest list reads nothing
+  new and waits; a profile made from the recovery phrase adds itself again.
+- The main device does not yet put back a device that an older or a foreign list dropped without removing it.
 - A removed device learns of it when the newer list reaches it (DHT, if the account is listed there, or a session).
 - Limit: every device holds the account key (variant A). Removal cuts the lost device off for honest software; whoever
   extracted the key can still sign lists of their own.

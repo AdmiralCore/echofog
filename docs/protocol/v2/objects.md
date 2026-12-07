@@ -311,6 +311,8 @@ message Prekeys {
 ```
 message DeviceList {
   repeated Device devices = 1;          // ≤ 16
+  repeated bytes revoked = 2;           // akeys of removed devices, ≤ 64
+  uint64 reset_seq = 3;                 // 0: none; ≤ seq
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
@@ -330,6 +332,20 @@ account's node ID. In v2.0 it lists exactly one device, flagged primary.
 signer knows it issued (none on a new or restored profile). Receivers keep the list with the highest
 `seq` (§3.2), so the time of issue is what places the list of a restored account above the lost
 device's; a counter that starts again does not.
+
+**Removal is explicit.** A list that merely lacks a device says nothing about it: the list may be old, or of a signer that
+does not know the device.
+
+- `revoked` names removed device keys. It only grows: a signer puts into its list every removed key it has ever seen in a
+  list of the account, and a key named there is never listed again. A reader ignores a `devices` entry whose key is among
+  them. A signer that would exceed 64 keys signs nothing (no key is dropped to make room).
+- `reset_seq = S` > 0 removes the devices that were there before it, known by key to its signer or not: it is for a person
+  who restored the account and does not know what was linked before. A list with a new reset holds the signing device
+  alone and `reset_seq = seq`. Every later list carries the highest `reset_seq` its signer has seen. A `reset_seq` above
+  `seq` makes the list invalid.
+- A device is removed when a list of the account names its key in `revoked`; or when the first list it was ever in has a
+  `seq` below the `reset_seq` of a list that lacks it, and it was in no list that carried that reset. So a device added
+  after a reset is removed by name only. Each device remembers the `seq` of the first list that held it.
 
 ## 6a. Anchors (`echofog/anchors/1`)
 
