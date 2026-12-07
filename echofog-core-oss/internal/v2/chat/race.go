@@ -107,7 +107,11 @@ func (s *Service) boxed(it *item, env []byte, next time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	it.State, it.Since, it.Boxed, it.Next = StateMailbox, s.cfg.Now().Unix(), envMark(env), s.afterWayLocked(it, next.UnixNano())
+	// an envelope made anew does not give the letter a new term: it counts from the first deposit
+	if it.State != StateMailbox || it.Resealed == 0 {
+		it.Since = s.cfg.Now().Unix()
+	}
+	it.State, it.Boxed, it.Next = StateMailbox, envMark(env), s.afterWayLocked(it, next.UnixNano())
 	_ = s.persist(it)
 	shown := shownLocked(it)
 	s.mu.Unlock()

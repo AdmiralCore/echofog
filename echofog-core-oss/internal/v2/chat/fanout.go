@@ -118,6 +118,7 @@ func (s *Service) deviceConfirmed(mid [16]byte, node, device [32]byte) {
 	}
 	s.mu.Unlock()
 	if c != nil {
+		s.passed(node, device, c.Seq) // Seq does not change once the item is made
 		s.set(c, StateDelivered, time.Time{})
 	}
 }
