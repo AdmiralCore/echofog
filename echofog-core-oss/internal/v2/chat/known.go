@@ -859,16 +859,23 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 	if err != nil {
 		return err
 	}
+	// What the account signed counts by its own order, whatever is said of addresses: each device of an account
+	// numbers its anchors by itself, and neither a removal nor the keys of a device may be lost because another one
+	// spoke later.
 	old, ok := d.Introduced(account)
-	if ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) {
-		return nil // older, or a link where the account itself has spoken
-	}
-	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
+	stale := ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) // older, or a link where the account itself has spoken
+	_ = d.cfg.Book.AddDeviceList(dl)                                                 // an older or a conflicting list: the kept one decides
 	if kept := d.cfg.Book.DeviceList(account); kept == nil || !pk.VouchedBy(kept) {
+		if stale {
+			return nil
+		}
 		return fmt.Errorf("%w: the device is not listed", ErrBadIntro)
 	}
-	if !d.keep(account, pk, in.GetPrekeys(), false) {
+	if !d.keep(account, pk, in.GetPrekeys(), false) && !stale {
 		return fmt.Errorf("%w: prekeys older than the kept ones, or another identity key", ErrBadIntro)
+	}
+	if stale {
+		return nil
 	}
 	if !addresses {
 		if ok {

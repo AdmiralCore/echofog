@@ -599,3 +599,8 @@ func ReachSecretForTest(r *Runtime, device [32]byte) []byte { return r.reachSecr
 
 // ContactWiresForTest counts the wires about contacts this device sent to its own devices.
 func ContactWiresForTest(r *Runtime) int { return int(r.own.contactWires.Load()) }
+
+// DeviceRevokedAtForTest says whether this node knows the device of the account as removed.
+func DeviceRevokedAtForTest(r *Runtime, account, device [32]byte) bool {
+	return r.cardBook.Revoked(account, device)
+}

@@ -98,3 +98,29 @@ func TestWhatIsKnownOfAStrangerStaysOnItsDevice(t *testing.T) {
 		t.Fatal("the data of a stranger left the device")
 	}
 }
+
+// The contact learns of a removal from the next letter of the account, though the removed device introduced itself
+// to it with newer anchors than the main one has: the signed list counts by its own order. Then it refuses the removed
+// device, whatever pass that device holds.
+func TestAContactLearnsOfARemovalFromTheMainDevice(t *testing.T) {
+	a, b := ownPair(t)
+	k, account := hiddenContact(t, a, b)
+	if err := node.OfferIntro(a.rt, account, k.intro(t)); err != nil {
+		t.Fatal(err)
+	}
+	link(t, a, b)
+	own := [32]byte(a.id.NodeID)
+	send(t, a, account, "from the main one")
+	pumpAll(t, "the first letter", func() bool { return k.got("from the main one") }, a, b, k)
+	time.Sleep(1100 * time.Millisecond) // anchors are numbered by the second
+	send(t, b, account, "from the linked one")
+	pumpAll(t, "the letter of the linked device", func() bool { return k.got("from the linked one") }, a, b, k)
+	if err := a.rt.RevokeDevice(b.device.Public()); err != nil {
+		t.Fatal(err)
+	}
+	send(t, a, account, "after the removal")
+	pumpAll(t, "the letter after the removal", func() bool { return k.got("after the removal") }, a, k)
+	if !node.DeviceRevokedAtForTest(k.rt, own, b.device.ID()) {
+		t.Fatal("the contact does not know the device is removed")
+	}
+}

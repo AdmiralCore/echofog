@@ -369,10 +369,13 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	if res == nil || res.Devices == nil || res.Devices.NodeID != node {
 		return nil, chatpb.StatusRefused, false
 	}
-	var pk *objects.Prekeys
-	for _, p := range res.Prekeys {
-		if p != nil && p.DeviceID == device && p.VouchedBy(res.Devices) {
-			pk = p
+	pk := prekeysOf(res, device)
+	// an answer for an account names the keys of one device; what is kept may hold those of the one that writes
+	if k, ok := s.cfg.Dir.(knownKeeper); pk == nil && ok {
+		if mine, err := k.Known(WithDevice(ctx, device), node); err == nil && mine.Devices != nil && mine.Devices.NodeID == node {
+			if pk = prekeysOf(mine, device); pk != nil {
+				res = mine
+			}
 		}
 	}
 	if pk == nil {
@@ -395,6 +398,21 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	}
 	s.invalidate(node) // what waits for this account was made for the old session
 	return plain, chatpb.StatusOK, false
+}
+
+// knownKeeper is a Directory that can answer from what it keeps alone.
+type knownKeeper interface {
+	Known(ctx context.Context, account [32]byte) (*dht.Resolved, error)
+}
+
+// prekeysOf is the keys of the device in an answer, nil without them.
+func prekeysOf(res *dht.Resolved, device [32]byte) *objects.Prekeys {
+	for _, p := range res.Prekeys {
+		if p != nil && p.DeviceID == device && p.VouchedBy(res.Devices) {
+			return p
+		}
+	}
+	return nil
 }
 
 // finish hands an opened letter to the application and, only when it was taken, remembers the ID,
