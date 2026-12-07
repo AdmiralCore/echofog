@@ -535,6 +535,12 @@ export default {
     'chats.factMessages': 'Messages',
     'chats.factSince': 'Since',
     'chats.e2eContact': 'Compare this key with your contact in person or over another channel to be sure nobody stands in between.',
+    'chats.safety': 'Safety code',
+    'chats.safetyHint': 'Compare this code with the one on your contact’s screen, in person or on a call. If they match, you are writing to the right account.',
+    'chats.safetyVerified': 'Verified',
+    'chats.safetyMark': 'Mark as verified',
+    'chats.safetyUnmark': 'Remove the mark',
+    'chats.safetyLocal': 'The mark is kept on this device only.',
 
     // answers, comments, edits, deletes, reactions, pins
     'chats.reply': 'Reply',
@@ -1196,6 +1202,12 @@ export default {
     'chats.factMessages': 'Сообщений',
     'chats.factSince': 'Начало',
     'chats.e2eContact': 'Сверьте этот ключ с собеседником лично или по другому каналу, чтобы убедиться, что между вами никого нет.',
+    'chats.safety': 'Код безопасности',
+    'chats.safetyHint': 'Сравните этот код с кодом на экране собеседника — лично или по звонку. Если коды совпадают, переписка идёт с нужным аккаунтом.',
+    'chats.safetyVerified': 'Проверено',
+    'chats.safetyMark': 'Отметить как проверенный',
+    'chats.safetyUnmark': 'Снять отметку',
+    'chats.safetyLocal': 'Отметка хранится только на этом устройстве.',
 
     'chats.reply': 'Ответить',
     'chats.comment': 'Комментировать',
