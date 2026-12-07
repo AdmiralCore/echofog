@@ -744,6 +744,9 @@ func (k *Keeper) DialNow(ctx context.Context) {
 
 // dial runs one attempt: the cards/DHT candidates first, the bootstrap entries second. It never
 // runs twice at a time: the running flag is set by step before this call.
+// rememberedAfter is how long silent entry nodes are waited for before the remembered ones are asked too.
+const rememberedAfter = 3 * time.Second
+
 func (k *Keeper) dial(ctx context.Context) {
 	dctx, cancel := context.WithTimeout(ctx, k.cfg.dialTimeout())
 	defer cancel()
@@ -757,6 +760,26 @@ func (k *Keeper) dial(ctx context.Context) {
 	if k.cfg.dialCards != nil && k.cfg.entrySession == nil {
 		joined, class = k.cfg.dialCards(dctx)
 	}
+	// The remembered nodes are asked when the entries have brought nothing, or have said nothing for
+	// rememberedAfter: a silent address would otherwise take the whole term of the dial.
+	fromMemory := 0
+	var asking sync.WaitGroup
+	failed, answered := make(chan struct{}), make(chan struct{})
+	if joined == 0 && k.cfg.dialRemembered != nil {
+		asking.Add(1)
+		go func() {
+			defer asking.Done()
+			wait := time.NewTimer(rememberedAfter)
+			defer wait.Stop()
+			select {
+			case <-answered:
+				return
+			case <-failed:
+			case <-wait.C:
+			}
+			fromMemory = k.cfg.dialRemembered(dctx)
+		}()
+	}
 	if joined == 0 && k.cfg.dialEntries != nil {
 		n, c := k.cfg.dialEntries(dctx)
 		if n > 0 {
@@ -766,10 +789,14 @@ func (k *Keeper) dial(ctx context.Context) {
 			class = c
 		}
 	}
-	if joined == 0 && k.cfg.dialRemembered != nil {
-		if joined = k.cfg.dialRemembered(dctx); joined > 0 {
-			class = ""
-		}
+	if joined > 0 {
+		close(answered)
+	} else {
+		close(failed)
+	}
+	asking.Wait()
+	if joined == 0 && fromMemory > 0 {
+		joined, class = fromMemory, ""
 	}
 
 	end() // the pauses the run owes start before the next pass can

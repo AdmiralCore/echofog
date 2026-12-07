@@ -234,7 +234,12 @@ func (e v2DesktopEntries) BootstrapNodes(peers int) (BootstrapStatus, error) {
 	}
 	st.Peers = peers
 	st.Source = e.api.v2ReleaseSource()
+	e.api.entry().FillMemory(&st)
 	return st, nil
+}
+
+func (e v2DesktopEntries) ForgetRemembered(id string) error {
+	return e.api.entry().ForgetRemembered(id)
 }
 
 // v2ReleaseSource is the view of the entry-list update source for the settings screen (SURV-4):

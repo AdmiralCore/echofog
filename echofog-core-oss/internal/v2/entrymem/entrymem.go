@@ -21,6 +21,7 @@ import (
 const (
 	RoleEntry   = "entry"
 	RoleMailbox = "mailbox"
+	RoleRelay   = "relay"
 	Max         = 64
 	TTL         = 30 * 24 * time.Hour
 
@@ -65,6 +66,8 @@ type Memory struct {
 	now   func() time.Time
 	mu    sync.Mutex
 	nodes []node
+	// forgotten in this run: a session that is up does not write them down again
+	forgotten map[[32]byte]bool
 }
 
 // Open reads the list kept in kv. A list that cannot be read is empty.
@@ -156,6 +159,9 @@ func (m *Memory) Note(c *objects.Card, role string) {
 	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.forgotten[c.DeviceID] {
+		return
+	}
 	n := node{Device: append([]byte(nil), c.DeviceID[:]...), Role: role, Lines: lines, LastOK: now.Unix()}
 	if i := m.find(c.DeviceID); i >= 0 {
 		old := m.nodes[i]
@@ -182,10 +188,14 @@ func (m *Memory) Failed(device [32]byte) {
 	}
 }
 
-// Forget removes a node.
+// Forget removes a node; it is not noted again before a restart.
 func (m *Memory) Forget(device [32]byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.forgotten == nil {
+		m.forgotten = map[[32]byte]bool{}
+	}
+	m.forgotten[device] = true
 	if i := m.find(device); i >= 0 {
 		m.nodes = slices.Delete(m.nodes, i, i+1)
 		m.save()

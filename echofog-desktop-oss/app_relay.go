@@ -77,6 +77,15 @@ func (a *App) RemoveBootstrapNode(entry string) error {
 	return nodeAPI.RemoveBootstrapNode(entry)
 }
 
+// ForgetRemembered forgets a node remembered for the days the entry nodes are silent, or all for "".
+func (a *App) ForgetRemembered(id string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	return nodeAPI.ForgetRemembered(id)
+}
+
 // GetCountry reports the country setting of protocol 2 (V2-FIELD-1).
 func (a *App) GetCountry() (api.CountryStatus, error) {
 	nodeAPI := a.getAPI()

@@ -112,6 +112,10 @@ func (PendingNet) RemoveBootstrapNode(entry string) error {
 	return ErrNotBuilt
 }
 
+func (PendingNet) ForgetRemembered(id string) error {
+	return ErrNotBuilt
+}
+
 func (PendingNet) RemoveJoinedPeer(peerID string) error {
 	return ErrNotBuilt
 }

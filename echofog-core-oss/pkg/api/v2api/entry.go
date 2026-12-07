@@ -59,6 +59,8 @@ type EntryConfig struct {
 	Dir string
 	// Deliver serialises the delivery of such a list; nil: the service has its own.
 	Deliver *sync.Mutex
+	// Memory is the memory of reached nodes shared by the services of one stack; nil: its own.
+	Memory *entrymem.Memory
 }
 
 // NewEntry makes the entry service.
@@ -69,7 +71,9 @@ func NewEntry(c EntryConfig) *Entry {
 	}
 	e := &Entry{rt: c.Runtime, boot: c.Boot, log: c.Log, host: c.Host, dir: c.Dir, deliver: d}
 	if c.Runtime != nil && c.Boot != nil && !c.Boot.Anonymous() {
-		e.mem = entrymem.Open(c.Runtime.Store(entryMemoryNamespace), c.Runtime.Clock().Now)
+		if e.mem = c.Memory; e.mem == nil {
+			e.mem = OpenEntryMemory(c.Runtime)
+		}
 	}
 	return e
 }
@@ -135,14 +139,35 @@ func (e *Entry) entrySession() (end <-chan struct{}, live, named bool) {
 		}
 	}
 	// with the entry nodes away, a node remembered from before stands in for them
-	if named && !live && e.mem != nil {
-		for _, r := range e.mem.List() {
-			if ch, ok := e.rt.SessionEnd(v2node.DeviceID(r.Device)); ok {
-				return ch, true, true
-			}
+	if named && !live {
+		if ch, ok := e.standIn(); ok {
+			return ch, true, true
 		}
 	}
 	return end, live, named
+}
+
+// standIn is the session of a remembered node that stands in for the entry nodes: there are some, none
+// of them has a session, and a remembered node has one.
+func (e *Entry) standIn() (<-chan struct{}, bool) {
+	if e.rt == nil || e.mem == nil {
+		return nil, false
+	}
+	devices := e.EntryDevices()
+	if len(devices) == 0 {
+		return nil, false
+	}
+	for d := range devices {
+		if _, ok := e.rt.SessionEnd(v2node.DeviceID(d)); ok {
+			return nil, false
+		}
+	}
+	for _, r := range e.mem.List() {
+		if ch, ok := e.rt.SessionEnd(v2node.DeviceID(r.Device)); ok {
+			return ch, true
+		}
+	}
+	return nil, false
 }
 
 // KeeperConfig is the wiring of the connection keeper over this service.

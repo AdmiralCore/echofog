@@ -32,3 +32,21 @@ func TestOwnServersAreThePublicRelaysThisNodeDialed(t *testing.T) {
 		t.Fatalf("the servers of the dialed one: %v", other)
 	}
 }
+
+// The device of a person is not remembered, though it relays: its address is not for keeping.
+func TestOwnServersHoldNoDeviceOfAPerson(t *testing.T) {
+	t.Parallel()
+	q := newCarrierQueue()
+	friend := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{q}, nil,
+		func(c *cards.Config) { c.Flags |= objects.FlagRelay },
+		func(c *node.Config) {
+			c.Profile = node.Profile{Platform: node.PlatformDesktop, Roles: []node.Role{node.RoleRelay}}
+		})
+	a := newTestNode(t, cards.Hidden, false, nil, nil)
+	friend.start(t)
+	a.start(t)
+	dialTo(t, a, friend, q)
+	if got := a.rt.OwnServers(); len(got) != 0 {
+		t.Fatalf("the servers of the dialer: %v", got)
+	}
+}

@@ -2,6 +2,8 @@ package v2api
 
 import (
 	"context"
+	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 
@@ -12,13 +14,19 @@ import (
 
 // The nodes reached before (ENTRY-MEMORY): a way back into the network when no entry node answers.
 // Only a node of a trusted source is noted: what the user or the build named, the own mailbox relays,
-// and what is remembered already. An address a contact gave is none of these.
+// the public servers this node has dialed for itself, and what is remembered already. An address a contact gave is none of these.
 
 const (
 	entryMemoryNamespace = "v2/entrymem"
 	// rememberedDials lines are tried in one run.
 	rememberedDials = 8
 )
+
+// OpenEntryMemory opens the memory kept in the profile of this runtime. One is open at a time: two
+// would write over each other.
+func OpenEntryMemory(rt *v2node.Runtime) *entrymem.Memory {
+	return entrymem.Open(rt.Store(entryMemoryNamespace), rt.Clock().Now)
+}
 
 // trustedDevices are the devices that may be remembered, with their role.
 func (e *Entry) trustedDevices(anchors [][32]byte) map[[32]byte]string {
@@ -54,7 +62,13 @@ func (e *Entry) Remember(ctx context.Context) {
 	if r := e.rt.MailReceiver(); r != nil {
 		anchors = r.Anchors()
 	}
-	for device, role := range e.trustedDevices(anchors) {
+	trusted := e.trustedDevices(anchors)
+	for device, role := range e.rt.OwnServers() {
+		if _, ok := trusted[device]; !ok {
+			trusted[device] = role
+		}
+	}
+	for device, role := range trusted {
 		if _, ok := e.rt.SessionEnd(v2node.DeviceID(device)); !ok {
 			continue
 		}
@@ -105,6 +119,30 @@ func (e *Entry) Remembered() []entrymem.Remembered {
 		return nil
 	}
 	return e.mem.List()
+}
+
+// FillMemory puts the remembered nodes on the entry-node screen.
+func (e *Entry) FillMemory(st *BootstrapStatus) {
+	for _, r := range e.Remembered() {
+		st.Remembered = append(st.Remembered, RememberedNode{ID: hex.EncodeToString(r.Device[:]), Role: r.Role, LastOK: r.LastOK.Unix()})
+	}
+	_, st.ViaRemembered = e.standIn()
+}
+
+// ForgetRemembered forgets the node of this ID, or every one for "".
+func (e *Entry) ForgetRemembered(id string) error {
+	if id == "" {
+		for _, r := range e.Remembered() {
+			e.Forget(r.Device)
+		}
+		return nil
+	}
+	raw, err := hex.DecodeString(id)
+	if err != nil || len(raw) != 32 {
+		return errors.New("entry memory: not a node")
+	}
+	e.Forget([32]byte(raw))
+	return nil
 }
 
 // Forget removes a remembered node.

@@ -408,6 +408,8 @@ export function ReleaseKillSwitch():Promise<void>;
 
 export function RememberUnlock(arg1:string,arg2:boolean):Promise<void>;
 
+export function ForgetRemembered(arg1:string):Promise<void>;
+
 export function RemoveBootstrapNode(arg1:string):Promise<void>;
 
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;

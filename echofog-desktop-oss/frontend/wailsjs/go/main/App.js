@@ -802,6 +802,10 @@ export function RememberUnlock(arg1, arg2) {
   return window['go']['main']['App']['RememberUnlock'](arg1, arg2);
 }
 
+export function ForgetRemembered(arg1) {
+  return window['go']['main']['App']['ForgetRemembered'](arg1);
+}
+
 export function RemoveBootstrapNode(arg1) {
   return window['go']['main']['App']['RemoveBootstrapNode'](arg1);
 }
