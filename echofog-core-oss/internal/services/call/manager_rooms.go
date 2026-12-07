@@ -63,7 +63,7 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		keyframeSent:   make(map[string]time.Time),
 		keyframeServed: make(map[string]time.Time),
 		keyframeOwed:   make(map[string]keyframeAsk),
-		keyframeLog:    make(map[string][]keyframeMade),
+		keyframeLog:    make(map[string][]time.Time),
 		keyframeUpOwed: make(map[string]struct{}),
 		feedback:       make(map[string]map[types.PeerID]viewerReport),
 		paths:          make(map[string]map[types.PeerID]*viewerPath),
