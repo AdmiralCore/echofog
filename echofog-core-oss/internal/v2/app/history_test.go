@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -205,5 +206,138 @@ func TestTheHistoryOfANewDeviceIsNotUnread(t *testing.T) {
 	pullAll(p)
 	if e := entryOf(t, p.a2, p.b.nodeHex()); e.Unread != 0 || e.Last == nil {
 		t.Fatalf("%d unread of a history just handed over", e.Unread)
+	}
+}
+
+// sentEvents counts the events of the batches sent from the n-th letter of the wire on.
+func sentEvents(t *testing.T, w *ownWire, from int) (n int) {
+	t.Helper()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, m := range w.sent[from:] {
+		n += len(histEvents(t, m))
+	}
+	return n
+}
+
+// writeLane writes the messages m<from>..m<to-1> of the first device in a lane of its own.
+func writeLane(t *testing.T, p *ownPair, lane byte, from, to int) {
+	t.Helper()
+	p.a.eng.Log().SetLane(func() []byte { return []byte{lane} })
+	p.w.other = nil
+	defer func() { p.w.other = p.a2 }()
+	for i := from; i < to; i++ {
+		if _, err := p.a.app.ChatSend(context.Background(), dm(p.b.nodeHex()), app.SendReq{Text: "m" + strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+		p.net.drain(t)
+	}
+}
+
+// What the asker holds is not sent again even with the position lost, and the numbers of one lane say nothing of
+// another: a second lane starts from 1.
+func TestWhatTheAskerHoldsIsNotSentAgain(t *testing.T) {
+	defer app.SetHistoryLimits(5000, 2<<10)()
+	p := newOwnPair(t)
+	writeLane(t, p, 1, 0, 40)
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	checkTexts(t, texts(t, p.a2, p.b.nodeHex()), 0, 40)
+	writeLane(t, p, 2, 40, 60)
+	if err := p.a2.rig.kv.Put([]byte("history/"+p.b.nodeHex()), nil); err != nil {
+		t.Fatal(err)
+	}
+	p.w.mu.Lock()
+	mark := len(p.w.sent)
+	p.w.mu.Unlock()
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	checkTexts(t, texts(t, p.a2, p.b.nodeHex()), 0, 60)
+	if n := sentEvents(t, p.w, mark); n != 20 {
+		t.Fatalf("%d events sent for the 20 that were lacking", n)
+	}
+}
+
+// A request that names many lanes still goes and is heard.
+func TestAChatOfManyLanesIsStillAskedFor(t *testing.T) {
+	p := newOwnPair(t)
+	for lane := range 15 {
+		writeLane(t, p, byte(lane+1), lane, lane+1)
+	}
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	writeLane(t, p, 1, 15, 16)
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	checkTexts(t, texts(t, p.a2, p.b.nodeHex()), 0, 16)
+}
+
+// A batch nobody asked for is not taken.
+func TestAHistoryNobodyAskedForIsNotTaken(t *testing.T) {
+	p := newOwnPair(t)
+	oldChat(t, p, 10)
+	c := p.a.eng.DM(p.b.pub)
+	var events [][]byte
+	for _, e := range p.a.eng.Log().Window(c, 0, 100, nil) {
+		events = append(events, e.Raw)
+	}
+	body, err := convlog.EncodeSync(&convlog.Sync{M: &convlog.Sync_Events{Events: &convlog.Events{Conv: c.ID[:], Events: events}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.w.SendOwnTo(p.w2.dev, &chatpb.PersonalMessageProto{ConvSync: body, Metadata: "foghist1:" + p.b.nodeHex() + ":"}, 0) {
+		t.Fatal("not sent")
+	}
+	if n := len(texts(t, p.a2, p.b.nodeHex())); len(events) != 10 || n != 0 {
+		t.Fatalf("%d of %d events nobody asked for were taken", n, len(events))
+	}
+}
+
+// What could not be written down is asked for again: the position does not pass it.
+func TestAHistoryThatWasNotWrittenIsAskedForAgain(t *testing.T) {
+	defer app.SetHistoryLimits(5000, 2<<10)()
+	p := newOwnPair(t)
+	oldChat(t, p, 30)
+	// the disk fills up while the first batch is on its way
+	p.w.cut = func(m *chatpb.PersonalMessageProto) bool {
+		p.broken = strings.HasPrefix(m.GetMetadata(), "foghist1:")
+		return false
+	}
+	p.a2.app.HistoryPull()
+	p.broken, p.w.cut = false, nil
+	if n, _ := batches(p.w); n != 1 {
+		t.Fatalf("%d batches came", n)
+	}
+	if v, err := p.a2.rig.kv.Get([]byte("history/" + p.b.nodeHex())); err == nil && len(v) > 0 {
+		t.Fatalf("the position %s was kept for events that were not written", v)
+	}
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	checkTexts(t, texts(t, p.a2, p.b.nodeHex()), 0, 30)
+}
+
+// A device that does not answer is asked ever more rarely.
+func TestADeviceThatDoesNotAnswerIsAskedEverMoreRarely(t *testing.T) {
+	p := newOwnPair(t)
+	oldChat(t, p, 10)
+	p.w2.cut = func(*chatpb.PersonalMessageProto) bool { return true }
+	p.a2.app.HistoryPull()
+	for range 9 {
+		p.a2.timers.fire()
+	}
+	w := p.a2.timers.waits
+	if last, first := w[len(w)-1], w[0]; first != 30*time.Second || last != 32*time.Minute {
+		t.Fatalf("waits from %v to %v", first, last)
+	}
+}
+
+func TestTheHistoryDoesNotGoBackFurtherThanItsWindow(t *testing.T) {
+	defer app.SetHistoryWindow(-time.Hour)() // the clock of the tests stands: nothing is recent enough
+	p := newOwnPair(t)
+	oldChat(t, p, 10)
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	if n := len(texts(t, p.a2, p.b.nodeHex())); n != 0 {
+		t.Fatalf("%d messages older than the window", n)
 	}
 }

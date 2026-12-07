@@ -33,10 +33,11 @@ var (
 	histBurst = 256 << 10
 	// histAsks is how many requests a device may make at once; they come back at 10 a second.
 	histAsks = 40
+	// histWindow is how far back the history goes.
+	histWindow = 90 * 24 * time.Hour
 )
 
 const (
-	histWindow = 90 * 24 * time.Hour
 	// histPace is the pause between a batch taken and the next request: under the 10 words a second a device takes,
 	// and under 400 KB a second.
 	histPace    = 110 * time.Millisecond
@@ -69,6 +70,9 @@ type histPull struct {
 
 // SetInCall tells the app how to ask whether a call is going on: the calls are built after the app.
 func (a *App) SetInCall(f func() bool) { a.hist.busy.Store(&f) }
+
+// InCall says whether a call is going on, as far as the app was told.
+func (a *App) InCall() bool { return a.inCall() }
 
 func (a *App) inCall() bool {
 	if f := a.hist.busy.Load(); f != nil && (*f)() {

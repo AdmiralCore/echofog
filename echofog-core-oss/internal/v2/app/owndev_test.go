@@ -91,6 +91,7 @@ type ownPair struct {
 	a, a2, b *chatNode
 	w, w2    *ownWire
 	busy     bool // the second device is in a call
+	broken   bool // the log of the second device refuses writes
 }
 
 func deviceKey(t *testing.T) (keys.AKey, [32]byte) {
@@ -136,7 +137,7 @@ func newOwnPair(t *testing.T) *ownPair {
 	c.port = &chatPort{n: p.net, self: c.node}
 	c.eng, err = convsync.New(convsync.Config{
 		Pub: c.pub, Sign: func(b []byte) ([]byte, error) { return ed25519.Sign(c.priv, b), nil },
-		Store: newKV(), IDs: ids, Net: c.st.Wrap(c.port), Own: p.w2, Dir: p.net, Now: func() time.Time { return testNow },
+		Store: failKV{newKV(), "", &p.broken}, IDs: ids, Net: c.st.Wrap(c.port), Own: p.w2, Dir: p.net, Now: func() time.Time { return testNow },
 	})
 	if err != nil {
 		t.Fatal(err)
