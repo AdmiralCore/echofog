@@ -14,6 +14,7 @@ import (
 // Two relays; both ends are connected to both. The call goes through one; its line dies. The same
 // session takes a circuit through the other relay and the media comes back, with no new call.
 func TestRelayedCallMovesToTheOtherRelayWhenOneDies(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}

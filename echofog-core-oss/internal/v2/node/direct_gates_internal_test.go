@@ -10,6 +10,7 @@ import (
 // A node without a listener gives its addresses to a contact the user keeps or a member of a shared
 // space, as the application says; with nobody to ask, to accepted contacts only.
 func TestDirectPeerOfAClientWithoutAListener(t *testing.T) {
+	t.Parallel()
 	contact, member, stranger := [32]byte{1}, [32]byte{2}, [32]byte{3}
 	accepted := func(n [32]byte) bool { return n == contact }
 	r := &Runtime{}
@@ -41,6 +42,7 @@ func (c addrCarrier) PeerAddr() netip.AddrPort { return c.pa }
 
 // The PEER_ADDR of a circuit this node opened to add a path is remembered like that of the first.
 func TestPeerAddrOfACarrier(t *testing.T) {
+	t.Parallel()
 	want := netip.MustParseAddrPort("203.0.113.5:61000")
 	if got := peerAddrOf(addrCarrier{pa: want}); got != want {
 		t.Fatalf("%v, want %v", got, want)

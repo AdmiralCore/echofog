@@ -11,6 +11,7 @@ import (
 // A card a contact sent is verified and enters the card book; the book then answers for the device
 // (T11.7: what the app layer's IngestCard does with a card that came as the answer to a knock).
 func TestIngestPeerCardPutsAValidCardIntoTheBook(t *testing.T) {
+	t.Parallel()
 	a := newTestNodeWith(t, cards.Visible, false, nil, nil, nil)
 	b := newTestNodeWith(t, cards.Visible, false, nil, nil, nil)
 	a.start(t)
@@ -32,6 +33,7 @@ func TestIngestPeerCardPutsAValidCardIntoTheBook(t *testing.T) {
 
 // Garbage, a cut card and an empty one are refused and the book stays as it was.
 func TestIngestPeerCardRefusesWhatDoesNotVerify(t *testing.T) {
+	t.Parallel()
 	a := newTestNodeWith(t, cards.Visible, false, nil, nil, nil)
 	b := newTestNodeWith(t, cards.Visible, false, nil, nil, nil)
 	a.start(t)

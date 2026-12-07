@@ -15,6 +15,7 @@ import (
 // A messenger node and its relay announce both features of reach: PASS_GRANT (0x0014) and the bound
 // rendezvous (0x0015), so a session between them negotiates both, on either side.
 func TestReachFeaturesAreNegotiatedWithARelay(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	relayNode := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(c *node.Config) {
 		c.Profile.Roles = []node.Role{node.RoleRelay}

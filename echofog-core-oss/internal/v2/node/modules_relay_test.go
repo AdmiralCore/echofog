@@ -12,6 +12,7 @@ import (
 // relay/2 is offered only with the relay role on a node that is neither metered nor a phone
 // (platforms.md §2: no relaying for others on a metered network, none on the mobile profile).
 func TestRelayServedOnlyWhereThePlatformAllows(t *testing.T) {
+	t.Parallel()
 	relayRole := func(c *cards.Config) { c.Role = objects.RoleServer; c.Flags |= objects.FlagRelay }
 	cases := []struct {
 		name string
@@ -45,6 +46,7 @@ func TestRelayServedOnlyWhereThePlatformAllows(t *testing.T) {
 // N6: a card must not announce the relay flag on a node that does not relay for others (metered,
 // phone, no relay role): peers would choose it as R and get UNSUPPORTED.
 func TestCardDoesNotAnnounceRelayWhereNodeDoesNotRelay(t *testing.T) {
+	t.Parallel()
 	relayFlag := func(c *cards.Config) { c.Role = objects.RoleServer; c.Flags |= objects.FlagRelay }
 	cases := []struct {
 		name string

@@ -16,6 +16,7 @@ import (
 // session adds the peer's signed card to the DHT routing table (dht.md §5), and the table exists
 // as soon as the runtime is started.
 func TestRoutingTableLearnsSessionPeers(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Visible, true, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)

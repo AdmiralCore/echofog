@@ -34,6 +34,7 @@ func (p blockPinger) Ping(ctx context.Context, _ *objects.Card) error {
 // feed the routing table from authenticated sessions (AddFromSession, noteSession) must not wait
 // for the liveness check of a full bucket, which can last 10 s.
 func TestRoutingTableDoesNotBlockSessionAcceptance(t *testing.T) {
+	t.Parallel()
 	nd := newTestNode(t, cards.Visible, true, nil, nil)
 	nd.start(t)
 	tbl := nd.rt.RoutingTable()
@@ -68,6 +69,7 @@ func TestRoutingTableDoesNotBlockSessionAcceptance(t *testing.T) {
 // TestDHTClientOverRuntimes runs the lookup client of real runtimes (dht/2 over memory
 // carriers): a record put by one node is found by another, and Host.DHT() is wired.
 func TestDHTClientOverRuntimes(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" && os.Getenv("ECHOFOG_DHT_NET") == "" {
 		t.Skip("many runtimes in one Windows test binary hang in memguard; run in WSL/Linux")
 	}

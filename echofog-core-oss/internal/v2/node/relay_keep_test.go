@@ -56,6 +56,7 @@ func asBuilt(c *node.Config) { c.Profile = node.DefaultProfile(node.PlatformDesk
 
 // The client builds offer path-migration; a server node does not (CALL-RELAY-1).
 func TestClientProfilesOfferPathMigration(t *testing.T) {
+	t.Parallel()
 	for _, p := range []node.Platform{node.PlatformDesktop, node.PlatformAndroid, node.PlatformIOS} {
 		if !node.DefaultProfile(p).PathMigration {
 			t.Errorf("%v does not offer path-migration", p)
@@ -140,6 +141,7 @@ func (w *relayedCall) talk(stop <-chan struct{}) {
 // Between two client builds the same session takes the new circuit; with a side that does not offer
 // path-migration (an older build) the caller makes a new session through a new circuit.
 func TestRelayedCallComesBackAfterItsCircuitDies(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name           string
 		caller, callee func(*node.Config)
@@ -188,6 +190,7 @@ func TestRelayedCallComesBackAfterItsCircuitDies(t *testing.T) {
 // A relay ends a circuit that has carried its limit (4 GiB by default: some 48 minutes of one
 // 12 Mbit/s stream). Two client builds move the session to a new circuit before that, with no gap.
 func TestRelayedSessionRenewsItsCircuitBeforeTheLimit(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, smallCircuits,
 		func(c *node.Config) {
 			asBuilt(c)
@@ -214,6 +217,7 @@ func TestRelayedSessionRenewsItsCircuitBeforeTheLimit(t *testing.T) {
 // With a side that does not offer path-migration the circuit cannot be replaced ahead of time: the
 // relay ends it at the limit, and the caller comes back with a new session, over and over.
 func TestRelayedCallWithAnOlderPeerComesBackAfterTheLimit(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, smallCircuits,
 		func(c *node.Config) {
 			asBuilt(c)

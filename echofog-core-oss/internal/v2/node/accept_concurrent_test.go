@@ -50,6 +50,7 @@ var _ carrier.Listener = (*deepQueue)(nil)
 // send a byte must neither hold up an honest initiator nor keep the pre-authentication counters at
 // one (handshake §11: the limits count handshakes in flight).
 func TestSlowCarriersDoNotBlockAnHonestHandshake(t *testing.T) {
+	t.Parallel()
 	const stalled = 6
 	queue := newDeepQueue(64)
 	a := newTestNode(t, cards.Hidden, false, nil, nil)

@@ -46,6 +46,7 @@ func spaceOwner(t *testing.T, owner, caller *reachClient) (*objects.Card, []byte
 // A dial by such a secret names the node it means, so it reaches its owner past another registrant
 // (drafts/reach-card.md §6, W3; review B3).
 func TestReachSpaceSecretNamesTheNodeItMeans(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, nil)
 	squatter, owner, caller := newReachClient(t), newReachClient(t), newReachClient(t)
 	for _, c := range []*reachClient{squatter, owner, caller} {
@@ -64,6 +65,7 @@ func TestReachSpaceSecretNamesTheNodeItMeans(t *testing.T) {
 
 // Through a relay that would ignore the name, a secret of a space is not dialed at all.
 func TestReachSpaceSecretNeedsABoundRelay(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, node.OldRelayForTest)
 	owner, caller := newReachClient(t), newReachClient(t)
 	owner.join(t, r)
@@ -80,6 +82,7 @@ func TestReachSpaceSecretNeedsABoundRelay(t *testing.T) {
 // The invitation a space link carries is marked as one: those who come by it are not held to the
 // limits of strangers (review B1).
 func TestReachTheWayOfASpaceLinkTakesManyNewcomers(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, nil)
 	owner := newReachClientWith(t, func([32]byte) bool { return false }) // nobody is a contact
 	owner.join(t, r)

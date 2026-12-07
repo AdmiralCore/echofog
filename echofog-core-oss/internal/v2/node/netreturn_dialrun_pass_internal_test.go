@@ -39,6 +39,7 @@ func (stoppedTimer) Stop() bool { return true }
 // keeps changing (acceptance of NETWORK-RETURN-1c, B2). The pair gets what it gets from one caller:
 // the two of the carrier limit, one thirty seconds later, and then one in thirty seconds.
 func TestDialRunsInAFlappingNetworkCostAPairOneAttemptAWindow(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ every, pass int }{{3, 8}, {7, 8}, {3, 20}, {1, 8}} {
 		t.Run(fmt.Sprintf("an event every %d s, a pass of %d s", tc.every, tc.pass), func(t *testing.T) {
 			clk := &stepClock{t: time.Unix(1_800_000_000, 0)}
@@ -97,6 +98,7 @@ func TestDialRunsInAFlappingNetworkCostAPairOneAttemptAWindow(t *testing.T) {
 // Two dials that began before the first failure are both still out when one of them fails and the
 // network changes: the pair has no new attempt until the other is resolved, and then one.
 func TestTwoDialsOutBeforeTheFirstFailureLeaveOneAttemptAfterThem(t *testing.T) {
+	t.Parallel()
 	clk := &stepClock{t: time.Unix(1_800_000_000, 0)}
 	r := &Runtime{policy: session.NewPathPolicy(session.PathPolicyConfig{Clock: clk})}
 	pair := session.Pair{Host: "203.0.113.10"}
@@ -133,6 +135,7 @@ func TestTwoDialsOutBeforeTheFirstFailureLeaveOneAttemptAfterThem(t *testing.T) 
 // The penalty of a failure waits for the end of a long pass, and the network changes before that:
 // the pair has failed all the same, and two who dial it then get one attempt between them.
 func TestAPutOffFailureCountsForALiftingDuringThePass(t *testing.T) {
+	t.Parallel()
 	clk := &stepClock{t: time.Unix(1_800_000_000, 0)}
 	r := &Runtime{policy: session.NewPathPolicy(session.PathPolicyConfig{Clock: clk})}
 	pair := session.Pair{Host: "203.0.113.10"}

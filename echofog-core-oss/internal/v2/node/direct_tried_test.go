@@ -9,6 +9,7 @@ import (
 // A relayed link counts as a failed direct one only when something could try: hole punching, or an
 // address in the peer's card (CALL-RELAY-1).
 func TestDirectTriedNeedsPunchingOrAnAddress(t *testing.T) {
+	t.Parallel()
 	unknown := node.DeviceID{7}
 
 	w := newRelayWorld(t, false)
