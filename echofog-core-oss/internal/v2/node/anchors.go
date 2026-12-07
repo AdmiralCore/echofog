@@ -133,7 +133,7 @@ type AnchorChooserConfig struct {
 	// Volunteers are the voluntary anchors; nil: none yet.
 	Volunteers func() []AnchorCandidate
 	Now        func() time.Time
-	// KV keeps the choice over a restart; nil: it is not kept.
+	// KV keeps the choice and the networks seen of the candidates over a restart; nil: neither is kept.
 	KV store.KV
 	// Seen is the network a session to the anchor went to, "" when none was seen; nil: nothing is known.
 	Seen func(id [32]byte) string
@@ -160,16 +160,30 @@ type AnchorChooser struct {
 	oursSilent, noOurs time.Time
 	// shared: two of the last choice are of one network or provider.
 	shared bool
+	// nets are the networks seen of the candidates, also in earlier runs.
+	nets map[[32]byte]string
 }
 
-var chosenKey, listKey = []byte("chosen"), []byte("list")
+// keptNet is one network as it is stored.
+type keptNet struct {
+	ID  [32]byte
+	Net string
+}
+
+var chosenKey, listKey, netsKey = []byte("chosen"), []byte("list"), []byte("nets")
 
 // NewAnchorChooser builds a chooser.
 func NewAnchorChooser(cfg AnchorChooserConfig) *AnchorChooser {
-	c := &AnchorChooser{cfg: cfg, down: map[[32]byte]time.Time{}}
+	c := &AnchorChooser{cfg: cfg, down: map[[32]byte]time.Time{}, nets: map[[32]byte]string{}}
 	if cfg.KV != nil {
 		if raw, err := cfg.KV.Get(chosenKey); err == nil {
 			_ = json.Unmarshal(raw, &c.current)
+		}
+		var kept []keptNet
+		if raw, err := cfg.KV.Get(netsKey); err == nil && json.Unmarshal(raw, &kept) == nil {
+			for _, n := range kept {
+				c.nets[n.ID] = n.Net
+			}
 		}
 	}
 	if len(c.current) > 0 {
@@ -232,10 +246,7 @@ func (c *AnchorChooser) choose() [][32]byte {
 		}
 	}
 	if c.cfg.Seen != nil {
-		for id, a := range byID {
-			a.Nets = c.cfg.Seen(id)
-			byID[id] = a
-		}
+		c.takeNets(byID)
 	}
 	now := c.cfg.Now()
 	if now.Sub(c.started) >= AnchorHysteresis {
@@ -245,7 +256,7 @@ func (c *AnchorChooser) choose() [][32]byte {
 		if _, ok := byID[id]; ok {
 			delete(c.unnamed, id)
 		} else if c.unnamed[id] {
-			byID[id] = AnchorCandidate{ID: id}
+			byID[id] = AnchorCandidate{ID: id, Nets: c.nets[id]}
 		}
 	}
 	maps.DeleteFunc(c.down, func(id [32]byte, _ time.Time) bool { _, ok := byID[id]; return !ok })
@@ -341,6 +352,32 @@ func (c *AnchorChooser) choose() [][32]byte {
 		}
 	}
 	return slices.Clone(ids)
+}
+
+// takeNets gives every candidate the network seen of it, in this run or an earlier one, and keeps what is new. Only
+// candidates are kept, not everyone the node has dialed.
+func (c *AnchorChooser) takeNets(byID map[[32]byte]AnchorCandidate) {
+	dirty := false
+	for id, a := range byID {
+		if a.Nets = c.cfg.Seen(id); a.Nets == "" {
+			a.Nets = c.nets[id]
+		} else if c.nets[id] != a.Nets {
+			c.nets[id], dirty = a.Nets, true
+		}
+		byID[id] = a
+	}
+	if !dirty || c.cfg.KV == nil {
+		return
+	}
+	// over the bound those that are candidates no more go
+	maps.DeleteFunc(c.nets, func(id [32]byte, _ string) bool { _, ok := byID[id]; return !ok && len(c.nets) > maxSeenNets })
+	kept := make([]keptNet, 0, len(c.nets))
+	for id, n := range c.nets {
+		kept = append(kept, keptNet{ID: id, Net: n})
+	}
+	if raw, err := json.Marshal(kept); err == nil {
+		_ = c.cfg.KV.Put(netsKey, raw) // lost, they are seen again
+	}
 }
 
 // Diverse reports whether no two anchors of the last choice share a network or a provider.

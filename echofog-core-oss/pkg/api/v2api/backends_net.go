@@ -102,6 +102,8 @@ type EntryScreen interface {
 	AddBootstrapNode(line string) error
 	// RemoveBootstrapNode forgets one of the user's entries.
 	RemoveBootstrapNode(line string) error
+	// ForgetRemembered forgets a remembered node by its ID, or all of them for "".
+	ForgetRemembered(id string) error
 }
 
 // ContactBackend is the protocol 2 contacts backend.
@@ -539,6 +541,14 @@ func (b *NetBackend) RemoveBootstrapNode(entry string) error {
 		return ErrNotBuilt
 	}
 	return b.entries.RemoveBootstrapNode(entry)
+}
+
+// ForgetRemembered forgets a remembered node, or all of them.
+func (b *NetBackend) ForgetRemembered(id string) error {
+	if b.entries == nil {
+		return ErrNotBuilt
+	}
+	return b.entries.ForgetRemembered(id)
 }
 
 // ConnectionReport of a protocol 2 node is the report of the app layer with the latest problems of the
