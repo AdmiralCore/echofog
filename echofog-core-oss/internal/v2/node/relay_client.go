@@ -267,6 +267,7 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 	r := c.r
 	byNode := map[[32]byte]*session.Established{}
 	var cands []relay.Candidate
+	dead, avoid := c.dead.Active(r.clock.Now())
 	for _, est := range r.table.Sessions() {
 		if est == nil || est.Peer == nil || est.Session == nil || !liveSession(est) {
 			continue
@@ -284,8 +285,13 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 			}
 		}
 		byNode[est.Peer.NodeID] = est
-		cands = append(cands, relay.Candidate{Node: est.Peer.NodeID, Device: est.Peer.DeviceID,
-			Flags: est.Peer.Flags, Connected: true, Wide: r.relayWide(est.Peer.Raw)})
+		cand := relay.Candidate{Node: est.Peer.NodeID, Device: est.Peer.DeviceID,
+			Flags: est.Peer.Flags, Connected: true}
+		if len(avoid) > 0 {
+			// only after a death: reading the networks verifies the card, on every dial otherwise
+			cand.Wide = r.relayWide(est.Peer.Raw)
+		}
+		cands = append(cands, cand)
 	}
 	common := map[[32]byte]struct{}{}
 	c.mu.Lock()
@@ -295,7 +301,6 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 	c.mu.Unlock()
 	// a relay whose circuit died lately is tried last, after the relays of its network, which come
 	// after the others (RELAY-CIRCUIT-FAILOVER)
-	dead, avoid := c.dead.Active(r.clock.Now())
 	chosen := relay.ChooseAvoid(cands, common, dead, avoid, func(n int) int { return mrand.IntN(n) })
 	hops := make([]relay.Hop, 0, len(chosen)+maxPexRelayHops)
 	var lastResort []relay.Hop // dead ones: after the relay cards too
