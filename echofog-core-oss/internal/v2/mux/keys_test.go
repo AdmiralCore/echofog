@@ -150,14 +150,14 @@ func TestSealedRecordVector(t *testing.T) {
 	if !bytes.Equal(out.Bytes(), hx(t, v.Sealed.Record)) {
 		t.Fatalf("record %x", out.Bytes())
 	}
-	// The RecordConn seals the same record around the data with its length and padding.
+	// The RecordConn seals the same record around the data with its length.
 	var rcOut bytes.Buffer
 	snd2, _ := NewSealer(ik)
 	w := NewRecordConn(nopCloser{&rcOut})
 	w.StartSealing(snd2, 0, 0)
 	w.Write(hx(t, v.Sealed.Plaintext))
 	padKind, padBody, err := readRecord(bytes.NewReader(rcOut.Bytes()), nil)
-	if err != nil || padKind != RecordSealed || rcOut.Len() != recordClasses[0] {
+	if err != nil || padKind != RecordSealed || rcOut.Len() != 2+len(hx(t, v.Sealed.Plaintext))+recordOverhead {
 		t.Fatalf("RecordConn record: kind %d, %d bytes, %v", padKind, rcOut.Len(), err)
 	}
 	rcv2, _ := NewSealer(rk)

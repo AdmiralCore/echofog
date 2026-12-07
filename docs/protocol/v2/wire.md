@@ -844,10 +844,14 @@ record  = u16(1 + len(body)) ‖ kind(u8) ‖ body
 plaintext of an ordered record (class 1) = u16(len(data)) ‖ data(len ≤ 16384) ‖ zeros
 ```
 
-- **Lengths of ordered records.** The zeros fill the record, its 2-byte length prefix included, to the
-  next of **1248, 4320 or 16450** bytes (16450 is the largest record). Relays see only these three
-  lengths. A receiver ignores the content of the padding; a plaintext shorter than 2 bytes, or with
-  `len` above what follows it, ends the path. `SEALED` datagrams are not padded this way.
+- **Lengths of records of letters.** The records that carry the streams of chat/2 and mailbox/2 are filled
+  with zeros, the 2-byte length prefix of the record included, to the next of **1248, 4320 or 16450** bytes
+  (16450 is the largest record). On a pipe of the whole carrier, letters take records of their own,
+  apart from the frames of other streams and the datagrams written with them.
+- **All other records have no zeros**, and `SEALED` datagrams none of this padding: they may be a call in
+  real time, which a class would make several times larger.
+- A receiver ignores the content of the padding; a plaintext shorter than 2 bytes, or with `len` above what
+  follows it, ends the path.
 
 - **One counter `n` per direction per session**, shared by all paths, all pipes, records and
   datagrams alike. A sender never reuses a value (with two relay paths and per-path counters the same
