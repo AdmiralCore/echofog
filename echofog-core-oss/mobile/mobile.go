@@ -61,6 +61,9 @@ type Callbacks interface {
 	// BindNearby ties a socket of nearby contacts to that Wi-Fi network (Network.bindSocket). A non-nil error
 	// refuses the socket.
 	BindNearby(fd int) error
+	// NearbyListening says whether the core has a socket of nearby contacts open: only then does the host let
+	// multicast in, which costs battery.
+	NearbyListening(open bool)
 	// OnEvent receives one event as a JSON object (events.go). It is called from one goroutine, in
 	// order; a slow callback loses the oldest events, never blocks the core.
 	OnEvent(eventJSON string)

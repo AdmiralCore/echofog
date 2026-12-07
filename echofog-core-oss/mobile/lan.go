@@ -161,6 +161,12 @@ func (i *instance) nearbyTransport() lan.NetTransport {
 
 func (i *instance) bindNearby(fd uintptr) error { return i.cb.BindNearby(int(fd)) }
 
+// listening tells the host when the first socket of the transport is open and when the last one is closed.
+type listening struct {
+	lan.Transport
+	tell func(open bool)
+}
+
 // pokeNearby makes the feature look at the network and the settings now. It does not wait: a tick opens sockets
 // and calls the host.
 func (i *instance) pokeNearby() {

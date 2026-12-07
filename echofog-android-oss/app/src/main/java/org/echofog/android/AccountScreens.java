@@ -299,6 +299,9 @@ final class AccountScreens {
         public void bindNearby(long fd) {}
 
         @Override
+        public void nearbyListening(boolean open) {}
+
+        @Override
         public void onEvent(String json) {}
     }
 

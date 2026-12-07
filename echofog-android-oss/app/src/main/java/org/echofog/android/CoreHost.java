@@ -285,6 +285,9 @@ final class CoreHost implements Bridge.Core {
             }
 
             @Override
+            public void nearbyListening(boolean open) {}
+
+            @Override
             public void protect(long fd) {
                 // the app runs no VpnService: there is no tunnel a socket could loop into
             }

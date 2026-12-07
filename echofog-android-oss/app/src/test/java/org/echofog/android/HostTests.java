@@ -2738,7 +2738,27 @@ public final class HostTests {
         }
     }
 
+    private static void lanHoldTests() {
+        LanHold hold = new LanHold();
+        check(!hold.multicast(true), "no socket, no multicast");
+        hold.listening(true);
+        check(hold.multicast(true), "open sockets on screen");
+        check(!hold.multicast(false), "not in the background");
+        check(hold.multicast(true), "back on screen with the same sockets");
+        hold.listening(false);
+        check(!hold.multicast(true), "the search is off");
+
+        hold.signIn("cafe", true);
+        check(hold.signIn("cafe") && !hold.signIn("home"), "known before the addresses of the network are");
+        hold.signIn("cafe", false);
+        check(!hold.signIn("cafe"), "signed in");
+        hold.signIn("cafe", true);
+        hold.lost("cafe");
+        check(!hold.signIn("cafe"), "a lost network is forgotten");
+    }
+
     public static void main(String[] args) {
+        lanHoldTests();
         linkTests();
         linkStepTests();
         callTests();
