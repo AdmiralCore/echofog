@@ -27,7 +27,7 @@ func copyID(id [16]byte, device [32]byte) [16]byte {
 // fanOut makes the copies of it for the other devices of its account, once.
 func (s *Service) fanOut(it *item, res *dht.Resolved) {
 	s.mu.Lock()
-	if it.Pin || it.Fanned || it.Recovery || it.Space || it.Call || it.Wire || it.Sync || it.Receipt || len(it.Plain) == 0 || !it.active() {
+	if len(it.Only) == 32 || it.Pin || it.Fanned || it.Recovery || it.Space || it.Call || it.Wire || it.Sync || it.Receipt || len(it.Plain) == 0 || !it.active() {
 		s.mu.Unlock()
 		return
 	}

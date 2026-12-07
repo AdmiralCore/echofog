@@ -40,6 +40,7 @@ is given by the service of the stream they appear on (§4).
 | 0x12 | PATH_ABANDON | S | `varint path_id ‖ varint code` | 16 | wire.md §8.3 |
 | 0x13 | PUNCH_OFFER | S | `PunchOffer { repeated bytes addrs = 1; uint64 nonce = 2; uint32 nat = 3; uint32 port_lo = 4; uint32 port_hi = 5; uint32 samples = 6; uint32 mode = 7; bytes mask = 8; }`, each addr `family(1) ‖ ip ‖ port(2)`, ≤ 4 used; fields 3–7 are the `birthday-punch` additions; `mask` is the x25519 key (33 bytes) of the sender's punch socket, only beside an address | 256 | services.md §6.4 |
 | 0x14 | PUNCH_SYNC | S | `u64 nonce` echoed; the sender starts RTT/2 later, the receiver at once | 8 | services.md §6.4 |
+| 0x15 | STANDBY | S | `u16` seconds, the longest PING gap of the sender in the background (0: back); IGNORABLE | 2 | wire.md §7.4 |
 | 0x18 | MUX_STREAM | B | `varint stream_id ‖ u8 flags ‖ data` | 16400 | wire.md §5.2 |
 | 0x19 | MUX_RESET | B | `varint stream_id ‖ varint code` | 16 | wire.md §5.2 |
 | 0x1a | MUX_WINDOW | B | `varint stream_id ‖ varint increment` | 16 | wire.md §5.2 |

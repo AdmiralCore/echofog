@@ -132,6 +132,8 @@ type Config struct {
 	// LinkRoot gives the root of the account's key tree (64 bytes: key and chain code, identity.FromMaster) to the device link; the
 	// host holds it (the node does not). The caller wipes the slice. nil turns linking off.
 	LinkRoot func() ([]byte, error)
+	// LinkAuth asks the app password again before the root leaves, though the profile is unlocked; nil: the host has none.
+	LinkAuth func(password string) error
 	// Voice is the live roster of the voice rooms; nil turns GroupVoice off.
 	Voice VoiceRooms
 	// States tells the delivery state of the own messages; nil leaves them without one.
@@ -198,7 +200,8 @@ type Config struct {
 
 // App is the application layer of one node. It is safe for concurrent use.
 type App struct {
-	ring *Ring // the one-to-one calls (callring.go)
+	ring *Ring   // the one-to-one calls (callring.go)
+	own  ownSync // what the devices of the account tell each other (owndev.go)
 
 	gate gate // who may write, and the bounds of message requests (gate.go)
 
@@ -215,6 +218,7 @@ type App struct {
 	rr        readReceipts // read receipts of the direct chats (readrcpt.go)
 	hmu       sync.Mutex   // history handed to newcomers: when, per group and key
 	handed    map[string]handedRec
+	refused   map[string]time.Time   // group/key: when a refusal of an admission went to it last
 	handRate  map[string]*handBucket // per group, under hmu
 	handQueue map[string][]joinWait  // per group, the join requests that wait; under hmu
 	handRead  int                    // histories read from a log for newcomers; under hmu

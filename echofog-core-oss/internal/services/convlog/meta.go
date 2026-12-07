@@ -81,6 +81,10 @@ type Meta struct {
 	// HeldLamport is the highest clock of an event kept without effects (not allowed, yet): a
 	// membership event at or below it may change what that event was allowed to do.
 	HeldLamport uint64 `json:"held_lamport,omitempty"`
+	// FutureDue is the time (unix ms) when the first event kept back for its date (ErrFuture) may count; 0 when none waits.
+	FutureDue int64 `json:"future_due,omitempty"`
+	// Bare notes the tombstones whose replacement is not held (tombtrust.go): key author/kind/subject, the newest seq.
+	Bare map[string]uint64 `json:"bare,omitempty"`
 
 	// Unknown counts, per author, the events of kinds this build does not know that were taken.
 	Unknown map[string]uint32 `json:"unknown,omitempty"`
@@ -123,3 +127,14 @@ func (m *Meta) init() {
 }
 
 func peerHex(id types.PeerID) string { return hex.EncodeToString(id[:]) }
+
+// holdUntil notes an event dated ts that waits for its date to come within the skew of this clock.
+func (m *Meta) holdUntil(ts int64) {
+	due := ts - maxFutureSkewMs
+	if m.FutureDue == 0 || due < m.FutureDue {
+		m.FutureDue = due
+	}
+}
+
+// futureDue reports whether an event kept back for its date may count by now.
+func (m *Meta) futureDue(now int64) bool { return m.FutureDue > 0 && now >= m.FutureDue }

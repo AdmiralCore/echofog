@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/internal/crypto/keymanager"
 	"io"
 	"strings"
 	"sync"
@@ -649,5 +650,25 @@ func TestReplacedSessionExpiresAfterSevenDays(t *testing.T) {
 	}
 	if prev != 0 {
 		t.Fatalf("%d records of the expired session are left", prev)
+	}
+}
+
+// With no one-time prekey to hand out the bundle comes without one, with no error, and a session starts on the
+// signed prekey (PREKEY-EXHAUST-1).
+func TestBundleFallsBackToTheSignedPrekeyWhenExhausted(t *testing.T) {
+	clock := newClock()
+	a, b := newUser(t, clock), newUser(t, clock)
+	b.c.failJITForTest(keymanager.ErrJITExhausted)
+	p := b.bundle()
+	if n := len(p.Body.GetOpks()); n != 0 {
+		t.Fatalf("an exhausted device handed out %d one-time prekeys", n)
+	}
+	init, err := a.c.Start(p, b.dl, []byte("hello"))
+	if err != nil {
+		t.Fatalf("Start without a one-time prekey: %v", err)
+	}
+	got, err := accept(t, b, a, init)
+	if err != nil || string(got) != "hello" {
+		t.Fatalf("Accept: %q %v", got, err)
 	}
 }

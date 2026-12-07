@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -63,6 +64,14 @@ func (l LazyChat) SendCall(to [32]byte, c *chatpb.CallSignal) ([16]byte, error) 
 	return rt.Chat().SendCall(to, c)
 }
 
+// SendOwn writes to the other devices of this account; nothing goes when the chat is not running.
+func (l LazyChat) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) int {
+	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
+		return rt.Chat().SendOwn(m, life)
+	}
+	return 0
+}
+
 // AskAddress asks an account for its current address through its recovery queue.
 func (l LazyChat) AskAddress(ctx context.Context, to [32]byte) {
 	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
@@ -93,6 +102,13 @@ func (l lazyMembers) TakeMember(ctx context.Context, pub [32]byte, m *chatpb.Per
 		return errors.New("the app is not running") // the letter stays in the mailbox
 	}
 	return a.SpaceLetters().TakeMember(ctx, pub, m)
+}
+
+// RetryLetters passes on that a card of an anchor came: letters to members may wait for it.
+func (l lazyMembers) RetryLetters() {
+	if a := l.app(); a != nil {
+		a.SpaceLetters().RetryLetters()
+	}
 }
 
 func (l lazyMembers) Reach(ctx context.Context, node [32]byte) {

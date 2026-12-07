@@ -36,6 +36,10 @@ func (r *Runtime) pathFailing(s *mux.Session, f mux.PathFailure) {
 		// The accepting side has nothing to dial with in general; the dialer repairs.
 		return
 	}
+	if f.Kind == mux.PathRelay && est.Kind == mux.PathRelay {
+		// a relay that went silent: the new circuit is asked of another one first
+		r.relayc.markRelayDead(est.Peer.DeviceID)
+	}
 	r.startRepair(est)
 }
 

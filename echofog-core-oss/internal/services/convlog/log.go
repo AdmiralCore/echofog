@@ -25,7 +25,10 @@ var (
 	ErrForbidden      = errors.New("not allowed")
 	ErrConvMismatch   = errors.New("the event belongs to another conversation")
 	ErrClock          = errors.New("the event's clock jumps too far")
-	ErrBadBody        = errors.New("bad event body")
+	// ErrFuture: the event is dated later than this device's clock allows; it is kept without effect and applied by
+	// a rebuild once its date has come (docs/protocol/v2/event-clock.md).
+	ErrFuture  = errors.New("the event is dated in the future")
+	ErrBadBody = errors.New("bad event body")
 	// ErrStripped: a copy without a body of an event whose body decides what it does. Not kept.
 	ErrStripped = errors.New("a copy of the event without its body")
 	ErrNotFound = errors.New("not found")
@@ -97,8 +100,11 @@ type Log struct {
 	// upgraded notes the conversations already checked for views of an older build
 	upgraded map[string]bool
 	healed   map[string]bool // conversations looked at for copies an older build kept (heal)
-	rev      uint64
-	wants    *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+	// dueAt is, by blinded conversation id, when the first event kept back for its date may count (Meta.FutureDue):
+	// a read looks here, so it costs nothing while nothing waits
+	dueAt sync.Map
+	rev   uint64
+	wants *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -442,12 +448,31 @@ func (t *txn) strip(k []byte) {
 }
 
 func (t *txn) stripEdits(v *View) {
-	for _, r := range v.EditRefs {
+	for _, r := range v.EditRefs { // views written before the edits were thinned out
 		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S))
 	}
 	for k, r := range v.Edits {
+		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S)) // every author's newest: the older ones are tombstones already
 		r.Text = ""
 		v.Edits[k] = r
+	}
+}
+
+// supersede keeps one body per (author, subject): a register that replaces cur (the author's earlier one)
+// takes the body of that event away (a tombstone: header and body hash stay, so the chain and the signature still
+// check); one that loses to cur is stored as a tombstone itself. The verdict is not touched, only what is stored.
+func (t *txn) supersede(had bool, cur, r Reg, e *Event, store *[]byte) {
+	if !had {
+		return
+	}
+	if r.after(cur) {
+		t.strip(eventKey(t.bc, t.l.ba(cur.A), cur.S))
+		return
+	}
+	if !Stripped(e) {
+		if out, err := Encode(Strip(e)); err == nil {
+			*store = out
+		}
 	}
 }
 
@@ -472,6 +497,13 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	at := pos{e.Lamport, idHex}
 	if !own && e.Lamport > t.meta.MaxLamport+maxLamportJump {
 		return ErrClock
+	}
+	// The date of an event is its author's word. One dated ahead of this clock by more than the skew waits: it counts
+	// for nothing until its date is near, and a replay finds it again. A membership event is weighed by its place in
+	// the chains, and a pixel by the rule of its own wall (pixelwall.md: a date ahead of the members is refused once they
+	// have written after it), so neither is held back here.
+	if !own && mode != modeReplayFork && e.Kind != KindMember && e.Kind != KindPixel && e.TsMs > l.now().UnixMilli()+maxFutureSkewMs {
+		return ErrFuture
 	}
 	store := raw
 
@@ -542,12 +574,12 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			if !rights.React {
 				return ErrForbidden
 			}
-			err = t.applyReact(e, author)
+			err = t.applyReact(e, author, &store)
 		case KindPollVote:
 			if !rights.Send {
 				return ErrForbidden
 			}
-			err = t.applyPollVote(e, author)
+			err = t.applyPollVote(e, author, &store)
 		case KindPollClose:
 			if !rights.Send {
 				return ErrForbidden
@@ -740,8 +772,9 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 				t.meta.Rebuild = true
 			}
 		case MemberTimeout:
-			// as does a timeout with what its target signed after the last event it names
-			if b.UptoSeq > 0 && t.meta.Max[peerHex(target)] > b.UptoSeq {
+			// as does a timeout with what its target signed after the last event it names (none named: a member
+			// who had written nothing the actor saw)
+			if t.meta.Max[peerHex(target)] > b.UptoSeq {
 				t.meta.Rebuild = true
 			}
 		}
@@ -754,7 +787,7 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 // sequence (so the version vector moves on and sync stops offering it) and a rebuild weighs it
 // again after a membership change.
 func rejectable(err error) bool {
-	return err == ErrForbidden || err == ErrBadBody || err == ErrClock || err == ErrNotParticipant || err == ErrClosed
+	return err == ErrForbidden || err == ErrBadBody || err == ErrClock || err == ErrFuture || err == ErrNotParticipant || err == ErrClosed
 }
 
 // keepRejected stores an event that was not allowed, without effects.
@@ -920,9 +953,14 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 		return ErrForbidden
 	}
 	if Stripped(e) {
+		t.noteBare(e, author)
 		return nil // it says nothing: an edit of a deleted message, or one whose full copy is to come
 	}
-	v.applyEdit(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}, evRef{A: author, S: e.Seq})
+	cur, had := v.Edits[author]
+	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}
+	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e, author)
+	v.applyEdit(nr, evRef{A: author, S: e.Seq})
 	if del, _ := v.deleted(); del {
 		if !Stripped(e) {
 			if out, err := Encode(Strip(e)); err == nil {
@@ -953,6 +991,10 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 		mod = true
 	}
 	v.applyDelete(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Mod: mod})
+	delete(t.meta.Bare, bareKey(author, KindEdit, target))
+	if del, _ := v.deleted(); del {
+		t.confirmDeleted(target)
+	}
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
 		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 		t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
@@ -967,7 +1009,11 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	return nil
 }
 
-func (t *txn) applyReact(e *Event, author string) error {
+func (t *txn) applyReact(e *Event, author string, store *[]byte) error {
+	if Stripped(e) {
+		t.noteBare(e, author)
+		return nil // a tombstone of a reaction its author has replaced
+	}
 	var body ReactBody
 	if err := proto.Unmarshal(e.Body, &body); err != nil || !validEmoji(body.Emoji) {
 		return ErrBadBody
@@ -977,7 +1023,11 @@ func (t *txn) applyReact(e *Event, author string) error {
 	if _, ok := v.Reacts[body.Emoji]; !ok && len(v.Reacts) >= maxEmojiPerMessage {
 		return ErrForbidden
 	}
-	v.applyReact(body.Emoji, Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: body.On})
+	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: body.On}
+	cur, had := v.Reacts[body.Emoji][author]
+	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e, author)
+	v.applyReact(body.Emoji, nr)
 	t.touch(target)
 	return nil
 }
@@ -1043,8 +1093,12 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		}
 		t = l.newTxn(c, bc, l.loadMeta(bc, c))
 		l.keepRejected(t, e, id, raw)
-		if aerr != ErrClock && e.Lamport > t.meta.HeldLamport {
+		if aerr != ErrClock && aerr != ErrFuture && e.Lamport > t.meta.HeldLamport {
 			t.meta.HeldLamport = e.Lamport
+		}
+		if aerr == ErrFuture {
+			t.meta.holdUntil(e.TsMs)
+			l.dueAt.Store(bc, t.meta.FutureDue)
 		}
 		err = t.commit(l.marker(e, true), id.String())
 		l.release(bc)
@@ -1142,7 +1196,7 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 	if (e.Kind == KindReach || e.Kind == KindMemberKeys) && !Stripped(e) && len(e.Body) != 0 {
 		return l.upgradeRecord(c, bc, e, raw)
 	}
-	if (e.Kind != KindMsg && e.Kind != KindEdit) || Stripped(e) {
+	if (e.Kind != KindMsg && e.Kind != KindEdit && e.Kind != KindPollVote && e.Kind != KindReact) || Stripped(e) {
 		return nil
 	}
 	key, ok := l.strippedAt(bc, e, id)
@@ -1150,7 +1204,7 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 		return nil
 	}
 	target := id.String()
-	if e.Kind == KindEdit {
+	if e.Kind != KindMsg {
 		target = hexRef(e.Target)
 	}
 	meta := l.loadMeta(bc, c)
@@ -1501,6 +1555,7 @@ func (l *Log) page(bc, conv string, prefix []byte, cursor string, limit int) ([]
 // History returns a page of a conversation, newest message first; pass the returned cursor to
 // get the page before it ("" when there is none). Thread messages are not in it (see Thread).
 func (l *Log) History(c Conv, cursor string, limit int) ([]Message, string, error) {
+	l.releaseDue(c)
 	l.views.RLock()
 	defer l.views.RUnlock()
 	bc := l.bc(c.ID)
@@ -1509,6 +1564,7 @@ func (l *Log) History(c Conv, cursor string, limit int) ([]Message, string, erro
 
 // Thread returns a page of the thread under root, oldest first.
 func (l *Log) Thread(c Conv, root EventID, cursor string, limit int) ([]Message, string, error) {
+	l.releaseDue(c)
 	l.views.RLock()
 	defer l.views.RUnlock()
 	bc := l.bc(c.ID)
@@ -1536,6 +1592,7 @@ func (l *Log) Pins(c Conv) ([]Message, error) {
 
 // Message returns one message.
 func (l *Log) Message(c Conv, id EventID) (Message, bool) {
+	l.releaseDue(c)
 	l.views.RLock()
 	defer l.views.RUnlock()
 	bc := l.bc(c.ID)
@@ -1741,4 +1798,13 @@ func (l *Log) Kept(c Conv) int {
 	m.Kept, m.Counted = len(entries), true
 	_ = l.saveMeta(bc, m) // not kept: counted again next time
 	return m.Kept
+}
+
+// releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
+func (l *Log) releaseDue(c Conv) {
+	v, ok := l.dueAt.Load(l.bc(c.ID))
+	if !ok || l.now().UnixMilli() < v.(int64) {
+		return
+	}
+	l.RebuildIfNeeded(c)
 }

@@ -237,6 +237,9 @@ func (m *CallManager) becomeCoordinatorLocked(room *ActiveRoomState, now time.Ti
 			m.sendRoomSyncLocked(room, p)
 		}
 	}
+	// the group is read at the takeover: who was removed before does not wait for another change of it
+	m.markGoneLocked(room)
+	m.evictLocked(room, func(p types.PeerID) bool { return room.cut[p] })
 
 	m.emit("call:failover_occurred", map[string]any{"call_id": room.CallID, "new_coordinator": m.selfID.String(), "epoch": room.Epoch})
 	if cb := m.OnCoordinatorChanged; cb != nil {
@@ -866,7 +869,7 @@ func (m *CallManager) electLocked(room *ActiveRoomState, now time.Time) {
 
 	alive := map[types.PeerID]bool{m.selfID: true}
 	for p := range room.ConnectedPeers {
-		if !room.suspects[p] {
+		if !room.suspects[p] && !m.goneLocked(room, p) {
 			alive[p] = true
 		}
 	}

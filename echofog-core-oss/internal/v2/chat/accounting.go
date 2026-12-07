@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -49,6 +50,24 @@ func (it *item) active() bool { return it.State == StateWaiting || it.State == S
 
 func (it *item) size() int { return len(it.Plain) + len(it.Env) + itemOverhead }
 
+// bulk reports whether the item is catch-up of a space (an event, a comparison, a page of history): it is not the
+// letter of a person, and does not take the room such a letter needs.
+func (it *item) bulk() bool { return it.Space || it.Sync }
+
+// paced marks the DELIVER of the item with its class: all are counted in the pace of a session, and those that wait
+// are served in the order call, letter of a person, service, catch-up.
+func (it *item) paced(ctx context.Context) context.Context {
+	switch {
+	case it.Call || it.Urgent:
+		return urgent(ctx)
+	case it.bulk():
+		return withClass(ctx, classBulk)
+	case it.Control || it.Receipt || it.Recovery:
+		return withClass(ctx, classService)
+	}
+	return ctx // a letter of a person, a forward, an album, a voice message
+}
+
 // addLocked starts counting an active item. s.mu is held.
 func (s *Service) addLocked(it *item) {
 	s.count++
@@ -59,6 +78,11 @@ func (s *Service) addLocked(it *item) {
 	}
 	it.acct = it.size()
 	s.bytes += it.acct
+	if it.acctBulk = it.bulk(); it.acctBulk {
+		s.bulkN++
+		s.bulkPeer[it.To]++
+		s.bulkBytes += it.acct
+	}
 }
 
 // dropLocked stops counting an item that was counted. s.mu is held.
@@ -77,6 +101,14 @@ func (s *Service) dropLocked(it *item) {
 		}
 	}
 	s.bytes -= it.acct
+	if it.acctBulk {
+		s.bulkN--
+		if s.bulkPeer[it.To]--; s.bulkPeer[it.To] <= 0 {
+			delete(s.bulkPeer, it.To)
+		}
+		s.bulkBytes -= it.acct
+		it.acctBulk = false
+	}
 	it.acct = 0
 }
 
@@ -84,6 +116,9 @@ func (s *Service) dropLocked(it *item) {
 func (s *Service) resizeLocked(it *item) {
 	if it.acct == 0 {
 		return
+	}
+	if it.acctBulk {
+		s.bulkBytes += it.size() - it.acct
 	}
 	s.bytes += it.size() - it.acct
 	it.acct = it.size()
@@ -105,6 +140,11 @@ func (s *Service) admitLocked(it *item) bool {
 		return false
 	case it.Receipt && (s.receipts[it.To] >= MaxReceiptsPerPeer || s.receiptN >= s.cfg.maxOutbox()/2):
 		// receipts are at most half of the outbox: the rest is for the messages of the user
+		return false
+	case it.bulk() && (s.bulkN >= s.cfg.maxOutbox()/2 || s.bulkPeer[it.To] >= s.cfg.maxPerPeer()/2 ||
+		s.bulkBytes+it.size() > s.cfg.maxBytes()/2):
+		// catch-up of a space is at most half, in number and in bytes, and at most half of what an account may
+		// have: the rest is for the letters of a person, which it never crowds out
 		return false
 	}
 	return true

@@ -78,6 +78,15 @@ func validNotifyScope(channel string) bool {
 
 // SetChatNotify sets what a chat's channel tells the user about.
 func (a *App) SetChatNotify(ref ChatRef, mode string) error {
+	if err := a.setNotify(ref, mode); err != nil {
+		return err
+	}
+	a.sayChat("rule", ref, syncMsg{Mode: mode})
+	return nil
+}
+
+// setNotify is SetChatNotify on this device only.
+func (a *App) setNotify(ref ChatRef, mode string) error {
 	p, err := a.prefs()
 	if err != nil {
 		return err
@@ -113,6 +122,23 @@ func (a *App) SetChatNotify(ref ChatRef, mode string) error {
 		return p.SetModeExplicit(c.ID, ref.Channel, m) // "all" in a channel is a rule too, above its category's
 	}
 	return p.SetMode(c.ID, ref.Channel, m)
+}
+
+const noticeShowKey = "notice/show-text"
+
+// NoticeShowText reports whether a notification of a message may name its chat and author and hold its
+// text; off unless turned on.
+func (a *App) NoticeShowText() bool {
+	v, err := a.cfg.Store.Get([]byte(noticeShowKey))
+	return err == nil && len(v) > 0
+}
+
+// SetNoticeShowText turns names and text in notifications on or off.
+func (a *App) SetNoticeShowText(on bool) error {
+	if !on {
+		return a.cfg.Store.Delete([]byte(noticeShowKey))
+	}
+	return a.cfg.Store.Put([]byte(noticeShowKey), []byte{1})
 }
 
 // ChatAlert says how loud a message of a chat is for this user: a message that names the user, and a

@@ -397,6 +397,7 @@ type Runtime struct {
 	table      *session.Table
 	listeners  []carrier.Listener
 	background Background
+	standby    atomic.Bool // background == BackgroundStandby, readable without r.mu
 	ctx        context.Context
 	cancel     context.CancelFunc
 	wg         sync.WaitGroup
@@ -434,6 +435,8 @@ type Runtime struct {
 	card            cardState // the account card (card.go)
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
+	// anchorLookup finds the cards of an account by its node ID (the DHT); a test sets it.
+	anchorLookup func(context.Context, [32]byte) ([]*objects.Card, error)
 	// anchorDialTerm replaces ownAnchorDialTerm in tests; 0: the built one.
 	anchorDialTerm time.Duration
 	// dialTerm replaces dialFlightTerm in tests; 0: the built one.
@@ -1160,7 +1163,7 @@ func (r *Runtime) SetBackground(bg Background) error {
 		bg = BackgroundForeground
 	}
 	switch bg {
-	case BackgroundForeground, BackgroundLimited, BackgroundSuspended:
+	case BackgroundForeground, BackgroundLimited, BackgroundStandby, BackgroundSuspended:
 	default:
 		return fmt.Errorf("%w: background %q", ErrConfig, bg)
 	}
@@ -1172,6 +1175,7 @@ func (r *Runtime) SetBackground(bg Background) error {
 	}
 	r.background = bg
 	r.cfg.Profile.Background = bg
+	r.standby.Store(bg == BackgroundStandby)
 	table := r.table
 	r.mu.Unlock()
 	// the fetch loop may be in a long pause of the state that is left
@@ -1189,11 +1193,15 @@ func (r *Runtime) SetBackground(bg Background) error {
 	var victims []*session.Established
 	if table != nil && bg != BackgroundForeground {
 		for _, est := range table.Sessions() {
+			if bg == BackgroundStandby && standbyKeeps(est) {
+				continue
+			}
 			if est != keep && liveSession(est) {
 				victims = append(victims, est)
 			}
 		}
 	}
+	r.applyStandbyKeepalive(bg == BackgroundStandby)
 	if bg == BackgroundForeground {
 		// Back in front: what lives stays, but a phone that slept for minutes has sessions whose
 		// path died unseen. Each one is asked at once, so that a dead one is found in a second or
@@ -1228,6 +1236,28 @@ func (r *Runtime) SetBackground(bg Background) error {
 		Closed:     closed,
 	})
 	return nil
+}
+
+// standbyKeeps says whether standby leaves a session alone: one to a mailbox relay (the long poll
+// of the node rides on it) or one that carries a call.
+func standbyKeeps(est *session.Established) bool {
+	if !liveSession(est) {
+		return false
+	}
+	return (est.Peer != nil && est.Peer.Flags&objects.FlagMailbox != 0) || est.Session.CarriesCall()
+}
+
+// applyStandbyKeepalive puts every live session on the background keepalive, or takes it off.
+func (r *Runtime) applyStandbyKeepalive(on bool) {
+	r.liveMu.Lock()
+	live := make([]*mux.Session, 0, len(r.live))
+	for s := range r.live {
+		live = append(live, s)
+	}
+	r.liveMu.Unlock()
+	for _, s := range live {
+		s.SetBackgroundKeepalive(on)
+	}
 }
 
 // limitedKeep picks the one session limited mode may keep: a mailbox relay first, then a relay

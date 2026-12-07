@@ -20,13 +20,15 @@ cd "$here/app/src"
   main/java/org/echofog/android/PhraseProblem.java \
   main/java/org/echofog/android/PhraseQuiz.java \
   main/java/org/echofog/android/Sealing.java \
-  main/java/org/echofog/android/LinkSteps.java \
+  main/java/org/echofog/android/LinkSteps.java main/java/org/echofog/android/LinkOwner.java \
   main/java/org/echofog/android/Assets.java \
   main/java/org/echofog/android/AvatarPick.java \
   main/java/org/echofog/android/VoiceGate.java \
   main/java/org/echofog/android/CoreLifecycle.java \
   main/java/org/echofog/android/CoreState.java \
   main/java/org/echofog/android/Alerts.java \
+  main/java/org/echofog/android/ChatNotices.java \
+  main/java/org/echofog/android/NoticeQueue.java \
   main/java/org/echofog/android/FetchRun.java \
   main/java/org/echofog/android/ConnectionChoice.java \
   main/java/org/echofog/android/SealedBlob.java \

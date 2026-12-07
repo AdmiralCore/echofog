@@ -1,6 +1,8 @@
 package relay
 
 import (
+	"net/netip"
+
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
@@ -12,6 +14,8 @@ type Candidate struct {
 	Flags  uint32   // card flags (registries.md §11)
 	// Connected: A holds a live session with this node. A circuit needs one: CONNECT travels on it.
 	Connected bool
+	// Wide are the /16 (IPv6 /24) networks of its addresses, when known (see ChooseAvoid).
+	Wide []netip.Prefix
 }
 
 // Choose returns the relays A should try, in order (T6.1 step 4).
@@ -26,15 +30,32 @@ type Candidate struct {
 // The result is a list, not one pick: a refusal is uniform (services.md §6.3) and tells A nothing
 // about which relay B uses, so A tries the next one.
 func Choose(cands []Candidate, common, exclude map[[32]byte]struct{}, rnd func(n int) int) []Candidate {
+	kept := make([]Candidate, 0, len(cands))
+	for _, c := range cands {
+		if !IsDead(exclude, c.Node, c.Device) {
+			kept = append(kept, c)
+		}
+	}
+	return ChooseAvoid(kept, common, nil, nil, rnd)
+}
+
+// ChooseAvoid is Choose after a relay died. The relays in one of the avoid networks (the /16 of the
+// dead one) come after all the others, and the dead ones themselves (by node or device ID) after
+// those. Nothing is dropped for it: with no other relay left, the same one, restarted, or one of
+// its network is better than none.
+func ChooseAvoid(cands []Candidate, common, dead map[[32]byte]struct{}, avoid []netip.Prefix, rnd func(n int) int) []Candidate {
+	var late, last []Candidate
 	var first, rest []Candidate
 	for _, c := range cands {
 		if c.Flags&objects.FlagRelay == 0 || !c.Connected {
 			continue
 		}
-		if _, no := exclude[c.Node]; no {
+		if IsDead(dead, c.Node, c.Device) {
+			last = append(last, c)
 			continue
 		}
-		if _, no := exclude[c.Device]; no {
+		if inAny(c.Wide, avoid) {
+			late = append(late, c)
 			continue
 		}
 		_, byNode := common[c.Node]
@@ -47,7 +68,27 @@ func Choose(cands []Candidate, common, exclude map[[32]byte]struct{}, rnd func(n
 	}
 	shuffle(first, rnd)
 	shuffle(rest, rnd)
-	return append(first, rest...)
+	shuffle(late, rnd)
+	shuffle(last, rnd)
+	return append(append(append(first, rest...), late...), last...)
+}
+
+// IsDead says one of the IDs of a relay is in the set.
+func IsDead(dead map[[32]byte]struct{}, node, device [32]byte) bool {
+	_, byNode := dead[node]
+	_, byDev := dead[device]
+	return byNode || byDev
+}
+
+func inAny(have, avoid []netip.Prefix) bool {
+	for _, h := range have {
+		for _, a := range avoid {
+			if h == a {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func shuffle(s []Candidate, rnd func(n int) int) {

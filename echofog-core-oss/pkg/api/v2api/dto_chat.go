@@ -472,6 +472,8 @@ type IncomingCall struct {
 	From        string `json:"from"`      // the node ID of the caller
 	Timestamp   int64  `json:"timestamp"` // when the invitation was written, ms
 	Missed      bool   `json:"missed"`
+	// Elsewhere: another device of the account answered or refused this call, stop ringing.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 }
 
 // MessageStateDTO: a message of ours was handed on ("sent"), confirmed by the recipient

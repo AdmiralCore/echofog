@@ -66,6 +66,7 @@ type peer struct {
 	delivered map[[16]byte]int
 	ctrl      []*chatpb.Control
 	evMu      sync.Mutex // the event callbacks run on the goroutines of other peers
+	sibs      []*peer    // other devices of the same account (owndev_test.go)
 }
 
 func newWorld(t *testing.T) *world {
@@ -190,7 +191,7 @@ func (d *dirFake) Resolve(ctx context.Context, node [32]byte) (*dht.Resolved, er
 	w.mu.Lock()
 	more := w.more[node]
 	w.mu.Unlock()
-	for _, o := range more {
+	for _, o := range append(append([]*peer(nil), more...), p.sibs...) {
 		pks = append(pks, o.prekeys())
 	}
 	return &dht.Resolved{Devices: p.dl, Prekeys: pks}, nil

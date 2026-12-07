@@ -10,6 +10,7 @@
   let rows = [];
   let text = '';
   let code = '';
+  let password = '';
   let busy = false;
   let error = '';
   let notice = '';
@@ -35,13 +36,16 @@
     error = notice = '';
     busy = true;
     try {
-      await App.LinkDeviceConfirm(yes);
+      // the phone has no app password; the desktop asks it again for a yes
+      await App.LinkDeviceConfirm(yes, password);
       notice = yes ? $t('devices.done') : $t('devices.cancelled');
-      text = code = '';
+      text = code = password = '';
       await load();
     } catch (e) {
       // A failed send keeps the invitation: the same code can be confirmed again.
-      error = $t('devices.failed', { text: errText(e) });
+      error = /wrong app password|Неверный пароль приложения/i.test(errText(e))
+        ? $t('remember.wrongPassword')
+        : $t('devices.failed', { text: errText(e) });
     } finally {
       busy = false;
     }
@@ -77,8 +81,12 @@
     <p>{$t('devices.compare')}</p>
     <p class="code"><strong>{code}</strong></p>
     <p class="small error">{$t('devices.warn')}</p>
+    {#if !onPhone()}
+      <label class="small" for="link-password">{$t('devices.password')}</label>
+      <input id="link-password" type="password" autocomplete="current-password" bind:value={password} disabled={busy} />
+    {/if}
     <div class="row">
-      <button class="primary" on:click={() => decide(true)} disabled={busy}>{$t('devices.yes')}</button>
+      <button class="primary" on:click={() => decide(true)} disabled={busy || (!onPhone() && !password)}>{$t('devices.yes')}</button>
       <button on:click={() => decide(false)} disabled={busy}>{$t('devices.no')}</button>
     </div>
   {/if}

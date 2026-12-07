@@ -257,7 +257,7 @@ func (b *GroupBook) markEnded(id, reason string) {
 	defer b.mu.Unlock()
 	b.load()
 	r, ok := b.recs[id]
-	if !ok || r.Ended != "" {
+	if !ok || r.Ended != "" || r.Added && reason == "refused" {
 		return
 	}
 	r.Ended = reason
@@ -471,16 +471,24 @@ func inviteCandidates(text string) []string {
 	}
 	// the link may be wrapped over several words and followed by words that look like its data: the
 	// longest reading that parses is taken, so the readings go from the longest to the first word
-	n := 1
-	for n < len(fields) && isBase64URL(fields[n]) {
+	// a reading longer than a link and the address of a join page cannot parse, so the words stop there; the
+	// readings are slices of one string, so their cost grows with the text and not with its square
+	n, size := 1, len(fields[0])
+	for n < len(fields) && size+len(fields[n]) <= maxInviteLink+maxWebHead && isBase64URL(fields[n]) {
+		size += len(fields[n])
 		n++
 	}
+	whole := strings.Join(fields[:n], "")
 	var out []string
 	for k := n; k >= 1; k-- {
-		out = append(out, unwebInvite(strings.Join(fields[:k], "")))
+		out = append(out, unwebInvite(whole[:size]))
+		size -= len(fields[k-1])
 	}
 	return out
 }
+
+// maxWebHead is room for what the web form of a link adds before the data: https, a host name and the path.
+const maxWebHead = 512
 
 func isBase64URL(s string) bool {
 	for _, r := range s {
