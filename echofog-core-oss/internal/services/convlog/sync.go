@@ -87,7 +87,7 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 			bc := l.bc(c.ID)
 			meta, tips := l.loadMeta(bc, c), l.tips(bc)
 			same := bytes.Equal(digestOf(meta, tips), it.Digest)
-			want := wantOf(c, meta, tips)
+			want := wantOf(c, meta, tips, meta.bareFloors())
 			l.mu.Unlock()
 			if !same {
 				out = append(out, want)
@@ -132,7 +132,8 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 		// more pages, or an event just taken names one we lack. A page that held nothing we could
 		// take would only come again.
 		if progressed && (x.Events.GetMore() || hasGaps(tips)) {
-			want = wantOf(c, meta, tips)
+			// the next page goes on from what is held: asking again from below a tombstone would only repeat the page
+			want = wantOf(c, meta, tips, nil)
 		}
 		l.mu.Unlock()
 		if want != nil {
@@ -148,17 +149,18 @@ func (l *Log) Want(c Conv) *Sync {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	return wantOf(c, l.loadMeta(bc, c), l.tips(bc))
+	meta := l.loadMeta(bc, c)
+	return wantOf(c, meta, l.tips(bc), meta.bareFloors())
 }
 
-func wantOf(c Conv, meta *Meta, tips map[string]*authorTips) *Sync {
+func wantOf(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64) *Sync {
 	w := &Want{Conv: append([]byte(nil), c.ID[:]...)}
 	for _, author := range authorsOf(meta, tips) {
 		b, err := hex.DecodeString(author)
 		if err != nil {
 			continue
 		}
-		have := &Have{Author: b, Seq: meta.VV[author], State: tips[author].state()}
+		have := &Have{Author: b, Seq: haveSeq(meta, floors, author), State: tips[author].state()}
 		var gaps []chainHash
 		if t := tips[author]; t != nil {
 			gaps = t.gaps
@@ -350,11 +352,12 @@ func (l *Log) Behind(c Conv, have []*Have) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	meta := l.loadMeta(l.bc(c.ID), c)
+	floors := meta.bareFloors()
 	for _, h := range have {
 		if len(h.GetAuthor()) != len(types.PeerID{}) {
 			continue
 		}
-		if meta.VV[hex.EncodeToString(h.GetAuthor())] < h.GetSeq() {
+		if haveSeq(meta, floors, hex.EncodeToString(h.GetAuthor())) < h.GetSeq() {
 			return true
 		}
 	}
