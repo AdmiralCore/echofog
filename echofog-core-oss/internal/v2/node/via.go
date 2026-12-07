@@ -22,12 +22,8 @@ func (r *Runtime) viaNow(peer DeviceID, est *session.Established) string {
 	if est.Session != nil {
 		if id, k, ok := est.Session.ActivePath(); ok {
 			kind = k
-			if c, ok := est.Session.CarrierOfPath(id); ok {
-				if ra, ok := c.(interface{ RemoteAddr() net.Addr }); ok && ra.RemoteAddr() != nil {
-					if p, err := netip.ParseAddrPort(ra.RemoteAddr().String()); err == nil {
-						at = p.Addr()
-					}
-				}
+			if a := pathAddr(est.Session, id); a.IsValid() {
+				at = a
 			}
 		}
 	}
@@ -38,6 +34,23 @@ func (r *Runtime) viaNow(peer DeviceID, est *session.Established) string {
 		return ViaLAN
 	}
 	return ViaDirect
+}
+
+// pathAddr is the address of the far end of a path, or the zero value when its carrier names none.
+func pathAddr(s *mux.Session, id uint64) netip.Addr {
+	c, ok := s.CarrierOfPath(id)
+	if !ok {
+		return netip.Addr{}
+	}
+	ra, ok := c.(interface{ RemoteAddr() net.Addr })
+	if !ok || ra.RemoteAddr() == nil {
+		return netip.Addr{}
+	}
+	p, err := netip.ParseAddrPort(ra.RemoteAddr().String())
+	if err != nil {
+		return netip.Addr{}
+	}
+	return p.Addr()
 }
 
 // noteOwnNetworks keeps the prefixes of the marked networks for onOwnNetwork; it runs after every tick.
@@ -57,6 +70,11 @@ func (l *LAN) noteOwnNetworks() {
 func (l *LAN) onOwnNetwork(peer DeviceID, at netip.Addr) bool {
 	l.nearMu.Lock()
 	defer l.nearMu.Unlock()
+	return l.ownAddrLocked(peer, at)
+}
+
+// ownAddrLocked is onOwnNetwork with nearMu held.
+func (l *LAN) ownAddrLocked(peer DeviceID, at netip.Addr) bool {
 	if l.near[peer] == nil || !at.IsValid() {
 		return false
 	}

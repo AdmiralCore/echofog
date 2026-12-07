@@ -100,27 +100,36 @@ func sameSession(t *testing.T, a, b *ordinaryPC, sid [16]byte, when string) {
 // over it and both send on that path; when the network goes, they are back on the relay with the session unbroken.
 func TestLANPathJoinsASessionThroughARelayAndLeavesIt(t *testing.T) {
 	var toA, toB inbox
-	a, b := newPC(t, false, toA.config), newPC(t, false, toB.config)
+	a, b := newPC(t, false, toA.config, asBuilt), newPC(t, false, toB.config, asBuilt) // path-migration, as the app
 	a.dialer.target, a.dialer.from = b.queue, netip.MustParseAddr("192.168.7.10")
 	b.dialer.target, b.dialer.from = a.queue, netip.MustParseAddr("192.168.7.20")
 	a.marked.Store(true)
 	b.marked.Store(true)
+	// the search runs from the start, as in the app: the cards of the two carry the LAN key when they meet
+	a.apart.Store(true)
+	b.apart.Store(true)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "both cards carry the LAN key", func() bool { return a.lanMask(t) && b.lanMask(t) })
 	talkingOverRelay(t, a, b)
 	letter(t, a, b, "relay")
 	waitFor(t, 20*time.Second, "the letter through the relay", toB.has("relay"))
 	_, sidA := via(a, b)
 	_, sidB := via(b, a)
 
-	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
-	a.startLAN(t, seg, b, "192.168.7.10", 1)
-	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	if len(a.dialer.hosts())+len(b.dialer.hosts()) != 0 {
+		t.Fatal("dialed before the two were found")
+	}
+	a.apart.Store(false) // found now
+	b.apart.Store(false)
 	onLAN := func() bool {
 		va, _ := via(a, b)
 		vb, _ := via(b, a)
 		return va == node.ViaLAN && vb == node.ViaLAN
 	}
 	// discovery takes the first beacons; the move itself is a matter of seconds
-	waitFor(t, 20*time.Second, "both send over the local network", onLAN)
+	waitFor(t, 45*time.Second, "both send over the local network", onLAN)
 	sameSession(t, a, b, sidA, "moving to the network")
 	sameSession(t, b, a, sidB, "moving to the network")
 	letter(t, a, b, "over the network")
@@ -148,7 +157,7 @@ func TestLANPathJoinsASessionThroughARelayAndLeavesIt(t *testing.T) {
 
 // With "relay only" chosen, a contact remembered on the network gets no path over it.
 func TestLANAddsNoPathToASessionWithRelayOnly(t *testing.T) {
-	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a, b := newPC(t, false, asBuilt), newPC(t, false, asBuilt)
 	a.dialer.target, a.dialer.from = b.queue, netip.MustParseAddr("192.168.7.10")
 	a.marked.Store(true)
 	b.marked.Store(true)

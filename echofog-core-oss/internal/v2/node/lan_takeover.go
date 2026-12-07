@@ -4,12 +4,15 @@ import (
 	"context"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/lan"
+	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
-// The beacons dial a contact when it appears, and again only with a later beacon. A contact that was
-// then reached through the internet is left on that way; when the way dies, the LAN has to take over
-// at once, not half a minute later.
+// The beacons dial a contact when it appears, and again only with a later beacon. The watcher does the rest: a contact
+// reached through the internet or a relay gets a path over the local network in the same session, which then carries
+// what is sent (auto-lan.md §5.4); a contact that no way carries to any more is dialed at once, not half a minute later.
 
 const (
 	lanWatchEvery = time.Second
@@ -22,6 +25,7 @@ const (
 type lanNear struct {
 	ev    lan.Event // the last answer that named where to dial
 	lost  time.Time // since when no way carries to the device; zero: one does
+	aside time.Time // since when the session sends past the local network with no path over it; zero: it does not
 	next  time.Time
 	pause time.Duration
 	dials bool // a dial of the watcher is under way
@@ -47,7 +51,13 @@ func (l *LAN) note(ev lan.Event) {
 	}
 }
 
-// takeOver dials the devices on this network that no way carries to any more.
+// lanTry is a dial the watcher owes: a path for the session est, or a new session when est is nil.
+type lanTry struct {
+	ev  lan.Event
+	est *session.Established
+}
+
+// takeOver keeps the sessions with the devices on this network on it, and dials the ones no way carries to.
 func (l *LAN) takeOver(ctx context.Context, allowed func() bool) {
 	t := time.NewTicker(lanWatchEvery)
 	defer t.Stop()
@@ -56,12 +66,16 @@ func (l *LAN) takeOver(ctx context.Context, allowed func() bool) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			for _, ev := range l.due(now) {
+			for _, try := range l.due(now, allowed) {
 				go func() {
-					l.r.lanDial(ctx, ev, allowed)
+					if try.est == nil {
+						l.r.lanDial(ctx, try.ev, allowed)
+					} else {
+						l.r.lanAddPath(ctx, try.ev, try.est, allowed)
+					}
 					l.nearMu.Lock()
 					defer l.nearMu.Unlock()
-					if n := l.near[DeviceID(ev.Device)]; n != nil {
+					if n := l.near[DeviceID(try.ev.Device)]; n != nil {
 						n.dials = false
 					}
 				}()
@@ -70,20 +84,50 @@ func (l *LAN) takeOver(ctx context.Context, allowed func() bool) {
 	}
 }
 
-// due picks the devices to dial now and sets the time of the next try of each.
-func (l *LAN) due(now time.Time) (out []lan.Event) {
+// due moves the sessions onto the paths they have over this network, picks the devices to dial now and sets the time of
+// the next try of each. The switch and the modes are asked before the lock: the settings are the application's.
+func (l *LAN) due(now time.Time, allowed func() bool) (out []lanTry) {
+	may := allowed()
 	l.nearMu.Lock()
 	defer l.nearMu.Unlock()
 	for d, n := range l.near {
+		var try lanTry
+		var since time.Time
 		if l.r.hasPath(d) {
-			n.lost, n.next, n.pause = time.Time{}, time.Time{}, 0
-			continue
-		}
-		if n.lost.IsZero() {
-			n.lost = now
+			n.lost = time.Time{}
+			est := l.r.liveMainSession(d)
+			if est == nil || est.Session == nil {
+				continue
+			}
+			if l.sendsOnLANLocked(d, est.Session) {
+				n.aside, n.next, n.pause = time.Time{}, time.Time{}, 0
+				continue
+			}
+			if !may {
+				continue
+			}
+			if id, ok := l.lanPathLocked(d, est.Session); ok {
+				// one that is not proven yet, or is failing, is waited for: the mux decides when it carries
+				est.Session.PreferPath(id)
+				n.aside = time.Time{}
+				continue
+			}
+			if !est.HasFeature(frame.FeaturePathMigration) || l.r.cfg.Profile.LowPower {
+				continue
+			}
+			if n.aside.IsZero() {
+				n.aside = now
+			}
+			try.est, since = est, n.aside
+		} else {
+			n.aside = time.Time{}
+			if n.lost.IsZero() {
+				n.lost = now
+			}
+			since = n.lost
 		}
 		self := l.r.cfg.Device.ID()
-		if string(self[:]) > string(d[:]) && now.Sub(n.lost) < lanHigherWait {
+		if string(self[:]) > string(d[:]) && now.Sub(since) < lanHigherWait {
 			continue
 		}
 		if n.dials || now.Before(n.next) {
@@ -91,9 +135,26 @@ func (l *LAN) due(now time.Time) (out []lan.Event) {
 		}
 		n.pause = min(max(2*n.pause, lanRetryFirst), lanRetryMost)
 		n.next, n.dials = now.Add(n.pause), true
-		out = append(out, n.ev)
+		try.ev = n.ev
+		out = append(out, try)
 	}
 	return out
+}
+
+// sendsOnLANLocked says whether the path in use goes over a marked network. nearMu is held.
+func (l *LAN) sendsOnLANLocked(d DeviceID, s *mux.Session) bool {
+	id, kind, ok := s.ActivePath()
+	return ok && kind == mux.PathDirect && l.ownAddrLocked(d, pathAddr(s, id))
+}
+
+// lanPathLocked is a direct path of the session over a marked network. nearMu is held.
+func (l *LAN) lanPathLocked(d DeviceID, s *mux.Session) (uint64, bool) {
+	for _, id := range s.PathsOfKind(mux.PathDirect) {
+		if l.ownAddrLocked(d, pathAddr(s, id)) {
+			return id, true
+		}
+	}
+	return 0, false
 }
 
 // hasPath says whether a session of the main identity to the device carries now.

@@ -24,8 +24,7 @@ are bounded (§7.3).
 
 Non-goals: hiding from the link itself that *some* EchoFog-like UDP traffic exists (§6.3); working through Wi-Fi client
 isolation or a segment that drops multicast (§9); phones (platforms.md: multicast needs a lock on Android; not built into
-mobile cores); Bluetooth or any non-IP link (AUTO-4); moving a session that already runs over the internet onto the
-local path (the "nearby" mark is shown, nothing is re-dialed); marketing claims beyond §11.
+mobile cores); Bluetooth or any non-IP link (AUTO-4); marketing claims beyond §11.
 
 ## 2. Terms
 
@@ -202,6 +201,17 @@ A node whose cards name no listener (an ordinary client) can still be reached on
   masking key from the contact's card;
 - who is admitted does not change: the node answers as it does over a relay;
 - with a relay-only route there is no `lan_mask`, no listener and no dial: the feature is hard off.
+
+### 5.4 A session that already runs another way
+
+While a contact device is nearby and the node's session with it sends over the internet or through a relay, the node
+MUST bind one more path of that same session over the local address (PATH_BIND, wire.md §8.2; the stored card, only the
+endpoint replaced, as in §5.2) and send on it once it is proven (wire.md §8.6). The earlier paths stay as standby ones.
+Nothing new goes on the wire. The device with the higher ID leaves the dial to the other one for 5 s; retries back off
+from 2 s to 30 s. When the local path fails, the session falls back to another of its paths (wire.md §8.3): the session,
+its call and its stream are not broken; streams opened on the failed path are reset as on any path failure. Streams
+already open on an earlier path stay there. None of this happens where the feature is off (§8), in particular with
+"relay only" and in the anonymous mode, nor for a session without `path-migration`, nor under `low_power`.
 
 ## 6. What an observer sees
 
