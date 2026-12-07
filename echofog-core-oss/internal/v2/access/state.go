@@ -65,6 +65,8 @@ type invitationRecord struct {
 	Standing bool
 	// Space marks the invitation a space link carries: who comes by it is no stranger to count.
 	Space bool
+	// Name marks the standing invitation published under a user name (names.md §3).
+	Name bool
 }
 
 // personalRecord is one contact's personal pass (handshake.md §5).
@@ -141,6 +143,9 @@ func encodeInvitation(r *invitationRecord) []byte {
 	if r.Space {
 		flags |= 4
 	}
+	if r.Name {
+		flags |= 8
+	}
 	out = append(out, flags)
 	out = append(out, r.Node[:]...)
 	out = append(out, r.Device[:]...)
@@ -169,7 +174,7 @@ func decodeInvitation(b []byte) (*invitationRecord, error) {
 	r.MaxEntries = d.u32()
 	r.Entries = d.u32()
 	flags := d.u8()
-	r.Revoked, r.Standing, r.Space = flags&1 != 0, flags&2 != 0, flags&4 != 0
+	r.Revoked, r.Standing, r.Space, r.Name = flags&1 != 0, flags&2 != 0, flags&4 != 0, flags&8 != 0
 	copy(r.Node[:], d.n(32))
 	copy(r.Device[:], d.n(32))
 	card, ok := d.bytes(maxInvitationCard)

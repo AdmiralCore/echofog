@@ -91,6 +91,14 @@ func (m *Manager) mintAddresslessLocked(ctx context.Context, linkTTL, accessTTL 
 // when there is none that stays valid for StandingRenewBefore (drafts/reach-card.md §3). The old one
 // stays valid to its own end. Asking again returns the same link.
 func (m *Manager) StandingInvite(ctx context.Context) (Info, error) {
+	return m.standingInvite(ctx, false)
+}
+
+// NameInvite is the invitation published under the user name: made and renewed as the standing one,
+// and apart from it, so that either can be revoked alone (names.md §3).
+func (m *Manager) NameInvite(ctx context.Context) (Info, error) { return m.standingInvite(ctx, true) }
+
+func (m *Manager) standingInvite(ctx context.Context, name bool) (Info, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -102,7 +110,7 @@ func (m *Manager) StandingInvite(ctx context.Context) (Info, error) {
 	now := m.clk.Now()
 	var best *invitationRecord
 	for _, r := range m.invitations {
-		if !r.Standing || !invitationActive(r, now) || r.LinkExpires-unix(now) < int64(StandingRenewBefore/time.Second) {
+		if !r.Standing || r.Name != name || !invitationActive(r, now) || r.LinkExpires-unix(now) < int64(StandingRenewBefore/time.Second) {
 			continue
 		}
 		if best == nil || r.LinkExpires > best.LinkExpires {
@@ -114,12 +122,25 @@ func (m *Manager) StandingInvite(ctx context.Context) (Info, error) {
 		if best, err = m.mintAddresslessLocked(ctx, m.linkTTL, m.accessTTL, StandingEntries, true); err != nil {
 			return Info{}, err
 		}
+		if name {
+			next := *best
+			next.Name = true
+			if err := m.saveInvitation(&next); err != nil {
+				return Info{}, fmt.Errorf("%w: save invitation: %v", ErrState, err)
+			}
+			*best = next
+		}
 	}
 	return m.infoInvitationLocked(best, now), nil
 }
 
 // RevokeStanding revokes every standing contact invitation. Contacts keep their personal passes.
-func (m *Manager) RevokeStanding(ctx context.Context) error {
+func (m *Manager) RevokeStanding(ctx context.Context) error { return m.revokeStanding(false) }
+
+// RevokeNameInvites revokes every invitation made by NameInvite.
+func (m *Manager) RevokeNameInvites(ctx context.Context) error { return m.revokeStanding(true) }
+
+func (m *Manager) revokeStanding(name bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -127,7 +148,7 @@ func (m *Manager) RevokeStanding(ctx context.Context) error {
 	}
 	var list []*invitationRecord
 	for _, r := range m.invitations {
-		if r.Standing && !r.Revoked {
+		if r.Standing && r.Name == name && !r.Revoked {
 			list = append(list, r)
 		}
 	}
