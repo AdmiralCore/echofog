@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 
 	"google.golang.org/protobuf/proto"
@@ -48,7 +49,7 @@ func (t *txn) applyProfile(e *Event, author string, rights Rights) error {
 	if proto.Unmarshal(e.Body, &b) != nil || !photoOK(b.Photo) {
 		return ErrBadBody
 	}
-	next := Profile{Photo: b.Photo, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	next := Profile{Photo: b.Photo, Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}}
 	if cur, ok := t.profile(); ok && !next.Reg.after(cur.Reg) {
 		return nil // an older picture: the newer one stays
 	}

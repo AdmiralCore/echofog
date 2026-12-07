@@ -60,7 +60,7 @@ func (t *txn) applyGroupLook(e *Event, id, author string, rights Rights) error {
 	if len(e.Body) > MaxGroupLookBody || proto.Unmarshal(e.Body, &b) != nil || !ValidGroupLook(b.Preset, b.Fid) {
 		return ErrBadBody
 	}
-	next := GroupLook{Preset: b.Preset, Fid: hex.EncodeToString(b.Fid), Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}, ID: id}
+	next := GroupLook{Preset: b.Preset, Fid: hex.EncodeToString(b.Fid), Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}, ID: id}
 	if raw, ok := t.read(groupLookKey(t.bc)); ok {
 		var cur GroupLook
 		if json.Unmarshal(raw, &cur) == nil && !next.supersedes(cur) {

@@ -3,6 +3,7 @@ package convlog
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -178,7 +179,7 @@ func (t *txn) applyAvatar(e *Event, author string) error {
 		return ErrBadAvatar
 	}
 	t.put(avaCountKey(t.bc, author), []byte(strconv.Itoa(n+1)))
-	next := avaRec{Img: append([]byte(nil), img...), Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	next := avaRec{Img: append([]byte(nil), img...), Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}}
 	if raw, ok := t.read(avaPoseKey(t.bc, author, slot)); ok {
 		var cur avaRec
 		if json.Unmarshal(raw, &cur) == nil && !next.Reg.after(cur.Reg) {

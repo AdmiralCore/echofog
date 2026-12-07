@@ -87,7 +87,7 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 			bc := l.bc(c.ID)
 			meta, tips := l.loadMeta(bc, c), l.tips(bc)
 			same := bytes.Equal(digestOf(meta, tips), it.Digest)
-			want := wantOf(c, meta, tips)
+			want := wantOf(c, meta, tips, meta.bareFloors())
 			l.mu.Unlock()
 			if !same {
 				out = append(out, want)
@@ -132,7 +132,8 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 		// more pages, or an event just taken names one we lack. A page that held nothing we could
 		// take would only come again.
 		if progressed && (x.Events.GetMore() || hasGaps(tips)) {
-			want = wantOf(c, meta, tips)
+			// the next page goes on from what is held: asking again from below a tombstone would only repeat the page
+			want = wantOf(c, meta, tips, nil)
 		}
 		l.mu.Unlock()
 		if want != nil {
@@ -148,19 +149,22 @@ func (l *Log) Want(c Conv) *Sync {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	return wantOf(c, l.loadMeta(bc, c), l.tips(bc))
+	meta := l.loadMeta(bc, c)
+	return wantOf(c, meta, l.tips(bc), meta.bareFloors())
 }
 
-func wantOf(c Conv, meta *Meta, tips map[string]*authorTips) *Sync {
+func wantOf(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64) *Sync {
 	w := &Want{Conv: append([]byte(nil), c.ID[:]...)}
-	for _, author := range authorsOf(meta, tips) {
+	for _, writer := range authorsOf(meta, tips) {
+		author, lane := splitWriter(writer)
 		b, err := hex.DecodeString(author)
-		if err != nil {
+		l, err2 := hex.DecodeString(lane)
+		if err != nil || err2 != nil {
 			continue
 		}
-		have := &Have{Author: b, Seq: meta.VV[author], State: tips[author].state()}
+		have := &Have{Author: b, Lane: l, Seq: haveSeq(meta, floors, writer), State: tips[writer].state()}
 		var gaps []chainHash
-		if t := tips[author]; t != nil {
+		if t := tips[writer]; t != nil {
 			gaps = t.gaps
 		}
 		for _, h := range gaps {
@@ -180,7 +184,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 	states := map[string][]byte{}
 	var missing []chainHash
 	for _, h := range have {
-		a := hex.EncodeToString(h.GetAuthor())
+		a := hex.EncodeToString(h.GetAuthor()) + hex.EncodeToString(h.GetLane())
 		theirs[a], states[a] = h.GetSeq(), h.GetState()
 		for i, m := range h.GetMissing() {
 			if i < maxMissing && len(m) == hashLen {
@@ -234,7 +238,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		if entries, err := l.st.FindValues(memberPrefix(bc), 0); err == nil {
 			for _, en := range entries {
 				e, _, err := Decode(en.Value)
-				if err != nil || e.Seq <= theirs[peerHex(AuthorID(e))] {
+				if err != nil || e.Seq <= theirs[writerOf(e)] {
 					continue
 				}
 				if !add(en.Value) {
@@ -304,7 +308,7 @@ func (l *Log) answerTips(bc string, tips map[string]*authorTips, theirs map[stri
 		raw, e, fork := l.eventByHash(bc, h)
 		l.mu.Unlock()
 		// one above the asker's number, in its own place, goes with its number
-		if raw == nil || sent[string(raw)] || (!fork && e.Seq > theirs[peerHex(AuthorID(e))]) {
+		if raw == nil || sent[string(raw)] || (!fork && e.Seq > theirs[writerOf(e)]) {
 			return true
 		}
 		sent[string(raw)] = true
@@ -337,8 +341,11 @@ func (l *Log) Announce(c Conv, authors []types.PeerID) *Sync {
 	meta := l.loadMeta(l.bc(c.ID), c)
 	ih := &IHave{Conv: append([]byte(nil), c.ID[:]...)}
 	for _, a := range authors {
-		if seq := meta.Max[peerHex(a)]; seq > 0 {
-			ih.Have = append(ih.Have, &Have{Author: append([]byte(nil), a[:]...), Seq: seq})
+		for _, w := range meta.writers(a) {
+			_, lane := splitWriter(w)
+			if raw, err := hex.DecodeString(lane); err == nil && meta.Max[w] > 0 {
+				ih.Have = append(ih.Have, &Have{Author: append([]byte(nil), a[:]...), Lane: raw, Seq: meta.Max[w]})
+			}
 		}
 	}
 	return &Sync{M: &Sync_Ihave{Ihave: ih}}
@@ -350,11 +357,12 @@ func (l *Log) Behind(c Conv, have []*Have) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	meta := l.loadMeta(l.bc(c.ID), c)
+	floors := meta.bareFloors()
 	for _, h := range have {
 		if len(h.GetAuthor()) != len(types.PeerID{}) {
 			continue
 		}
-		if meta.VV[hex.EncodeToString(h.GetAuthor())] < h.GetSeq() {
+		if haveSeq(meta, floors, hex.EncodeToString(h.GetAuthor())+hex.EncodeToString(h.GetLane())) < h.GetSeq() {
 			return true
 		}
 	}
@@ -375,7 +383,7 @@ func (l *Log) News(c Conv, raw []byte) *Sync {
 	ih := &IHave{Conv: append([]byte(nil), c.ID[:]...), Event: h[:]}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if t := l.tips(l.bc(c.ID))[peerHex(AuthorID(e))]; t != nil {
+	if t := l.tips(l.bc(c.ID))[writerOf(e)]; t != nil {
 		for _, x := range t.heads {
 			if len(ih.Heads) == MaxAnnouncedHeads {
 				break

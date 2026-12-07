@@ -15,6 +15,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	coreNode "github.com/echofog/echofog-core/pkg/node"
 )
 
@@ -174,6 +175,10 @@ func (n *NodeApi) SeedLinked(pk *app.LinkPackage) error {
 		return err
 	}
 	if err := st.Store(v2node.PublishNamespace).Put([]byte(v2node.DeviceListKey), pk.List); err != nil {
+		return err
+	}
+	// a linked device never writes in lane 0, whatever its list says later (services.md §10.1)
+	if err := st.Store(v2api.DeviceLaneNS).Put([]byte(v2api.DeviceLaneKey), []byte{0}); err != nil {
 		return err
 	}
 	if len(pk.Copy) > 0 {

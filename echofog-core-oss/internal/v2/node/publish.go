@@ -112,8 +112,11 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 			}
 		}
 	}
-	raw, err := chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver)
+	raw, err := chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver, lastLane(kv))
 	if err != nil {
+		return nil, err
+	}
+	if err := keepLastLane(kv, raw, now); err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(raw, d.raw) {
@@ -223,7 +226,47 @@ func (r *Runtime) listed() bool {
 // chooseDeviceList is the list a device hands out given the newest list of its account it knows (nil: none): that list
 // itself while it holds the device and has time left, signed again with the same devices when it is about to end, and
 // otherwise (or when the device takes over as the primary one) a list that holds the device beside the others.
-func chooseDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
+// The primary device also numbers the lanes of the devices that have none (identity.NumberDeviceList); floor is the
+// highest number it has seen given out.
+func chooseDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool, floor uint32) ([]byte, error) {
+	raw, err := signedDeviceList(known, account, device, now, takeOver)
+	if err != nil {
+		return nil, err
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil || !identity.DeviceRole(dl, device.Public()).Primary {
+		return raw, nil
+	}
+	return account.NumberDeviceList(dl, device.Public(), floor, now)
+}
+
+// lastLaneKey keeps the highest lane number seen given out: a list that expired, and is signed anew, does not hold it.
+const lastLaneKey = "devices-last-lane"
+
+func lastLane(kv KV) uint32 {
+	if kv != nil {
+		if b, err := kv.Get([]byte(lastLaneKey)); err == nil && len(b) == 1 {
+			return uint32(b[0])
+		}
+	}
+	return 0
+}
+
+func keepLastLane(kv KV, raw []byte, now time.Time) error {
+	if kv == nil {
+		return nil
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return nil
+	}
+	if n := min(dl.Body.GetLastLane(), identity.MaxLane); n > lastLane(kv) {
+		return kv.Put([]byte(lastLaneKey), []byte{byte(n)})
+	}
+	return nil
+}
+
+func signedDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
 	if known != nil && known.Contains(device.Public()) && !takeOver {
 		if time.Unix(int64(known.Env.NotAfter), 0).Sub(now) >= deviceListRenewBefore {
 			return known.Env.Raw, nil
@@ -246,7 +289,7 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	raw, err := chooseDeviceList(known, account, device, now, false)
+	raw, err := chooseDeviceList(known, account, device, now, false, lastLane(kv))
 	if err != nil {
 		return nil, err
 	}
@@ -283,6 +326,16 @@ func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
 		return nil, err
 	}
 	raw, err := r.cfg.Account.IssueDeviceListFor(known, k, now, false)
+	var kv KV
+	if r.cfg.Store != nil {
+		kv = r.cfg.Store.Store(PublishNamespace)
+	}
+	if err == nil {
+		raw, err = r.numberLinked(raw, k, lastLane(kv), now)
+	}
+	if err == nil {
+		err = keepLastLane(kv, raw, now)
+	}
 	if err == nil && !bytes.Equal(raw, cur) {
 		if r.cfg.Store != nil {
 			err = r.cfg.Store.Store(PublishNamespace).Put([]byte(devicesKey), raw)
@@ -304,6 +357,26 @@ func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
 		cl.PublishNow()
 	}
 	return raw, nil
+}
+
+// numberLinked numbers the lanes of the list that adds a linked device with key k; a linking that gets no number is
+// refused (identity.ErrLanesExhausted).
+func (r *Runtime) numberLinked(raw []byte, k keys.AKey, floor uint32, now time.Time) ([]byte, error) {
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return nil, err
+	}
+	out, err := r.cfg.Account.NumberDeviceList(dl, r.cfg.Device.Public(), floor, now)
+	if err != nil {
+		return nil, err
+	}
+	if dl, err = objects.VerifyDeviceList(out, now); err != nil {
+		return nil, err
+	}
+	if identity.DeviceRole(dl, k).Lane == 0 {
+		return nil, identity.ErrLanesExhausted
+	}
+	return out, nil
 }
 
 // ErrNotPrimary refuses to link a device from one that is not the primary device of the account.

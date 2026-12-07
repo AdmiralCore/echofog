@@ -2,8 +2,9 @@ package convlog
 
 import "errors"
 
-// ErrReadOnlyDevice is a write refused because this device may only read: the account is open on another device that is the
-// primary one (MULTIDEVICE-1). Two devices that signed with the one account key would make two events of one (author, seq).
+// ErrReadOnlyDevice is a write refused because this device may only read: the account's device list does not hold it
+// (MULTIDEVICE-1). A listed device writes in its own lane (lane.go), so two of them make no two events of one
+// (author, lane, seq).
 var ErrReadOnlyDevice = errors.New("this device only reads: the account is open on another device")
 
 // SetWriteGuard sets the check every event of this account passes before it is written: a non-nil error refuses the write
