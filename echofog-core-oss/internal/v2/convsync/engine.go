@@ -59,6 +59,8 @@ type Directory interface {
 
 // Config configures an Engine.
 type Config struct {
+	// Jitter draws the pauses of silent members apart; nil: the pauses as they are.
+	Jitter func(time.Duration) time.Duration
 	// Pub is the account's Ed25519 public key; Sign signs with its private key.
 	Pub  [32]byte
 	Sign func([]byte) ([]byte, error)
@@ -115,12 +117,13 @@ type Engine struct {
 	passed  map[string]bool           // events already passed on, bounded
 	greeted map[[32]byte]time.Time    // the last comparison a session with the account started
 	news    newsState                 // announcements and the check of active groups
-	rounds  roundState                // the comparisons by the clock (rounds.go)
-	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
-	waiting []func()                  // letters that wait for a place there
-	stopped bool                      // Stop was called: nothing is checked or repeated
-	cardq   cardAsks                  // the questions to the neighbours for a card (cardask.go)
-	parked  parkedLetters             // letters that wait for the card of the anchor of their member (waiting.go)
+	jitter  func(time.Duration) time.Duration
+	rounds  roundState    // the comparisons by the clock (rounds.go)
+	aside   chan struct{} // bounds the letters being sent aside (letters.go)
+	waiting []func()      // letters that wait for a place there
+	stopped bool          // Stop was called: nothing is checked or repeated
+	cardq   cardAsks      // the questions to the neighbours for a card (cardask.go)
+	parked  parkedLetters // letters that wait for the card of the anchor of their member (waiting.go)
 }
 
 // New opens the log.
@@ -133,6 +136,7 @@ func New(cfg Config) (*Engine, error) {
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
 		greeted: map[[32]byte]time.Time{},
 		news:    newNewsState(),
+		jitter:  cfg.Jitter,
 		rounds:  newRoundState(),
 		aside:   make(chan struct{}, asideSends),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
