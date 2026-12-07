@@ -179,6 +179,8 @@ type MemberInbox struct {
 	Seen    store.KV
 	Now     func() time.Time
 	Handler MemberHandler
+	// Revoked is ServiceConfig.Revoked.
+	Revoked func(account, device [32]byte, carried uint64) bool
 	// Newer is the newest device list held of an account, nil when none.
 	Newer func(node [32]byte) *objects.DeviceList
 	// Control takes a control message of a letter; nil: none is taken.
