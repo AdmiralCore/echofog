@@ -57,6 +57,9 @@ as a copy is not sent on, and the log shows an event once however many ways it c
 contact; the log checks the signature and the chat id, so a copy can bring nothing the chat could not. Groups are not copied.
 Term: 24 hours.
 
+A device takes at most 200 copies at once and 20 a second after that. A copy over that is neither acknowledged nor
+dropped: it waits and is taken later.
+
 The list is there when the sender knows it: it names the contact's key, and a linked device may have no other way to it
 (a contact that is in no directory). The receiving node keeps it by its signature, only if it is the list of the node named,
 and takes it off the wire before the application sees the copy.

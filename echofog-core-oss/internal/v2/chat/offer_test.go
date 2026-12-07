@@ -226,7 +226,8 @@ func TestTheKeysOfADeviceAreTakenThoughItsAnchorsAreOlder(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := d.Resolve(WithDevice(context.Background(), b2.self.Device), b.self.Node)
-	if err != nil || len(res.Prekeys) != 1 || res.Prekeys[0].DeviceID != b2.self.Device {
+	// the asked device comes first; the others whose keys are held follow
+	if err != nil || len(res.Prekeys) == 0 || res.Prekeys[0].DeviceID != b2.self.Device {
 		t.Fatalf("the keys of the other device: %v", err)
 	}
 	if got, _ := d.Introduced(b.self.Node); got.Seq != 5 {

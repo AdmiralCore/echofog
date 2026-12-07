@@ -148,15 +148,15 @@ func (a *App) ownDevice(device [32]byte) bool {
 	return false
 }
 
-// takeOwn takes what another device of this account says. An error only for a copy that could not be written down:
-// it is to come again. Everything else that does not fit is dropped.
+// takeOwn takes what another device of this account says. An error only for a copy that could not be written down or
+// is over the rate: it is to come again. Everything else that does not fit is dropped.
 func (a *App) takeOwn(ctx context.Context, device [32]byte, pm *chatpb.PersonalMessageProto) error {
 	if !a.ownDevice(device) {
 		return nil
 	}
 	if strings.HasPrefix(pm.GetMetadata(), convsync.OwnCopyPrefix) {
 		if t, ok := a.cfg.Convs.(ownTaker); ok {
-			if _, err := t.TakeOwn(ctx, pm); errors.Is(err, convlog.ErrStore) {
+			if _, err := t.TakeOwn(ctx, pm); errors.Is(err, convlog.ErrStore) || errors.Is(err, convsync.ErrBusy) {
 				return err
 			}
 		}
