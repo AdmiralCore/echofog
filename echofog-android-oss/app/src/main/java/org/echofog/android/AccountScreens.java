@@ -222,7 +222,7 @@ final class AccountScreens {
         for (EditText field : fields) {
             field.addTextChangedListener(check);
         }
-        go.setOnClickListener(v -> seal(phrase, go, status));
+        go.setOnClickListener(v -> seal(phrase, false, go, status));
         button(R.string.quiz_again).setOnClickListener(v -> {
             if (!busy) {
                 showPhrase(phrase);
@@ -254,7 +254,7 @@ final class AccountScreens {
             status.setText(now.trim().isEmpty() ? "" : describe(problem));
             go.setEnabled(!busy && problem.kind == PhraseProblem.Kind.NONE);
         }));
-        go.setOnClickListener(v -> seal(typed.getText().toString(), go, status));
+        go.setOnClickListener(v -> seal(typed.getText().toString(), true, go, status));
         button(R.string.back).setOnClickListener(v -> back());
     }
 
@@ -514,8 +514,11 @@ final class AccountScreens {
         }
     }
 
-    /** Seals the phrase as the account, off the main thread: the keystore may take its time. */
-    private void seal(String phrase, Button go, TextView status) {
+    /**
+     * Seals the phrase as the account, off the main thread: the keystore may take its time. A typed phrase is of an
+     * account that already lives: its profile signs no device list of its own (it may take the account over).
+     */
+    private void seal(String phrase, boolean typed, Button go, TextView status) {
         if (busy || leaveIfMade()) {
             return;
         }
@@ -524,7 +527,11 @@ final class AccountScreens {
         String dir = CoreHost.dataDir(activity);
         attach(SEALING.start(command -> new Thread(command, "echofog-account").start(), () -> {
             try {
-                Mobile.createAccount(dir, phrase, new KeystoreSecretStore());
+                if (typed) {
+                    Mobile.restoreAccount(dir, phrase, new KeystoreSecretStore());
+                } else {
+                    Mobile.createAccount(dir, phrase, new KeystoreSecretStore());
+                }
                 return null;
             } catch (Exception e) {
                 return String.valueOf(e.getMessage()); // the binding's errors hold no phrase

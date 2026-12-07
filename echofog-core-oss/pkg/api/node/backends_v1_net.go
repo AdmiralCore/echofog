@@ -103,6 +103,10 @@ func (n *NodeApi) LinkDeviceConfirm(yes bool, code, password string) error {
 	return n.netDomain().LinkDeviceConfirm(yes, code, password)
 }
 
+func (n *NodeApi) TakeOverAccount(password string) error {
+	return n.netDomain().TakeOverAccount(password)
+}
+
 func (n *NodeApi) MakeDevicePrimary() error {
 	return n.netDomain().MakeDevicePrimary()
 }

@@ -25,6 +25,8 @@ type DeviceState struct {
 	Banner   string // the text of the banner; empty when ReadOnly is false
 	Revoked  bool   // this device was removed from the account (DEVICE-REVOKE-1)
 	Erase    bool   // and its profile is a copy made by a link: it is to be erased
+	// CanTakeOver: the person who lost the primary device may make this one it (1052)
+	CanTakeOver bool
 }
 
 // RevokedDeviceText is what a removed device shows.
@@ -55,7 +57,54 @@ func deviceStateOf(runtime any) DeviceState {
 	if rv, ok := runtime.(deviceRevoker); ok && rv.Revoked() {
 		st.Revoked, st.Erase, st.ReadOnly, st.Banner = true, rv.RevokedCopy(), true, RevokedDeviceText
 	}
+	if t, ok := runtime.(takeoverRuntime); ok {
+		st.CanTakeOver = t.CanTakeOver()
+	}
 	return st
+}
+
+// takeoverRuntime is the part of the runtime that takes the account over (1052).
+type takeoverRuntime interface {
+	CanTakeOver() bool
+	ResetDevicesAbove(written uint32) error
+}
+
+// takeOverAccount asks for the proof of who holds the device and takes the account over. A host that has no way to ask
+// does not do it.
+func takeOverAccount(rt takeoverRuntime, auth func(string) error, password string, written uint32) error {
+	if auth == nil {
+		return ErrLinkOwner
+	}
+	if err := auth(password); err != nil {
+		return err
+	}
+	return rt.ResetDevicesAbove(written)
+}
+
+// TakeOverAccount makes this device the primary one when the old one is gone: every other device of the account is
+// removed, and what the removed copies keep is ended. password is the app password (a phone has none: its host has
+// asked the system who holds it).
+func (a *App) TakeOverAccount(password string) error {
+	rt, ok := a.cfg.Runtime.(takeoverRuntime)
+	if !ok {
+		return ErrLinkOff
+	}
+	var written uint32
+	if a.cfg.Convs != nil {
+		var err error
+		if written, err = a.cfg.Convs.Log().HighestOwnLane(); err != nil {
+			return err
+		}
+	}
+	if err := takeOverAccount(rt, a.cfg.TakeOverAuth, password, written); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), afterRevoke)
+	defer cancel()
+	if _, err := a.DeviceRevoked(ctx); err != nil {
+		return fmt.Errorf("app: the account is taken over, the old invitations are not ended yet: %w", err)
+	}
+	return nil
 }
 
 // DeviceView is a device of the account for the list of devices in the settings.

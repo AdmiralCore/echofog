@@ -79,6 +79,7 @@ func (i *instance) chatMethods() map[string]any {
 		"LinkDeviceScan":    net.LinkDeviceScan,
 		"LinkDeviceConfirm": net.LinkDeviceConfirm,
 		"MakeDevicePrimary": net.MakeDevicePrimary,
+		"TakeOverAccount":   net.TakeOverAccount,
 		"RevokeDevice":      net.RevokeDevice,
 		"WipeRevokedDevice": i.wipeRevoked,
 		"ParseInvite":       net.ParseInvite,

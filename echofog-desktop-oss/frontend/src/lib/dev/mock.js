@@ -808,6 +808,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   LinkGuestState: () => ({ code: '482913', done: false }),
   LinkGuestCancel: () => null,
   MakeDevicePrimary: () => null,
+  TakeOverAccount: () => null,
   RevokeDevice: () => null,
   WipeRevokedDevice: () => null,
   RotateAccessSecret: () => { accessMock.secret = randomSecret(); return accessLink(); },

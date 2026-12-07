@@ -172,6 +172,12 @@ func (r *Runtime) keepDeviceList(raw []byte) error {
 		}
 	}
 	r.devList.raw = raw
+	// the card of a session is the first thing a peer gets: it carries the accepted list, not the one of the start
+	if r.cfg.Cards != nil {
+		if err := r.cfg.Cards.SetDevices(raw); err != nil {
+			r.log.Debug("node: the device list of the card", "err", err) // a list that does not hold this device
+		}
+	}
 	if r.cardBook != nil {
 		if dl, err := objects.VerifyKeptDeviceList(raw); err == nil {
 			if err := r.cardBook.AddDeviceList(dl); err != nil {

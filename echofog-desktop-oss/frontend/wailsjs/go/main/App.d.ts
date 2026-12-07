@@ -434,6 +434,8 @@ export function RequestRelayChange(arg1:string):Promise<void>;
 
 export function GetDeviceState():Promise<node.DeviceStateDTO>;
 
+export function TakeOverAccount(arg1:string):Promise<void>;
+
 export function MakeDevicePrimary():Promise<void>;
 
 export function RotateAccessSecret():Promise<string>;

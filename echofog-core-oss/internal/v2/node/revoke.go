@@ -271,24 +271,46 @@ func (r *Runtime) publishKV() KV {
 	return r.cfg.Store.Store(PublishNamespace)
 }
 
-// ResetDevices takes the account over: the list holds this device alone, as the primary one and in a new lane, and every
+// CanTakeOver reports that taking the account over is offered here: this device is neither the primary one, nor removed,
+// nor a copy made by a link.
+func (r *Runtime) CanTakeOver() bool {
+	return !r.Revoked() && !marked(r.publishKV(), LinkedKey) && !r.DeviceRole().Primary
+}
+
+// ResetDevices is ResetDevicesAbove for a caller that has no conversation logs to look into.
+func (r *Runtime) ResetDevices() error { return r.ResetDevicesAbove(0) }
+
+// ResetDevicesAbove takes the account over: the list holds this device alone, as the primary one and in a new lane, and every
 // device that was there before is removed, known or not. It is for the owner of the phrase who lost the primary device;
-// a copy made by a link may not.
-func (r *Runtime) ResetDevices() error {
+// a copy made by a link may not. written is the highest lane the conversation logs of this device hold: the new lane is
+// above it too. The devices that were removed are told in their own queues, where one is known.
+func (r *Runtime) ResetDevicesAbove(written uint32) error {
 	if r.Revoked() {
 		return ErrRevoked
 	}
 	if marked(r.publishKV(), LinkedKey) {
 		return ErrLinkedCopy
 	}
-	if err := r.takeOver(); err != nil {
+	if r.DHT() != nil {
+		ctx, cancel := context.WithTimeout(r.ctx, 5*time.Second)
+		_, _ = r.AdoptOwnDeviceList(ctx) // best effort: the newest list names every device to remove
+		cancel()
+	}
+	var before []keys.AKey
+	for _, d := range r.AccountDevices() {
+		if !d.This {
+			before = append(before, d.Key)
+		}
+	}
+	if err := r.takeOver(written); err != nil {
 		return err
 	}
 	r.publishList()
+	r.tellDeviceList(before...)
 	return nil
 }
 
-func (r *Runtime) takeOver() error {
+func (r *Runtime) takeOver(written uint32) error {
 	d := &r.devList
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -306,7 +328,7 @@ func (r *Runtime) takeOver() error {
 	if base != nil {
 		base = above(base, m.Seen)
 	}
-	draft, err := r.cfg.Account.ResetDeviceList(base, r.cfg.Device.Public(), lastLane(kv), now)
+	draft, err := r.cfg.Account.ResetDeviceList(base, r.cfg.Device.Public(), max(lastLane(kv), written, 1), now)
 	if err != nil {
 		return err
 	}

@@ -80,7 +80,8 @@ public final class MainActivity extends Activity {
     private static final int PICK_AVATAR = 2;
     private static final int REQUEST_VOICE = 3;
     private static final int REQUEST_OWNER = 4711;
-    private Bridge.Confirmation ownerAnswer; // the yes of a device link that waits for the owner of the phone
+    private Bridge.Confirmation ownerAnswer; // the yes of a device link or takeover that waits for the owner of the phone
+    private boolean ownerForTakeOver;
     private final Handler mainThread = new Handler(Looper.getMainLooper());
     private VoiceGate voice; // the microphone of a voice message: a press, an indicator, the end in the background
     private TextView voiceBar;
@@ -600,7 +601,12 @@ public final class MainActivity extends Activity {
 
             @Override
             public void proveOwner(Bridge.Confirmation answer) {
-                MainActivity.this.proveOwner(answer);
+                MainActivity.this.proveOwner(answer, false);
+            }
+
+            @Override
+            public void proveTakeOver(Bridge.Confirmation answer) {
+                MainActivity.this.proveOwner(answer, true);
             }
 
             @Override
@@ -719,8 +725,11 @@ public final class MainActivity extends Activity {
      * main thread. The words are the host's, and what they name is what the core reads in the
      * call's string: the page cannot choose what the user agrees to.
      */
-    /** Asks the system who holds the phone before a new device gets the account. The yes goes to the core with a proof. */
-    private void proveOwner(Bridge.Confirmation answer) {
+    /**
+     * Asks the system who holds the phone before a new device gets the account, or before this one takes it over. The
+     * yes goes to the core with a proof.
+     */
+    private void proveOwner(Bridge.Confirmation answer, boolean takeOver) {
         mainThread.post(() -> {
             String refused = getString(R.string.link_owner_refused);
             if (ownerAnswer != null || isFinishing()) {
@@ -729,7 +738,13 @@ public final class MainActivity extends Activity {
             }
             KeyguardManager lock = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
             LinkOwner.Way way = LinkOwner.way(lock != null && lock.isDeviceSecure(), Build.VERSION.SDK_INT);
+            if (takeOver && way == LinkOwner.Way.NO_LOCK) {
+                answer.no(getString(R.string.take_over_no_lock));
+                return;
+            }
             ownerAnswer = answer;
+            ownerForTakeOver = takeOver;
+            String why = getString(takeOver ? R.string.take_over_why : R.string.link_owner_why);
             String title = getString(R.string.link_owner_title);
             switch (way) {
                 case NO_LOCK:
@@ -743,7 +758,7 @@ public final class MainActivity extends Activity {
                 case PROMPT:
                     new BiometricPrompt.Builder(this)
                             .setTitle(title)
-                            .setSubtitle(getString(R.string.link_owner_why))
+                            .setSubtitle(why)
                             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
                                     | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
                             .build()
@@ -761,7 +776,7 @@ public final class MainActivity extends Activity {
                                     });
                     break;
                 default:
-                    Intent ask = lock.createConfirmDeviceCredentialIntent(title, getString(R.string.link_owner_why));
+                    Intent ask = lock.createConfirmDeviceCredentialIntent(title, why);
                     if (ask == null) {
                         ownerAnswered(false);
                         return;
@@ -778,7 +793,12 @@ public final class MainActivity extends Activity {
             return;
         }
         if (proved) {
-            Mobile.linkApprove(); // one proof, one yes: the core sends nothing without it
+            // one proof, one yes: the core does nothing without it
+            if (ownerForTakeOver) {
+                Mobile.takeOverApprove();
+            } else {
+                Mobile.linkApprove();
+            }
             answer.yes();
         } else {
             answer.no(getString(R.string.link_owner_refused));

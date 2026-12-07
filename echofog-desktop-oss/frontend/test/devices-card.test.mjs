@@ -59,3 +59,19 @@ test('the main device removes a lost one after a yes, and a removed copy says so
   assert.match(screen, /devices\.gone'/);
   assert.match(read('views/Chats.svelte'), /<DeviceRevoked/);
 });
+
+test('the takeover is offered only where the core allows it, and is confirmed with the password', () => {
+  const card = read('components/DevicesCard.svelte');
+  assert.match(card, /canTakeOver = !!\(await App\.GetDeviceState\(\)\)\?\.canTakeOver/);
+  assert.match(card, /\{#if canTakeOver\}/);
+  assert.match(card, /App\.TakeOverAccount\(takePassword\)/);
+  assert.match(card, /devices\.takeOverWarn/);
+  assert.match(card, /!onPhone\(\) && !takePassword/);
+});
+
+test('after a takeover the window says whom the old devices are still on for', () => {
+  const texts = read('i18n/ns/devices.js');
+  assert.ok(texts.includes('Прежние устройства будут отключены у собеседников, когда это устройство свяжется с ними. Напишите важным контактам и войдите в свои пространства по ссылкам.'));
+  assert.ok(texts.includes('The old devices are cut off for the people you talk to once this device gets in touch with them. Write to the contacts that matter and join your spaces by their links.'));
+  assert.match(read('components/DevicesCard.svelte'), /notice = \$t\('devices\.takenOver'\)/);
+});

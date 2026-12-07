@@ -94,6 +94,9 @@ func (n *v1NetBackend) LinkDeviceConfirm(yes bool, code, password string) error 
 // RevokeDevice: protocol 1 has no other device.
 func (n *v1NetBackend) RevokeDevice(id string) error { return errLinkV2 }
 
+// TakeOverAccount: nothing to take over on a lone device.
+func (n *v1NetBackend) TakeOverAccount(password string) error { return nil }
+
 // MakeDevicePrimary: nothing to do on a lone device.
 func (n *v1NetBackend) MakeDevicePrimary() error { return nil }
 

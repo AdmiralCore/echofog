@@ -27,6 +27,7 @@ type AppLayer interface {
 	LinkScan(text string) (string, error)
 	LinkConfirm(ctx context.Context, yes bool, code, password string) error
 	MakeDevicePrimary() error
+	TakeOverAccount(password string) error
 	RevokeDevice(id string) error
 	Preview(text string) (app.LinkInfo, error)
 	AddByLink(ctx context.Context, text string) (app.Contact, error)
@@ -313,7 +314,7 @@ func (b *NetBackend) RemoveJoinedPeer(peerID string) error {
 // GetDeviceState tells whether this device may write to chats or only reads (MULTIDEVICE-1).
 func (b *NetBackend) GetDeviceState() (DeviceStateDTO, error) {
 	s := b.app.DeviceState()
-	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner, Revoked: s.Revoked, Erase: s.Erase}, nil
+	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner, Revoked: s.Revoked, Erase: s.Erase, CanTakeOver: s.CanTakeOver}, nil
 }
 
 // GetDevices lists the devices of the account, this one first.
@@ -338,6 +339,11 @@ func (b *NetBackend) LinkDeviceConfirm(yes bool, code, password string) error {
 	ctx, cancel := Ctx()
 	defer cancel()
 	return Err(b.app.LinkConfirm(ctx, yes, code, password))
+}
+
+// TakeOverAccount makes this device the main one when the old one is gone; the others are removed.
+func (b *NetBackend) TakeOverAccount(password string) error {
+	return Err(b.app.TakeOverAccount(password))
 }
 
 // MakeDevicePrimary makes this device the main one of the account: the others stay listed and only read.

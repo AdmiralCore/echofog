@@ -2647,6 +2647,45 @@ public final class HostTests {
             bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out); // a host that cannot ask refuses
             same(core.calls.size(), 1, "no yes without a host that asks");
         });
+        test("taking the account over reaches the core only after the owner confirmed", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<Bridge.Confirmation> asked = new ArrayList<>();
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {}
+
+                @Override
+                public void proveTakeOver(Bridge.Confirmation answer) {
+                    asked.add(answer);
+                }
+            };
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nTakeOverAccount\n[\"\"]", out);
+            same(core.calls, new ArrayList<String>(), "nothing before the answer");
+            asked.get(0).yes();
+            same(core.calls, Arrays.asList("TakeOverAccount [\"\"]"), "confirmed: it goes");
+            Bridge bare = new Bridge(core, NOW, url -> {}, NO_HOST);
+            bare.onMessage("2\nTakeOverAccount\n[\"\"]", out);
+            same(core.calls.size(), 1, "a host that cannot ask refuses");
+        });
+        test("a typed phrase restores an account, a new phrase makes one", () -> {
+            // the screens need Android to run: what they call is read from their source (we run in app/src)
+            String screens;
+            try {
+                screens = new String(java.nio.file.Files.readAllBytes(
+                        java.nio.file.Paths.get("main/java/org/echofog/android/AccountScreens.java")),
+                        java.nio.charset.StandardCharsets.UTF_8);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+            check(screens.contains("seal(typed.getText().toString(), true, go, status)"), "the restore screen");
+            check(screens.contains("seal(phrase, false, go, status)"), "the screen of a new phrase");
+            int branch = screens.indexOf("if (typed) {");
+            int restored = screens.indexOf("Mobile.restoreAccount(");
+            int made = screens.indexOf("Mobile.createAccount(");
+            check(branch >= 0 && branch < restored && restored < made, "a typed phrase is restored, a new one made");
+        });
         current = "linkOwner";
         check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
         check(LinkOwner.way(true, 30) == LinkOwner.Way.PROMPT, "Android 11: the system prompt");
