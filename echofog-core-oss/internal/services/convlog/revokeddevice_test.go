@@ -452,3 +452,26 @@ func TestARemovalThatTakesNothingDoesNotRebuild(t *testing.T) {
 		t.Fatal("computed again")
 	}
 }
+
+// An earlier takeover that comes after a later one takes the notice over, even though it changes nothing of what
+// counts: the conversation is computed again, or the copy would name both.
+func TestAnEarlierTakeoverArrivingLateIsWeighedAgain(t *testing.T) {
+	owner, x := newAccount(t), newMulti(t)
+	rules := testRules{founder: owner.id}
+	c := Group("overtaken")
+	lo := groupReplica(t, owner, rules)
+	start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+	one, two := x.device(t, rules, 1), x.device(t, rules, 2)
+	ingest(t, one.log, c, start)
+	ingest(t, two.log, c, start)
+	first := record(t, one, c, x.list(t, 5, 5, nil, one))
+	// the second stands later by the clock, and does not name the first: nothing else would tell the copy
+	said, _ := say(t, lo, c, "the clock moves on")
+	ingest(t, two.log, c, said)
+	second := record(t, two, c, x.list(t, 6, 6, nil, two))
+	l := groupReplica(t, newAccount(t), rules)
+	ingest(t, l, c, start, said, second, first)
+	if got := notices(t, l, c); got != 1 {
+		t.Fatalf("%d notices, want 1", got)
+	}
+}
