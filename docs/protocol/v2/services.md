@@ -1718,7 +1718,7 @@ of a banned or removed account has no effect); it needs no other right and no ti
 one that may follow the list of the author's record before it (objects.md §6: the chain of the primary device, no
 removed device listed again). Every takeover is stored, however close to another. A copy keeps
 at most 32 records of one author in a conversation. It computes the conversation again for a record only when
-the record changes what counts of the events held, and for at most 4 such records of one author an hour (one
+the record changes what counts of the events held, and for at most 4 such records of one author an hour, takeovers aside (one
 past that is not stored and is asked for again). The primary device writes one into every
 group it is in when its list removes a device or was made by a takeover, and again when the list of a
 group that holds a record changes (a device linked afterwards counts only once a record names it).
