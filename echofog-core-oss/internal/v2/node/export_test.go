@@ -474,3 +474,9 @@ func BehindProxy(r *Runtime) {
 	r.egress = &Egress{Proxy: "127.0.0.1:9"}
 	r.SetCallRoute(route.Direct)
 }
+
+// LearnCard puts a card into the book, as opening a contact link does.
+func LearnCard(r *Runtime, c *objects.Card) { _, _ = r.cards.book.Add(c) }
+
+// LatestScope is the scope of the newest card held of a device.
+func LatestScope(r *Runtime, d DeviceID) objects.Scope { return r.cards.Peer(d).Scope }
