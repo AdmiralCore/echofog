@@ -35,7 +35,7 @@ func OpenEntryMemory(rt *v2node.Runtime) *entrymem.Memory {
 type memoryHost interface {
 	anchors() [][32]byte
 	ownServers() map[[32]byte]string
-	// card is the card of the device that has a session now.
+	// card is the card of the device that has a direct session now.
 	card(ctx context.Context, device [32]byte) (*objects.Card, bool)
 	// isPerson says that the account (its key) is a contact or a member of a shared group.
 	isPerson(account [32]byte) bool
@@ -62,17 +62,8 @@ func (h runtimeMemory) anchors() [][32]byte {
 
 func (h runtimeMemory) ownServers() map[[32]byte]string { return h.rt.OwnServers() }
 
-func (h runtimeMemory) card(ctx context.Context, device [32]byte) (*objects.Card, bool) {
-	if _, ok := h.rt.SessionEnd(v2node.DeviceID(device)); !ok {
-		return nil, false
-	}
-	dctx, cancel := context.WithTimeout(ctx, time.Second)
-	defer cancel()
-	peer, _, err := h.rt.Session(dctx, v2node.DeviceID(device), v2node.DialOpt{})
-	if err != nil {
-		return nil, false
-	}
-	return peer.Card, true
+func (h runtimeMemory) card(_ context.Context, device [32]byte) (*objects.Card, bool) {
+	return h.rt.ReachedCard(v2node.DeviceID(device))
 }
 
 func (h runtimeMemory) isPerson(account [32]byte) bool { return h.rt.IsPerson(account) }

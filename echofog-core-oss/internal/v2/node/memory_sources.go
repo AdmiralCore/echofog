@@ -39,3 +39,21 @@ func (r *Runtime) OwnServers() map[[32]byte]string {
 	}
 	return out
 }
+
+// ReachedCard is the card of a device this node has a session with over a direct path, as it said it in the handshake.
+// A node met through a relay has not seen the address of this one, and a remembered node is dialed directly: it gives
+// no card to remember.
+func (r *Runtime) ReachedCard(peer DeviceID) (*objects.Card, bool) {
+	r.mu.Lock()
+	table := r.table
+	r.mu.Unlock()
+	if table == nil {
+		return nil, false
+	}
+	est := table.ByPeer([32]byte(peer))
+	if est == nil || est.Peer == nil || est.Session == nil || !liveSession(est) || r.viaNow(peer, est) == ViaRelay {
+		return nil, false
+	}
+	card, err := objects.VerifyCard(est.Peer.Raw, r.carrierClock.Now())
+	return card, err == nil
+}
