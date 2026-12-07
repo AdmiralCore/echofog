@@ -642,6 +642,13 @@ export async function acceptIncomingCall(withVideo = false) {
     }
 }
 
+/** The "decline" button: the ring goes away here, and the core refuses the caller and tells the other devices. */
+export function refuseIncomingCall() {
+    const callId = get(incomingCall)?.callId;
+    declineIncomingCall();
+    if (callId) App.DeclineCall(callId)?.catch?.(() => { /* the call is over */ });
+}
+
 export function declineIncomingCall() {
     stopRingtone();
     incomingCall.set(null);
