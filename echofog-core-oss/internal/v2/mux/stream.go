@@ -189,16 +189,23 @@ func (st *Stream) WriteFrame(typ uint64, flags byte, payload []byte) error {
 	return st.mapErr(err)
 }
 
-// write writes b to the carrier stream (under wmu). A reader that takes nothing of it for
-// WriteStall loses the stream.
-func (st *Stream) write(b []byte) (int, error) {
+// write writes b to the carrier stream (under wmu), in steps. A reader that takes nothing for
+// WriteStall loses the stream: the time counts from the last step it took, so a slow link that
+// moves is left alone.
+func (st *Stream) write(b []byte) (n int, err error) {
 	d := st.sess.cfg.WriteStall
 	if st.stall == nil {
 		st.stall = time.AfterFunc(d, func() { st.drop("slow-reader", ErrSlowReader) })
-	} else {
-		st.stall.Reset(d)
 	}
-	n, err := st.w.Write(b)
+	for {
+		st.stall.Reset(d)
+		var m int
+		m, err = st.w.Write(b[n:min(n+stallStep, len(b))])
+		n += m
+		if err != nil || n >= len(b) {
+			break
+		}
+	}
 	st.stall.Stop()
 	if why := st.dropped.Load(); why != nil && err != nil {
 		err = *why

@@ -37,7 +37,13 @@ func TestAStreamWithAPollInProgressIsNotIdle(t *testing.T) {
 	}
 	_ = st.SetReadDeadline(time.Now().Add(5 * time.Second))
 	started := time.Now()
-	if _, err := st.ReadFrame(); err == nil || time.Since(started) > 4*time.Second {
-		t.Fatalf("an idle stream is still open after %v: %v", time.Since(started), err)
+	_, err := st.ReadFrame()
+	idle := time.Since(started)
+	if err == nil || idle > 4*time.Second {
+		t.Fatalf("an idle stream is still open after %v: %v", idle, err)
+	}
+	// the whole limit counts from the answer: the next request has its time
+	if idle < 600*time.Millisecond {
+		t.Fatalf("closed %v after the poll was answered", idle)
 	}
 }

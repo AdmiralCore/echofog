@@ -289,6 +289,7 @@ func TestAnIdleStreamIsClosedUnlessBusy(t *testing.T) {
 		t.Fatal("closed while a request was being answered")
 	}
 	busy.Store(false)
+	touch() // the request was answered
 	for i := 0; i < 6; i++ {
 		time.Sleep(idle / 3)
 		touch()

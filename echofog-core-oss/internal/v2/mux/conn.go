@@ -31,7 +31,7 @@ const (
 const (
 	DefaultWriteQueue       = 4 << 20 // bytes of a connection waiting to be written
 	DefaultStreamWriteQueue = 1 << 20 // of them, bytes of one stream
-	// DefaultSlowReader is how long a write may take nothing before what it writes to is closed.
+	// DefaultSlowReader is how long a write may go without getting on before what it writes to is closed.
 	DefaultSlowReader = 2 * time.Minute
 	// DefaultOpenTimeout is how long a stream the peer opened may say nothing.
 	DefaultOpenTimeout = 30 * time.Second
@@ -428,6 +428,30 @@ func (c *Conn) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 
 const writeBatch = 64 << 10
 
+// A write is given out in steps, and the time a peer may take nothing counts anew at each: what
+// is slow but moves is kept. The carrier step is above an ordinary batch, so those stay whole.
+const (
+	stallStep   = writeBatch
+	carrierStep = 2 * writeBatch
+)
+
+// writeSteps writes b to w, restarting the stall timer at every step.
+func writeSteps(w io.Writer, b []byte, stall *time.Timer, d time.Duration) error {
+	defer stall.Stop()
+	for len(b) > 0 {
+		stall.Reset(d)
+		n, err := w.Write(b[:min(carrierStep, len(b))])
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
 // agedDatagramBatch bounds the datagrams of one write of a queue with a maximum age: the rest stays
 // in the queue, where it can still be dropped, and stream data takes the other half of the write.
 const agedDatagramBatch = writeBatch / 2
@@ -472,7 +496,7 @@ func (c *Conn) takeDatagramsLocked(buf *[]byte) {
 
 func (c *Conn) writeLoop() {
 	var buf []byte
-	// a peer that takes nothing of one write for this long reads too slowly to be kept
+	// a peer that takes no step of a write for this long reads too slowly to be kept
 	stall := time.AfterFunc(c.cfg.SlowReader, func() { c.fail(fmt.Errorf("mux: carrier write: %w", ErrSlowReader)) })
 	stall.Stop()
 	defer stall.Stop()
@@ -495,9 +519,7 @@ func (c *Conn) writeLoop() {
 			c.plainBacklog = nil
 			c.writing = true
 			c.mu.Unlock()
-			stall.Reset(c.cfg.SlowReader)
-			_, err := c.rw.Write(b)
-			stall.Stop()
+			err := writeSteps(c.rw, b, stall, c.cfg.SlowReader)
 			c.mu.Lock()
 			c.writing = false
 			c.cond.Broadcast()
@@ -532,13 +554,11 @@ func (c *Conn) writeLoop() {
 		c.mu.Unlock()
 		var err error
 		if len(buf) > 0 {
-			stall.Reset(c.cfg.SlowReader)
+			var w io.Writer = c.rw
 			if rec != nil {
-				_, err = rec.Write(buf)
-			} else {
-				_, err = c.rw.Write(buf)
+				w = rec
 			}
-			stall.Stop()
+			err = writeSteps(w, buf, stall, c.cfg.SlowReader)
 		}
 		c.mu.Lock()
 		c.writing = false

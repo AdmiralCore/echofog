@@ -56,7 +56,7 @@ loop:
 		wg.Add(1)
 		go func(f frame.Frame) {
 			defer wg.Done()
-			defer func() { <-sem }()
+			defer func() { touch(); <-sem }() // the idle time counts from the answer
 			s.handleFrame(ctx, p, st, &wmu, f)
 		}(f)
 	}
