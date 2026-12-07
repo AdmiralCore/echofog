@@ -144,7 +144,9 @@ const maxTracked = 8192
 type ChatStates struct {
 	// Why, when set, tells why a chat/2 message is stale or given up.
 	Why func(msg [16]byte) string
-	why map[string]string // event id -> why it is stale or given up
+	// Saved, when set, is how the chat service holds a chat/2 message: its state and the reason.
+	Saved func(msg [16]byte) (chat.State, string, bool)
+	why   map[string]string // event id -> why it is stale or given up
 	// awaiting: event id -> how many of its letters wait for the address of a recipient
 	awaiting map[string]int
 
