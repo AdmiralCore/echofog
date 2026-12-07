@@ -54,7 +54,7 @@ func (r *Runtime) chatDirectory() chat.Directory {
 		kd, err := chat.NewKnownDir(chat.KnownDirConfig{
 			DHT:    chatDir{r},
 			Book:   r.cardBook,
-			Link:   &chat.StreamLink{Open: r.openChatStream},
+			Link:   r.chatLink(),
 			Live:   func(device [32]byte) bool { return r.liveMainSessionExcept(DeviceID(device), nil) != nil },
 			Direct: r.directChatAllowed,
 			PrekeysHash: func(device [32]byte) []byte {

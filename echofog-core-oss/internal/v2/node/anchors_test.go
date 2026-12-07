@@ -36,6 +36,7 @@ func newAnchorWorld(n int, provider func(int) string) *anchorWorld {
 func each(int) string { return "" }
 
 func TestTheChoiceOfAnchorsIsDeterminedByTheAccount(t *testing.T) {
+	t.Parallel()
 	w := newAnchorWorld(8, each)
 	a := w.chooser(1).Choose()
 	if len(a) != 2 || a[0] == a[1] {
@@ -55,6 +56,7 @@ func TestTheChoiceOfAnchorsIsDeterminedByTheAccount(t *testing.T) {
 }
 
 func TestAnchorsAreOfDifferentProvidersAndOneVolunteerAtMost(t *testing.T) {
+	t.Parallel()
 	provider := map[[32]byte]string{}
 	w := newAnchorWorld(6, func(i int) string { return []string{"a", "b"}[i/3] })
 	for _, c := range w.pool {
@@ -91,6 +93,7 @@ func TestAnchorsAreOfDifferentProvidersAndOneVolunteerAtMost(t *testing.T) {
 }
 
 func TestAnAnchorIsReplacedOnlyAfterHalfAnHourOutOfReach(t *testing.T) {
+	t.Parallel()
 	w := newAnchorWorld(5, each)
 	c := w.chooser(1)
 	first := c.Choose()

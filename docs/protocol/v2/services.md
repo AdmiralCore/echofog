@@ -547,7 +547,7 @@ not learn which condition failed.
    receipt of PUNCH_SYNC.
 4. A, the noise3 initiator, sends fresh Init datagrams (wire.md §2.4) to each target using the `mask`
    of B's offer with the default shape profile; without `mask`, the noise3 key of B's peer card (a node
-   that punches from its listener). B sends 3–6 junk datagrams of `uniform(32, 256)` bytes, `uniform(10, 40)` ms
+   that punches from its listener). B sends 3–6 junk datagrams shaped as STUN Binding Requests (about 90–110 bytes), `uniform(10, 40)` ms
    apart, to each of A's targets to open its NAT mapping, and accepts A's Inits on its punch socket or, if it
    punches from its listener, on its noise3 listener.
    A sends at most 24 datagrams per attempt.
@@ -640,7 +640,7 @@ side is symmetric. mutual: neither side has a stable address, and the end with t
 is the noise3 initiator (it sends Init), the other answers; if it lacks the other's noise3 key the
 mode is none.
 
-**Datagrams.** Every punching datagram is a junk datagram of step 4 (`uniform(32, 256)` bytes of
+**Datagrams.** Every punching datagram is a junk datagram (`uniform(32, 256)` bytes of
 random content) until a flow is found; then the usual Init (≤ 24, step 4) follows. Nothing else is
 ever sent and no fixed-size or fixed-content packet appears.
 
@@ -888,6 +888,8 @@ outside the call see neither (P8).
 - A signed (forwarded) signal whose `timestamp` is more than 10 minutes from the receiver's corrected clock is
   dropped. Anybody on its way could keep it and send it again later, and the window of `msg_id` is 30 s. A join
   is checked by the same width by its own rules.
+- Within that width a forwarded signal is taken once: the receiver keeps a hash of the signed body for as long as the
+  signal would be taken, in a bounded memory that gives up the oldest. A join played back is refused by the join rules.
 - A claim of the lead (`room_sync`, coordinator election, tree manifest, coordinator heartbeat) is taken only from
   a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
   room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move
@@ -1530,6 +1532,14 @@ as if it had come first: rights to post, to comment, to attach files, to post li
 everybody, the channel, timeouts and cut-offs. A bodyless edit of a message that is not deleted
 changes nothing: it neither empties nor replaces the text.
 
+**When a copy erases a body.** The author's own deletion erases the body at once. Another's deletion
+(a moderator's) hides the message at once, and a copy that holds the body erases it 7 days after the
+date of the deletion (`ts_ms`; one dated ahead counts from when the copy took it) and never sooner
+than 24 hours after the copy took it, if the deletion still counts then. While a message is deleted a copy MUST hand its events on without the body (sync,
+passing on, history for a newcomer, a group file), also while it still holds it. A removal that
+arrives later and takes the deleter's right away (after a split of the network) shows the message
+again where the body is held, and it is handed on in full again.
+
 **The start.** A group's membership history starts at one event, and the group's id names it. The
 **start commitment** is SHA-256("echofog-group-start-v1" ‖ author key ‖ `seq` ‖ `lamport` ‖ `ts_ms` ‖
 `kind` ‖ SHA-256(body)), numbers big-endian (`seq`, `lamport`, `ts_ms` in 8 bytes, `kind` in 4). It
@@ -1700,3 +1710,30 @@ card envelope as its owner signed it, at most 1536 bytes}`.
 
 **What this shows.** The question tells up to three members of the space that the sender is trying to
 reach someone whose anchor it is. They already hold the records that name the anchor.
+
+### 11.4 A log with many authors: ranges and buckets
+
+A `Want` names every author the asker holds, some 56 bytes each. A log whose authors take more than
+15 KiB of a `Want` (about 270) is **large** and is not asked for in one.
+
+- Fields: `HelloItem.buckets` (3) and `reply` (4); `Want.from` (3) and `to` (4); `Events.from` (4)
+  and `to` (5).
+- **Ranges.** `from <= author < to` by the bytes of the author id; an empty bound is none. A `Want`
+  with a range names, and is answered with, events of authors in it only; the pages of the answer
+  carry the same range, and the rest (`More`) is asked for within it. A `Want` is cut so that each
+  part is under 16 KiB, and the ranges of the parts together make the range asked.
+- **Buckets.** An author belongs to bucket `first byte >> 2` (64 buckets). `buckets` is 64 digests of
+  16 bytes in order: SHA-256 over the same fields as the digest of §10, for the authors of the bucket,
+  cut to 16 bytes; a bucket with no author is zeros. A large log puts `buckets` into its `Hello`.
+- **Unconfirmed tombstones** count as in a small log: the bucket of their author differs, and a ranged
+  `Want` asks that author from below the oldest of them. The rest of a paged answer is asked for from
+  what is held.
+- **Asking.** To learn what it lacks, a node with a large log sends its `Hello` with `reply` set
+  instead of a `Want`. The other side answers with its own `Hello` with `buckets` and without `reply`,
+  and, since the digests differ, with `Want`s for the buckets that differ. The asker does the same
+  with the buckets it got. A `Hello` sent in return never asks for another.
+- A `Hello` without `buckets` that differs: a node with a small log answers with its whole `Want`; a
+  node with a large one answers with its `Hello` with `reply` set.
+- An empty page in answer to a request that came by mail (nothing new) is not sent for a ranged
+  `Want`: the `Hello` before it has already answered.
+- Version 2 is not released: no build of it without these fields is in use.

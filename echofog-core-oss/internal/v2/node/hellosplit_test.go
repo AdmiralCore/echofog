@@ -12,6 +12,7 @@ import (
 // SURV-7: node.Config.HelloSplit reaches the carrier of a direct dial; off by default. Auto is covered in
 // routepolicy (a third world of nodes exceeds the memguard limit, memory memguard-test-node-limit).
 func TestDirectDialCarriesHelloSplit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode rp.HelloSplitMode
 		want bool

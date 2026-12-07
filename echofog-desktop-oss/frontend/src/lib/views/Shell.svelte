@@ -102,6 +102,8 @@
       if (n.update.latest !== seen || n.update.important) update = n.update;
     } else if (n && noticeKey(n.kind)) {
       notice.set({ kind: n.kind, text: n.text });
+    } else if (n?.kind === 'disk-ok') {
+      notice.update((cur) => (cur?.kind?.startsWith('disk-') ? null : cur)); // there is room again
     }
   }
   function dismissUpdate() {

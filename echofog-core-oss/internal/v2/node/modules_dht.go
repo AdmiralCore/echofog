@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"net/netip"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/dht"
@@ -12,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/service"
+	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
 // DHTNamespace is the store namespace of the DHT routing table (AD13: persistent state lives in
@@ -108,16 +110,39 @@ func (r *Runtime) DHTServer() *dht.Server {
 
 // noteSession adds the card of an authenticated session to the routing table. A hidden node's
 // unlisted card is dropped by the table itself.
-func (r *Runtime) noteSession(card *objects.Card) {
+//
+// A session we accepted adds a node only when its card names the address the connection came from
+// (dht.md §5): the card is the dialer's own word, and one machine can sign any number of them. An
+// entry already held still follows the rules for any signed card (higher seq).
+func (r *Runtime) noteSession(est *session.Established, card *objects.Card) {
 	if card == nil {
 		return
 	}
 	r.mu.Lock()
 	tbl := r.dht
 	r.mu.Unlock()
-	if tbl != nil {
-		tbl.AddFromSession(card)
+	if tbl == nil {
+		return
 	}
+	if est.Role == session.RoleInitiator || est.Kind == mux.PathDirect && cardNames(card, est.Remote) {
+		tbl.AddFromSession(card)
+		return
+	}
+	tbl.Update(card)
+}
+
+// cardNames reports that one of the card's addresses is the IP the connection came from. The port is
+// not compared: a node does not have to dial from the port it listens on.
+func cardNames(card *objects.Card, from netip.AddrPort) bool {
+	if !from.IsValid() {
+		return false
+	}
+	for _, a := range card.Addrs() {
+		if ip, err := netip.ParseAddr(a.GetHost()); err == nil && ip.Unmap() == from.Addr().Unmap() {
+			return true
+		}
+	}
+	return false
 }
 
 // RoutingTable returns the DHT routing table for the dht/2 server (T5.1b) and the lookup client

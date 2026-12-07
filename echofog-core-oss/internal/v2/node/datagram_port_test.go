@@ -41,6 +41,7 @@ func drainPort(t *testing.T, p *datagramPort) (n, bytes int) {
 }
 
 func TestMediaPortHoldsAKeyFrameBurst(t *testing.T) {
+	t.Parallel()
 	b, p := mediaPort(t)
 	flood(b, frame.DgramCallVideo, 600, 1200)
 	if n, _ := drainPort(t, p); n != 600 {
@@ -52,6 +53,7 @@ func TestMediaPortHoldsAKeyFrameBurst(t *testing.T) {
 }
 
 func TestMediaPortIsBoundedInBytesAndCountsWhatItDrops(t *testing.T) {
+	t.Parallel()
 	b, p := mediaPort(t)
 	const sent, size = 3000, 2000 // larger than a datagram, so that the bytes bind before the count
 	flood(b, frame.DgramCallVideo, sent, size)
@@ -70,6 +72,7 @@ func TestMediaPortIsBoundedInBytesAndCountsWhatItDrops(t *testing.T) {
 }
 
 func TestMediaPortIsBoundedInCount(t *testing.T) {
+	t.Parallel()
 	b, p := mediaPort(t)
 	flood(b, frame.DgramCallAudio, mux.DefaultDatagramQueue+10, 10)
 	if n, _ := drainPort(t, p); n != mux.DefaultDatagramQueue {
@@ -81,6 +84,7 @@ func TestMediaPortIsBoundedInCount(t *testing.T) {
 }
 
 func TestOtherPortsKeepASmallQueue(t *testing.T) {
+	t.Parallel()
 	b := newDatagramBroker(&Runtime{})
 	p := b.add([]uint64{frame.DgramRelay})
 	defer p.Close()
@@ -92,6 +96,7 @@ func TestOtherPortsKeepASmallQueue(t *testing.T) {
 
 // The port tells how deep its queue is and was since it was last asked (STREAM-METRICS-1a).
 func TestMediaPortTellsItsDepth(t *testing.T) {
+	t.Parallel()
 	b, p := mediaPort(t)
 	flood(b, frame.DgramCallVideo, 100, 100)
 	if now, peak := p.gauge(); now != 100 || peak != 100 {

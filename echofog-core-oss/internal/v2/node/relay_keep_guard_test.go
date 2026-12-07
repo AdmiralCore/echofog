@@ -27,6 +27,7 @@ func (w *relayedCall) breakCalleeLine(t *testing.T) {
 // A repair opens a way to a peer by itself, so it must not do so to a contact that was blocked or
 // revoked since the session was made (CALL-RELAY-1b, acceptance F2).
 func TestRelayRepairOpensNothingToABarredContact(t *testing.T) {
+	t.Parallel()
 	var barred atomic.Bool
 	var callee node.NodeID
 	w := newRelayedCall(t, nil, func(c *node.Config) {
@@ -60,6 +61,7 @@ func TestRelayRepairOpensNothingToABarredContact(t *testing.T) {
 // first one was: without it another holder who registered the same ID takes the call away
 // (CALL-RELAY-1b, acceptance F2; drafts/reach-card.md §6, W3).
 func TestNewCircuitBySharedSecretStillNamesItsPeer(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, nil, asBuilt, asBuilt)
 	stop := make(chan struct{})
 	defer close(stop)

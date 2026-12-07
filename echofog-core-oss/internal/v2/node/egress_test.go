@@ -160,6 +160,7 @@ func (punchStub) Net(node.DeviceID, punch.Role) punch.Net { return nil }
 
 // Calls go through a relay only, whatever call_route says: a direct media path is UDP to the peer.
 func TestEgressForcesRelayCalls(t *testing.T) {
+	t.Parallel()
 	px := newFakeSocks(t)
 	for _, tor := range []bool{false, true} {
 		a := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.Egress = egressTo(px, tor) })
@@ -181,6 +182,7 @@ func TestEgressForcesRelayCalls(t *testing.T) {
 
 // The status says what runs.
 func TestEgressStatus(t *testing.T) {
+	t.Parallel()
 	px := newFakeSocks(t)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.Egress = egressTo(px, true) })
 	st := a.rt.EgressStatus()
@@ -196,6 +198,7 @@ func TestEgressStatus(t *testing.T) {
 // Host.HTTP() goes through the proxy (names unresolved), checks the site's certificate and is not
 // the standard library's client with its environment proxy.
 func TestEgressHTTPGoesThroughTheProxy(t *testing.T) {
+	t.Parallel()
 	site := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
 	defer site.Close()
 	px := newFakeSocks(t)
@@ -236,6 +239,7 @@ func TestEgressHTTPGoesThroughTheProxy(t *testing.T) {
 // to either sink on its own (no UDP, no direct TCP); with the proxy refusing it connects to no one
 // (fail closed).
 func TestEgressNoSocketBypassesTheProxy(t *testing.T) {
+	t.Parallel()
 	tcpSink, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -341,6 +345,7 @@ func allSuiteAttempts(t *testing.T, udpPort, tcpPort uint32) []carrier.Attempt {
 // The second layer: whatever the plan holds, only the TCP suites leave the filter, and the opener
 // the node hands to every carrier refuses a UDP socket.
 func TestEgressFilterAndOpenerRefuseUDP(t *testing.T) {
+	t.Parallel()
 	mk := func(s uint32) carrier.Attempt { return carrier.Attempt{Kind: carrier.AttemptCarrier, Suite: s} }
 	got := node.TCPOnly([]carrier.Attempt{mk(objects.SuiteNoise3), mk(objects.SuiteReality2QUIC), mk(objects.SuiteReality2TCP), mk(objects.SuiteWS2),
 		{Kind: carrier.AttemptRelay}})
@@ -365,6 +370,7 @@ func TestEgressFilterAndOpenerRefuseUDP(t *testing.T) {
 // The profile may ask for port mapping, but behind a proxy nothing is forwarded (T11.6a M2): the
 // node builds its manager disabled and the gateway is never touched, whatever the profile says.
 func TestEgressForbidsPortMapping(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	px := newFakeSocks(t)
 	n := newTestNodeFull(t, cards.Visible, true, nil, nil, nil, func(c *node.Config) {
@@ -395,6 +401,7 @@ func TestEgressForbidsPortMapping(t *testing.T) {
 // Behind a proxy the observed address is the exit's, not ours (T11.6a M2): a change must not reach
 // the card or the operator, even when the listener follows the public address.
 func TestEgressPublicAddrChangeDoesNotReachTheCard(t *testing.T) {
+	t.Parallel()
 	ev := &captureEvents{}
 	px := newFakeSocks(t)
 	n := newTestNodeFull(t, cards.Visible, true, nil, ev, func(c *cards.Config) {

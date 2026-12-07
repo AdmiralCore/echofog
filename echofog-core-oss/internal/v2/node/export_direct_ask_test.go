@@ -19,6 +19,9 @@ func (r *Runtime) RebindForTest(peer DeviceID) error {
 	return r.replaceCircuit(ctx, est)
 }
 
+// RelayActiveCircuitsForTest is how many circuits the node's relay holds now.
+func (r *Runtime) RelayActiveCircuitsForTest() int { return r.relaySrv.ActiveCircuits() }
+
 // HasPassOfForTest says whether the device gave this node a pass of its own.
 func (r *Runtime) HasPassOfForTest(peer DeviceID) bool {
 	secret, space, shared := r.dialSecret([32]byte(peer))

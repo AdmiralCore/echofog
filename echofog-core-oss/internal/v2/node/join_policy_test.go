@@ -42,6 +42,7 @@ func noise3To(host string) func(dialCall) bool {
 
 // §1.2: the journal class of the border refusal is its own: "we did not call" is not "no answer".
 func TestBorderRefusalIsItsOwnClass(t *testing.T) {
+	t.Parallel()
 	err := fmt.Errorf("node: carrier dial: %w", carrier.ErrBorderNoCamouflage)
 	if got := node.DialFailureClass(err); got != node.FailBorder {
 		t.Fatalf("class %q, want %q", got, node.FailBorder)
@@ -52,6 +53,7 @@ func TestBorderRefusalIsItsOwnClass(t *testing.T) {
 // (the pilot case) sends nothing to the peer and fails with the named refusal. The link does not
 // make the unmasked suite acceptable across the border.
 func TestExplicitNoise3AcrossBorderIsANamedLocalRefusal(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: foreignNoise3}) // B: noise3 only, in another country; no relay for A
 	_, err := w.open(t, node.DialOpt{Explicit: true})
 	if err == nil {
@@ -71,6 +73,7 @@ func TestExplicitNoise3AcrossBorderIsANamedLocalRefusal(t *testing.T) {
 // §2.1: the user's country setting is the initiator's own country of D21 rule 3: with no known
 // public address, "RU" and an RU responder allow noise3 (the setting already decides T6.4).
 func TestOwnCountrySettingReachesTheCarrierPlan(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, noEntry: true, bMutate: homeNoise3})
 	w.a.rt.SetCountry("RU")
 	_, _ = w.open(t, node.DialOpt{Explicit: true})
@@ -82,6 +85,7 @@ func TestOwnCountrySettingReachesTheCarrierPlan(t *testing.T) {
 // §2.1: "do not specify" is a border for D21 too, although the local address and the responder map
 // to one country.
 func TestCountryNoneKeepsNoise3OutOfThePlan(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: homeNoise3TLS})
 	w.a.rt.SetCountry(node.CountryNone)
 	_, _ = w.open(t, node.DialOpt{Explicit: true})
@@ -95,6 +99,7 @@ func TestCountryNoneKeepsNoise3OutOfThePlan(t *testing.T) {
 
 // §2.1: the setting outranks the GeoIP of the local address in D21 as it does in T6.4.
 func TestCountrySettingOutranksAddrGeoIPInThePlan(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noEntry: true, bMutate: homeNoise3TLS})
 	w.a.rt.SetCountry("DE")
 	_, _ = w.open(t, node.DialOpt{Explicit: true})
@@ -109,6 +114,7 @@ func TestCountrySettingOutranksAddrGeoIPInThePlan(t *testing.T) {
 // §2.1, strict reading pending TEO Q2 (guard, green today): the platform hint alone decides the T6.4
 // row but is not positive knowledge for D21, so it does not open noise3.
 func TestPlatformHintAloneDoesNotOpenNoise3(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, noEntry: true, bMutate: homeNoise3})
 	w.a.rt.SetCountryHint("RU")
 	if cc, src := w.a.rt.OwnCountry(); cc != "RU" || src != node.CountryHint {
@@ -123,6 +129,7 @@ func TestPlatformHintAloneDoesNotOpenNoise3(t *testing.T) {
 // §2.3: one peer's OBSERVED_ADDR gives a suggestion, never the country itself: OwnCountry stays
 // unknown until the user confirms it or a second network agrees (wire.md §7.2).
 func TestOneObserverSuggestsACountryButDoesNotDecideIt(t *testing.T) {
+	t.Parallel()
 	home := netip.MustParsePrefix("95.24.0.0/16")
 	n := newTestNodeFull(t, cards.Visible, false, nil, nil, nil, func(c *node.Config) {
 		c.Country = func(a netip.Addr) (string, bool) {
@@ -155,6 +162,7 @@ func TestOneObserverSuggestsACountryButDoesNotDecideIt(t *testing.T) {
 // §1.3: a repair of a session that an explicit dial opened is explicit too (the pilot's second cause:
 // the automatic redial fell under the unknown row); a session of an automatic dial stays automatic.
 func TestRepairOfAnExplicitSessionStaysExplicit(t *testing.T) {
+	t.Parallel()
 	for _, explicit := range []bool{true, false} {
 		t.Run(fmt.Sprint("explicit=", explicit), func(t *testing.T) {
 			queue := newCarrierQueue()
@@ -182,6 +190,7 @@ func TestRepairOfAnExplicitSessionStaysExplicit(t *testing.T) {
 // explicit new path is not cut by the unknown row (the UDP camouflaged suite is tried); D21 still
 // applies to it.
 func TestExplicitNewPathIsNotCutByTheUnknownRow(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, bMutate: func(c *cards.Config) { foreignNoise3(c); bTLS(c) }, features: true})
 	// the session goes through the relay, so no direct pair is dialed (and backed off, H15) before
 	if _, err := w.open(t, node.DialOpt{Explicit: true, ViaRelay: true}); err != nil {

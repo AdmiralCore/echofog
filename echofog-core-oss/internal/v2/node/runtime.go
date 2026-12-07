@@ -332,7 +332,8 @@ type Runtime struct {
 	ifaceAt    time.Time
 	ifaceCache []netip.Addr
 
-	anchorLost sync.Map // own anchor that does not answer -> what the last try met (anchors.go)
+	anchorLost    sync.Map    // own anchor that does not answer -> what the last try met (anchors.go)
+	anchorsShared atomic.Bool // two of the mail anchors share a network or provider (anchors.go)
 
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
@@ -359,7 +360,9 @@ type Runtime struct {
 	// netWake wakes what waits once the lifting a change of the network was put off is due.
 	netWakeMu sync.Mutex
 	netWake   carrier.Timer
-	lost      lostPeers // the contacts to call back after a change of the network (netcalls.go)
+	// returnFn is what OnNetworkReturn set.
+	returnFn atomic.Pointer[func()]
+	lost     lostPeers // the contacts to call back after a change of the network (netcalls.go)
 	// live holds the established sessions until they end: Stop closes what a GOAWAY did not end.
 	liveMu    sync.Mutex
 	live      map[*mux.Session]struct{}

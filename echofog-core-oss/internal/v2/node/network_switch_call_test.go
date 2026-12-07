@@ -21,6 +21,7 @@ import (
 const callAfterSwitch = 2 * time.Second
 
 func TestCallMediaFlowsAgainAfterTheAddressChanged(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, pathFeatures)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, pathFeatures)

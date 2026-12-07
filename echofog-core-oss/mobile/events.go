@@ -98,7 +98,13 @@ func nodeEvent(e node.Event) string {
 }
 
 func noticeEvent(n app.Notice) string {
-	return event(map[string]any{"source": "app", "kind": "app.notice", "notice": string(n.Kind), "text": n.Text})
+	m := map[string]any{"source": "app", "kind": "app.notice", "notice": string(n.Kind), "text": n.Text}
+	switch n.Kind {
+	case app.NoticeDiskLow, app.NoticeDiskFull, app.NoticeDiskOK:
+		// the window shows these as the desktop's does
+		m["event"], m["data"] = "app:notice", map[string]any{"kind": string(n.Kind), "text": n.Text}
+	}
+	return event(m)
 }
 
 // chatEvent is the signal of a changed chat. Beside the core's own fields it carries the desktop's event name

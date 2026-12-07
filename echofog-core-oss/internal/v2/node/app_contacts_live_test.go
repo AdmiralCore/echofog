@@ -73,6 +73,7 @@ func newLiveApp(t *testing.T, queue *carrierQueue, peerQueue *carrierQueue) *liv
 // contact is saved, the session shows in Connected, and a knock is accepted by the real chat
 // outbox.
 func TestTwoRuntimesAddByLinkAndKnock(t *testing.T) {
+	t.Parallel()
 	qA := newCarrierQueue()
 	a := newLiveApp(t, qA, nil)
 	b := newLiveApp(t, nil, qA)

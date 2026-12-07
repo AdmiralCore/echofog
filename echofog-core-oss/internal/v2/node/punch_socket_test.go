@@ -196,6 +196,7 @@ func eventuallyIn(t *testing.T, d time.Duration, what string, cond func() bool) 
 // Two nodes without a listener get a direct path through their punch sockets, and get it again after
 // it died: the engine of the session keeps at it (the wiring of Maintain, not of one Run).
 func TestPunchSocketsGiveADirectPathAndGiveItBack(t *testing.T) {
+	t.Parallel()
 	w := newSocketWorld(t, nil, nil)
 	w.openChat(t)
 	eventuallyIn(t, 20*time.Second, "direct path through the punch sockets", w.bothDirect)
@@ -212,6 +213,7 @@ func TestPunchSocketsGiveADirectPathAndGiveItBack(t *testing.T) {
 // Switching direct connections off closes the sockets: no port is left open, and the session stays on
 // the relay.
 func TestPunchSocketClosesWhenDirectPathsAreSwitchedOff(t *testing.T) {
+	t.Parallel()
 	w := newSocketWorld(t, nil, nil)
 	w.openChat(t)
 	eventuallyIn(t, 20*time.Second, "direct path", w.bothDirect)
@@ -226,6 +228,7 @@ func TestPunchSocketClosesWhenDirectPathsAreSwitchedOff(t *testing.T) {
 
 // Behind a proxy, with sockets opened by somebody else, no socket is ever made and no datagram sent.
 func TestNoPunchSocketBehindADialerOfTheApplication(t *testing.T) {
+	t.Parallel()
 	var d net.Dialer
 	own := func(c *node.Config) {
 		c.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -251,6 +254,7 @@ func TestNoPunchSocketBehindADialerOfTheApplication(t *testing.T) {
 
 // The socket's key is its own: neither the device's masking key nor one a card names.
 func TestPunchSocketKeyIsFreshAndInNoCard(t *testing.T) {
+	t.Parallel()
 	w := newSocketWorld(t, nil, nil)
 	w.openChat(t)
 	eventuallyIn(t, 20*time.Second, "direct path", w.bothDirect)
@@ -269,6 +273,7 @@ func TestPunchSocketKeyIsFreshAndInNoCard(t *testing.T) {
 
 // Anonymous mode never punches: no socket is made.
 func TestNoPunchSocketInAnonymousMode(t *testing.T) {
+	t.Parallel()
 	w := newSocketWorldAs(t, cards.Anonymous, nil, nil)
 	w.openChat(t)
 	time.Sleep(3 * time.Second)
@@ -279,6 +284,7 @@ func TestNoPunchSocketInAnonymousMode(t *testing.T) {
 
 // A peer that may no longer learn this node's address loses the paths of the socket at once.
 func TestPunchSocketDropsThePathOfARemovedContact(t *testing.T) {
+	t.Parallel()
 	w := newSocketWorld(t, nil, nil)
 	w.openChat(t)
 	eventuallyIn(t, 20*time.Second, "direct path", w.bothDirect)
@@ -303,6 +309,7 @@ func TestPunchSocketDropsThePathOfARemovedContact(t *testing.T) {
 // its external IP is the one the relay sees, and the forwarding ends with the socket. Private
 // addresses are offered only behind one NAT.
 func TestPunchSocketPortIsForwardedAndOffered(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{} // external 8.8.4.4:41000, the IP the relay sees A at
 	lan := netip.MustParseAddr("192.168.7.7")
 	w := newSocketWorld(t, func(c *node.Config) {
@@ -342,6 +349,7 @@ func TestPunchSocketPortIsForwardedAndOffered(t *testing.T) {
 // knows the port and even the key gets no flow, and no carrier reaches the accept path. (The filter is
 // the main protection of the socket; noise3 has its own test of the mechanism, this one of its use.)
 func TestPunchSocketIgnoresInitsFromStrangers(t *testing.T) {
+	t.Parallel()
 	w := newSocketWorld(t, nil, nil)
 	w.openChat(t)
 	eventuallyIn(t, 20*time.Second, "direct path", w.bothDirect)

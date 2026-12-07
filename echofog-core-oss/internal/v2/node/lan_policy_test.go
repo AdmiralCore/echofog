@@ -14,6 +14,7 @@ import (
 // the node's own link, so "foreign" means nothing, and a node without internet has no country at all
 // (auto-lan.md §5.2, the target scenario of AUTO-1).
 func TestLANDialIsNotCutByTheCountryPolicy(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		o    routeOpts

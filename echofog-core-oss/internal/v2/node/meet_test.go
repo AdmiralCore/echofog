@@ -98,6 +98,7 @@ func (g *meetRig) dial(meet []byte) error {
 
 // A reaches B through B's anchor, which A had no session with, on the ID of B's meeting secret.
 func TestMeetThroughTheAnchorOfAPeer(t *testing.T) {
+	t.Parallel()
 	g := newMeetRig(t)
 	if err := g.dial(g.meet); err != nil {
 		t.Fatalf("A -> R -> B by the anchor of B: %v", err)
@@ -111,6 +112,7 @@ func TestMeetThroughTheAnchorOfAPeer(t *testing.T) {
 
 // A node without the secret builds no chain, and the application hears that a fresh one is needed.
 func TestMeetWithoutTheSecretBuildsNoChain(t *testing.T) {
+	t.Parallel()
 	g := newMeetRig(t)
 	if err := g.dial(bytes.Repeat([]byte{7}, 16)); err == nil {
 		t.Fatal("a chain was built without the meeting secret")
@@ -127,6 +129,7 @@ func TestMeetWithoutTheSecretBuildsNoChain(t *testing.T) {
 
 // The card read at an address of an anchor is taken only if it is the node and the key named.
 func TestMeetTakesNoOtherNodeAtTheAddressOfAnAnchor(t *testing.T) {
+	t.Parallel()
 	g := newMeetRig(t)
 	good := g.anchor
 	for name, bad := range map[string]func(*objects.Anchor){

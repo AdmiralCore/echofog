@@ -113,6 +113,11 @@ formed with at most one node per diversity unit and at most 2 per /16 (IPv6 /24)
   for `prekeys/2`, `card/2`, `mailbox-hint/2` and `release/2`, and RECOMMENDED for other labels.
 - Result: the valid record with the highest `seq` seen on any path (ties: smaller `object_id`).
   "Not found" is concluded only when a majority of the answering closest nodes on every path said so.
+- **Agreement** (`prekeys/2`, `card/2`, `mailbox-hint/2`, device and anchor lists): when at least 3 paths had an
+  answering node and the answering nodes lie in at least 2 different /16 (IPv6 /24) networks, a record counts only if
+  at least 2 paths, or nodes of 2 networks, returned a record of the key; otherwise the lookup is inconclusive. With
+  fewer paths, or with every answering node in one /16, the highest valid `seq` is the answer: nobody independent is
+  there to agree, and the signature is what protects the record.
 - **Reader memory.** A reader keeps the highest `seq` it has ever accepted per (signer, label) and
   never accepts a lower one, so rollback can only affect a reader's first lookup of a record.
   Contacts' prekeys and cards also arrive inside sessions, which bypass the DHT.
@@ -129,14 +134,23 @@ victim's address and make the network dial it (reflection, V4).
 ## 5. Routing table
 
 - 256 buckets of `k = 20`; entries are (device ID, the device's current public card).
-- An entry is added or updated **only** from: an authenticated session with that node (the card from
-  the handshake), or a valid card with a higher `seq` than the one held. A third party can never
-  change the address of an entry: addresses come from the node's own card.
+- An entry is **added only** from an authenticated session with that node (the card from the
+  handshake). A card somebody else sent (`NODES`, `VALUE`, PEX) takes no place: the lookup asks the node, and
+  the session with it adds it. Such a card, if its `seq` is higher, does replace the card of an entry already
+  held. A third party can never change the address of an entry: addresses come from the node's own card.
 - Diversity: at most 2 entries per diversity unit per bucket, and at most 10 % of the table per /16
   (IPv6 /24).
+- A **full** bucket also takes at most 2 entries of one public /16 (IPv6 /24). The rule is soft: a bucket with
+  room takes anybody. It takes no entry away: whoever is in the bucket leaves it only by failing a check. Private (RFC 1918, fc00::/7), shared (100.64.0.0/10), loopback and link-local
+  addresses do not count: a LAN, one hoster's internal network or a testbed is normally one /16.
 - A full bucket replaces its least recently seen entry only after that entry fails a ping
   (`PING` on an existing session, or a new session); at most one such check per bucket at a time
-  (V4: v1 spawned one dial per new ID).
+  (V4: v1 spawned one dial per new ID). There is no other way out of a full bucket, for a node on a session
+  either: keys and card addresses cost an attacker nothing. A newcomer without a place is kept aside (in
+  memory, at most 8 per bucket and 2 per diversity unit) and takes the place of an entry that fails a check.
+- A session that the node **accepted** adds a new entry only on a direct path and only when the card names the
+  IP address the connection came from (the port is not compared). A dialer's card is its own word; without
+  this one machine fills buckets with keys that claim any address.
 - Nodes with `flags.unlisted` are never added, whatever the source; the responder of a `FIND_NODE`
   is added only from the card of its authenticated session.
 - The table is saved every 5 minutes with jitter as the list of cards, so after a restart addresses and

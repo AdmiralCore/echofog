@@ -155,7 +155,9 @@ type Config struct {
 	FileNet FileNet
 	// FileDir is where received files go. FileLimits bound sizes and numbers; FileFree reports free
 	// disk space (nil: the system's); FileWait waits between retries of a fetch (nil: a timer).
-	FileDir    string
+	FileDir string
+	// DiskDir is the folder whose disk is watched for room (disk.go); "" watches that of FileDir.
+	DiskDir    string
 	FileLimits FileLimits
 	FileFree   func(dir string) (uint64, error)
 	FileWait   func(ctx context.Context, d time.Duration) bool
@@ -205,6 +207,7 @@ type App struct {
 	knocked   map[[32]byte]time.Time
 	asked     map[[32]byte]time.Time // knocks sent and not yet answered, by contact
 	ntc       notices                // notices for the UI (notice.go)
+	disk      diskWatch              // the room on the disk (disk.go)
 	chats     chatState
 	rr        readReceipts // read receipts of the direct chats (readrcpt.go)
 	hmu       sync.Mutex   // history handed to newcomers: when, per group and key

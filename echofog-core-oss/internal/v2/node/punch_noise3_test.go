@@ -14,6 +14,7 @@ import (
 )
 
 func TestNoise3PunchOffersConfirmedIPWithTheListenerPort(t *testing.T) {
+	t.Parallel()
 	var sk [32]byte
 	_, _ = rand.Read(sk[:])
 	src := node.Noise3Listener{Addr: "127.0.0.1:0", Masks: []noise3.MaskKey{{Private: sk, NotAfter: time.Now().Add(time.Hour)}}}
@@ -42,6 +43,7 @@ func TestNoise3PunchOffersConfirmedIPWithTheListenerPort(t *testing.T) {
 }
 
 func TestNoise3PunchWithoutListenerIsInert(t *testing.T) {
+	t.Parallel()
 	p := &node.Noise3Punch{}
 	n := p.Net(node.DeviceID{1}, punch.Responder)
 	if len(n.OwnAddrs()) != 0 || n.SendJunk(netip.MustParseAddrPort("127.0.0.1:9"), []byte{1}) == nil {

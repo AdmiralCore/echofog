@@ -98,6 +98,7 @@ func cardAddr(t *testing.T, c *objects.Card) netip.AddrPort {
 // the answerer's own card first, release is absent without T4.5, and the lazy client puts a card
 // learned from the answer into the new table.
 func TestPexGetOverTwoRuntimes(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)

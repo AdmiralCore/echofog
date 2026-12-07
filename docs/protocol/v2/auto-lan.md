@@ -279,11 +279,11 @@ Setting `network.lan_discovery` ∈ `auto` (default) | `on` | `off`, stored in t
 | `network.anonymous = tor` or `relay`; visibility `anonymous` | **hard off**: no socket is opened, no group joined, no packet sent or read; the switch is shown locked with the reason |
 | mode "strict" (kill switch / strict mode) | hard off, same |
 | proxy mode (SOCKS5/Tor for own traffic) | off unless the user sets `on` (a datagram that does not go through the proxy would contradict the promise) |
-| OS says the network is **public** (Windows `NetworkListManager` category, NetworkManager connectivity zone) | `auto` = off on that interface |
-| OS says private/domain | `auto` = on |
+| **`auto`** (the default) | nothing is sent or read, except on a network the user **marked as their own** (the switch "look for devices on this network"); what the OS calls private is not enough |
+| OS says the network is **public** (Windows `NetworkListManager` category, NetworkManager connectivity zone) | `auto` = off on that interface, marked or not |
 | a **full-tunnel VPN / TUN** (`tunmode`) is up | `auto` = off (presence on the LAN while the user chose a tunnel is not wanted); `on` keeps it, bound to the real interface only |
 | the UDP port cannot be bound, the group cannot be joined, or the OS refuses multicast | **silent degradation**: the feature stays off for that interface, the switch shows "unavailable on this network", nothing else is affected |
-| OS gives no network type (most Linux/macOS setups) | `auto` asks once on first use: "Find friends on this network?" and remembers per network name; no answer ⇒ off |
+| a network is identified by a hash of the **hardware address of its default gateway**, never by its name | where it cannot be read (no default route, macOS, mobile systems) the network cannot be marked and `auto` is off; the profile keeps the last 32 marks, no name or address in a log |
 | user `off` | nothing opens |
 
 Hidden/unlisted visibility does **not** disable it: only contacts can read it. Turning the switch off or

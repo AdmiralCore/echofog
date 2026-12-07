@@ -15,6 +15,7 @@ import (
 // TestPeerCardWarningShortensTheDevice covers the branch of peerOf that logs a card the handshake
 // accepted but the raw clock rejects: the log may only carry the device prefix, never the full ID.
 func TestPeerCardWarningShortensTheDevice(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 

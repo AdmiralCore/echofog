@@ -33,8 +33,8 @@ type LANOptions struct {
 	Settings func() lan.Settings
 	// Transport opens sockets; nil uses the real UDP transport.
 	Transport lan.Transport
-	// Asked answers the one-time question "find friends on this network?" (§8).
-	Asked func(network string) (allowed, answered bool)
+	// Own says whether the user marked the network with this identifier as their own (§8).
+	Own func(netID string) bool
 	// Sink receives lan.nearby events (no address, port, tag or nonce).
 	Sink func(lan.PublicEvent)
 	// OnState receives state changes (on, off, locked, unavailable).
@@ -49,6 +49,9 @@ type LAN struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
+	// near is where the devices on this network answered from (lan_takeover.go).
+	nearMu sync.Mutex
+	near   map[DeviceID]*lanNear
 }
 
 // lanKeys exposes the device's Noise static key to the feature without handing out its bytes.
@@ -141,17 +144,19 @@ func (r *Runtime) StartLAN(opt LANOptions) (*LAN, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &LAN{r: r, eng: eng, cancel: cancel, done: make(chan struct{})}
 	l.mgr = lan.NewManager(lan.ManagerConfig{
-		Engine: eng, Transport: tr, Settings: opt.Settings, Asked: opt.Asked, OnState: opt.OnState,
+		Engine: eng, Transport: tr, Settings: opt.Settings, Own: opt.Own, OnState: opt.OnState,
 		Sink: func(ev lan.Event) {
 			if pe, ok := lan.ToPublic(ev); ok && opt.Sink != nil {
 				opt.Sink(pe)
 			}
+			l.note(ev)
 			if ev.Kind == lan.EventDial {
 				go r.lanDial(ctx, ev, l.dialAllowed(opt.Settings))
 			}
 		},
 	})
 	go l.loop(ctx)
+	go l.takeOver(ctx, l.dialAllowed(opt.Settings))
 	return l, nil
 }
 
@@ -179,6 +184,9 @@ func (l *LAN) dialAllowed(settings func() lan.Settings) func() bool {
 		return !st.Anonymous && !st.Strict && st.Mode != lan.ModeOff && l.mgr.State().State == "on"
 	}
 }
+
+// Networks lists the identifiers of the networks this computer is on now (auto-lan.md §8).
+func (l *LAN) Networks() []string { return l.mgr.Networks() }
 
 // Poke runs a tick now. The app calls it when a setting or the contact list changed.
 func (l *LAN) Poke() { l.mgr.Poke() }
@@ -235,7 +243,7 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool
 	if !allowed() {
 		return
 	}
-	if r.liveMainSession(peer) != nil {
+	if r.hasPath(peer) {
 		return // already connected, over any path
 	}
 	card := r.cards.Peer(peer)
@@ -265,13 +273,14 @@ func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.C
 		}
 		a := &pb.Addr{Suite: base.GetSuite(), Host: host, Port: uint32(p.Port), Mask: base.GetMask(), Params: base.GetParams(), Flags: base.GetFlags()}
 		dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, _, err := r.Session(dctx, peer, DialOpt{
+		// a session that lost every path is replaced, not taken for the way to the peer
+		_, _, err := r.establishedReplacing(dctx, peer, DialOpt{
 			Card:     card,
 			Attempts: []carrier.Attempt{{Kind: carrier.AttemptCarrier, Suite: objects.SuiteNoise3, Addr: a}},
 			// The address answered with a valid ack on the node's own link: it is not "foreign", and a node
 			// without internet has no country at all, so the country policy must not cut it (auto-lan.md §5.2).
 			Explicit: true,
-		})
+		}, r.liveMainSession(peer))
 		cancel()
 		if err == nil {
 			return

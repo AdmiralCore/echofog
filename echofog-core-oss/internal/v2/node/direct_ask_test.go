@@ -192,6 +192,7 @@ func (w *askWorld) sid(t *testing.T) [16]byte {
 // T1: a contact added by a link and accepted, a new session dialed by the opener of the link with
 // the pass: both ends learn the address of the other.
 func TestDirectAskNewDialOfAContactAddedByLink(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{})
 	w.b.keeps.Store(true)
 	w.link(t)
@@ -228,6 +229,7 @@ func TestDirectAskNewDialOfAContactAddedByLink(t *testing.T) {
 
 // The pass that arrives on the session of a link is reason enough where both keep each other.
 func TestDirectAskOnTheGrantOfAPass(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{})
 	w.b.keeps.Store(true)
 	w.link(t)
@@ -237,6 +239,7 @@ func TestDirectAskOnTheGrantOfAPass(t *testing.T) {
 // T2, T3: the session was opened before b accepted a. Accepting, or a call from either end, gives
 // the same session a direct path.
 func TestDirectAskOnALiveSession(t *testing.T) {
+	t.Parallel()
 	for name, reason := range map[string]func(*askWorld){
 		"b accepts":           func(w *askWorld) { w.b.rt.GreetContact(w.a.id.NodeID) },
 		"the dialer calls":    func(w *askWorld) { w.a.rt.AskDirect(w.b.id.DeviceID) },
@@ -260,11 +263,17 @@ func TestDirectAskOnALiveSession(t *testing.T) {
 
 // T4: the circuit that repairs the session brings the addresses.
 func TestDirectAskWithTheRepairOfACircuit(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{})
 	w.link(t)
 	time.Sleep(300 * time.Millisecond)
 	w.accept()
 	w.noAddresses(t, 300*time.Millisecond)
+	// A circuit that asked for addresses while the link was made holds the pair's second place at the
+	// relay until it is retired; the new circuit of the repair needs that place.
+	waitFor(t, 20*time.Second, "only the session's own circuit at the relay", func() bool {
+		return w.r.rt.RelayActiveCircuitsForTest() == 1
+	})
 	if err := w.a.rt.RebindForTest(w.b.id.DeviceID); err != nil {
 		t.Fatalf("repair: %v", err)
 	}
@@ -272,6 +281,7 @@ func TestDirectAskWithTheRepairOfACircuit(t *testing.T) {
 }
 
 func TestDirectAskRefusals(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		bKeeps bool
 		before func(*testing.T, *askWorld)
@@ -308,6 +318,7 @@ func TestDirectAskRefusals(t *testing.T) {
 
 // A node in guard mode asks for nothing.
 func TestDirectAskNotInGuardMode(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{mutA: func(c *node.Config) { c.Profile.Guard = true }})
 	w.b.keeps.Store(true)
 	w.link(t)
@@ -320,6 +331,7 @@ func TestDirectAskNotInGuardMode(t *testing.T) {
 
 // At most one such circuit a minute to a peer.
 func TestDirectAskOnceAMinute(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{})
 	w.link(t)
 	time.Sleep(500 * time.Millisecond)
@@ -334,6 +346,7 @@ func TestDirectAskOnceAMinute(t *testing.T) {
 
 // Contacts in two countries learn the addresses and send no datagram (D21).
 func TestDirectAskAcrossCountries(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{countries: map[netip.Addr]string{
 		netip.MustParseAddr("8.8.4.4"): "AA", netip.MustParseAddr("9.9.9.9"): "BB"}})
 	w.b.keeps.Store(true)
@@ -348,6 +361,7 @@ func TestDirectAskAcrossCountries(t *testing.T) {
 // The secret of a link that stands in the reach store is held by others too: no address is asked on
 // it, though this side keeps the peer.
 func TestDirectAskNotBySharedSecret(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{gap: 200 * time.Millisecond})
 	w.link(t)
 	time.Sleep(500 * time.Millisecond)
@@ -373,6 +387,7 @@ func TestDirectAskNotBySharedSecret(t *testing.T) {
 // The repair of a session that was opened by a link asks for no address while the link is all this
 // side has.
 func TestDirectAskRepairOfALinkSession(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{})
 	w.link(t)
 	wants := func() bool {

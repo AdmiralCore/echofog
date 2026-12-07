@@ -16,6 +16,7 @@ import (
 	"math/bits"
 	"math/rand"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,8 @@ type bucket struct {
 	// nextRefresh is when a lookup into this bucket is due. It is drawn from uniform(10,15)
 	// minutes, or uniform(45,75) under low_power.
 	nextRefresh time.Time
+	// spare holds newcomers waiting for a place, see keepSpareLocked.
+	spare []*entry
 	// checking guards the single liveness check a bucket may have in flight (dht.md §5).
 	checking bool
 }
@@ -239,13 +242,27 @@ func Open(cfg Config) (*Table, error) {
 }
 
 // AddFromSession adds or updates the card of an authenticated session. This is the only source
-// that may replace a card without a higher seq (dht.md §5): the handshake proved that the device
-// is reachable at the address in its own card.
+// that may replace a card without a higher seq (dht.md §5). The caller passes an accepted session
+// only when the card names the address the connection came from.
 func (t *Table) AddFromSession(card *objects.Card) bool { return t.add(card, true) }
 
-// AddFromCard adds a card learned from the DHT or PEX. A new device may be added; an existing
-// entry changes only with a strictly higher seq, so a third party can never rewrite its address.
+// AddFromCard adds a signed card as it is: a new device may be added; an existing entry changes only
+// with a strictly higher seq, so a third party can never rewrite its address. What a third party sends goes
+// through Update instead.
 func (t *Table) AddFromCard(card *objects.Card) bool { return t.add(card, false) }
+
+// Update takes a card somebody else sent (a lookup answer, a peer): it changes an entry the table holds
+// (higher seq, or the node turned unlisted) and adds nobody. A node gets a place only by answering us on a
+// session itself (dht.md §5), see AddFromSession.
+func (t *Table) Update(card *objects.Card) bool {
+	if card == nil || card.Env == nil {
+		return false
+	}
+	if card.Body.GetFlags()&objects.FlagUnlisted == 0 && !t.Has(DeviceID(card.DeviceID)) {
+		return false
+	}
+	return t.add(card, false)
+}
 
 func (t *Table) add(card *objects.Card, session bool) bool {
 	if card == nil || card.Env == nil {
@@ -273,6 +290,7 @@ func (t *Table) add(card *objects.Card, session bool) bool {
 		if old != nil {
 			t.deleteKnownLocked(old)
 		}
+		dropSpare(t.buckets[t.bucketOf(id)], id)
 		t.beginWriteLocked()
 		t.deleteEntry(id)
 		t.endWrite()
@@ -341,7 +359,9 @@ func (t *Table) add(card *objects.Card, session bool) bool {
 	}
 
 	// A full bucket replaces its least recently confirmed entry only after that entry fails a
-	// ping, and only one such check may run per bucket (dht.md §5, V4).
+	// ping, and only one such check may run per bucket (dht.md §5, V4). Nobody takes the place of
+	// an entry otherwise, session or not: keys and card addresses cost an attacker nothing.
+	t.keepSpareLocked(b, cand)
 	if t.pinger == nil || b.checking {
 		t.mu.Unlock()
 		return false
@@ -401,6 +421,8 @@ func (t *Table) checkAndReplace(b *bucket, victim *entry, victimCard *objects.Ca
 				state := cand.state()
 				t.insertLocked(b, cand)
 				added = &state
+			} else {
+				added = t.promoteLocked(b)
 			}
 		}
 	}
@@ -452,6 +474,26 @@ func (t *Table) fitsLocked(cand *entry, ignore *entry) bool {
 		}
 	}
 
+	// A full bucket takes at most 2 entries of one public /16 (IPv6 /24): a hostile network spreads over
+	// many /24s and would fill a bucket with one per unit otherwise (T1028). The rule is soft: a bucket with
+	// room takes anybody (a small network, one hoster, a LAN is one /16), and private ranges do not count.
+	if len(b.entries) >= K {
+		for _, wide := range cand.wide {
+			if privateWide(wide) {
+				continue
+			}
+			n := 0
+			for _, e := range b.entries {
+				if e != ignore && hasPrefix(e.wide, wide) {
+					n++
+				}
+			}
+			if n >= maxPerUnitPerBucket {
+				return false
+			}
+		}
+	}
+
 	if t.maxPer16 > 0 {
 		for _, wide := range cand.wide {
 			n := 0
@@ -480,6 +522,66 @@ func (t *Table) fitsLocked(cand *entry, ignore *entry) bool {
 		}
 	}
 	return true
+}
+
+// privateWide reports a /16 that is not a network of its own: private, shared (CGNAT), loopback or link-local
+// space, where many nodes of one /16 are normal (a LAN, a hoster's internal network, a testbed).
+func privateWide(p netip.Prefix) bool {
+	a := p.Addr().Unmap()
+	if a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() {
+		return true
+	}
+	if a.Is4() {
+		b := a.As4()
+		return b[0] == 100 && b[1]&0xc0 == 64 // 100.64.0.0/10
+	}
+	return false
+}
+
+// maxSpare is how many newcomers a full bucket keeps aside for the places of entries that fail a check. They
+// live in memory only and are not part of the table: nothing asks them or returns them.
+const maxSpare = 8
+
+// keepSpareLocked remembers a newcomer a full bucket has no place for, newest last, at most
+// maxPerUnitPerBucket of one diversity unit.
+func (t *Table) keepSpareLocked(b *bucket, cand *entry) {
+	dropSpare(b, cand.device)
+	for _, unit := range cand.units {
+		n := 0
+		for _, e := range b.spare {
+			if hasPrefix(e.units, unit) {
+				n++
+			}
+		}
+		if n >= maxPerUnitPerBucket {
+			return
+		}
+	}
+	if len(b.spare) >= maxSpare {
+		b.spare = slices.Delete(b.spare, 0, 1)
+	}
+	b.spare = append(b.spare, cand)
+}
+
+func dropSpare(b *bucket, id DeviceID) {
+	b.spare = slices.DeleteFunc(b.spare, func(e *entry) bool { return e.device == id })
+}
+
+// promoteLocked gives a free place of the bucket to the newest spare that still fits. The returned state is to
+// be persisted; nil when nobody was promoted.
+func (t *Table) promoteLocked(b *bucket) *entryState {
+	for len(b.entries) < K && len(b.spare) > 0 {
+		e := b.spare[len(b.spare)-1]
+		b.spare = b.spare[:len(b.spare)-1]
+		if t.index[e.device] != nil || t.cold[e.device] != nil || !t.fitsLocked(e, nil) {
+			continue
+		}
+		// Snapshot before insert: the in-memory cap may trim the entry at once.
+		state := e.state()
+		t.insertLocked(b, e)
+		return &state
+	}
+	return nil
 }
 
 func hasPrefix(list []netip.Prefix, want netip.Prefix) bool {
@@ -914,8 +1016,12 @@ func (t *Table) Prune(ctx context.Context) {
 				t.sortBucketLocked(c.idx)
 			default:
 				t.deleteKnownLocked(c.e)
+				added := t.promoteLocked(b)
 				t.beginWriteLocked()
 				t.deleteEntry(c.e.device)
+				if added != nil {
+					t.persist(*added)
+				}
 				t.endWrite()
 				continue
 			}

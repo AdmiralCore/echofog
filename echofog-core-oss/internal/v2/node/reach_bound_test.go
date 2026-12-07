@@ -139,6 +139,7 @@ func registerAs(t *testing.T, c *reachClient, r *reachRelay, id [32]byte) {
 // Another holder of a posted link registers its ID too: the link still reaches its owner, because
 // the dialer names the node it means (CONNECT.expect).
 func TestReachLinkReachesItsOwnerPastASquatter(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, nil)
 	squatter, owner, caller := newReachClient(t), newReachClient(t), newReachClient(t)
 	for _, c := range []*reachClient{squatter, owner, caller} {
@@ -161,6 +162,7 @@ func TestReachLinkReachesItsOwnerPastASquatter(t *testing.T) {
 // At a relay that does not offer bound-rendezvous a shared secret is not used at all: neither
 // registered nor dialed. A personal pass works there as before.
 func TestReachSharedSecretNeedsABoundRelay(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, node.OldRelayForTest)
 	owner, caller := newReachClient(t), newReachClient(t)
 	owner.join(t, r)
@@ -201,6 +203,7 @@ func TestReachSharedSecretNeedsABoundRelay(t *testing.T) {
 
 // A node's registrations at the relay end with its session: they do not stay until the day ends.
 func TestReachRegistrationsEndWithTheSession(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, nil)
 	owner := newReachClient(t)
 	owner.join(t, r)

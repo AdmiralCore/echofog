@@ -11,6 +11,7 @@ import (
 
 // The meeting secret of an account is made once, kept in the node's store and replaced after 30 days.
 func TestMeetSecretIsKeptAndReplacedAfterThirtyDays(t *testing.T) {
+	t.Parallel()
 	r := reachTestRuntime(t)
 	start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	at := func(d time.Duration) []byte {
@@ -40,6 +41,7 @@ func TestMeetSecretIsKeptAndReplacedAfterThirtyDays(t *testing.T) {
 // Tomorrow's ID of the meeting secret is registered in the last ten minutes of a UTC day, and the
 // node answers it then and after midnight.
 func TestMeetIDOfTomorrowInTheLastTenMinutes(t *testing.T) {
+	t.Parallel()
 	meet := bytes.Repeat([]byte{3}, 16)
 	late := time.Date(2026, 12, 4, 23, 55, 0, 0, time.UTC)
 	early := time.Date(2026, 12, 4, 23, 45, 0, 0, time.UTC)
@@ -75,6 +77,7 @@ func TestMeetIDOfTomorrowInTheLastTenMinutes(t *testing.T) {
 
 // The meeting ID takes its place beside the passes, within the bound of one registration.
 func TestMeetIDKeepsAPlaceAmongThePasses(t *testing.T) {
+	t.Parallel()
 	var secrets [][]byte
 	for i := 0; i < 200; i++ {
 		secrets = append(secrets, bytes.Repeat([]byte{byte(i), 1}, 8))
@@ -90,6 +93,7 @@ func TestMeetIDKeepsAPlaceAmongThePasses(t *testing.T) {
 // Every contact holds the meeting secret: one caller has one circuit on it at a time, and all of
 // them together a bounded number.
 func TestMeetCircuitsOnePerCallerAndBoundedPerSecret(t *testing.T) {
+	t.Parallel()
 	c := newRelayClient(nil)
 	id := [32]byte{1}
 	source := func(n int) []byte { return bytes.Repeat([]byte{byte(n)}, 32) }

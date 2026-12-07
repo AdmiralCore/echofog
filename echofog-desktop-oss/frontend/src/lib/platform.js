@@ -64,7 +64,7 @@ export const NAMES_NOT_ON_PHONE = split({
   volunteer:
     'GetVolunteer CheckVolunteer SetVolunteer',
   lan:
-    'GetLANDiscovery SetLANDiscovery',
+    'GetLANDiscovery SetLANDiscovery SetLANNetwork',
   protocol:
     'SetProtocol',
   anon:

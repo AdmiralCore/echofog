@@ -8,7 +8,7 @@ const all = (lang) => ({ ...errscreen[lang], ...shell[lang] });
 
 test('the three error screens and the notices are known', () => {
   assert.deepEqual([...SCREEN_CODES].sort(), ['free-quota-used', 'no-cover', 'other-version']);
-  assert.deepEqual([...NOTICE_KINDS].sort(), ['clock-skew', 'no-cover', 'no-domestic-entry', 'release-unavailable', 'update']);
+  assert.deepEqual([...NOTICE_KINDS].sort(), ['clock-skew', 'disk-full', 'disk-low', 'no-cover', 'no-domestic-entry', 'release-unavailable', 'update']);
   assert.equal(screenKeys('nonsense'), null);
   assert.equal(screenKeys(undefined), null);
   assert.equal(noticeKey('nonsense'), '');
