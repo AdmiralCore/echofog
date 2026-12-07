@@ -202,7 +202,7 @@ class CallService {
       const answer = await pc.createAnswer();
       const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
       const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
-      await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+      await pc.setLocalDescription({ type: 'answer', sdp: bridgeAnswer(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
       // this call's rebuild pacer: one rebuild at a time, a pause between, a refused one deferred (FREEZE-1e)
@@ -244,7 +244,7 @@ class CallService {
     const answer = await pc.createAnswer();
     const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
     const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
-    await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+    await pc.setLocalDescription({ type: 'answer', sdp: bridgeAnswer(answer.sdp, streamLines) });
     await waitIceGathering(pc, 1000);
     await app().SubmitCallAnswer(pc.localDescription.sdp);
   }
@@ -333,7 +333,7 @@ class CallService {
       const answer = await pc.createAnswer();
       const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
       const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
-      await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+      await pc.setLocalDescription({ type: 'answer', sdp: bridgeAnswer(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
       if (this.callGen !== gen) throw new CallEnded();
@@ -1687,6 +1687,11 @@ async function applyAudioBitrate(sender, kbps) {
   } catch (e) {
     log.warn('call', 'could not set the audio bitrate', errAttrs(e, { kbps }));
   }
+}
+
+// The answer says the same of the microphone as the offer: the core reads there whether the voice is constant.
+function bridgeAnswer(sdp, streamLines) {
+  return opusVoice(opusStereo(sdp, streamLines), [LOCAL.mic], get(voiceSaveTraffic));
 }
 
 // The bridge's offer as the window takes it: the screen's sound in stereo, the microphone at a constant bitrate.
