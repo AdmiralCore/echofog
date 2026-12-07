@@ -253,9 +253,14 @@ A datagram that does not belong to an established flow (§2.6) is treated as a c
    and compare `sel` in constant time. No match: drop. All-zero `z`: drop.
 3. Open `box` with `k_init`; failure: drop.
 4. `|ts − now| > 300 s`: drop.
-5. Replay cache keyed by `sel`, kept for 900 s: a hit is dropped. The cache SHOULD be persisted across
-   restarts (a Bloom filter flushed at least every `uniform(8, 12)` s), so a restart does not reopen a
-   replay window.
+5. Replay cache keyed by `sel`, kept for 900 s: a hit is dropped. The cache is **one for every listener
+   that takes Inits for the masking key** (all addresses of a node): the responder's keys of a flow come
+   from the Init and the masking key alone and its packet numbers start at 0, so an Init taken twice would
+   seal two different packets under one key and nonce. The cache SHOULD be persisted across restarts (a
+   Bloom filter flushed at least every `uniform(8, 12)` s). A responder that keeps its masking key across
+   restarts also drops an Init whose `ts` is earlier than the moment its cache came into being in this
+   process: what was taken just before a restart may be missing from the stored copy. (An initiator whose
+   clock is behind by `d` seconds is refused for the first `d` seconds after the responder starts.)
 6. **Flow choice.** The flow key is the source IP:port. If no flow exists for it, create one with this
    Init's keys (a *pending* flow). If a pending flow exists for it (an earlier Init within the last
    10 s, no data packet received yet), this Init is a *sibling*: its `inner` is delivered to the same

@@ -65,6 +65,7 @@ type ListenerConfig struct {
 // Listener is one noise3 UDP port. It authenticates Init datagrams, keeps pending flows, feeds
 // their inner datagrams to one inner QUIC listener and returns mux.Carrier connections on Accept.
 type Listener struct {
+	kv       KV // where the replay filters are kept; nil keeps them in memory
 	cfg      ListenerConfig
 	tap      atomic.Pointer[func(netip.AddrPort, []byte)]
 	conn     net.PacketConn
@@ -76,7 +77,6 @@ type Listener struct {
 	clock    Clock
 	rnd      *mrand.Rand
 	lowPower bool
-	replay   *replayCache
 	budget   *budgets
 
 	mu              sync.Mutex
@@ -169,13 +169,16 @@ func NewListener(cfg ListenerConfig) (*Listener, error) {
 	if l.maxFlows <= 0 {
 		l.maxFlows = MaxPendingFlows
 	}
-	l.replay = newReplayCache(cfg.KV, clock.Now(), nil)
+	l.kv = cfg.KV
 	for _, k := range cfg.Keys {
 		pub, err := maskPublic(k.Private)
 		if err != nil {
 			return nil, fmt.Errorf("noise3: masking key: %w", err)
 		}
 		l.keys = append(l.keys, maskKey{secret: k.Private, public: pub, notAfter: k.NotAfter})
+	}
+	for i := range l.keys {
+		l.keys[i].replay = acquireReplay(l.keys[i].public, l.kv, clock.Now())
 	}
 	l.inner = newQueueConn(flowAddr{}, l.innerWrite)
 	tr := &quic.Transport{Conn: l.inner, VerifySourceAddress: l.underLoad}
@@ -208,10 +211,33 @@ func (l *Listener) SetKeys(keys []MaskKey) error {
 		}
 		set = append(set, maskKey{secret: k.Private, public: pub, notAfter: k.NotAfter})
 	}
+	now := l.clock.Now()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil
+	}
+	old := l.keys
+	for i := range set {
+		set[i].replay = acquireReplay(set[i].public, l.kv, now)
+	}
 	l.keys = set
 	l.mu.Unlock()
+	releaseKeys(old, now)
 	return nil
+}
+
+func releaseKeys(keys []maskKey, now time.Time) {
+	for _, k := range keys {
+		releaseReplay(k.public, k.replay, now)
+	}
+}
+
+// flushDue writes out the replay filters whose time has come.
+func (l *Listener) flushDue(now time.Time) {
+	for _, k := range l.liveKeys() {
+		k.replay.maybeFlush(now)
+	}
 }
 
 // liveKeys returns the current key set; the slice is never modified after it is published.
@@ -224,6 +250,8 @@ func (l *Listener) liveKeys() []maskKey {
 // Revoke stops accepting Init datagrams for the masking key with this public value at once. The
 // last remaining key cannot be revoked: use SetKeys with a replacement.
 func (l *Listener) Revoke(public [32]byte) error {
+	var gone []maskKey
+	defer func() { releaseKeys(gone, l.clock.Now()) }() // runs after the unlock: it writes to the store
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	idx := -1
@@ -241,6 +269,9 @@ func (l *Listener) Revoke(public [32]byte) error {
 	set := make([]maskKey, 0, len(l.keys)-1)
 	set = append(set, l.keys[:idx]...)
 	set = append(set, l.keys[idx+1:]...)
+	if !l.closed {
+		gone = []maskKey{l.keys[idx]}
+	}
 	l.keys = set
 	return nil
 }
@@ -325,7 +356,7 @@ func (l *Listener) Close() error {
 		if l.inner != nil {
 			_ = l.inner.Close()
 		}
-		l.replay.flush(l.clock.Now())
+		releaseKeys(l.liveKeys(), l.clock.Now())
 		l.wg.Wait()
 	})
 	return err
@@ -362,7 +393,7 @@ func (l *Listener) handle(d []byte, addr net.Addr, now time.Time) {
 		return
 	}
 	l.maybeSweep(now)
-	l.replay.maybeFlush(now)
+	l.flushDue(now)
 
 	l.mu.Lock()
 	f := l.flows[src]
@@ -513,6 +544,7 @@ func (l *Listener) handleInit(d []byte, src netip.AddrPort, keys []maskKey, now 
 	repr := d[0:32]
 	u := elligator.Forward(repr)
 	var matched packet.Keys
+	var filter *replayCache
 	var found bool
 	for i := range keys {
 		mk := &keys[i]
@@ -529,7 +561,7 @@ func (l *Listener) handleInit(d []byte, src netip.AddrPort, keys []maskKey, now 
 		}
 		// Compare every key: the loop does not stop at the match.
 		if subtle.ConstantTimeCompare(k.Sel[:], d[32:48]) == 1 {
-			matched = k
+			matched, filter = k, mk.replay
 			found = true
 		}
 	}
@@ -546,7 +578,7 @@ func (l *Listener) handleInit(d []byte, src netip.AddrPort, keys []maskKey, now 
 	}
 	var sel [16]byte
 	copy(sel[:], d[32:48])
-	if l.replay.seen(sel[:], now) {
+	if ts < filter.since || filter.seen(sel[:], now) {
 		return
 	}
 
@@ -871,7 +903,7 @@ func (l *Listener) sweep(now time.Time) {
 	// Persist the replay filter from the timer as well: a kill -9 must not lose more than the
 	// flush interval of selectors (wire.md §2.5 step 5). This is done before the listener lock
 	// because the KV write must not block packet processing.
-	l.replay.maybeFlush(now)
+	l.flushDue(now)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.lastSweep = now
