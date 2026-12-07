@@ -5,6 +5,7 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -370,6 +371,12 @@ func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byt
 // AnnounceQueuesForTest tells the contacts about the current queue as the fetch loop does after a round.
 func (r *Runtime) AnnounceQueuesForTest() { r.announceQueues() }
 
+// DeadRelaysForTest is how many IDs of relays whose circuit died are being avoided now.
+func (r *Runtime) DeadRelaysForTest() int {
+	dead, _ := r.relayc.dead.Active(r.clock.Now())
+	return len(dead)
+}
+
 // RelayConnectsForTest is how many CONNECT the node's relay has taken.
 func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }
 
@@ -451,6 +458,7 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	r.sawList(dl.Env.Seq)
 	return r.cardBook.AddDeviceList(dl)
 }
 
@@ -495,7 +503,7 @@ func OwnCardSeqForTest(r *Runtime, device [32]byte) uint64 {
 func SetOwnDirectoryForTest(r *Runtime, d ownDirectory) func() {
 	r.own.mu.Lock()
 	r.own.dir = d
-	r.own.published = 0
+	r.own.published = nil
 	r.own.mu.Unlock()
 	pause := ownLookupPause
 	ownLookupPause = 0
@@ -539,4 +547,21 @@ func KeepOwnCardForTest(r *Runtime, device [32]byte, card []byte) error {
 		return err
 	}
 	return r.ownKV().Put(cardKey(device), raw)
+}
+
+// AccountListForTest is the accepted list of the account; nil: none.
+func AccountListForTest(r *Runtime) (*objects.DeviceList, error) { return r.accountList() }
+
+// MailboxLimited exposes the rule of the receiver's long poll to the tests.
+func MailboxLimited(bg Background) bool { return mailboxLimited(bg) }
+
+// OwnSlotForTest is the name of the queue the other devices are to write into now.
+func OwnSlotForTest(r *Runtime) string { return r.ownSlot() }
+
+// DeliverOwnWireFromQueueForTest is DeliverOwnWireForTest of a letter that lay in the own queue of that name.
+func DeliverOwnWireFromQueueForTest(r *Runtime, queue string, device [32]byte, metadata string) error {
+	blob := []byte(queue + metadata)
+	r.ownFetched(mailbox.RoleSpace, queue, blob)
+	return r.ownWires(nil)(chat.Incoming{From: [32]byte(r.identity.NodeID), Device: device,
+		Envelope: sha256.Sum256(blob), Message: &chatpb.PersonalMessageProto{Metadata: metadata}})
 }

@@ -17,7 +17,7 @@ const (
 	// MaxLetterContent bounds the content of a letter.
 	MaxLetterContent = 49152
 	// maxLetterDevices is the size limit of a devices/2 object.
-	maxLetterDevices = 6144
+	maxLetterDevices = objects.MaxDevicesEnvelope
 )
 
 // Letter is an accepted letter: who sent it, from which device, and its content, not yet parsed.
@@ -46,7 +46,7 @@ func SignMemberLetter(device *keys.Signer, devices []byte, to, eph [32]byte, kem
 	if len(kem) != KEMCiphertextLen {
 		return nil, invalid("kem ciphertext of %d bytes", len(kem))
 	}
-	dl, err := objects.VerifyDeviceList(devices, time.Now())
+	dl, err := objects.VerifyCarriedDeviceList(devices, time.Now())
 	if err != nil || !dl.Contains(device.Public()) {
 		return nil, invalid("the device list does not name the signing device")
 	}
@@ -69,7 +69,7 @@ func OpenMemberLetter(b []byte, to, eph [32]byte, kem []byte, now time.Time, mem
 	if n := len(m.GetContent()); n < 1 || n > MaxLetterContent || len(m.GetDevices()) > maxLetterDevices {
 		return nil, invalid("member letter with parts of a wrong size")
 	}
-	dl, err := objects.VerifyDeviceList(m.GetDevices(), now)
+	dl, err := objects.VerifyCarriedDeviceList(m.GetDevices(), now)
 	if err != nil {
 		return nil, invalid("member letter: %v", err)
 	}

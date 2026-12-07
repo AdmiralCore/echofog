@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -70,9 +71,10 @@ var (
 
 type ownChannel struct {
 	mu        sync.Mutex
-	published uint64                 // the number of the card whose record the directory has
+	published map[string]bool        // number of the card and device key: the record is in the directory
 	asked     map[[32]byte]time.Time // when the card of a device was last looked for
 	lost      map[[32]byte]bool      // a letter found no queue of the card
+	fetched   map[[32]byte]string    // envelope hash -> the own queue it lay in
 	dir       ownDirectory           // tests; nil: the DHT
 }
 
@@ -84,11 +86,11 @@ type keptCard struct {
 }
 
 type myOwnCard struct {
-	Mark   []byte `json:"mark"`
-	Seq    uint64 `json:"seq"`
-	Card   []byte `json:"card"`
-	At     int64  `json:"at"`
-	Record []byte `json:"record"` // the same card for the directory, byte for byte over restarts
+	Mark    []byte            `json:"mark"`
+	Seq     uint64            `json:"seq"`
+	Card    []byte            `json:"card"`
+	At      int64             `json:"at"`
+	Records map[string][]byte `json:"records"` // the card for the directory, one per device it is for, byte for byte over restarts
 }
 
 func cardKey(dev [32]byte) []byte { return []byte("card:" + hex.EncodeToString(dev[:])) }
@@ -101,13 +103,95 @@ func (r *Runtime) ownKV() KV {
 	return r.cfg.Store.Store(ownDevNamespace)
 }
 
+var errNoOwnList = errors.New("node: the account's device list is not known yet")
+
+// ownDeviceList is the accepted list of the account, expired or not.
 func (r *Runtime) ownDeviceList() (*objects.DeviceList, error) {
-	now := r.clock.Now()
-	raw, err := r.currentDeviceList(now)
-	if err != nil {
-		return nil, err
+	dl, err := r.accountList()
+	if err == nil && dl == nil {
+		err = errNoOwnList
 	}
-	return objects.VerifyDeviceList(raw, now)
+	return dl, err
+}
+
+// ownSlot names the queue the other devices write into now. Every removal and takeover gives it a new name: a removed
+// device knew the queues that were there before.
+func (r *Runtime) ownSlot() string {
+	var reset uint64
+	if dl, err := r.accountList(); err == nil && dl != nil {
+		reset = dl.ResetSeq()
+	}
+	m, err := readMembership(r.publishKV())
+	if err != nil || len(m.Revoked) == 0 && reset == 0 {
+		return ownQueueSlot
+	}
+	return fmt.Sprintf("%s.%d.%d", ownQueueSlot, len(m.Revoked), reset)
+}
+
+// turnOwnSlot opens the queue of the present name and lets the earlier ones be read while what was sent to them lives.
+func (r *Runtime) turnOwnSlot(recv *mailbox.Receiver, kv KV) (string, error) {
+	slot := r.ownSlot()
+	if len(recv.Current(mailbox.RoleSpace, slot)) == 0 {
+		if err := recv.Open(mailbox.Slot{Role: mailbox.RoleSpace, Name: slot}); err != nil {
+			return "", err
+		}
+	}
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	slots := map[string]int64{} // name -> when it stopped being the present one; 0: it is
+	if raw, err := kv.Get([]byte("slots")); err == nil {
+		_ = json.Unmarshal(raw, &slots)
+	}
+	now := r.clock.Now()
+	changed := false
+	if at, ok := slots[slot]; !ok || at != 0 {
+		slots[slot], changed = 0, true
+	}
+	for name, at := range slots {
+		switch {
+		case name == slot:
+		case at == 0:
+			slots[name], changed = now.Unix(), true
+		case now.Sub(time.Unix(at, 0)) > ownWireLife:
+			if err := recv.CloseSlot(mailbox.RoleSpace, name); err == nil {
+				delete(slots, name)
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return slot, nil
+	}
+	raw, err := json.Marshal(slots)
+	if err != nil {
+		return "", err
+	}
+	return slot, kv.Put([]byte("slots"), raw)
+}
+
+// maxOwnFetched bounds the letters of the own queues whose queue is remembered.
+const maxOwnFetched = 256
+
+// ownFetched remembers which own queue a letter lay in.
+func (r *Runtime) ownFetched(role mailbox.QueueRole, name string, blob []byte) {
+	if role != mailbox.RoleSpace || !strings.HasPrefix(name, ownQueueSlot) {
+		return
+	}
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	if r.own.fetched == nil || len(r.own.fetched) >= maxOwnFetched {
+		r.own.fetched = map[[32]byte]string{}
+	}
+	r.own.fetched[sha256.Sum256(blob)] = name
+}
+
+// fromEarlierQueue says the letter lay in an own queue that is not the present one: copies are read from it still,
+// device lists are not.
+func (r *Runtime) fromEarlierQueue(envelope [32]byte) bool {
+	r.own.mu.Lock()
+	name, ok := r.own.fetched[envelope]
+	r.own.mu.Unlock()
+	return ok && name != r.ownSlot()
 }
 
 // ownCard is the card of this device: the kept one while it says the same, otherwise one with a higher seq.
@@ -117,10 +201,9 @@ func (r *Runtime) ownCard(wait bool) ([]byte, uint64, error) {
 	if recv == nil || kv == nil {
 		return nil, 0, ErrNoCard
 	}
-	if len(recv.Current(mailbox.RoleSpace, ownQueueSlot)) == 0 {
-		if err := recv.Open(mailbox.Slot{Role: mailbox.RoleSpace, Name: ownQueueSlot}); err != nil {
-			return nil, 0, err
-		}
+	slot, err := r.turnOwnSlot(recv, kv)
+	if err != nil {
+		return nil, 0, err
 	}
 	_, prekeys, anchors, list, err := r.cardParts()
 	if err != nil {
@@ -128,9 +211,9 @@ func (r *Runtime) ownCard(wait bool) ([]byte, uint64, error) {
 	}
 	var q *chatpb.QueueRef
 	if wait {
-		q = r.awaitQueue(mailbox.RoleSpace, ownQueueSlot, list)
+		q = r.awaitQueue(mailbox.RoleSpace, slot, list)
 	} else {
-		q = r.queueRef(mailbox.RoleSpace, ownQueueSlot, list)
+		q = r.queueRef(mailbox.RoleSpace, slot, list)
 	}
 	if q == nil {
 		return nil, 0, ErrNoCard
@@ -160,11 +243,7 @@ func (r *Runtime) ownCard(wait bool) ([]byte, uint64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	record, err := r.cfg.Account.SealOwnRecord(r.cfg.Device.Public(), card, seq, uint64(now.Add(ownRecordLife).Unix()))
-	if err != nil {
-		return nil, 0, err
-	}
-	raw, err := json.Marshal(myOwnCard{Mark: mark, Seq: seq, Card: card, At: now.Unix(), Record: record})
+	raw, err := json.Marshal(myOwnCard{Mark: mark, Seq: seq, Card: card, At: now.Unix()})
 	if err != nil {
 		return nil, 0, err
 	}
@@ -214,6 +293,10 @@ func (r *Runtime) takeOwnCard(c *devlink.DeviceCard, raw []byte) error {
 	if _, old, ok := r.keptCardOf(dev); ok && c.Seq <= old.Seq {
 		return ErrOldCard
 	}
+	moved := true
+	if _, old, ok := r.keptCardOf(dev); ok {
+		moved = queueOf(old) != queueOf(c)
+	}
 	rec, err := json.Marshal(keptCard{Card: raw, List: dl.Env.Raw})
 	if err != nil {
 		return err
@@ -223,7 +306,22 @@ func (r *Runtime) takeOwnCard(c *devlink.DeviceCard, raw []byte) error {
 	}
 	self := r.identity.NodeID
 	r.RetryChat(&self)
+	if moved { // it may have missed the list sent to the queue it left
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			if r.DeviceRole().Primary {
+				r.sendDeviceList(c.Device)
+			}
+		}()
+	}
 	return nil
+}
+
+func queueOf(c *devlink.DeviceCard) string {
+	li := &chatpb.LinkIntro{}
+	_ = proto.Unmarshal(c.Intro, li)
+	return string(li.GetQueue().GetQueue())
 }
 
 // readCard checks what a card says against the account: its anchors are signed by the account and its prekeys are of
@@ -284,7 +382,7 @@ func (o ownPeers) Peer(device [32]byte) (*dht.Resolved, []chat.MailTarget, bool)
 	}
 	dl, err := o.r.ownDeviceList()
 	if err != nil || !dl.Contains(c.Device) { // removed: it is told so under the list it knows
-		if dl, err = objects.VerifyDeviceList(rec.List, o.r.clock.Now()); err != nil {
+		if dl, err = objects.VerifyKeptDeviceList(rec.List); err != nil {
 			return nil, nil, false
 		}
 	}
@@ -358,16 +456,11 @@ func (r *Runtime) OwnDevicesTick() {
 	if err != nil {
 		return
 	}
+	if dir != nil {
+		r.leaveOwnRecords(dir, kv, others, seq)
+	}
 	r.own.mu.Lock()
 	defer r.own.mu.Unlock()
-	var mine myOwnCard
-	if raw, err := kv.Get([]byte("mine")); dir != nil && r.own.published != seq && err == nil && json.Unmarshal(raw, &mine) == nil {
-		if err := dir.Publish(mine.Record); err != nil {
-			r.log.Debug("node: record of this device", "err", err)
-		} else {
-			r.own.published = seq
-		}
-	}
 	for _, k := range others {
 		dev := k.ID()
 		if _, _, ok := r.keptCardOf(dev); !ok {
@@ -377,11 +470,54 @@ func (r *Runtime) OwnDevicesTick() {
 			continue
 		}
 		m := &chatpb.PersonalMessageProto{Metadata: devlink.CardPrefix + base64.StdEncoding.EncodeToString(card)}
-		if err := svc.SendOwnTo(dev, m, ownWireLife); err != nil {
+		if err := svc.SendOwnWire(dev, m, ownWireLife); err != nil {
 			r.log.Debug("node: card for an own device", "err", err)
 			continue
 		}
 		_ = kv.Put(sentKey(dev), binary.BigEndian.AppendUint64(nil, seq))
+	}
+}
+
+// leaveOwnRecords puts the card of this device into the directory, once for each of the other devices.
+func (r *Runtime) leaveOwnRecords(dir ownDirectory, kv KV, others []keys.AKey, seq uint64) {
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	var mine myOwnCard
+	if raw, err := kv.Get([]byte("mine")); err != nil || json.Unmarshal(raw, &mine) != nil || mine.Seq != seq {
+		return
+	}
+	now := r.clock.Now()
+	for _, k := range others {
+		to := string(binary.BigEndian.AppendUint64(nil, seq)) + string(k)
+		if r.own.published[to] {
+			continue
+		}
+		name := hex.EncodeToString(k)
+		record := mine.Records[name]
+		if record == nil {
+			var err error
+			record, err = r.cfg.Device.SealOwnRecord([32]byte(r.identity.NodeID), k, mine.Card, seq, uint64(now.Add(ownRecordLife).Unix()))
+			if err != nil {
+				r.log.Debug("node: record of this device", "err", err)
+				continue
+			}
+			if mine.Records == nil {
+				mine.Records = map[string][]byte{}
+			}
+			mine.Records[name] = record
+			raw, err := json.Marshal(mine)
+			if err != nil || kv.Put([]byte("mine"), raw) != nil {
+				continue
+			}
+		}
+		if err := dir.Publish(record); err != nil {
+			r.log.Debug("node: record of this device", "err", err)
+			continue
+		}
+		if r.own.published == nil {
+			r.own.published = map[string]bool{}
+		}
+		r.own.published[to] = true
 	}
 }
 
@@ -434,7 +570,8 @@ func (r *Runtime) findOwnCards(dir ownDirectory, others []keys.AKey) {
 }
 
 func (r *Runtime) findOwnCard(dir ownDirectory, k keys.AKey) error {
-	id, err := r.cfg.Account.OwnRecordID(k)
+	account := [32]byte(r.identity.NodeID)
+	id, err := r.cfg.Device.OwnRecordID(account, k)
 	if err != nil {
 		return err
 	}
@@ -444,7 +581,7 @@ func (r *Runtime) findOwnCard(dir ownDirectory, k keys.AKey) error {
 	if err != nil {
 		return err
 	}
-	raw, err := r.cfg.Account.OpenOwnRecord(k, env)
+	raw, err := r.cfg.Device.OpenOwnRecord(account, k, env)
 	if err != nil {
 		return err
 	}
@@ -473,10 +610,6 @@ func (r *Runtime) tellDeviceList(removed ...keys.AKey) {
 		return
 	}
 	svc.ForgetOwnDevices()
-	dl, err := r.ownDeviceList()
-	if err != nil {
-		return
-	}
 	var to []keys.AKey
 	for _, k := range removed {
 		if r.HasOwnCard(k) { // one that gave no card has no queue to be told in, now or later
@@ -488,33 +621,58 @@ func (r *Runtime) tellDeviceList(removed ...keys.AKey) {
 			to = append(to, d.Key)
 		}
 	}
+	r.sendDeviceList(to...)
+}
+
+func (r *Runtime) sendDeviceList(to ...keys.AKey) {
+	svc := r.Chat()
+	if svc == nil {
+		return
+	}
+	dl, err := r.ownDeviceList()
+	if err != nil {
+		return
+	}
 	m := &chatpb.PersonalMessageProto{Metadata: devlink.ListPrefix + base64.StdEncoding.EncodeToString(dl.Env.Raw)}
 	for _, key := range to {
 		k, err := keys.Parse(key)
 		if err != nil {
 			continue
 		}
-		if err := svc.SendOwnTo(k.ID(), m, ownWireLife); err != nil {
+		if err := svc.SendOwnWire(k.ID(), m, ownWireLife); err != nil {
 			r.log.Debug("node: device list for an own device", "err", err)
 		}
 	}
 }
 
-// takeDeviceList takes a list another device of the account sent: it holds by its signature.
-func (r *Runtime) takeDeviceList(raw []byte) error {
+// takeDeviceList takes a list the device from of the account sent. Which list is taken is the rule of every list
+// (objects.md §6); the list of a takeover is taken here only from the device that took over.
+func (r *Runtime) takeDeviceList(from [32]byte, raw []byte) error {
 	now := r.clock.Now()
-	dl, err := objects.VerifyDeviceList(raw, now)
+	dl, err := objects.VerifyCarriedDeviceList(raw, now)
 	if err != nil || dl.NodeID != [32]byte(r.identity.NodeID) || r.cardBook == nil {
 		return errors.New("node: not a list of this account")
 	}
+	cur, err := r.ownDeviceList()
+	if err != nil {
+		return err
+	}
+	if by := dl.By(); dl.ResetSeq() > cur.ResetSeq() && (by == nil || by.ID() != from) {
+		return errors.New("node: a takeover passed on by another device")
+	}
+	r.sawList(dl.Env.Seq)
 	if err := r.cardBook.AddDeviceList(dl); err != nil && !errors.Is(err, objects.ErrEquivocation) {
 		return err
 	}
-	if _, err := r.currentDeviceList(now); err != nil && !errors.Is(err, ErrRevoked) {
+	got, err := r.accountList()
+	if err != nil {
 		return err
 	}
 	if svc := r.Chat(); svc != nil {
 		svc.ForgetOwnDevices()
+	}
+	if got != nil && got.Env.Seq > dl.Env.Seq { // this device signed again what it was handed (it is primary now)
+		r.tellDeviceList()
 	}
 	return nil
 }
@@ -550,7 +708,7 @@ func (r *Runtime) takeContactList(m *chatpb.PersonalMessageProto) *chatpb.Person
 	if err != nil || r.cardBook == nil {
 		return out
 	}
-	dl, err := objects.VerifyDeviceList(raw, r.clock.Now())
+	dl, err := objects.VerifyCarriedDeviceList(raw, r.clock.Now())
 	if err == nil && meta == copyPrefix+hex.EncodeToString(dl.NodeID[:]) && dl.NodeID != [32]byte(r.identity.NodeID) {
 		_ = r.cardBook.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
 	}
@@ -597,8 +755,10 @@ func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) e
 			}
 		} else if b, ok := strings.CutPrefix(meta, devlink.ListPrefix); ok {
 			var raw []byte
-			if raw, err = base64.StdEncoding.DecodeString(b); err == nil {
-				err = r.takeDeviceList(raw)
+			if r.fromEarlierQueue(in.Envelope) {
+				err = errors.New("node: a device list in a queue left behind")
+			} else if raw, err = base64.StdEncoding.DecodeString(b); err == nil {
+				err = r.takeDeviceList(in.Device, raw)
 			}
 		}
 		if err != nil && !errors.Is(err, ErrOldCard) {

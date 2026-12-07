@@ -7,6 +7,7 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -60,6 +61,7 @@ type letter struct {
 	pm   *chatpb.PersonalMessageProto
 	done func()
 	came []byte // the envelope, when it came with an introduction that held
+	env  [32]byte
 }
 
 func pendingKey(h [32]byte) []byte { return []byte(pendingPrefix + hex.EncodeToString(h[:])) }
@@ -188,6 +190,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	l := &letter{pendingLetter: pendingLetter{Node: senderKey.ID(), Device: deviceKey.ID(), At: s.cfg.Now().UnixNano(), Stored: stored}}
 	copy(l.ID[:], in.Id)
 	l.hash = seenHash(l.Device, in.Id)
+	l.env = sha256.Sum256(envelope)
 	keep := false
 	// a letter that goes no further is written here, one that is handed over where that ends
 	defer func() {
@@ -397,7 +400,7 @@ func (s *Service) finish(l *letter) (status uint32, transient bool) {
 		s.cfg.Introducing(l.Node, l.came)
 	}
 	if !l.Handed {
-		if err := s.dispatch(l.Node, l.Device, l.ID, l.pm, l.Stored); err != nil {
+		if err := s.dispatch(l.Node, l.Device, l.ID, l.pm, l.Stored, l.env); err != nil {
 			return chatpb.StatusRefused, true
 		}
 	}
@@ -503,7 +506,7 @@ func (s *Service) offer(p pendingLetter) {
 		return
 	}
 	// no stamp: a call that is offered again from the kept text does not ring
-	if s.dispatch(p.Node, p.Device, p.ID, pm, 0) != nil {
+	if s.dispatch(p.Node, p.Device, p.ID, pm, 0, [32]byte{}) != nil {
 		return
 	}
 	l := &letter{pendingLetter: p, hash: h, pm: pm}

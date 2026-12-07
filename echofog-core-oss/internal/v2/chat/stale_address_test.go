@@ -74,7 +74,7 @@ func TestALetterOfTheContactLetsItsAddressBeAskedAgain(t *testing.T) {
 	if n := len(m.at(9)); n != 1 {
 		t.Fatalf("%d requests with nothing heard since, want 1", n)
 	}
-	if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "here"}, 0); err != nil {
+	if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "here"}, 0, [32]byte{}); err != nil {
 		t.Fatal(err)
 	}
 	w.later(a, time.Minute)
@@ -108,7 +108,7 @@ func TestAnAddressIsAskedOnceInTenMinutesAndTwentyTimesADay(t *testing.T) {
 		t.Fatalf("%d requests within a day, want 20", n)
 	}
 	// a letter of the contact does not lift the limit of the day
-	if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "here"}, 0); err != nil {
+	if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "here"}, 0, [32]byte{}); err != nil {
 		t.Fatal(err)
 	}
 	w.later(a, 11*time.Minute)

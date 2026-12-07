@@ -22,6 +22,7 @@ const (
 	TypePathAbandon  uint64 = 0x12
 	TypePunchOffer   uint64 = 0x13
 	TypePunchSync    uint64 = 0x14
+	TypeStandby      uint64 = 0x15 // IGNORABLE: u16 seconds, the longest gap of the sender's PINGs; 0: back
 	TypeMuxStream    uint64 = 0x18
 	TypeMuxReset     uint64 = 0x19
 	TypeMuxWindow    uint64 = 0x1a
@@ -88,7 +89,7 @@ var sessionTypes = map[uint64]TypeInfo{
 	TypeOpen:         {"OPEN", 24, WhereFirstOpen, 0},
 	TypeUnsupported:  {"UNSUPPORTED", 24, WhereAny, 0},
 	TypeObservedAddr: {"OBSERVED_ADDR", 19, WhereControl, FeatureObservedAddr},
-	TypeCardUpdate:   {"CARD_UPDATE", 4096, WhereControl, FeatureCardPush},
+	TypeCardUpdate:   {"CARD_UPDATE", 16384, WhereControl, FeatureCardPush},
 	TypePassGrant:    {"PASS_GRANT", MaxPassGrant, WhereControl, FeatureReach},
 	TypeDgramAttach:  {"DGRAM_ATTACH", MaxDgramAttach, WhereControl, FeatureRelayDatagram},
 	TypePathBind:     {"PATH_BIND", 56, WherePreHS, FeaturePathMigration},
@@ -96,6 +97,7 @@ var sessionTypes = map[uint64]TypeInfo{
 	TypePathAbandon:  {"PATH_ABANDON", 16, WhereControl, 0},
 	TypePunchOffer:   {"PUNCH_OFFER", 256, WhereControl, FeaturePathMigration},
 	TypePunchSync:    {"PUNCH_SYNC", 8, WhereControl, FeaturePathMigration},
+	TypeStandby:      {"STANDBY", 2, WhereControl, 0},
 	TypeMuxStream:    {"MUX_STREAM", 16400, WhereConn, 0},
 	TypeMuxReset:     {"MUX_RESET", 16, WhereConn, 0},
 	TypeMuxWindow:    {"MUX_WINDOW", 16, WhereConn, 0},

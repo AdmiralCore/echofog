@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -31,8 +32,8 @@ type OwnPeers interface {
 // noCardPause is how long an item for a device without a card rests; a card ends the rest at once.
 const noCardPause = time.Hour
 
-// SendOwnTo queues the wire m for one device of this account, listed or just removed (it is told that it was).
-func (s *Service) SendOwnTo(device [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) error {
+// SendOwnWire queues the wire m for one device of this account, listed or just removed (it is told that it was).
+func (s *Service) SendOwnWire(device [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) error {
 	if m == nil || m.GetMetadata() == "" || life <= 0 || device == s.cfg.Self.Device {
 		return errors.New("chat: not a wire for another device of this account")
 	}
@@ -143,6 +144,15 @@ func (s *Service) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) in
 		}
 	}
 	return n
+}
+
+// SendOwnTo is SendOwn for one device only; false when it is not another device of the signed list.
+func (s *Service) SendOwnTo(dev [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) bool {
+	if m == nil || m.GetMetadata() == "" || life <= 0 || !slices.Contains(s.otherDevices(), dev) {
+		return false
+	}
+	_, err := s.putTo(s.cfg.Self.Node, dev, life, m, false, false, false)
+	return err == nil
 }
 
 // otherDevices are the devices of this account but this one, from the device list the directory knows.

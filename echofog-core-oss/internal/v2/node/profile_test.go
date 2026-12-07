@@ -1,8 +1,10 @@
 package node_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -649,4 +651,121 @@ func eventually(d time.Duration, cond func() bool) bool {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return cond()
+}
+
+// TestRuntimeBackgroundStandbyKeepsMailboxRelaysAndSlowsTheirKeepalive: standby keeps every mailbox
+// relay session (not just one), closes the others, and puts the kept ones on the background
+// keepalive; back in the foreground they are on the normal one again.
+func TestRuntimeBackgroundStandbyKeepsMailboxRelaysAndSlowsTheirKeepalive(t *testing.T) {
+	qMail1, qMail2, qPlain := newCarrierQueue(), newCarrierQueue(), newCarrierQueue()
+	mailbox := func(c *cards.Config) { c.Flags = objects.FlagMailbox }
+	bMail1 := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qMail1}, nil, mailbox, nil)
+	bMail2 := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qMail2}, nil, mailbox, nil)
+	bPlain := newTestNode(t, cards.Visible, true, []carrier.Listener{qPlain}, nil)
+	events := &captureEvents{}
+	a := newTestNode(t, cards.Hidden, false, nil, events)
+	bMail1.start(t)
+	bMail2.start(t)
+	bPlain.start(t)
+	a.start(t)
+	mail1, _ := dialTo(t, a, bMail1, qMail1)
+	mail2, _ := dialTo(t, a, bMail2, qMail2)
+	plain, _ := dialTo(t, a, bPlain, qPlain)
+
+	if err := a.rt.SetBackground(node.BackgroundStandby); err != nil {
+		t.Fatalf("SetBackground: %v", err)
+	}
+	waitClosed(t, plain)
+	if closedWithinS(mail1, time.Second) || closedWithinS(mail2, time.Second) {
+		t.Fatal("standby closed a mailbox relay session")
+	}
+	if !mail1.BackgroundKeepalive() || !mail2.BackgroundKeepalive() {
+		t.Fatal("the kept sessions are not on the background keepalive")
+	}
+	if e, ok := events.last(node.EventBackground); !ok || e.Background != node.BackgroundStandby || e.Closed != 1 {
+		t.Fatalf("background event payload %+v, want standby with 1 closed session", e)
+	}
+	if err := a.rt.SetBackground(node.BackgroundForeground); err != nil {
+		t.Fatal(err)
+	}
+	if mail1.BackgroundKeepalive() || mail2.BackgroundKeepalive() {
+		t.Fatal("the foreground left a session on the background keepalive")
+	}
+}
+
+// A session that is dialled while the node is in standby (the anchor after a network change) starts
+// on the background keepalive.
+func TestRuntimeBackgroundStandbyTakesNewSessions(t *testing.T) {
+	q := newCarrierQueue()
+	b := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{q}, nil, func(c *cards.Config) { c.Flags = objects.FlagMailbox }, nil)
+	a := newTestNode(t, cards.Hidden, false, nil, nil)
+	b.start(t)
+	a.start(t)
+	if err := a.rt.SetBackground(node.BackgroundStandby); err != nil {
+		t.Fatalf("SetBackground: %v", err)
+	}
+	s, _ := dialTo(t, a, b, q)
+	if !s.BackgroundKeepalive() {
+		t.Fatal("a session dialled in standby is not on the background keepalive")
+	}
+}
+
+// Standby keeps the long poll of the mailbox receiver: a letter reaches a phone with the screen off
+// through it. Only limited mode drops it.
+func TestStandbyKeepsTheMailboxLongPoll(t *testing.T) {
+	for bg, want := range map[node.Background]bool{
+		node.BackgroundForeground: false, node.BackgroundStandby: false,
+		node.BackgroundLimited: true,
+	} {
+		if got := node.MailboxLimited(bg); got != want {
+			t.Errorf("%s: limited %v, want %v", bg, got, want)
+		}
+	}
+}
+
+// A letter that comes to the anchor while the phone is in standby is taken at once, by the long poll.
+func TestStandbyTakesALetterThroughTheLongPoll(t *testing.T) {
+	w := newMailboxWorld(t)
+	rcpt := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
+		c.Chat = true
+		c.MailboxRelays = func() [][32]byte { return [][32]byte{[32]byte(w.m.id.DeviceID)} }
+		c.ChatContacts = func() [][32]byte { return nil }
+	})
+	rcpt.start(t)
+	node.SetMailboxClientOpts(rcpt.rt, w.dialOpts(t))
+	if err := rcpt.rt.SetBackground(node.BackgroundStandby); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 20*time.Second, "a queue on the anchor", func() bool { return len(node.MailboxQueues(rcpt.rt)) == 1 })
+	q := node.MailboxQueues(rcpt.rt)[0]
+	time.Sleep(2 * time.Second) // the long poll is waiting
+	s := &mailbox.Sender{Dial: w.s.rt.MailboxDialer(w.dialOpts(t))}
+	st, err := s.Deposit(context.Background(), [32]byte(w.f.id.DeviceID), w.target(t, q.Queue[:]), bytes.Repeat([]byte{1}, 200))
+	if err != nil || st != mailbox.StatusStored {
+		t.Fatalf("deposit: %d %v", st, err)
+	}
+	waitFor(t, 2*time.Second, "the letter taken", func() bool { return node.MailboxItems(w.m.rt) == 0 })
+}
+
+// A session that carries the media of a call is not closed by standby.
+func TestStandbyKeepsTheSessionOfACall(t *testing.T) {
+	qCall, qPlain := newCarrierQueue(), newCarrierQueue()
+	bCall := newTestNode(t, cards.Visible, true, []carrier.Listener{qCall}, nil)
+	bPlain := newTestNode(t, cards.Visible, true, []carrier.Listener{qPlain}, nil)
+	a := newTestNode(t, cards.Hidden, false, nil, nil)
+	bCall.start(t)
+	bPlain.start(t)
+	a.start(t)
+	call, _ := dialTo(t, a, bCall, qCall)
+	plain, _ := dialTo(t, a, bPlain, qPlain)
+	if err := call.SendDatagram(frame.DgramCallAudio, []byte("media")); err != nil {
+		t.Fatalf("SendDatagram: %v", err)
+	}
+	if err := a.rt.SetBackground(node.BackgroundStandby); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, plain)
+	if closedWithinS(call, time.Second) {
+		t.Fatal("standby closed the session of a call")
+	}
 }

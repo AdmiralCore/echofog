@@ -114,7 +114,7 @@ func TestAnotherCardHashAsksForTheAddressAndARequestIsAnswered(t *testing.T) {
 	got, _ := e.dirFor(a.self.Node).Introduced(b.self.Node)
 	letter := func(hash []byte) {
 		t.Helper()
-		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "hi", CardHash: hash}, 0); err != nil {
+		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{1}, &chatpb.PersonalMessageProto{Text: "hi", CardHash: hash}, 0, [32]byte{}); err != nil {
 			t.Fatal(err)
 		}
 		e.w.pass(a, 5*time.Second)
@@ -140,7 +140,7 @@ func TestAnotherCardHashAsksForTheAddressAndARequestIsAnswered(t *testing.T) {
 	}
 	req := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: make([]byte, 16)}}}}
 	for i := range 3 {
-		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{2, byte(i)}, req, 0); err != nil {
+		if err := a.svc.dispatch(b.self.Node, b.self.Device, [16]byte{2, byte(i)}, req, 0, [32]byte{}); err != nil {
 			t.Fatal(err)
 		}
 	}

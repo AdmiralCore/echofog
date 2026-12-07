@@ -3,6 +3,7 @@ package convlog
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -157,7 +158,7 @@ func (t *txn) applySound(e *Event, author string, rights Rights) error {
 			return ErrBadBody
 		}
 	}
-	next := soundSlot{Audio: b.Audio, Ms: ms, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	next := soundSlot{Audio: b.Audio, Ms: ms, Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}}
 	pack := t.soundPack()
 	cur, held := pack.Slots[b.Emoji]
 	if held && !next.Reg.after(cur.Reg) {

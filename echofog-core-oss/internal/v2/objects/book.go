@@ -1,7 +1,9 @@
 package objects
 
 import (
+	"bytes"
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -15,8 +17,9 @@ type CardBook struct {
 	mu          sync.Mutex
 	cards       map[cardSlot]*Card
 	lists       map[[32]byte]*DeviceList // node ID → newest device list
-	misbehaving map[[32]byte]bool        // signer IDs seen equivocating
-	now         func() time.Time         // the clock of the expiry check of cards (time.Now by default)
+	gone        map[[32]byte]map[string]bool
+	misbehaving map[[32]byte]bool // signer IDs seen equivocating
+	now         func() time.Time  // the clock of the expiry check of cards (time.Now by default)
 }
 
 type cardSlot struct {
@@ -58,6 +61,7 @@ func NewCardBookAt(now func() time.Time) *CardBook {
 		now:         now,
 		cards:       make(map[cardSlot]*Card),
 		lists:       make(map[[32]byte]*DeviceList),
+		gone:        make(map[[32]byte]map[string]bool),
 		misbehaving: make(map[[32]byte]bool),
 	}
 }
@@ -67,21 +71,12 @@ func (b *CardBook) Add(c *Card) (AddResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
-	var equivocated bool
+	// a list that may not replace the one held changes nothing: the card is judged by the one held
+	equivocated := errors.Is(b.takeLocked(c.Devices), ErrEquivocation)
 	dl := b.lists[c.NodeID]
-	switch {
-	case dl == nil:
-		dl = c.Devices
-	case Equivocation(dl.Env, c.Devices.Env):
-		equivocated = true
-		b.misbehaving[c.NodeID] = true
-		if Prefer(dl.Env, c.Devices.Env) == c.Devices.Env {
-			dl = c.Devices
-		}
-	case c.Devices.Env.Seq > dl.Env.Seq:
-		dl = c.Devices
+	if dl == nil {
+		return CardIgnored, ErrDeviceRemoved
 	}
-	b.lists[c.NodeID] = dl
 	if !dl.Contains(c.DeviceKey) {
 		return CardIgnored, ErrDeviceRemoved
 	}
@@ -179,20 +174,75 @@ func (b *CardBook) DeviceList(nodeID [32]byte) *DeviceList {
 	return b.lists[nodeID]
 }
 
-// AddDeviceList stores a verified device list if it is newer than the stored one.
+// maxGone bounds the removals remembered of one account: an account has at most 63 devices in its life.
+const maxGone = 256
+
+// AddDeviceList stores a verified device list if it may replace the stored one (Follows); one that may not is
+// ErrListRefused, an older one is ignored.
 func (b *CardBook) AddDeviceList(dl *DeviceList) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.takeLocked(dl)
+}
+
+func (b *CardBook) takeLocked(dl *DeviceList) error {
 	old := b.lists[dl.NodeID]
-	if old != nil && Equivocation(old.Env, dl.Env) {
-		b.misbehaving[dl.NodeID] = true
-		b.lists[dl.NodeID] = deviceListOf(Prefer(old.Env, dl.Env), old, dl)
-		return ErrEquivocation
+	if old != nil {
+		if Equivocation(old.Env, dl.Env) {
+			b.misbehaving[dl.NodeID] = true
+			if old.By() == nil && dl.By() == nil {
+				b.lists[dl.NodeID] = deviceListOf(Prefer(old.Env, dl.Env), old, dl)
+			}
+			return ErrEquivocation
+		}
+		firstSigned := old.By() == nil && dl.By() != nil
+		if old.Env.ID() == dl.Env.ID() || dl.Env.Seq <= old.Env.Seq && !firstSigned {
+			return nil
+		}
 	}
-	if old == nil || dl.Env.Seq > old.Env.Seq {
-		b.lists[dl.NodeID] = dl
+	if err := dl.Follows(old, b.gone[dl.NodeID]); err != nil {
+		return err
 	}
+	b.lists[dl.NodeID] = dl
+	b.removedLocked(dl.NodeID, dl.Revoked())
 	return nil
+}
+
+func (b *CardBook) removedLocked(nodeID [32]byte, keys [][]byte) {
+	for _, k := range keys {
+		g := b.gone[nodeID]
+		if g == nil {
+			g = map[string]bool{}
+			b.gone[nodeID] = g
+		}
+		if len(g) < maxGone {
+			g[string(k)] = true
+		}
+	}
+}
+
+// Removed returns every device key an accepted list of the account removed, in order.
+func (b *CardBook) Removed(nodeID [32]byte) [][]byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out [][]byte
+	for k := range b.gone[nodeID] {
+		out = append(out, []byte(k))
+	}
+	slices.SortFunc(out, bytes.Compare)
+	return out
+}
+
+// Restore puts back what a persistent book wrote down: the accepted list (nil: none) and the removals. Nothing is
+// judged again, the list was accepted when it arrived.
+func (b *CardBook) Restore(nodeID [32]byte, dl *DeviceList, removed [][]byte) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if dl != nil && dl.NodeID == nodeID {
+		b.lists[nodeID] = dl
+		b.removedLocked(nodeID, dl.Revoked())
+	}
+	b.removedLocked(nodeID, removed)
 }
 
 func deviceListOf(e *Envelope, a, b *DeviceList) *DeviceList {

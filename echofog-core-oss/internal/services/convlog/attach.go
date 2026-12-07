@@ -152,14 +152,15 @@ func (l *Log) LookAttachment(c Conv) (AttRef, bool) {
 
 // ---- closing a group -------------------------------------------------------------------------------------------
 
-// closeRec is the close the log accepted: its event id and the vector of the last seq per author.
+// closeRec is the close the log accepted: its event id and the vector of the last seq per author and
+// lane.
 type closeRec struct {
 	ID   string            `json:"id"`
-	Last map[string]uint64 `json:"last"` // author key (hex) -> last seq that counts
+	Last map[string]uint64 `json:"last"` // author key (hex), then the lane (hex) -> last seq that counts
 }
 
-func (c *closeRec) allows(author []byte, seq uint64) bool {
-	n, ok := c.Last[hex.EncodeToString(author)]
+func (c *closeRec) allows(author, lane []byte, seq uint64) bool {
+	n, ok := c.Last[hex.EncodeToString(author)+hex.EncodeToString(lane)]
 	return ok && seq <= n
 }
 
@@ -178,7 +179,7 @@ func (l *Log) closeOf(bc string) *closeRec {
 	return &c
 }
 
-// decodeClose reads the vector of a close event: sorted by author, one entry each, keys of the right size.
+// decodeClose reads the vector of a close event: sorted by author and lane, one entry each, keys of the right size.
 func decodeClose(e *Event) (map[string]uint64, bool) {
 	var b CloseBody
 	if proto.Unmarshal(e.Body, &b) != nil || len(b.Last) > maxCloseLen {
@@ -187,11 +188,12 @@ func decodeClose(e *Event) (map[string]uint64, bool) {
 	out := make(map[string]uint64, len(b.Last))
 	var prev []byte
 	for _, en := range b.Last {
-		if len(en.Author) != authorLen || (prev != nil && bytes.Compare(prev, en.Author) >= 0) {
+		key := append(append([]byte(nil), en.Author...), en.Lane...)
+		if len(en.Author) != authorLen || (len(en.Lane) != 0 && !validLane(en.Lane)) || (prev != nil && bytes.Compare(prev, key) >= 0) {
 			return nil, false
 		}
-		prev = en.Author
-		out[hex.EncodeToString(en.Author)] = en.Seq
+		prev = key
+		out[hex.EncodeToString(key)] = en.Seq
 	}
 	return out, true
 }
@@ -220,9 +222,9 @@ func (l *Log) applyClose(t *txn, e *Event, idHex string, at pos) error {
 		// what was taken beyond the vector before the close came is weighed again
 		limit := make(map[string]uint64, len(last))
 		for k, seq := range last {
-			if raw, err := hex.DecodeString(k); err == nil {
-				if id, ok := pubToID(raw); ok {
-					limit[peerHex(id)] = seq
+			if raw, err := hex.DecodeString(k); err == nil && len(raw) >= authorLen {
+				if id, ok := pubToID(raw[:authorLen]); ok {
+					limit[writerName(id, raw[authorLen:])] = seq
 				}
 			}
 		}
@@ -238,8 +240,8 @@ func (l *Log) applyClose(t *txn, e *Event, idHex string, at pos) error {
 }
 
 type authorSeq struct {
-	author []byte
-	seq    uint64
+	author, lane []byte
+	seq          uint64
 }
 
 // authorKeys lists the authors of a conversation by public key with the highest seq held of each. The
@@ -259,7 +261,7 @@ func (l *Log) authorKeys(c Conv, bc string) ([]authorSeq, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, authorSeq{author: e.Author, seq: seq})
+		out = append(out, authorSeq{author: e.Author, lane: e.Lane, seq: seq})
 	}
 	return out, nil
 }
@@ -281,10 +283,15 @@ func (l *Log) AppendClose(c Conv) ([]byte, EventID, error) {
 	if err != nil {
 		return nil, EventID{}, err
 	}
-	sort.Slice(keys, func(i, j int) bool { return bytes.Compare(keys[i].author, keys[j].author) < 0 })
+	sort.Slice(keys, func(i, j int) bool {
+		if x := bytes.Compare(keys[i].author, keys[j].author); x != 0 {
+			return x < 0
+		}
+		return bytes.Compare(keys[i].lane, keys[j].lane) < 0
+	})
 	b := &CloseBody{}
 	for _, k := range keys {
-		b.Last = append(b.Last, &SeqEntry{Author: k.author, Seq: k.seq})
+		b.Last = append(b.Last, &SeqEntry{Author: k.author, Lane: k.lane, Seq: k.seq})
 	}
 	return l.Append(c, Draft{Kind: KindClose, Body: encodeBody(b)})
 }

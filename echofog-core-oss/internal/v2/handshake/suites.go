@@ -51,7 +51,7 @@ const (
 	MaxHelloLen  = 64
 	MaxRetryLen  = 32
 	MaxRejectLen = 512
-	MaxCardLen   = 4096
+	MaxCardLen   = 15360
 	MaxEarlyLen  = 1200
 	MaxEarlyResp = 8192
 )

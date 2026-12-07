@@ -600,3 +600,10 @@ func (m *CallManager) InCall(callID string) bool {
 	defer m.mu.RUnlock()
 	return m.activeRoom != nil && m.activeRoom.CallID == callID
 }
+
+// Busy reports whether this node is in a call.
+func (m *CallManager) Busy() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.activeRoom != nil
+}

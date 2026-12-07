@@ -18,6 +18,8 @@ import (
 
 var (
 	// ErrLinkOff reports a node that cannot link a device: no channel, or a runtime that holds no device list.
+	// ErrLinkOwner reports a "yes" of a host that has no proof of who holds it (a phone, LinkAuth wraps it).
+	ErrLinkOwner = errors.New("app: the owner of the device did not confirm")
 	// ErrLinkPassword reports a "yes" without the right app password (LinkAuth wraps it).
 	ErrLinkPassword = errors.New("app: wrong app password")
 	ErrLinkOff      = errors.New("app: linking a device is not available here")

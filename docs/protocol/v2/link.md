@@ -64,33 +64,34 @@ A card is kept only when the signature holds, the key is in the signed list `dev
   writes it to every device it has a card of.
 - The wire of a card is `metadata = "fogd1|" ‖ base64(card)` of a chat/2 letter ([sync.md](sync.md)). A device sends its
   own card only: one that arrives from another device key is dropped.
-- **The record in the DHT**, for when no queue leads there any more: each device with other devices on its list stores its
-  card as `echofog/own-devices/1` (lifetime ≤ 30 days). The signing key of the record is an Ed25519 seed
-  `HKDF-SHA256(account seed, info = "echofog/own-devices/1 sign" ‖ 0x00 ‖ device key)`, one per device, so only the
-  account can tell where to look or whose it is. The body is `OwnRecord{sealed}`: a 24-byte nonce and XChaCha20-Poly1305
-  of the card under `HKDF-SHA256(account seed, info = "echofog/own-devices/1 seal")`, the device key as associated data.
-  A device looks up the record of another when it has no card of it, the card cannot be read, is older than 8 days, or no
-  queue of it took a letter (once in 10 minutes at most), and takes the card as any other.
-- Everything on this channel, lists included, is taken only from a device on the receiver's present list. A removed one
-  is still written to, once, and is not heard.
+- **The record in the DHT**, for when no queue leads there any more: each device with other devices on its list stores
+  its card as `echofog/own-devices/1` (lifetime ≤ 30 days), **one record for each other device, sealed for that device
+  alone**. The two device keys give a shared secret (X25519 over the Montgomery form of the Ed25519 keys); from it
+  `HKDF-SHA256(info = "echofog/own-devices/1" ‖ 0x00 ‖ account ID ‖ key of the writer ‖ key of the reader)`, 64 bytes:
+  the Ed25519 seed that signs the record and the sealing key. So nobody else, a removed device with the account key
+  included, can find, read or write over it. The body is `OwnRecord{sealed}`: a 24-byte nonce and XChaCha20-Poly1305 of
+  the card. A device looks for the record of another when it has no card of it, the card cannot be read, is older than
+  8 days, or no queue of it took a letter (once in 10 minutes at most), and takes the card as any other.
+- Everything on this channel, lists included, is taken only from a device on the receiver's present list; the list of a
+  takeover only from the device that took over. A removed one is still written to, once, and is not heard.
+- **The queue changes with every removal and takeover** (a removed device knew the ones there were). The queue left behind
+  is read for 30 days, for copies of letters; a device list that lies in it is not taken. The device sends its new card to
+  the devices that remain, and the main device sends the list again to a device whose card names a new queue.
 - A linked device has the card of the main one and the main one has the cards of all. Two linked devices do not yet get
   each other's cards.
 
 ## Removing a device (a lost phone)
 
 The main device signs `devices/2` that names the lost key in `revoked` ([objects.md](objects.md) §6), with a number above
-the newest it knows, publishes it, and writes it to every other device **and to the removed one**, into the queue of its
+any it has seen, publishes it, and writes it to every other device **and to the removed one**, into the queue of its
 card: `metadata = "fogd1list|" ‖ base64(list)`. It is taken by the rules of [objects.md](objects.md) §6.
 
-- Whoever signs a later list carries `revoked` and `reset_seq` on: a device that had not heard of the removal cannot undo
-  it by renewing an older list, which the others sign over.
-- A removed device signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. It is
-  removed only as [objects.md](objects.md) §6 says. A linked device that is simply not in the newest list reads nothing
-  new and waits; a profile made from the recovery phrase adds itself again, and the main device does not take that list:
-  it is added by a link, or takes the account over with a reset.
-- The main device does not yet put back a device that an older or a foreign list dropped without removing it.
-- A removed device learns of it when the newer list reaches it: from its queue (at once while it is online), or from the
-  DHT or a session. One that never gave a card is told by the latter two only.
-- Limit: every device holds the account key (variant A). Removal cuts the lost device off for honest software; whoever
-  extracted the key can still sign lists of their own. The rules of the signing device stop a removed device from adding
-  devices; they do not stop a **reset** signed with a device key made for it.
+- Only the main device signs the account's list; a list signed by a removed device is not taken, so it cannot put itself
+  back. Who is removed and which list is taken: [objects.md](objects.md) §6.
+- A removed device signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. A
+  linked device that is simply not in the newest list reads nothing new and waits.
+- A removed device learns of it when the newer list reaches it (DHT, if the account is listed there, or a session).
+- A lost main device is replaced only by a takeover from a profile restored from the recovery phrase; until it takes the
+  account over, such a profile is listed nowhere and contacts do not take its keys.
+- **Threat model.** Every device holds the account key (variant A). Removal cuts the lost device off for honest software;
+  whoever extracted the key can still make a new device key and sign a takeover with it.

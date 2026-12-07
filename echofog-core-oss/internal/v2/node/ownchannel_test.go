@@ -195,7 +195,7 @@ func TestACopyBringsTheKeyOfTheContact(t *testing.T) {
 // The list keeps every removal; the card must fit however many there were.
 func TestTheCardFitsAfterManyRemovals(t *testing.T) {
 	a, b := ownPair(t)
-	for i := 0; i < 62; i++ {
+	for i := 0; i < 61; i++ { // 63 lanes: the two devices of the test and these
 		d, err := identity.NewDevice()
 		if err != nil {
 			t.Fatal(err)

@@ -119,4 +119,14 @@
     <string name="export_failed">Не удалось подготовить файл.</string>
     <string name="file_gone">Файла больше нет на устройстве.</string>
     <string name="voice_recording">Идёт запись голосового сообщения</string>
+    <string name="notice_reply">Ответить</string>
+    <string name="notice_read">Прочитано</string>
+    <string name="notice_me">Я</string>
+    <string name="notice_send_later">Отправка после запуска</string>
+    <string name="notice_not_sent">Не отправлено</string>
+    <string name="link_owner_title">Подтвердите, что это вы</string>
+    <string name="link_owner_why">Новое устройство получит полный доступ к аккаунту</string>
+    <string name="link_owner_no_lock">На телефоне нет блокировки экрана. Любой, у кого телефон в руках, может привязать устройство к аккаунту. Продолжить?</string>
+    <string name="link_owner_continue">Продолжить</string>
+    <string name="link_owner_refused">Не подтверждено: ничего не отправлено</string>
 </resources>

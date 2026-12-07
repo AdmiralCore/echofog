@@ -898,7 +898,7 @@ public final class HostTests {
             same(c.applied, new ArrayList<String>(), "at once");
             same(c.lastDelay, CoreState.GRACE_MS, "grace");
             c.pass();
-            same(c.applied, Arrays.asList("limited"), "after the grace time");
+            same(c.applied, Arrays.asList("standby"), "after the grace time");
         });
 
         test("a window that comes back within the grace time changes nothing", () -> {
@@ -928,7 +928,7 @@ public final class HostTests {
             same(c.applied, Arrays.asList("suspended"), "one change, to where things stand");
             state.service(true);
             c.pass();
-            same(c.applied, Arrays.asList("suspended", "limited"), "the service came back");
+            same(c.applied, Arrays.asList("suspended", "standby"), "the service came back");
         });
 
         test("a core started again gets the state that holds now", () -> {
@@ -938,7 +938,7 @@ public final class HostTests {
             c.pass();
             c.applied.clear();
             state.coreStarted("foreground");
-            same(c.applied, Arrays.asList("limited"), "told again, at once");
+            same(c.applied, Arrays.asList("standby"), "told again, at once");
             same(c.due.size(), 0, "changes still due");
         });
 
@@ -996,6 +996,89 @@ public final class HostTests {
                     "{\"text\":\"message.new\"}", message + " "}) {
                 same(Alerts.of(other, false), Alerts.Notice.NONE, "announced " + other);
             }
+        });
+    }
+
+    // PHONE-NOTIFY-REPLY-1: one notification per chat, and the actions kept while the core is down
+    private static void chatNoticeTests() {
+        test("an event with its chat is a message, and makes one notice per chat with its last five lines", () -> {
+            String head = "{\"kind\":\"message.new\",\"source\":\"chat\"";
+            String hidden = head + ",\"chatKind\":\"dm\",\"chat\":\"c1\",\"msg\":\"m1\"}";
+            same(Alerts.of(hidden, false), Alerts.Notice.MESSAGE, "a message with its chat");
+            same(Alerts.of(head + ",\"loud\":true,\"chat\":\"c1\"}", false), Alerts.Notice.MENTION, "a mention");
+            same(Alerts.of(head + ",\"text\":\"\\\"loud\\\":true\"}", false), Alerts.Notice.MESSAGE, "words of the text are no flag");
+            ChatNotices chats = new ChatNotices();
+            ChatNotices.Chat a = chats.add(ChatNotices.parse(hidden));
+            check(a.name == null && a.lines.isEmpty() && a.count == 1, "nothing of the message without the choice");
+            ChatNotices.Chat last = null;
+            for (int i = 0; i < 7; i++) {
+                last = chats.add(ChatNotices.parse(head + ",\"chatKind\":\"dm\",\"chat\":\"c1\",\"msg\":\"m" + i
+                        + "\",\"name\":\"Ann\",\"text\":\"line \\\"" + i + "\\\"\\n!\"}"));
+            }
+            check(last == a && a.count == 8 && a.lines.size() == 5, "one chat, five lines");
+            same(a.lines.get(4).text, "line \"6\"\n!", "the newest, unescaped");
+            same(a.msg, "m6", "read up to the newest");
+            ChatNotices.Chat other = chats.add(ChatNotices.parse(head + ",\"chatKind\":\"group\",\"chat\":\"c1\"}"));
+            check(other != a && other.notificationId() != a.notificationId()
+                    && other.notificationId() >= ChatNotices.FIRST_ID, "another chat, another notice");
+            chats.add(ChatNotices.parse(hidden));
+            check(a.lines.isEmpty() && a.name == null, "the choice turned off hides the lines of before");
+            for (String bad : new String[] {null, "", "{", "{\"a\":}", "{\"a\":\"b\"} ", "{\"a\":{}}", "{\"a\":\"b\",}"}) {
+                check(ChatNotices.parse(bad) == null, "taken: " + bad);
+            }
+        });
+        test("an answer given while the core is down is kept and sent once, in order, after it starts", () -> {
+            final String[] kept = {""};
+            NoticeQueue queue = new NoticeQueue(new NoticeQueue.Kept() {
+                @Override
+                public String read() {
+                    return kept[0];
+                }
+
+                @Override
+                public void write(String value) {
+                    kept[0] = value;
+                }
+            });
+            final boolean[] up = {false};
+            final java.util.List<String> done = new java.util.ArrayList<>();
+            final boolean[] refuses = {false};
+            NoticeQueue.Core core = new NoticeQueue.Core() {
+                @Override
+                public boolean running() {
+                    return up[0];
+                }
+
+                @Override
+                public void reply(String kind, String chat, String channel, String thread, String text) throws Exception {
+                    if (!up[0] || refuses[0]) {
+                        throw new Exception("not done");
+                    }
+                    done.add("reply " + kind + " " + chat + " " + text);
+                }
+
+                @Override
+                public void markRead(String kind, String chat, String channel, String msg) throws Exception {
+                    if (!up[0]) {
+                        throw new Exception("not started");
+                    }
+                    done.add("read " + chat + " " + msg);
+                }
+            };
+            same(queue.run(new NoticeQueue.Action(true, "dm", "c1", "", "", "a,b\nsecond"), core), NoticeQueue.Done.LATER, "kept");
+            same(queue.run(new NoticeQueue.Action(false, "dm", "c1", "", "m9", ""), core), NoticeQueue.Done.LATER, "kept too");
+            queue.flush(core);
+            check(done.isEmpty() && !kept[0].isEmpty(), "still waits");
+            up[0] = true;
+            queue.flush(core);
+            queue.flush(core);
+            same(done, java.util.Arrays.asList("reply dm c1 a,b\nsecond", "read c1 m9"), "once, in order, the text whole");
+            refuses[0] = true;
+            same(queue.run(new NoticeQueue.Action(true, "dm", "c1", "", "", "no right"), core), NoticeQueue.Done.FAILED, "refused");
+            check(kept[0].isEmpty(), "a refusal of a running core is not kept");
+            queue.add(new NoticeQueue.Action(true, "dm", "c1", "", "", "waited"));
+            same(queue.flush(core).get(0).text, "waited", "a refusal at the flush is told");
+            check(kept[0].isEmpty(), "and not repeated at every start");
         });
     }
 
@@ -1223,6 +1306,26 @@ public final class HostTests {
         boolean visible = true;
         boolean allowed = true;
         boolean refuseService;
+        boolean cameraOk = true;
+        boolean refuseCameraService;
+
+        @Override
+        public boolean cameraAllowed() {
+            return cameraOk;
+        }
+
+        @Override
+        public void askCamera() {
+            did.add("ask camera");
+        }
+
+        @Override
+        public void cameraService(boolean on) {
+            if (on && refuseCameraService) {
+                throw new IllegalStateException("not from the background");
+            }
+            did.add(on ? "camera+" : "camera-");
+        }
 
         @Override
         public boolean windowVisible() {
@@ -1378,6 +1481,99 @@ public final class HostTests {
         final Calling calls = new Calling();
         final Clockwork clock = new Clockwork();
         final Ringer ringer = new Ringer(bell, calls.gate, clock);
+    }
+
+    // PHONE-VIDEO-CALL-1: the camera of a call
+    private static void cameraTests() {
+        test("the camera goes to the app's own page, alone, and only in a call", () -> {
+            for (String origin : new String[] {"https://evil.example/", "http://app.echofog.invalid/", "", null}) {
+                Calling c = new Calling().inCall();
+                Waited w = new Waited();
+                c.gate.camera(origin, new String[] {VIDEO}, w);
+                same(w.got, Arrays.asList("deny"), "origin " + origin);
+                same(c.phone.take(), "", "what " + origin + " started");
+            }
+            for (String[] odd : new String[][] {{AUDIO}, {VIDEO, AUDIO}, {}, {"android.webkit.resource.PROTECTED_MEDIA_ID"}}) {
+                Calling c = new Calling().inCall();
+                Waited w = new Waited();
+                c.gate.camera(OWN, odd, w);
+                same(w.got, Arrays.asList("deny"), "resources " + Arrays.toString(odd));
+            }
+            Calling idle = new Calling();
+            Waited w = new Waited();
+            idle.gate.camera(OWN, new String[] {VIDEO}, w);
+            same(w.got, Arrays.asList("deny"), "no call");
+            same(idle.phone.take(), "", "nothing started outside a call");
+        });
+
+        test("a camera is given from a window in front, with the service of the call made a camera service", () -> {
+            Calling c = new Calling().inCall();
+            Waited w = new Waited();
+            c.gate.camera(OWN, new String[] {VIDEO}, w);
+            same(w.got, Arrays.asList("grant " + VIDEO), "the camera and nothing else");
+            same(c.phone.take(), "camera+", "the service");
+
+            Calling hidden = new Calling().inCall();
+            hidden.phone.visible = false;
+            Waited h = new Waited();
+            hidden.gate.camera(OWN, new String[] {VIDEO}, h);
+            same(h.got, Arrays.asList("deny"), "a window behind others");
+            same(hidden.phone.take(), "page " + CallGate.CAMERA_OFF, "the page is told");
+
+            Calling late = new Calling().inCall();
+            late.phone.refuseCameraService = true;
+            Waited l = new Waited();
+            late.gate.camera(OWN, new String[] {VIDEO}, l);
+            same(l.got, Arrays.asList("deny"), "the system refused the camera service");
+        });
+
+        test("without the permission the user is asked once; a no tells the page, a yes gives the camera", () -> {
+            Calling c = new Calling().inCall();
+            c.phone.cameraOk = false;
+            Waited w = new Waited();
+            c.gate.camera(OWN, new String[] {VIDEO}, w);
+            same(c.phone.take(), "ask camera", "the system's question");
+            same(w.got, Arrays.asList(), "waits");
+            c.gate.cameraAnswered(); // still no
+            same(w.got, Arrays.asList("deny"), "refused");
+            same(c.phone.take(), "page " + CallGate.CAMERA_DENIED, "the page is told, to say what to do");
+
+            Calling yes = new Calling().inCall();
+            yes.phone.cameraOk = false;
+            Waited y = new Waited();
+            yes.gate.camera(OWN, new String[] {VIDEO}, y);
+            yes.phone.take();
+            yes.phone.cameraOk = true;
+            yes.gate.cameraAnswered();
+            same(y.got, Arrays.asList("grant " + VIDEO), "allowed");
+            same(yes.phone.take(), "camera+", "the service");
+            yes.gate.cameraAnswered(); // a late repeat changes nothing
+            same(y.got.size(), 1, "once");
+        });
+
+        test("a window that goes behind others puts the camera out; the call stays", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.camera(OWN, new String[] {VIDEO}, new Waited());
+            c.phone.take();
+            c.gate.windowHidden();
+            same(c.phone.take(), "page " + CallGate.CAMERA_OFF + " camera-", "the page stops it, the service is the microphone's again");
+            check(c.gate.inCall(), "the call goes on");
+            c.gate.windowHidden();
+            same(c.phone.take(), "", "once");
+
+            Calling none = new Calling().inCall();
+            none.gate.windowHidden();
+            same(none.phone.take(), "", "no camera, nothing to do");
+        });
+
+        test("the end of a call ends the camera: the next call asks again", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.camera(OWN, new String[] {VIDEO}, new Waited());
+            c.gate.left();
+            c.phone.take();
+            c.gate.windowHidden();
+            same(c.phone.take(), "", "no camera is left to put out");
+        });
     }
 
     private static void callTests() {
@@ -2414,6 +2610,48 @@ public final class HostTests {
         });
     }
 
+    /** GUEST-BOOTSTRAP: a yes to a new device waits for the owner of the phone. */
+    private static void linkOwnerTests() {
+        test("a yes to a new device reaches the core only after the owner confirmed", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<Bridge.Confirmation> asked = new ArrayList<>();
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {}
+
+                @Override
+                public void proveOwner(Bridge.Confirmation answer) {
+                    asked.add(answer);
+                }
+            };
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nLinkDeviceConfirm\n[true,\"\"]", out);
+            same(core.calls, new ArrayList<String>(), "nothing before the answer");
+            asked.get(0).no("no");
+            same(core.calls, new ArrayList<String>(), "refused: nothing reaches the core");
+            same(out.sent, Arrays.asList("err\n1\nno"), "the page is told");
+            bridge.onMessage("2\nLinkDeviceConfirm\n[true,\"\"]", out);
+            asked.get(1).yes();
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [true,\"\"]"), "confirmed: it goes");
+        });
+
+        test("a no needs nobody's proof, and a call that is not plain is refused", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
+            bridge.onMessage("1\nLinkDeviceConfirm\n[false,\"\"]", out);
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [false,\"\"]"), "a no goes");
+            bridge.onMessage("2\nLinkDeviceConfirm\n[true]", out);
+            bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"\"]", out); // a host that cannot ask refuses
+            same(core.calls.size(), 1, "no yes without a host that asks");
+        });
+        current = "linkOwner";
+        check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
+        check(LinkOwner.way(true, 30) == LinkOwner.Way.PROMPT, "Android 11: the system prompt");
+        check(LinkOwner.way(true, 29) == LinkOwner.Way.KEYGUARD, "before it: the lock screen");
+    }
+
     /** MULTIDEVICE-2B-5: the steps of the first-run screen "Sign in from another device". */
     private static void linkStepTests() {
         current = "linkSteps";
@@ -2442,14 +2680,17 @@ public final class HostTests {
         linkTests();
         linkStepTests();
         callTests();
+        cameraTests();
         lifecycleTests();
         stateTests();
         alertTests();
+        chatNoticeTests();
         choiceTests();
         shareTests();
         hostRequestTests();
         jobTests();
         bridgeTests();
+        linkOwnerTests();
         confirmTests();
         avatarTests();
         voiceTests();

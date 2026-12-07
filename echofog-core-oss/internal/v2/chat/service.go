@@ -75,6 +75,8 @@ type Incoming struct {
 	// Stored is when the letter lay down on the mailbox relay, by the relay's clock; for one that came
 	// over a session, when it came. Zero: not known.
 	Stored time.Time
+	// Envelope is the SHA-256 of the envelope it came in; zero: not known (a letter taken up again).
+	Envelope [32]byte
 }
 
 // Events receives what happens; any field may be nil.
@@ -901,7 +903,7 @@ func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
 }
 
 // dispatch hands an opened letter on. An error means the application did not take it.
-func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64) error {
+func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64, envelope [32]byte) error {
 	s.heard(node)
 	s.noteCard(context.Background(), node, pm.GetCardHash())
 	if c := pm.GetControl(); c != nil {
@@ -960,7 +962,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		s.mu.Unlock()
 	}
 	if f := s.cfg.Events.Message; f != nil {
-		in := Incoming{ID: id, From: node, Device: device, Message: pm}
+		in := Incoming{ID: id, From: node, Device: device, Message: pm, Envelope: envelope}
 		if stored > 0 {
 			in.Stored = time.Unix(stored, 0)
 		}

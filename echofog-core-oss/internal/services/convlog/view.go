@@ -11,6 +11,7 @@ import (
 type Reg struct {
 	L    uint64 `json:"l"`            // Lamport clock of the operation
 	A    string `json:"a"`            // its author (peer id hex)
+	N    string `json:"n,omitempty"`  // its author's lane (hex)
 	S    uint64 `json:"s"`            // its author's sequence number
 	TS   int64  `json:"t"`            // its author's clock, ms (display)
 	On   bool   `json:"on,omitempty"` // reactions and pins: set or cleared
@@ -25,10 +26,13 @@ func (r Reg) after(o Reg) bool {
 	if r.A != o.A {
 		return r.A > o.A
 	}
+	if r.N != o.N {
+		return r.N > o.N
+	}
 	return r.S > o.S
 }
 
-// evRef points at an event in the log: author's peer id hex and sequence number.
+// evRef points at an event in the log: the writer (lane.go) and sequence number.
 type evRef struct {
 	A string `json:"a"`
 	S uint64 `json:"s"`
@@ -41,17 +45,21 @@ type View struct {
 	Present bool   `json:"present"`
 	Legacy  bool   `json:"legacy,omitempty"` // imported from the old storage, not synced
 
-	Author   string `json:"author,omitempty"` // peer id hex
-	Seq      uint64 `json:"seq,omitempty"`
-	Lamport  uint64 `json:"lamport,omitempty"`
-	TS       int64  `json:"ts,omitempty"` // ms
-	Text     string `json:"text,omitempty"`
-	Type     uint32 `json:"type,omitempty"`
-	Metadata string `json:"meta,omitempty"`
-	ReplyTo  string `json:"reply_to,omitempty"`
-	Thread   string `json:"thread,omitempty"`
-	Channel  string `json:"channel,omitempty"`  // a group's channel ("" the main one)
-	Withheld bool   `json:"withheld,omitempty"` // arrived without its body and no delete explains it
+	Author string `json:"author,omitempty"` // peer id hex
+	Seq    uint64 `json:"seq,omitempty"`
+	Lane   string `json:"lane,omitempty"` // the lane Seq counts in (hex)
+	// Aside holds the newest edit, vote or reaction of a lane where another lane of the same author holds the register
+	// shown: it is what a later one of that lane replaces (lane.go).
+	Aside    map[string]Reg `json:"aside,omitempty"`
+	Lamport  uint64         `json:"lamport,omitempty"`
+	TS       int64          `json:"ts,omitempty"` // ms
+	Text     string         `json:"text,omitempty"`
+	Type     uint32         `json:"type,omitempty"`
+	Metadata string         `json:"meta,omitempty"`
+	ReplyTo  string         `json:"reply_to,omitempty"`
+	Thread   string         `json:"thread,omitempty"`
+	Channel  string         `json:"channel,omitempty"`  // a group's channel ("" the main one)
+	Withheld bool           `json:"withheld,omitempty"` // arrived without its body and no delete explains it
 	// Mentions are the peer ids (hex) the message names, MentionsAll that it names everybody.
 	Mentions    []string `json:"mentions,omitempty"`
 	MentionsAll bool     `json:"mentions_all,omitempty"`
@@ -107,8 +115,6 @@ type AttView struct {
 	Mime string `json:"mime,omitempty"`
 }
 
-const maxEditRefs = 64
-
 // deleted reports whether the message is gone for everyone: deleted by its author, or by a
 // moderator.
 func (v *View) deleted() (bool, string) {
@@ -144,9 +150,7 @@ func (v *View) applyEdit(r Reg, ref evRef) {
 	if cur, ok := v.Edits[r.A]; !ok || r.after(cur) {
 		v.Edits[r.A] = r
 	}
-	if len(v.EditRefs) < maxEditRefs {
-		v.EditRefs = append(v.EditRefs, ref)
-	}
+	_ = ref // the newest edit of each author is in Edits: that is what a deletion strips
 }
 
 func (v *View) applyDelete(r Reg) {

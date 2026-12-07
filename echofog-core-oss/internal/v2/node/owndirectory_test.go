@@ -117,19 +117,3 @@ func TestACardIsMadeAnewEveryWeekAndSentToTheOthers(t *testing.T) {
 	}
 	pump(t, "the newer card", a, b, func() bool { return node.OwnCardSeqForTest(b.rt, a.device.ID()) > was })
 }
-
-// Among the devices of the list the main one may be changed by one of them.
-func TestTheMainDeviceIsChangedByADeviceOfTheList(t *testing.T) {
-	a, b := ownPair(t)
-	link(t, a, b)
-	b.rt.SetCaughtUpCheck(func() bool { return true })
-	if err := b.rt.MakeDevicePrimary(); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.rt.AddOwnDeviceListForTest(listOf(t, b.testNode).Env.Raw); err != nil {
-		t.Fatal(err)
-	}
-	if a.rt.DeviceRole().Primary {
-		t.Fatal("the switch of the main device was not taken")
-	}
-}

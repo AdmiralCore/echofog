@@ -300,7 +300,7 @@ func (r *Runtime) bookPeer(est *session.Established) {
 			r.log.Debug("node: the card of a pass session was not kept", "err", err)
 		}
 	}
-	dl, err := objects.VerifyDeviceList(card.Body.GetDevices(), r.carrierClock.Now())
+	dl, err := objects.VerifyCarriedDeviceList(card.Body.GetDevices(), r.carrierClock.Now())
 	if err != nil || dl.NodeID != card.NodeID {
 		return
 	}

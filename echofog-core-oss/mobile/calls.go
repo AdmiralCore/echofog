@@ -6,8 +6,10 @@ import (
 	"maps"
 	"net/netip"
 	"regexp"
+	"slices"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/api/v2api"
@@ -27,7 +29,12 @@ var (
 	errInCall   = errors.New("Уже идёт звонок")
 	errJoin     = errors.New("Не получилось войти в звонок")
 	errCall     = errors.New("Не получилось выполнить действие в звонке")
+	// errCameraOnly: a phone sends its camera and nothing else (no screen, no heavy preset)
+	errCameraOnly = errors.New("С телефона можно показать только камеру")
 )
+
+// phoneCameraQualities are the presets of a phone's camera: 360p by default, 720p by the user's choice.
+var phoneCameraQualities = []string{"360p30", "720p30"}
 
 // startCalls builds the call layer over the runtime's call transport, which exists once the runtime has started.
 func (i *instance) startCalls() {
@@ -56,6 +63,7 @@ func (i *instance) startCalls() {
 	})
 	b.SetupTopologyCallback(func(uint64, string) { ev.emit(rosterEvent(b.GetCallRoster())) })
 	i.calls, i.callb = c, b
+	i.app.SetInCall(c.Manager().Busy) // the history sync between own devices waits during a call
 	i.callEnd = func() {
 		_ = c.Stop() // the members are told while the transport still carries it
 		cancel()
@@ -197,6 +205,49 @@ func (i *instance) callMethods() map[string]any {
 				return false, err
 			}
 			return b.RequestCallKeyframe(streamID), nil
+		},
+		// the camera of a call of two (PHONE-VIDEO-CALL-1): the picture is captured and shown by the page, the
+		// announcing and the watching are the core's; nothing but a camera at a phone's preset starts
+		"GetStreamQualities": func() ([]dto.StreamQualityDTO, error) {
+			b, err := on()
+			if err != nil {
+				return nil, err
+			}
+			upload := b.UploadKbps()
+			out := make([]dto.StreamQualityDTO, 0, len(phoneCameraQualities))
+			for _, id := range phoneCameraQualities {
+				q, err := tree.QualityByID(id)
+				if err != nil {
+					continue
+				}
+				out = append(out, dto.StreamQualityDTO{ID: q.ID, Label: q.Label, Width: q.Width, Height: q.Height,
+					FPS: q.FPS, BitrateKbps: q.BitrateKbps, Codec: q.Codec, Fits: q.FitsUpload(upload)})
+			}
+			return out, nil
+		},
+		"StartStream": func(streamID, mediaType, qualityID string) error {
+			if mediaType != "camera" || !slices.Contains(phoneCameraQualities, qualityID) {
+				return errCameraOnly
+			}
+			return do(func(b *v2api.CallBackend) error {
+				q, err := tree.QualityByID(qualityID)
+				if err != nil {
+					return err
+				}
+				if !q.FitsUpload(b.UploadKbps()) {
+					_ = b.SetUploadCapacity(q.BitrateKbps) // the user's choice of a preset above the declared upload
+				}
+				return b.GetCallManager().StartStream(streamID, mediaType, q)
+			})
+		},
+		"StopScreenShare": func(streamID string) error {
+			return do(func(b *v2api.CallBackend) error { return b.GetCallManager().StopScreenShare(streamID) })
+		},
+		"WatchStream": func(streamID string) error {
+			return do(func(b *v2api.CallBackend) error { return b.GetCallManager().WatchStream(streamID) })
+		},
+		"UnwatchStream": func(streamID string) error {
+			return do(func(b *v2api.CallBackend) error { return b.GetCallManager().UnwatchStream(streamID) })
 		},
 		"RestartCallBridge": func() (string, error) { return offer((*v2api.CallBackend).RestartCallBridge) },
 		"RebuildCallBridge": func() (string, error) { return offer((*v2api.CallBackend).RebuildCallBridge) },

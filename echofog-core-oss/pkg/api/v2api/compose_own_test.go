@@ -150,3 +150,17 @@ func TestComposeTakesWhatAnotherDeviceOfTheAccountSays(t *testing.T) {
 		t.Fatalf("call states %v", states)
 	}
 }
+
+// The chat port the app layer of a composed node has can write to one other device: the history is handed over by it.
+func TestTheChatPortOfAComposedNodeWritesToOneOwnDevice(t *testing.T) {
+	var port any = LazyChat{Ref: &RuntimeRef{}}
+	s, ok := port.(interface {
+		SendOwnTo([32]byte, *chatpb.PersonalMessageProto, time.Duration) bool
+	})
+	if !ok {
+		t.Fatal("a new device is never asked or answered about the history")
+	}
+	if s.SendOwnTo([32]byte{1}, &chatpb.PersonalMessageProto{Metadata: "x"}, time.Minute) {
+		t.Fatal("sent before the runtime is there")
+	}
+}

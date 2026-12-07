@@ -15,7 +15,7 @@ func TestTheRecordOfAnOwnDeviceIsStored(t *testing.T) {
 	}
 	defer tw.Destroy()
 	now := time.Now()
-	raw, err := tw.Account.SealOwnRecord(tw.Device.Public(), make([]byte, 4096), uint64(now.Unix()), uint64(now.Add(29*24*time.Hour).Unix()))
+	raw, err := tw.Device.SealOwnRecord([32]byte(tw.Account.NodeID()), tw.Device.Public(), make([]byte, 4096), uint64(now.Unix()), uint64(now.Add(29*24*time.Hour).Unix()))
 	if err != nil {
 		t.Fatal(err)
 	}

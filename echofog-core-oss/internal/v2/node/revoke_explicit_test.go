@@ -1,199 +1,201 @@
 package node_test
 
 import (
+	"bytes"
+	"errors"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/node"
-	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
-// 1047b: a device is removed only when a signed list says so (revoked, reset_seq). A list that merely lacks it is old or
-// of somebody who does not know it: it waits and erases nothing.
+// The probes of the review of 1047, 1047b and 1054, and the rules of the device list (objects.md §6).
 
-// another is one more device of the account of w, not listed anywhere yet.
-func (w *revokeWorld) another() *testNode {
-	w.t.Helper()
-	s, err := identity.NewThrowawaySeeds()
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	s.Account = w.seeds.Account
-	newIdentity = func() (*identity.Throwaway, error) { return identity.ThrowawayFromSeeds(s) }
-	listSeq = 1
-	return newTestNodeFull(w.t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {})
-}
-
-// sealed is a list of the account's key made outside the nodes, newer than after, with what it says it removed.
-func (w *revokeWorld) sealed(after uint64, revoked []keys.AKey, reset uint64, devices ...keys.AKey) []byte {
-	w.t.Helper()
-	tw, err := identity.ThrowawayFromSeeds(w.seeds)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	var entries []identity.DeviceEntry
-	for i, k := range devices {
-		entries = append(entries, identity.DeviceEntry{Key: k, Added: time.Now(), Primary: i == 0})
-	}
-	var gone [][]byte
-	for _, k := range revoked {
-		gone = append(gone, k)
-	}
-	raw, err := tw.Account.SealDeviceListWith(after+10, uint64(time.Now().Add(identity.DeviceListLifetime).Unix()), entries, gone, reset)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return raw
-}
-
-// by is raw as signed by the device n.
-func (w *revokeWorld) by(n *testNode, raw []byte) []byte {
-	w.t.Helper()
-	tw, err := identity.ThrowawayFromSeeds(w.seeds)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	out, err := tw.Account.CountersignDeviceList(raw, n.device)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	return out
-}
-
-func (w *revokeWorld) give(n *testNode, raw []byte) {
-	w.t.Helper()
-	if err := n.rt.AddOwnDeviceListForTest(raw); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-func mustStay(t *testing.T, n *testNode, why string) {
-	t.Helper()
-	if n.rt.Revoked() || n.rt.RevokedCopy() {
-		t.Fatalf("%s removed the device", why)
-	}
-}
-
-// The first probe of the review: the account is restored somewhere without the directory, the list of the restored
-// profile holds it alone. The main device does not take it and nobody is removed.
+// 1047, probe 1: the phrase is restored somewhere without the directory. Such a profile signs nothing, and a list of it
+// alone (an older build) is not taken: nobody loses the account to it.
 func TestARestoreElsewhereRemovesNobody(t *testing.T) {
 	w := newRevokeWorld(t)
-	node.MarkLinkedForTest(w.b.rt)
-	c := w.another()
-	restored := w.by(c, w.sealed(w.list(w.a).Env.Seq, nil, 0, c.device.Public()))
-	w.give(w.a, restored)
-	w.give(w.b, restored)
-	for _, n := range []*testNode{w.a, w.b} {
-		mustStay(t, n, "a list of a restored profile")
-		got := w.list(n)
-		if !got.Contains(w.a.device.Public()) || !got.Contains(w.b.device.Public()) || got.Contains(c.device.Public()) {
-			t.Fatal("the list of a restored profile was taken")
-		}
+	c := w.another(node.RestoredKey)
+	if got := w.list(c); got != nil {
+		t.Fatalf("a restored profile signed a list of %d devices", len(got.Devices()))
+	}
+	if r := c.rt.DeviceRole(); r.Writer || r.Primary || r.Listed {
+		t.Fatalf("a restored profile: %+v", r)
+	}
+	if err := c.rt.MakeDevicePrimary(); err == nil {
+		t.Fatal("a device that is not the primary one made itself primary")
+	}
+	alone := w.sign(forged{by: c, seq: w.list(w.a).Env.Seq + 10, devices: []keys.AKey{c.device.Public()}})
+	w.refuse(w.a, alone, "a list of a restored profile, at the primary device")
+	w.refuse(w.b, alone, "a list of a restored profile, at the copy")
+}
+
+// 1047, probe 2: a device that was long off signs an old list again.
+func TestAnOldListRenewedRemovesNobody(t *testing.T) {
+	w := newRevokeWorld(t)
+	d := w.linked()
+	w.hand(w.a, w.b)
+	old := w.sign(forged{by: d, known: w.list(d), devices: []keys.AKey{w.a.device.Public(), d.device.Public()}})
+	w.refuse(w.b, old, "an old list signed again by another device")
+}
+
+// Only the primary device renews: another one keeps the list it has, expired or not.
+func TestOnlyThePrimaryDeviceRenews(t *testing.T) {
+	w := newRevokeWorld(t)
+	short := w.sign(forged{by: w.a, known: w.list(w.a), life: time.Hour, devices: []keys.AKey{w.a.device.Public(), w.b.device.Public()}})
+	w.give(w.b, short)
+	if got := w.list(w.b); !bytes.Equal(got.Env.Raw, short) {
+		t.Fatalf("another device signed the list anew (%d)", got.Env.Seq)
+	}
+	w.give(w.a, short)
+	if got := w.list(w.a); bytes.Equal(got.Env.Raw, short) || !bytes.Equal(got.By(), w.a.device.Public()) {
+		t.Fatal("the primary device did not renew")
 	}
 }
 
-// A copy that a list of the main device lacks, and does not remove, waits: it signs no list of its own.
-func TestACopyThatTheListLacksWaits(t *testing.T) {
+// A list that merely lacks a device removes nobody: it waits.
+func TestAListThatOnlyLacksADeviceErasesNothing(t *testing.T) {
 	w := newRevokeWorld(t)
-	node.MarkLinkedForTest(w.b.rt)
-	_ = w.list(w.b)
-	lacking := w.by(w.a, w.sealed(w.list(w.a).Env.Seq, nil, 0, w.a.device.Public()))
-	w.give(w.b, lacking)
-	mustStay(t, w.b, "a list that lacks it")
-	if got := w.list(w.b); got.Contains(w.b.device.Public()) {
-		t.Fatal("a copy that is not in the list signed itself in instead of waiting")
-	}
+	w.give(w.b, w.sign(forged{by: w.a, known: w.list(w.a), devices: []keys.AKey{w.a.device.Public()}}))
+	mustStay(t, w.b, "a list without it")
 	if r := w.b.rt.DeviceRole(); r.Writer || r.Listed {
 		t.Fatalf("a device that is not in the list: %+v", r)
 	}
-}
-
-// The second probe: a device that was long off renews a list from before B was linked.
-func TestAnOldListRenewedRemovesNobody(t *testing.T) {
-	w := newRevokeWorld(t)
-	node.MarkLinkedForTest(w.b.rt)
-	d := w.another()
-	w.give(w.b, w.by(w.a, w.sealed(w.list(w.b).Env.Seq, nil, 0, w.a.device.Public(), d.device.Public())))
-	_ = w.list(w.b)
-	mustStay(t, w.b, "an old list signed again")
-}
-
-func TestAnExplicitRevocationErasesTheCopy(t *testing.T) {
-	w := newRevokeWorld(t)
-	node.MarkLinkedForTest(w.b.rt)
-	if err := w.a.rt.RevokeDevice(w.b.device.Public()); err != nil {
-		t.Fatal(err)
-	}
-	after := w.list(w.a)
-	if !after.IsRevoked(w.b.device.Public()) {
-		t.Fatal("the list does not say it removed B")
-	}
-	w.hand(w.a, w.b)
-	if !w.b.rt.Revoked() || !w.b.rt.RevokedCopy() {
-		t.Fatal("the removed copy is not to be erased")
+	if got := w.list(w.b); got.Contains(w.b.device.Public()) {
+		t.Fatal("a copy that is not in the list signed itself in instead of waiting")
 	}
 }
 
-// A device restored without knowing the others resets the list: who was there before is removed.
-func TestAResetRemovesWhoWasThereBeforeAndSparesWhoCameAfter(t *testing.T) {
+// 1047b: a device takes the account over; a list from before, renewed, does not undo it.
+func TestAnOldListDoesNotUndoATakeover(t *testing.T) {
 	w := newRevokeWorld(t)
-	node.MarkLinkedForTest(w.b.rt)
-	c := w.another()
-	_ = w.list(c)
-	time.Sleep(2100 * time.Millisecond) // lists are numbered by the second (one more for a second one in it): the reset comes later
+	old := w.list(w.a)
+	c := w.another(node.RestoredKey)
+	w.hand(w.a, c)
 	if err := c.rt.ResetDevices(); err != nil {
 		t.Fatal(err)
 	}
 	reset := w.list(c)
-	if reset.ResetSeq() == 0 || reset.ResetSeq() > reset.Env.Seq {
+	if reset.ResetSeq() == 0 || reset.ResetSeq() > reset.Env.Seq || !bytes.Equal(reset.Primary(), c.device.Public()) {
 		t.Fatalf("reset_seq %d in a list of %d", reset.ResetSeq(), reset.Env.Seq)
 	}
+	for _, d := range old.Devices() {
+		for _, mine := range reset.Devices() {
+			if mine.GetLane() <= d.GetLane() {
+				t.Fatalf("the new primary device writes in lane %d, %d was given out", mine.GetLane(), d.GetLane())
+			}
+		}
+	}
+	renewed := w.sign(forged{by: w.a, known: old, seq: reset.Env.Seq + 10, devices: []keys.AKey{w.a.device.Public(), w.b.device.Public()}})
+	w.refuse(c, renewed, "an old list renewed after the takeover")
 	w.give(w.b, reset.Env.Raw)
 	if !w.b.rt.RevokedCopy() {
-		t.Fatal("a device from before the reset stayed")
+		t.Fatal("a device from before the takeover stayed")
 	}
-	mustStay(t, c, "its own reset")
+	w.give(w.a, reset.Env.Raw)
+	if !w.a.rt.Revoked() {
+		t.Fatal("the old primary device stayed")
+	}
+	mustStay(t, c, "its own takeover")
 
-	// E is linked after the reset; a list without E that carries the same reset does not remove it
-	e := w.another()
-	node.MarkLinkedForTest(e.rt)
-	if _, err := c.rt.AddLinkedDevice(e.device.Public()); err != nil {
+	// what is signed next goes above the number of a list that was refused
+	if _, err := c.rt.AddLinkedDevice(w.another(node.LinkedKey).device.Public()); err != nil {
 		t.Fatal(err)
 	}
-	w.hand(c, e)
-	if !w.list(e).Contains(e.device.Public()) {
-		t.Fatal("E is not listed")
+	if got := w.list(c); got.Env.Seq <= reset.Env.Seq+10 {
+		t.Fatalf("seq %d is not above the refused %d", got.Env.Seq, reset.Env.Seq+10)
 	}
-	w.give(e, w.by(c, w.sealed(w.list(c).Env.Seq, nil, reset.ResetSeq(), c.device.Public())))
-	_ = w.list(e)
-	mustStay(t, e, "an older list with the reset")
-
-	// the same for one that came after the reset in a list of a signer that had not heard of it
-	f := w.another()
-	node.MarkLinkedForTest(f.rt)
-	w.give(f, w.by(c, w.sealed(w.list(e).Env.Seq, nil, 0, c.device.Public(), f.device.Public())))
-	_ = w.list(f)
-	w.give(f, w.by(c, w.sealed(w.list(f).Env.Seq, nil, reset.ResetSeq(), c.device.Public())))
-	_ = w.list(f)
-	mustStay(t, f, "a reset from before it came")
 }
 
-func TestRemovalsAreNeverForgotten(t *testing.T) {
+func TestALinkedCopyDoesNotTakeOver(t *testing.T) {
 	w := newRevokeWorld(t)
+	if err := w.b.rt.ResetDevices(); !errors.Is(err, node.ErrLinkedCopy) {
+		t.Fatalf("a linked copy: %v", err)
+	}
+}
+
+// A restored profile that never saw the list takes over: it knows no removals, and is taken all the same (they are kept
+// by the readers).
+func TestATakeoverNeedsNotKnowTheRemovals(t *testing.T) {
+	w := newRevokeWorld(t)
+	e := w.linked()
+	if err := w.a.rt.RevokeDevice(e.device.Public()); err != nil {
+		t.Fatal(err)
+	}
+	w.hand(w.a, w.b)
+	c := w.another(node.RestoredKey)
+	time.Sleep(9 * time.Second) // lists are numbered by the second, one more for each further one in it
+	if err := c.rt.ResetDevices(); err != nil {
+		t.Fatal(err)
+	}
+	w.give(w.b, w.list(c).Env.Raw)
+	if !w.b.rt.RevokedCopy() {
+		t.Fatal("the takeover was not taken")
+	}
+}
+
+// B1: the primary role is handed over twice; a reader that saw neither follows the chain.
+func TestAReaderFollowsTheChainOfHandovers(t *testing.T) {
+	w := newRevokeWorld(t)
+	c := w.linked()
+	w.hand(w.a, w.b)
+	reader := objects.NewCardBook()
+	late := objects.NewCardBook()
+	for _, book := range []*objects.CardBook{reader, late} {
+		if err := book.AddDeviceList(w.list(w.a)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.a.rt.HandOverPrimary(c.device.Public()); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.a.rt.RevokeDevice(w.b.device.Public()); !errors.Is(err, node.ErrNotPrimary) {
+		t.Fatalf("the former primary device still signs: %v", err)
+	}
+	w.hand(w.a, c)
+	if r := c.rt.DeviceRole(); !r.Primary || !r.Writer {
+		t.Fatalf("the new primary device: %+v", r)
+	}
+	if got := w.list(c); !bytes.Equal(got.By(), c.device.Public()) {
+		t.Fatal("the new primary device did not sign the list: a first meeting would refuse it")
+	}
+	if err := reader.AddDeviceList(w.list(c)); err != nil {
+		t.Fatalf("after one handover: %v", err)
+	}
+	if err := c.rt.HandOverPrimary(w.b.device.Public()); err != nil {
+		t.Fatal(err)
+	}
+	w.hand(c, w.b)
+	last := w.list(w.b)
+	for name, book := range map[string]*objects.CardBook{"saw the first handover": reader, "saw neither": late, "never met": objects.NewCardBook()} {
+		if err := book.AddDeviceList(last); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// 1054: a removed device holds the account key. Its lists are not taken, whatever they say.
+func TestAListOfARemovedDeviceIsRefused(t *testing.T) {
+	w := newRevokeWorld(t)
+	before := w.list(w.a)
 	if err := w.a.rt.RevokeDevice(w.b.device.Public()); err != nil {
 		t.Fatal(err)
 	}
-	x := w.another()
-	// another signer removed X and had not heard of B
-	w.give(w.a, w.by(w.a, w.sealed(w.list(w.a).Env.Seq, []keys.AKey{x.device.Public()}, 0, w.a.device.Public(), w.b.device.Public())))
-	got := w.list(w.a)
-	if !got.IsRevoked(w.b.device.Public()) || !got.IsRevoked(x.device.Public()) || got.Contains(w.b.device.Public()) {
-		t.Fatalf("after the merge %d removals, B listed: %v", len(got.Revoked()), got.Contains(w.b.device.Public()))
-	}
-	if _, err := w.a.rt.AddLinkedDevice(w.b.device.Public()); err == nil {
-		t.Fatal("a removed key was linked again")
+	now := w.list(w.a)
+	x := w.another(node.LinkedKey)
+	a, b := w.a.device.Public(), w.b.device.Public()
+	w.refuse(w.a, w.sign(forged{by: w.b, known: before, seq: now.Env.Seq + 10, devices: []keys.AKey{a, x.device.Public()}}), "B adds a device")
+	w.refuse(w.a, w.sign(forged{by: w.b, known: before, seq: now.Env.Seq + 20, devices: []keys.AKey{x.device.Public()}, removed: []keys.AKey{a}}), "B removes the primary device")
+	w.refuse(w.a, w.sign(forged{by: w.b, known: now, seq: now.Env.Seq + 30, takeover: true, devices: []keys.AKey{b}}), "B takes over with the removed key")
+	w.refuse(w.a, w.sign(forged{by: w.a, known: now, seq: now.Env.Seq + 40, devices: []keys.AKey{a, b}}), "a list that brings B back")
+
+	// the limit of one account key on every device (threat model): with a new key the holder of it takes over
+	w.give(w.a, w.sign(forged{by: x, known: now, seq: now.Env.Seq + 50, takeover: true, devices: []keys.AKey{x.device.Public()}}))
+	if !w.a.rt.Revoked() {
+		t.Fatal("a takeover with a new key was not taken")
 	}
 }
 
@@ -214,12 +216,8 @@ func TestAListOfMoreThan64RemovalsIsNotSigned(t *testing.T) {
 	}
 	entries := []identity.DeviceEntry{{Key: tw.Device.Public(), Added: time.Now(), Primary: true}}
 	until := uint64(time.Now().Add(identity.DeviceListLifetime).Unix())
-	raw, err := tw.Account.SealDeviceListWith(100, until, entries, gone[:64], 0)
-	if err != nil {
+	if _, err := tw.Account.SealDeviceListWith(100, until, entries, gone[:64], 0); err != nil {
 		t.Fatalf("64 removals: %v", err)
-	}
-	if len(raw) > 2600 {
-		t.Fatalf("a list of %d bytes leaves a node card no room", len(raw))
 	}
 	if _, err := tw.Account.SealDeviceListWith(100, until, entries, gone, 0); err == nil {
 		t.Fatal("65 removals were signed")
