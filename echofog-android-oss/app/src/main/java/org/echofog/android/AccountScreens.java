@@ -289,6 +289,15 @@ final class AccountScreens {
             return "";
         }
 
+        // a guest that is only being linked looks for nobody nearby
+        @Override
+        public String nearbyNetwork() {
+            return "";
+        }
+
+        @Override
+        public void bindNearby(long fd) {}
+
         @Override
         public void onEvent(String json) {}
     }
