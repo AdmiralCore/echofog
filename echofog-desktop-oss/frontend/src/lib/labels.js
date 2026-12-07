@@ -11,6 +11,9 @@ export function contactName(name, tr) {
   return m ? tr('chats.defaultContact', { id: m[1] }) : name || '';
 }
 
+/** The name of a chat as the core has it: what is given back to the core, never the words shown for it. */
+export const storedName = (chat) => chat.rawName || chat.name;
+
 /** The line of an album message without a caption, '' for any other message (internal/v2/app/album.go). */
 export function albumLabel(m, tr) {
   const album = !m.deleted && !m.edited && dmTag(m.meta);

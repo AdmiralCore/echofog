@@ -215,7 +215,7 @@ function rowOf(d) {
   const group = d.ref.kind === 'group';
   return {
     id: chatIdOf(d.ref), kind: group ? 'group' : 'direct', groupKind: d.kind === 'channel' ? 'channel' : 'group', ref: d.ref,
-    name: (group ? d.name : contactName(d.name, tr)) || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
+    rawName: d.name || '', name: (group ? d.name : contactName(d.name, tr)) || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
     online: !!d.online, lastSeen: d.lastSeen || 0, presenceHidden: !!d.hidesPresence, byLink: !!d.byLink, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
     avatar: avatarSrc(d.avatar),
     description: group ? d.description || '' : '',
