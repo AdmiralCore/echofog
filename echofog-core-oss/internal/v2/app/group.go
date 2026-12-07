@@ -330,6 +330,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 		}
 	} else {
 		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
+		out.PendingNobody = a.nobodyThere(r)
 	}
 	out.Title, out.Description = groupAbout(cv, c, r)
 	return out
@@ -1267,11 +1268,10 @@ func (a *App) stillQueued(r groupRec, to string) bool {
 	return known && (st == chat.StateWaiting || st == chat.StateMailbox || st == chat.StateStale)
 }
 
-// askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and,
-// for a link with approval, the creator of the group too (one message when they are the same). The
-// nonce of a link without approval lets in whoever holds it, so it goes to the maker alone: the creator
-// may have left or been removed. A key whose last copy is still queued gets no other. It reports whether
-// a message was taken for sending.
+// askToJoin sends the join message to everybody the link names who may let us in: the maker of the
+// invitation and the creator of the group (one message when they are the same), whichever of them is
+// there. A key whose last copy is still queued gets no other. It reports whether a message was taken
+// for sending.
 func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	self := a.cfg.Groups.cfg.Pub
 	m := joinMsg{V: 1, Group: r.Genesis.GroupID, Nonce: r.Via, Pub: hex.EncodeToString(self[:])}
@@ -1279,7 +1279,7 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	if issuer, ok := keyOfHex(r.Issuer); ok && issuer != self {
 		to = append(to, issuer)
 	}
-	if creator := [32]byte(r.Genesis.CreatorPub); r.Approval && creator != self && (len(to) == 0 || to[0] != creator) {
+	if creator := [32]byte(r.Genesis.CreatorPub); creator != self && (len(to) == 0 || to[0] != creator) {
 		to = append(to, creator)
 	}
 	sent := false
@@ -1523,7 +1523,7 @@ func (a *App) forgetRefusals(group string, pub [32]byte) {
 }
 
 // onRefusal takes the refusal of an admission. It counts only when it comes from a key the join message
-// of the record went to (the maker of the invitation, or the creator for a link with approval), names the
+// of the record went to (the maker of the invitation or the creator), names the
 // invitation we hold and we are not in: then the wait is over.
 func (a *App) onRefusal(from [32]byte, md string) {
 	b, cv, err := a.groupEnv()
@@ -1542,7 +1542,7 @@ func (a *App) onRefusal(from [32]byte, md string) {
 	if issuer, ok := keyOfHex(r.Issuer); ok && convsync.NodeOf(issuer) == from {
 		asked = true
 	}
-	if creator := [32]byte(r.Genesis.CreatorPub); r.Approval && convsync.NodeOf(creator) == from {
+	if creator := [32]byte(r.Genesis.CreatorPub); convsync.NodeOf(creator) == from {
 		asked = true
 	}
 	c := convlog.Group(m.Group)
