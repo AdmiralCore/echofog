@@ -25,6 +25,16 @@ type stormRig struct {
 
 type cm = CallManager
 
+// serveGathered lets the window of the gathered requests pass: what the limits allow is served.
+func serveGathered(b *CallManager) {
+	b.mu.Lock()
+	for id, a := range b.activeRoom.keyframeOwed {
+		b.activeRoom.keyframeOwed[id] = keyframeAsk{a.first.Add(-keyframeGatherMax), a.last.Add(-keyframeGather)}
+	}
+	b.serveGatheredKeyframesLocked(b.activeRoom, b.now())
+	b.unlockAndFlush()
+}
+
 func newStormRig(t *testing.T) *stormRig {
 	t.Helper()
 	m := newMesh()
