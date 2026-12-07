@@ -461,3 +461,6 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 
 // CurrentDeviceListForTest is the device list the runtime would publish now.
 func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDeviceList(r.clock.Now()) }
+
+// MailboxLimited exposes the rule of the receiver's long poll to the tests.
+func MailboxLimited(bg Background) bool { return mailboxLimited(bg) }

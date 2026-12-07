@@ -898,7 +898,7 @@ public final class HostTests {
             same(c.applied, new ArrayList<String>(), "at once");
             same(c.lastDelay, CoreState.GRACE_MS, "grace");
             c.pass();
-            same(c.applied, Arrays.asList("limited"), "after the grace time");
+            same(c.applied, Arrays.asList("standby"), "after the grace time");
         });
 
         test("a window that comes back within the grace time changes nothing", () -> {
@@ -928,7 +928,7 @@ public final class HostTests {
             same(c.applied, Arrays.asList("suspended"), "one change, to where things stand");
             state.service(true);
             c.pass();
-            same(c.applied, Arrays.asList("suspended", "limited"), "the service came back");
+            same(c.applied, Arrays.asList("suspended", "standby"), "the service came back");
         });
 
         test("a core started again gets the state that holds now", () -> {
@@ -938,7 +938,7 @@ public final class HostTests {
             c.pass();
             c.applied.clear();
             state.coreStarted("foreground");
-            same(c.applied, Arrays.asList("limited"), "told again, at once");
+            same(c.applied, Arrays.asList("standby"), "told again, at once");
             same(c.due.size(), 0, "changes still due");
         });
 

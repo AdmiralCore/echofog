@@ -523,7 +523,7 @@ Rules for every inner TLS:
   negotiated group and refuses a classical group on a path that is not in sealed mode;
 - TLS and QUIC early data (0-RTT) MUST NOT be used. 0-RTT exists at L1 instead
   ([handshake.md](handshake.md) §10);
-- QUIC transport parameters (noise3): idle timeout 60 s, `max_udp_payload_size` reduced by the L0
+- QUIC transport parameters (noise3): idle timeout 5 min (longer than the silence of a path in standby, §7.4), `max_udp_payload_size` reduced by the L0
   overhead plus the profile's maximum padding, datagrams enabled, at most 256 bidirectional and
   **64 unidirectional** streams. The 64 is the Chrome value: a limit of 0 would be a visible
   difference from the browser's transport parameters. QUIC's own keepalive is off; L2 PING is used
@@ -700,6 +700,19 @@ authenticated peer device arrives (the peer dialed again: it restarted or lost i
 first drops every session with that device, for the same local identity, that has no path, and only
 then applies the rule to what is left. A session with a path is never dropped this way. Nothing on
 the wire changes (session-redial.md).
+
+### 7.4 STANDBY
+
+A side that goes to the background (a phone with the screen off) says so on the control stream of every path: STANDBY
+(`0x15`, IGNORABLE), payload `u16` big-endian seconds — the longest gap between its PINGs, 25 to 120; 0 means back in
+front. It is sent again on a path added later.
+
+The side that hears it, while it holds: sends no keepalive PING, no probe PING for data it sent and no idle padding;
+does not take silence for a failing path; abandons a path only after 2.5 gaps without authenticated traffic (and never
+sooner than the usual path-dead time). PONG answers go as always; the media of a call keeps its call timers.
+
+The side in standby starts its PING gap at 25 s and grows it by half after each answered PING up to 120 s; an
+unanswered one steps back. It reads its mailbox queues with FETCH_MANY `wait` up to 120 s (services.md 5.1).
 
 ## 8. Paths
 
