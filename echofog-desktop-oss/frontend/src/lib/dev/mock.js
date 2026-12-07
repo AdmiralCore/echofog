@@ -513,6 +513,7 @@ const rememberMock = (() => {
 // ?v2: the build runs on protocol 2 (the screens of protocol 2 show: exit access, notices, entry nodes)
 const V2 = new URLSearchParams(location.search).has('v2');
 const protocolMock = { running: V2 ? 2 : 1, next: V2 ? 2 : 1 };
+const namesMock = { own: {}, weekly: false };
 const autostartMock = (() => {
   const v = new URLSearchParams(location.search).get('autostart');
   return { on: v === '' || v === 'other', other: v === 'other', blocked: v === 'blocked' };
@@ -885,6 +886,26 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GroupFileOpen: (_p, pass) => { if (pass && pass !== 'correct horse') throw new Error('not a group file, or the password is wrong'); return { group: groups[1] || groups[0], events: 42 }; },
   GroupInviteRevoke: (gid, n) => { const i = (groupInvites[gid] || []).find((x) => x.n === n); if (i) i.revoked = true; return null; },
   GetContacts: () => contacts,
+  // ?v2: user names. Taken: "alice" and "taken"; "busy" answers that the server is down; "alicia" asks for consent
+  NamesState: () => ({ available: V2, ...namesMock.own, weekly: namesMock.weekly }),
+  NamesClaim: async (name, findable) => {
+    await new Promise((r) => setTimeout(r, 900));
+    if (name === 'alice' || name === 'taken') return { status: 'taken' };
+    if (name === 'busy') { namesMock.own = { pending: { name, status: 'unavailable' } }; return { status: 'unavailable' }; }
+    namesMock.own = { name, findable, renewed: sec(Date.now()), renameFrom: sec(Date.now()) + 30 * 86400 };
+    return { status: 'ok' };
+  },
+  NamesSetFindable: (on) => { namesMock.own.findable = !!on; return { status: 'ok' }; },
+  NamesRelease: () => { namesMock.own = {}; return { status: 'ok' }; },
+  NamesSearch: (prefix) => ({ status: 'ok', names: ['alice', 'alicia', 'ali_baba'].filter((n) => n.startsWith(prefix)), more: prefix === 'ali' }),
+  NamesAdd: (name, consent) => {
+    if (name === 'alicia' && !consent) return { status: 'entry-needs-consent' };
+    if (!['alice', 'alicia', 'ali_baba'].includes(name)) return { status: 'not-found' };
+    return { status: 'ok', peerId: ALICE, moved: name === 'ali_baba', movedVerified: name === 'ali_baba' };
+  },
+  NamesOfContact: (id) => (id === ALICE ? { name: 'alice', checked: sec(Date.now()) - 86400, moved: false } : id === BOB ? { name: 'bob', checked: sec(Date.now()), moved: true } : {}),
+  NamesCheckContact: (id) => ({ status: 'ok', ...(id === BOB ? { name: 'bob', moved: true } : { name: 'alice', moved: false }), checked: sec(Date.now()) }),
+  NamesSetWeekly: (on) => { namesMock.weekly = !!on; return null; },
   GetPrivacy: () => ({ ...privacyMock.privacy }),
   NoticeShowText: () => !!privacyMock.noticeText,
   SetNoticeShowText: (on) => { privacyMock.noticeText = !!on; return null; },

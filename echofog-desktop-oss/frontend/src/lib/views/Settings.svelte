@@ -40,6 +40,7 @@
   import ProxyCard from '../components/ProxyCard.svelte';
   import AnonymityCard from '../components/AnonymityCard.svelte';
   import LanCard from '../components/LanCard.svelte';
+  import NamesCard from '../components/NamesCard.svelte';
   import AdvancedCard from '../components/AdvancedCard.svelte';
   import { openLinkDialog } from '../links.js';
   import { features } from '../features.js';
@@ -109,6 +110,7 @@
   ];
   const SECTIONS = [
     { id: 'profile', g: 'profile', kw: ['settings.g.profile', 'settings.displayName', 'settings.yourKey', 'settings.signOut'] },
+    { id: 'names', g: 'profile', kw: ['names.title', 'names.hint', 'names.findable'] },
     { id: 'devices', g: 'profile', kw: ['devices.title', 'devices.hint', 'devices.link'] },
     { id: 'accountcopy', g: 'profile', lacks: 'accountCopy', kw: ['accountcopy.title', 'accountcopy.hint', 'accountcopy.save', 'accountcopy.restore'] },
     { id: 'appearance', g: 'look', kw: ['settings.appearance', 'settings.appearanceHint', 'settings.theme', 'settings.themeSystem', 'settings.themeLight', 'settings.themeDark', 'settings.feedTitle', 'settings.motionTitle'] },
@@ -457,6 +459,7 @@
           </div>
         </section>
       {/if}
+      {#if shown('names')}<div id="s-names"><NamesCard /></div>{/if}
       {#if shown('devices')}<div id="s-devices"><DevicesCard /></div>{/if}
       {#if shown('accountcopy')}<div id="s-accountcopy"><AccountCopyCard /></div>{/if}
       {#if shown('password')}<div id="s-password"><PasswordCard /></div>{/if}
