@@ -120,6 +120,10 @@ func (n *namespace) put(key, value []byte, ttl time.Duration) error {
 	}
 	defer n.store.mu.RUnlock()
 
+	if err := n.store.space.room(n.store.dir); err != nil {
+		return err
+	}
+
 	full := n.fullKey(key)
 	sealed, err := n.store.sealValue(full, value)
 	if err != nil {

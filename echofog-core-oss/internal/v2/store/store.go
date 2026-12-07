@@ -85,10 +85,20 @@ type Options struct {
 	// Log receives one warning per repair or migration, and the errors of the engine. Nil is
 	// silent, except that a Close that did not finish goes to slog.Default.
 	Log *slog.Logger
+
+	// FreeSpace, when set, is asked how much room is left on the disk of Dir: below a reserve writes are
+	// refused with ErrDiskFull (diskspace.go). SpaceEvery is how long an answer holds; zero is a second, negative
+	// not at all.
+	FreeSpace  func(dir string) (uint64, error)
+	SpaceEvery time.Duration
+	// ArmLater lets every write through until Arm: a node whose disk is full must still start, so that it can say so
+	// and room can be made from it. The writes of a start are few and small.
+	ArmLater bool
 }
 
 // Store is one profile's database. Its methods are safe for concurrent use.
 type Store struct {
+	space   spaceGuard
 	unclean bool          // the run before did not close it (unclean.go)
 	damaged atomic.Uint64 // values met that did not open
 	dir     string
@@ -223,11 +233,16 @@ func Open(opts Options) (*Store, error) {
 		return nil, err
 	}
 
+	if opts.SpaceEvery == 0 {
+		opts.SpaceEvery = time.Second
+	}
 	s := &Store{
 		dir:  opts.Dir,
 		db:   db,
 		aead: aead,
 		done: make(chan struct{}),
+
+		space: spaceGuard{free: opts.FreeSpace, every: opts.SpaceEvery, reserve: uint64(2*badgerOpts.MemTableSize) + spaceReserve, off: opts.ArmLater},
 
 		closeTimeout: opts.CloseTimeout,
 		log:          opts.Log,

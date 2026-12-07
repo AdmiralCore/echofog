@@ -30,6 +30,11 @@ func (n *namespace) ApplyBatch(sets []Entry, deletes [][]byte) error {
 	}
 	defer n.store.mu.RUnlock()
 
+	if len(sets) > 0 { // deletes alone make room
+		if err := n.store.space.room(n.store.dir); err != nil {
+			return err
+		}
+	}
 	full := make([]Entry, len(sets))
 	for i, e := range sets {
 		k := n.fullKey(e.Key)
