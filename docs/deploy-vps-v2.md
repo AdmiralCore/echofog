@@ -8,6 +8,8 @@ branch: `deploy/v2/.env.example`, `deploy/v2/docker-compose.yml`, `deploy/v2/ent
 `deploy/v2/Dockerfile`, `deploy/v2/up.sh` and `deploy/v2/install.sh`. All addresses are placeholders
 from the documentation ranges: `203.0.113.10` stands for the public address of your server.
 
+The one-page short way is [deploy-v2-docker.md](deploy-v2-docker.md).
+
 The guide for protocol v1 is [deploy-vps.md](deploy-vps.md).
 
 > **Status.** Protocol v2 is the 0.3.0 line and still experimental: the code has had no independent
