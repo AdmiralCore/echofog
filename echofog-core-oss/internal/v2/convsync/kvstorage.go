@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+
+	"github.com/dgraph-io/badger/v4"
 
 	"github.com/echofog/echofog-core/internal/storage"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -31,6 +34,14 @@ func (s *kvStorage) Get(key []byte) ([]byte, error) { return s.kv.Get(key) }
 func (s *kvStorage) Delete(key []byte) error        { return s.kv.Delete(key) }
 func (s *kvStorage) Close()                         {}
 
+// BatchLimit passes on what one transaction of the store takes.
+func (s *kvStorage) BatchLimit() (int, int) {
+	if l, ok := s.kv.(storage.BatchLimiter); ok {
+		return l.BatchLimit()
+	}
+	return 0, 0
+}
+
 // ApplyBatch writes sets and deletes in one step when the store can (the log writes an event with its index and
 // counters this way: a killed process must leave all of them or none). A store that cannot gets them one by one, in
 // the order given.
@@ -40,7 +51,12 @@ func (s *kvStorage) ApplyBatch(sets []storage.Entry, deletes [][]byte) error {
 		for i, e := range sets {
 			out[i] = store.Entry{Key: e.Key, Value: e.Value}
 		}
-		return b.ApplyBatch(out, deletes)
+		err := b.ApplyBatch(out, deletes)
+		if !errors.Is(err, badger.ErrTxnTooBig) {
+			return err
+		}
+		// more than any transaction takes (a record with thousands of reactions on a phone): refusing it for good
+		// would be worse than writing it one by one, in the order that is safe to run again
 	}
 	for _, e := range sets {
 		if err := s.kv.Put(e.Key, e.Value); err != nil {
