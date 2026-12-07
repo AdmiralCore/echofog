@@ -98,6 +98,9 @@ type Self struct {
 
 // ServiceConfig configures a Service.
 type ServiceConfig struct {
+	// ReceiptDelay draws how long a delivery receipt waits for others to the same account (services.md
+	// 4.4); nil: 1-3 s at random. A zero delay sends it at once.
+	ReceiptDelay func() time.Duration
 	Self   Self
 	Crypto Crypto
 	Dir    Directory

@@ -600,6 +600,7 @@ type MemberLetter struct {
 	Device        []byte                 `protobuf:"bytes,2,opt,name=device,proto3" json:"device,omitempty"`   // akey of the sending device key, listed there
 	Content       []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"` // not parsed before the signature and the membership are checked
 	Sig           []byte                 `protobuf:"bytes,4,opt,name=sig,proto3" json:"sig,omitempty"`         // by the device key
+	Pad           []byte                 `protobuf:"bytes,15,opt,name=pad,proto3" json:"pad,omitempty"`        // fills the letter to its length class, not under sig
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -662,6 +663,13 @@ func (x *MemberLetter) GetSig() []byte {
 	return nil
 }
 
+func (x *MemberLetter) GetPad() []byte {
+	if x != nil {
+		return x.Pad
+	}
+	return nil
+}
+
 // Inner is what the box holds.
 type Inner struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -675,6 +683,7 @@ type Inner struct {
 	Ratchet       []byte `protobuf:"bytes,5,opt,name=ratchet,proto3" json:"ratchet,omitempty"`                      // a SecureMessage
 	Device        []byte `protobuf:"bytes,6,opt,name=device,proto3" json:"device,omitempty"`                        // akey of the sending device key
 	Intro         *Intro `protobuf:"bytes,7,opt,name=intro,proto3" json:"intro,omitempty"`                          // who the sender is and where to answer; in the first message of a conversation
+	Pad           []byte `protobuf:"bytes,15,opt,name=pad,proto3" json:"pad,omitempty"`                             // fills the Inner to its length class
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -754,6 +763,13 @@ func (x *Inner) GetDevice() []byte {
 func (x *Inner) GetIntro() *Intro {
 	if x != nil {
 		return x.Intro
+	}
+	return nil
+}
+
+func (x *Inner) GetPad() []byte {
+	if x != nil {
+		return x.Pad
 	}
 	return nil
 }
@@ -1867,12 +1883,13 @@ const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"\x02to\x18\x01 \x01(\fR\x02to\x12\x10\n" +
 	"\x03eph\x18\x02 \x01(\fR\x03eph\x12\x10\n" +
 	"\x03box\x18\x03 \x01(\fR\x03box\x12\x10\n" +
-	"\x03kem\x18\x04 \x01(\fR\x03kem\"l\n" +
+	"\x03kem\x18\x04 \x01(\fR\x03kem\"~\n" +
 	"\fMemberLetter\x12\x18\n" +
 	"\adevices\x18\x01 \x01(\fR\adevices\x12\x16\n" +
 	"\x06device\x18\x02 \x01(\fR\x06device\x12\x18\n" +
 	"\acontent\x18\x03 \x01(\fR\acontent\x12\x10\n" +
-	"\x03sig\x18\x04 \x01(\fR\x03sig\"\xc2\x01\n" +
+	"\x03sig\x18\x04 \x01(\fR\x03sig\x12\x10\n" +
+	"\x03pad\x18\x0f \x01(\fR\x03pad\"\xd4\x01\n" +
 	"\x05Inner\x12\x16\n" +
 	"\x06sender\x18\x01 \x01(\fR\x06sender\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\fR\x02id\x12\x12\n" +
@@ -1881,7 +1898,8 @@ const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"pqxdh_init\x18\x04 \x01(\fR\tpqxdhInit\x12\x18\n" +
 	"\aratchet\x18\x05 \x01(\fR\aratchet\x12\x16\n" +
 	"\x06device\x18\x06 \x01(\fR\x06device\x12,\n" +
-	"\x05intro\x18\a \x01(\v2\x16.echofog.v2.chat.IntroR\x05intro\"\x85\x01\n" +
+	"\x05intro\x18\a \x01(\v2\x16.echofog.v2.chat.IntroR\x05intro\x12\x10\n" +
+	"\x03pad\x18\x0f \x01(\fR\x03pad\"\x85\x01\n" +
 	"\bQueueRef\x12\x16\n" +
 	"\x06anchor\x18\x01 \x01(\fR\x06anchor\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\fR\x05queue\x12.\n" +
