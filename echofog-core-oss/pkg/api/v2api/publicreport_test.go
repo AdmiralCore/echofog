@@ -34,7 +34,7 @@ func TestAPublicReportNamesNobody(t *testing.T) {
 		"10:15:07 WARN message from " + contact + " (таня воронова) in " + group + " name=\"" + contact + "\"",
 		"10:15:08 WARN lookup relay.example.org:8455 and 10.1.2.3 port=8455 listen=:51820",
 		"10:15:09 ERROR link echofog://join/AAAABBBBCCCC?n=10.1.2.3 and https://example.org/i#x",
-		"10:15:10 ERROR open C:\Users\vasya\AppData\x.db and /home/vasya/.echofog/db: someone@example.org",
+		`10:15:10 ERROR open C:\Users\vasya\AppData\x.db and /home/vasya/.echofog/db: someone@example.org`,
 		"10:15:11 WARN call 123e4567-e89b-12d3-a456-426614174000 ended code=relay-required",
 	}, "\n")
 	got := PublicReport(text, []string{contact, group, "", "x"})
