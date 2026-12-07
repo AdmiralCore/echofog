@@ -208,7 +208,8 @@ func (b *CardBook) takeLocked(dl *DeviceList) error {
 			return ErrEquivocation
 		}
 		firstSigned := old.By() == nil && dl.By() != nil
-		if old.Env.ID() == dl.Env.ID() || !dl.Newer(old) && !firstSigned {
+		// an older list is ignored; one numbered higher that comes from before a takeover goes on and is refused
+		if old.Env.ID() == dl.Env.ID() || !firstSigned && !dl.Newer(old) && dl.Env.Seq <= old.Env.Seq {
 			return nil
 		}
 	}

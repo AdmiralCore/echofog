@@ -113,12 +113,12 @@ func TestATakeoverBelowTheNumberHeld(t *testing.T) {
 	if got := w.list(w.b); !bytes.Equal(got.Env.Raw, takeover) {
 		t.Fatalf("the takeover was not taken: %d/%d", got.Env.Seq, got.ResetSeq())
 	}
-	w.give(w.b, held.Env.Raw)
+	w.refuse(w.b, held.Env.Raw, "the list from before the takeover")
 	if got := w.list(w.b); !bytes.Equal(got.Env.Raw, takeover) {
 		t.Fatalf("the old list came back: %d/%d", got.Env.Seq, got.ResetSeq())
 	}
 	w.give(c, takeover)
-	w.give(c, held.Env.Raw)
+	w.refuse(c, held.Env.Raw, "the list from before the takeover, at the new primary device")
 	next := w.list(c)
 	if next.Env.Seq <= held.Env.Seq || next.ResetSeq() != held.Env.Seq-4 || !bytes.Equal(next.Primary(), c.device.Public()) {
 		t.Fatalf("the new primary device: %d/%d after having seen %d", next.Env.Seq, next.ResetSeq(), held.Env.Seq)
