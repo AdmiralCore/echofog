@@ -57,7 +57,9 @@ type Remembered struct {
 // Line is one address of a remembered node, as a line of an entry list.
 type Line struct {
 	Device [32]byte
-	Text   string
+	// Account owns the device: the caller leaves out the accounts it must not dial.
+	Account [32]byte
+	Text    string
 }
 
 // Memory is the list. It is safe for concurrent use.

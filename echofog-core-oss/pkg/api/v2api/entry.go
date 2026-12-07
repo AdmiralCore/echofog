@@ -46,6 +46,8 @@ type Entry struct {
 	retry entryRetrier
 	// mem keeps the nodes reached before (nil: no runtime, or the anonymous mode).
 	mem *entrymem.Memory
+	// kept is the running node as the memory sees it; set with mem.
+	kept memoryHost
 }
 
 // EntryConfig is what a host gives to NewEntry. Any part may be missing (a facade that has not
@@ -74,6 +76,7 @@ func NewEntry(c EntryConfig) *Entry {
 		if e.mem = c.Memory; e.mem == nil {
 			e.mem = OpenEntryMemory(c.Runtime)
 		}
+		e.kept = runtimeMemory{rt: c.Runtime, log: c.Log}
 	}
 	return e
 }

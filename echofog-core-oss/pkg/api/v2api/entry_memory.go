@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/entrymem"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // The nodes reached before (ENTRY-MEMORY): a way back into the network when no entry node answers.
@@ -26,6 +28,53 @@ const (
 func OpenEntryMemory(rt *v2node.Runtime) *entrymem.Memory {
 	return entrymem.Open(rt.Store(entryMemoryNamespace), rt.Clock().Now)
 }
+
+// memoryHost is what the memory needs of the running node.
+type memoryHost interface {
+	anchors() [][32]byte
+	ownServers() map[[32]byte]string
+	// card is the card of the device that has a session now.
+	card(ctx context.Context, device [32]byte) (*objects.Card, bool)
+	isContact(account [32]byte) bool
+	dial(ctx context.Context, entries []bootstrap.Entry) int
+	now() time.Time
+}
+
+type runtimeMemory struct {
+	rt  *v2node.Runtime
+	log *slog.Logger
+}
+
+func (h runtimeMemory) anchors() [][32]byte {
+	if r := h.rt.MailReceiver(); r != nil {
+		return r.Anchors()
+	}
+	return nil
+}
+
+func (h runtimeMemory) ownServers() map[[32]byte]string { return h.rt.OwnServers() }
+
+func (h runtimeMemory) card(ctx context.Context, device [32]byte) (*objects.Card, bool) {
+	if _, ok := h.rt.SessionEnd(v2node.DeviceID(device)); !ok {
+		return nil, false
+	}
+	dctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	peer, _, err := h.rt.Session(dctx, v2node.DeviceID(device), v2node.DialOpt{})
+	if err != nil {
+		return nil, false
+	}
+	return peer.Card, true
+}
+
+func (h runtimeMemory) isContact([32]byte) bool { return false }
+
+func (h runtimeMemory) dial(ctx context.Context, entries []bootstrap.Entry) int {
+	joined, _ := dialBootstrapEntries(ctx, &keeperHost{rt: h.rt}, entries, h.log)
+	return joined
+}
+
+func (h runtimeMemory) now() time.Time { return h.rt.Clock().Now() }
 
 // trustedDevices are the devices that may be remembered, with their role.
 func (e *Entry) trustedDevices(anchors [][32]byte) map[[32]byte]string {
@@ -104,29 +153,22 @@ func rememberedEntries(lines []entrymem.Line, now time.Time) []bootstrap.Entry {
 
 // Remember notes the trusted nodes that have a session now.
 func (e *Entry) Remember(ctx context.Context) {
-	if e.mem == nil || e.rt == nil {
+	if e.mem == nil || e.kept == nil {
 		return
 	}
-	var anchors [][32]byte
-	if r := e.rt.MailReceiver(); r != nil {
-		anchors = r.Anchors()
-	}
-	trusted := e.trustedDevices(anchors)
-	for device, role := range e.rt.OwnServers() {
+	trusted := e.trustedDevices(e.kept.anchors())
+	for device, role := range e.kept.ownServers() {
 		if _, ok := trusted[device]; !ok {
 			trusted[device] = role
 		}
 	}
 	linked := e.linkedOnly()
 	for device, role := range trusted {
-		if _, ok := e.rt.SessionEnd(v2node.DeviceID(device)); !ok || linked[device] {
+		if linked[device] {
 			continue
 		}
-		dctx, cancel := context.WithTimeout(ctx, time.Second)
-		peer, _, err := e.rt.Session(dctx, v2node.DeviceID(device), v2node.DialOpt{})
-		cancel()
-		if err == nil {
-			e.mem.Note(peer.Card, role)
+		if card, ok := e.kept.card(ctx, device); ok {
+			e.mem.Note(card, role)
 		}
 	}
 }
@@ -134,18 +176,18 @@ func (e *Entry) Remember(ctx context.Context) {
 // DialRemembered dials the nodes reached before and says how many answered. They get no exemption of
 // the user's own entries: the country policy holds for them.
 func (e *Entry) DialRemembered(ctx context.Context) int {
-	if e.mem == nil || e.rt == nil {
+	if e.mem == nil || e.kept == nil {
 		return 0
 	}
 	lines := e.mem.Lines()
 	if len(lines) > rememberedDials {
 		lines = lines[:rememberedDials]
 	}
-	entries := rememberedEntries(lines, e.rt.Clock().Now())
+	entries := rememberedEntries(lines, e.kept.now())
 	if len(entries) == 0 {
 		return 0
 	}
-	joined, _ := dialBootstrapEntries(ctx, &keeperHost{rt: e.rt}, entries, e.log)
+	joined := e.kept.dial(ctx, entries)
 	if joined == 0 {
 		for _, l := range lines {
 			e.mem.Failed(l.Device)
