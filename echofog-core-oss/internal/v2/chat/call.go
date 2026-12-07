@@ -140,7 +140,7 @@ func (s *Service) startAnewLocked(it *item) {
 		if o != it && o.To == it.To && o.active() && len(o.Env) > 0 {
 			o.Env, o.Next = nil, s.cfg.Now().UnixNano()
 			s.resizeLocked(o)
-			_ = s.persist(o)
+			s.persistOrLog(o)
 		}
 	}
 }
