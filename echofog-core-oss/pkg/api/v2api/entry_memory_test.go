@@ -2,11 +2,15 @@ package v2api
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/entrymem"
 	"github.com/stretchr/testify/require"
 )
 
@@ -65,3 +69,71 @@ func TestOnlyTrustedDevicesMayBeRemembered(t *testing.T) {
 	require.NotContains(t, got, contact)
 	require.Len(t, got, 2)
 }
+
+// The entry nodes do not even refuse: the remembered ones are dialed without waiting for them, so that
+// the way in takes seconds and not the whole term of the dial.
+func TestSilentEntriesDoNotHoldTheRememberedNodesBack(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	link := &fakeLink{}
+	k := newKeeperForTest(&fakeProbe{fp: "wifi", up: true}, link, func() time.Time { return now })
+	k.cfg.timeout = 6 * time.Second
+	var gaveUp atomic.Bool
+	k.cfg.dialEntries = func(ctx context.Context) (int, string) {
+		<-ctx.Done()
+		gaveUp.Store(true)
+		return 0, "timeout"
+	}
+	var early atomic.Bool
+	started := time.Now()
+	var took time.Duration
+	k.cfg.dialRemembered = func(context.Context) int {
+		early.Store(!gaveUp.Load())
+		took = time.Since(started)
+		link.mu.Lock()
+		link.sessions++
+		link.mu.Unlock()
+		return 1
+	}
+	k.step(context.Background(), now)
+	require.True(t, early.Load(), "asked only after the entries gave up")
+	require.Less(t, took, 10*time.Second)
+	require.Equal(t, LinkConnected, k.Status().State)
+}
+
+// What the screen shows of the memory, and what "forget" takes away.
+func TestTheScreenListsTheRememberedNodesAndForgetsThem(t *testing.T) {
+	disk := memoryKV{}
+	var one, two [32]byte
+	one[0], two[0] = 1, 2
+	raw, err := json.Marshal([]map[string]any{
+		{"d": one[:], "r": "relay", "l": []string{"x"}, "ok": time.Now().Unix()},
+		{"d": two[:], "r": "mailbox", "l": []string{"y"}, "ok": time.Now().Unix() - 60},
+	})
+	require.NoError(t, err)
+	require.NoError(t, disk.Put([]byte("nodes"), raw))
+	e := &Entry{mem: entrymem.Open(disk, time.Now)}
+
+	var st BootstrapStatus
+	e.FillMemory(&st)
+	require.Len(t, st.Remembered, 2)
+	require.Equal(t, hex.EncodeToString(one[:]), st.Remembered[0].ID)
+	require.Equal(t, "relay", st.Remembered[0].Role)
+	require.NotZero(t, st.Remembered[0].LastOK)
+
+	require.NoError(t, e.ForgetRemembered(st.Remembered[0].ID))
+	require.Len(t, e.Remembered(), 1)
+	require.Error(t, e.ForgetRemembered("not a node"))
+	require.NoError(t, e.ForgetRemembered("")) // all of them
+	require.Empty(t, e.Remembered())
+}
+
+type memoryKV map[string][]byte
+
+func (m memoryKV) Get(k []byte) ([]byte, error) {
+	if v, ok := m[string(k)]; ok {
+		return v, nil
+	}
+	return nil, errors.New("no record")
+}
+
+func (m memoryKV) Put(k, v []byte) error { m[string(k)] = append([]byte(nil), v...); return nil }

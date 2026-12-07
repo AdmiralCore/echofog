@@ -140,3 +140,15 @@ func TestARememberedNodeIsAnEntryLine(t *testing.T) {
 		t.Fatalf("%q: %v %+v", lines[0].Text, err, es)
 	}
 }
+
+// A node the user has told to forget is not written down again while the session with it lasts.
+func TestAForgottenNodeIsNotNotedAgainInThisRun(t *testing.T) {
+	m := Open(kv{}, func() time.Time { return start })
+	a := card(t, "a", long)
+	m.Note(a, RoleRelay)
+	m.Forget(a.DeviceID)
+	m.Note(a, RoleRelay)
+	if n := len(m.List()); n != 0 {
+		t.Fatalf("%d after forgetting", n)
+	}
+}
