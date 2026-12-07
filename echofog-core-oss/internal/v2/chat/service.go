@@ -124,6 +124,8 @@ type ServiceConfig struct {
 	// IsContact says whether an account is a contact that is not blocked: only such a one may announce a queue
 	// or ask for our address in a letter to a member. Nil: nobody is, and the journal says so.
 	IsContact func(node [32]byte) bool
+	// IsBlocked says whether the account is blocked: its announcement of a queue is not kept. Nil: nobody is.
+	IsBlocked func(node [32]byte) bool
 	// Renews says whether a session with this account may be started anew when its letters stop opening:
 	// a contact that is not blocked. Nil: never.
 	Renews func(node [32]byte) bool
