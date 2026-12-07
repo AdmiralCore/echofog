@@ -50,6 +50,7 @@ func ask(t *testing.T, st *mux.Stream, typ uint64, payload []byte) (uint64, []by
 // TestDHTServerOverTwoRuntimes drives dht/2 across a real session: FIND_NODE passes on only cards
 // the answerer reached, STORE and FIND_VALUE round-trip, and the label rules answer on the wire.
 func TestDHTServerOverTwoRuntimes(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := dhtServerNode(t, []carrier.Listener{queue}, node.RoleDHTServer)
@@ -137,6 +138,7 @@ func TestDHTServerOverTwoRuntimes(t *testing.T) {
 // TestNodeWithoutServerRoleDoesNotAnswer: roles without dht-server mean the node serves no dht/2
 // requests (platforms.md §2), while its own routing table still works.
 func TestNodeWithoutServerRoleDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := dhtServerNode(t, []carrier.Listener{queue}) // no roles

@@ -16,6 +16,7 @@ import (
 // responder holds it, so the initiator must bind it too: the nearby-contacts feature needs the key bound on
 // both sides (auto-lan.md §2), and a contact added by link is always the initiator on one side.
 func TestInitiatorBindsTheResponderHsKey(t *testing.T) {
+	t.Parallel()
 	qb := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{qb}, nil, nil)

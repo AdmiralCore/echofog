@@ -18,6 +18,7 @@ import (
 // records with Step; a reader that knows only the node ID finds devices/2 under it, and from
 // the list the device's card (dht.md §2).
 func TestNodeIDLeadsToDevicesAndCardInTheDHT(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" && os.Getenv("ECHOFOG_DHT_NET") == "" {
 		t.Skip("many runtimes in one Windows test binary hang in memguard; run in WSL/Linux")
 	}

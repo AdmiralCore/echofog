@@ -31,6 +31,7 @@ func bTLS(c *cards.Config) {
 // A client with a known GeoIP country can still say "do not specify": the unknown row applies
 // until the user picks a country again or returns to automatic (V2-FIELD-1).
 func TestCountryNoneForcesTheUnknownRow(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{bCover: true})
 	if cc, src := w.a.rt.OwnCountry(); cc != "RU" || src != node.CountryAuto {
 		t.Fatalf("before: %q %s, want the GeoIP country", cc, src)
@@ -52,6 +53,7 @@ func TestCountryNoneForcesTheUnknownRow(t *testing.T) {
 // An explicit dial (an invitation link, an entry the user added) is not cut by the unknown row:
 // the user named that carrier, and the client reaches the node it was given (V2-FIELD-1).
 func TestExplicitEntryDialsTheCarrierItNames(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, bMutate: bTLS})
 	if cc, src := w.a.rt.OwnCountry(); cc != "" || src != node.CountryUnknown {
 		t.Fatalf("the world must start unknown: %q %s", cc, src)
@@ -65,6 +67,7 @@ func TestExplicitEntryDialsTheCarrierItNames(t *testing.T) {
 // The same for a bootstrap entry: a user's line is explicit, an official one stays under the
 // policy.
 func TestExplicitBootstrapEntryIsNotFiltered(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true})
 	mask := keys.New(keys.X25519, make([]byte, 32))
 	_, _ = w.a.rt.DialBootstrap(w.ctx, node.BootstrapTarget{
@@ -77,6 +80,7 @@ func TestExplicitBootstrapEntryIsNotFiltered(t *testing.T) {
 // T5.6: the built-in list must contain an entry the unknown row still lets through. reality2-tcp
 // and ws2 are that entry kind; noise3 and QUIC are not dialed while the country is unknown.
 func TestUnknownCountryLeavesATCPBootstrapEntry(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true})
 	mask := keys.New(keys.X25519, make([]byte, 32))
 	_, _ = w.a.rt.DialBootstrap(w.ctx, node.BootstrapTarget{
@@ -87,6 +91,7 @@ func TestUnknownCountryLeavesATCPBootstrapEntry(t *testing.T) {
 }
 
 func TestUnknownCountryDialsTLSOverTCPOnly(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, bMutate: bTLS})
 	_, _ = w.open(t, node.DialOpt{})
 	if n := w.log.count(isUDPSuite); n != 0 {
@@ -98,6 +103,7 @@ func TestUnknownCountryDialsTLSOverTCPOnly(t *testing.T) {
 }
 
 func TestUnknownCountryBootstrapIsFilteredToo(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true})
 	mask := keys.New(keys.X25519, make([]byte, 32))
 	for _, s := range []uint32{objects.SuiteNoise3, objects.SuiteReality2QUIC} {
@@ -113,6 +119,7 @@ func TestUnknownCountryBootstrapIsFilteredToo(t *testing.T) {
 }
 
 func TestUnknownCountryNoHolePunching(t *testing.T) {
+	t.Parallel()
 	pn := &countingPunch{}
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, features: true, punchNet: pn})
 	_, _ = w.open(t, node.DialOpt{})
@@ -125,6 +132,7 @@ func TestUnknownCountryNoHolePunching(t *testing.T) {
 // The country becomes known: the next dial follows the new row (no relay here, so a failed dial
 // leaves nothing to reuse) ...
 func TestCountryBecomingKnownRecalculatesNewPaths(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, noEntry: true, bCover: true, bMutate: bTLS})
 	_, _ = w.open(t, node.DialOpt{})
 	if n := w.log.count(isUDPSuite); n != 0 {
@@ -139,6 +147,7 @@ func TestCountryBecomingKnownRecalculatesNewPaths(t *testing.T) {
 
 // ... and a live session is not dropped by it.
 func TestCountryBecomingKnownKeepsLiveSessions(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true, bMutate: bTLS})
 	if _, err := w.open(t, node.DialOpt{}); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -153,6 +162,7 @@ func TestCountryBecomingKnownKeepsLiveSessions(t *testing.T) {
 }
 
 func TestUserCountryOverridesGeoIPAndAutoGoesBack(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{})
 	if cc, src := w.a.rt.OwnCountry(); cc != "RU" || src != node.CountryAuto {
 		t.Fatalf("auto: %q %q, want RU auto", cc, src)
@@ -169,6 +179,7 @@ func TestUserCountryOverridesGeoIPAndAutoGoesBack(t *testing.T) {
 
 // The platform hint ranks below GeoIP and above nothing; time zone and language are no source at all.
 func TestCountryHintRanksBelowGeoIP(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true})
 	if cc, src := w.a.rt.OwnCountry(); cc != "" || src != node.CountryUnknown {
 		t.Fatalf("nothing known: %q %q", cc, src)
@@ -186,6 +197,7 @@ func TestCountryHintRanksBelowGeoIP(t *testing.T) {
 
 // A user-set RU on a mobile network (no address known) is the worst-case row.
 func TestUserSetRUMobileIsTheWorstCaseRow(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, net: rp.NetMobile, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
 	w.a.rt.SetCountry("RU")
 	p, err := w.open(t, node.DialOpt{})
@@ -202,6 +214,7 @@ func TestUserSetRUMobileIsTheWorstCaseRow(t *testing.T) {
 }
 
 func TestReportSaysTheCountryIsUnknown(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true, bCover: true})
 	_, _ = w.open(t, node.DialOpt{})
 	rep, ok := w.a.rt.RouteReport(w.b.id.DeviceID)
@@ -211,6 +224,7 @@ func TestReportSaysTheCountryIsUnknown(t *testing.T) {
 }
 
 func TestCountryChangeIsReported(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true})
 	w.a.rt.SetCountry("DE")
 	w.a.rt.SetCountry("DE") // no change, no second event
@@ -231,6 +245,7 @@ func TestCountryChangeIsReported(t *testing.T) {
 // COUNTRY-FIX-1: the event says what was decided and by what; leaving the country unknown is its own
 // message.
 func TestCountryEventCarriesTheCountryAndItsSource(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{noLocal: true})
 	w.a.rt.SetCountry("DE")
 	w.a.rt.SetCountry(node.CountryNone)
@@ -258,6 +273,7 @@ func TestCountryEventCarriesTheCountryAndItsSource(t *testing.T) {
 // COUNTRY-FIX-1: the automatic country is told apart from the choice, so that a card can say
 // "automatic: not determined" next to "chosen: UA".
 func TestAutoCountryIsNotTheUsersChoice(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{bCover: true})
 	w.a.rt.SetCountry("de")
 	if cc, src := w.a.rt.OwnCountry(); cc != "DE" || src != node.CountrySet {

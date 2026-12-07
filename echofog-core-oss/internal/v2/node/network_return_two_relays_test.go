@@ -12,6 +12,7 @@ import (
 // CONNECT on one relay: it does not go on to the other (acceptance of NETWORK-RETURN-2: with one
 // relay a call over every relay looks the same).
 func TestACallBackToASilentContactIsOneConnectWithTwoRelays(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("calls and their silence take real time")
 	}

@@ -1,14 +1,20 @@
 // The rules of the nearby-contacts screens (auto-lan.md section 8), apart from the core calls so a test can run them.
-// `l` is the state the core reports: { mode, state, locked, nearby }.
+// `l` is the state the core reports: { mode, state, locked, network, nearby }.
 
 /** Is the switch usable: not locked by the anonymous or the strict mode, and the core has the feature. */
 export function lanAvailable(l) {
   return !!l && l.state !== 'unavailable' && !l.locked && l.state !== 'locked';
 }
 
-/** The switch shows on when the saved choice is not "off" and nothing locks it. */
+/** Can the switch be flipped: the network can be told apart from others (or the choice is "everywhere"). */
+export function lanMarkable(l) {
+  return lanAvailable(l) && (!!l.network || l.mode === 'on');
+}
+
+/** The switch shows on when this network is marked as one's own (or the choice is "everywhere") and nothing
+ *  locks it. */
 export function lanChecked(l) {
-  return lanAvailable(l) && l.mode !== 'off';
+  return lanAvailable(l) && (l.mode === 'on' || (l.mode !== 'off' && l.network === 'own'));
 }
 
 /** Is this contact seen on the local network now. */

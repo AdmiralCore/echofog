@@ -1,9 +1,9 @@
 import { writable, get } from 'svelte/store';
 import { App, on } from '../api.js';
 import { offers } from '../platform.js';
-import { lanAvailable, lanChecked, isNearby, nearKind, lanBanner } from '../lan.js';
+import { lanAvailable, lanMarkable, lanChecked, isNearby, nearKind, lanBanner } from '../lan.js';
 
-export { lanAvailable, lanChecked, isNearby, nearKind, lanBanner };
+export { lanAvailable, lanMarkable, lanChecked, isNearby, nearKind, lanBanner };
 
 /** Nearby contacts (docs/protocol/v2/auto-lan.md section 8), as the core reports them (GetLANDiscovery):
  *  { mode: 'auto'|'on'|'off' (saved), state: 'on'|'off'|'locked'|'unavailable', locked: ''|'anonymous',
@@ -13,15 +13,18 @@ export const lan = writable({ mode: 'auto', state: 'unavailable', locked: '', ne
 export async function refreshLan() {
   try {
     const st = await App.GetLANDiscovery();
-    lan.set({ mode: st.mode || 'auto', state: st.state || 'unavailable', locked: st.locked || '', nearby: st.nearby || [], outside: Number(st.outside) || 0 });
+    lan.set({ mode: st.mode || 'auto', state: st.state || 'unavailable', locked: st.locked || '', network: st.network || '', nearby: st.nearby || [], outside: Number(st.outside) || 0 });
   } catch (_) {
     /* the node is not started, or a core without the feature */
   }
 }
 
-/** The one switch of the settings: on is "auto" (private networks only), off is off. */
+/** The one switch of the settings, "look for devices on this network": it marks the network of now as one's own,
+ *  or takes the mark back. The mode stays "auto": only marked networks. */
 export async function setLanOn(on_) {
-  await App.SetLANDiscovery(on_ ? 'auto' : 'off');
+  const here = !!get(lan).network;
+  await App.SetLANDiscovery(on_ || here ? 'auto' : 'off');
+  if (here || on_) await App.SetLANNetwork(on_);
   await refreshLan();
 }
 

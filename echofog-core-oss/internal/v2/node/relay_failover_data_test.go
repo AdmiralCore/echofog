@@ -115,6 +115,7 @@ func (s *countingStore) Put(i int, d []byte) error {
 // A file of 6 MB is going through a relay when the relay dies: it goes on through the other one,
 // with what is already here kept, and the file is the same.
 func TestRelayDiesInTheMiddleOfAFile(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}
@@ -175,6 +176,7 @@ func TestRelayDiesInTheMiddleOfAFile(t *testing.T) {
 // 50 letters are going when the relay dies: every one arrives, once, within 3 s of the death. (A backlog drains at the pace the chat stream is let to go,
 // about a dozen letters a second, so most of those 3 s are not the failover.)
 func TestRelayDiesInTheMiddleOfABatchOfLetters(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}

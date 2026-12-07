@@ -32,6 +32,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 }
 
 func TestAnAnchorWithNoCardAnywhereIsLookedUpInTheDHTAndTheLettersAreToldWhenItCame(t *testing.T) {
+	t.Parallel()
 	r, book, card := dialedCard(t, objects.RoleServer, objects.FlagMailbox, objects.ScopePublic)
 	r.ctx = context.Background()
 	var told, asked atomic.Int32
@@ -57,6 +58,7 @@ func TestAnAnchorWithNoCardAnywhereIsLookedUpInTheDHTAndTheLettersAreToldWhenItC
 }
 
 func TestADHTCardOfAnotherNodeOrKeyIsNotTaken(t *testing.T) {
+	t.Parallel()
 	r, book, card := dialedCard(t, objects.RoleServer, objects.FlagMailbox, objects.ScopePublic)
 	r.ctx = context.Background()
 	var asked atomic.Int32
@@ -76,6 +78,7 @@ func TestADHTCardOfAnotherNodeOrKeyIsNotTaken(t *testing.T) {
 }
 
 func TestTheDHTIsNotAskedAgainForTheSameAnchorAtOnce(t *testing.T) {
+	t.Parallel()
 	r, _, card := dialedCard(t, objects.RoleServer, objects.FlagMailbox, objects.ScopePublic)
 	r.ctx = context.Background()
 	var asked atomic.Int32

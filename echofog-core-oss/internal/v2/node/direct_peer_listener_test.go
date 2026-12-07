@@ -11,6 +11,7 @@ import (
 // The application's answer to "may this peer learn my address" counts for a node with a listener as it
 // does for one without: whatever the policy refuses gets neither an address asked for nor a datagram.
 func TestListenerNodeAsksWhoMayLearnItsAddress(t *testing.T) {
+	t.Parallel()
 	var asked atomic.Int64
 	refuse := func(c *node.Config) {
 		c.Direct.Peer = func([32]byte) bool { asked.Add(1); return false }
@@ -31,6 +32,7 @@ func TestListenerNodeAsksWhoMayLearnItsAddress(t *testing.T) {
 
 // And where the policy allows, they punch as before.
 func TestListenerNodePunchesWithWhomThePolicyAllows(t *testing.T) {
+	t.Parallel()
 	allow := func(c *node.Config) { c.Direct.Peer = func([32]byte) bool { return true } }
 	w := newRelayWorldWith(t, allow, allow)
 	w.openChat(t)
@@ -43,6 +45,7 @@ func TestListenerNodePunchesWithWhomThePolicyAllows(t *testing.T) {
 // An address is not told at the step of the circuit either, before the answering end has asked who is
 // calling: B refuses A, and A learns nothing of B from the relay, nor B of A.
 func TestRelayDoesNotTellAddressesWhereTheAnsweringEndRefuses(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name               string
 		aSaysYes, bSaysYes bool
@@ -76,6 +79,7 @@ func TestRelayDoesNotTellAddressesWhereTheAnsweringEndRefuses(t *testing.T) {
 
 // Both agree: the exchange happens, as before.
 func TestRelayTellsAddressesWhereBothEndsAllow(t *testing.T) {
+	t.Parallel()
 	allow := func(c *node.Config) { c.Direct.Peer = func([32]byte) bool { return true } }
 	w := newRelayWorldWith(t, allow, allow)
 	w.openChat(t)

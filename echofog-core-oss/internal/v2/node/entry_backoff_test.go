@@ -99,6 +99,7 @@ func dropAndRedial(t *testing.T, opt node.DialOpt, reuse ...node.DialOpt) (*test
 // A node the user's entry list names is backed off only briefly after its session drops, the
 // journal says until when, and the redial then works (LINK-DROP-REDIAL-1).
 func TestDroppedEntryNodeIsBackedOffBriefly(t *testing.T) {
+	t.Parallel()
 	opt := node.DialOpt{Explicit: true, EntryNode: true}
 	a, b, backoff, journal := dropAndRedial(t, opt)
 	if wait := time.Until(backoff.Until); wait > 3*time.Second {
@@ -126,6 +127,7 @@ func TestDroppedEntryNodeIsBackedOffBriefly(t *testing.T) {
 // The session may be older than the entry: opened by a link, then the user adds the node to the
 // list, and the entry's dial gets the live session. Its pair is an entry pair all the same.
 func TestEntryOnALiveSessionMarksItsPair(t *testing.T) {
+	t.Parallel()
 	_, _, backoff, _ := dropAndRedial(t, node.DialOpt{Explicit: true}, node.DialOpt{Explicit: true, EntryNode: true})
 	if wait := time.Until(backoff.Until); wait > 3*time.Second {
 		t.Fatalf("the pause after the drop is %v, want a brief one", wait)
@@ -134,6 +136,7 @@ func TestEntryOnALiveSessionMarksItsPair(t *testing.T) {
 
 // Any other peer keeps the ordinary H15 backoff, a named one (a link, a call) too.
 func TestDroppedOtherPeerKeepsTheOrdinaryBackoff(t *testing.T) {
+	t.Parallel()
 	_, _, backoff, _ := dropAndRedial(t, node.DialOpt{Explicit: true})
 	if wait := time.Until(backoff.Until); wait < 100*time.Second {
 		t.Fatalf("the pause is %v, want the ordinary 120 s", wait)

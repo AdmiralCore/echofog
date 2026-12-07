@@ -55,6 +55,7 @@ func (fe *fakeExit) seen(t *testing.T) node.Peer {
 // services.md §7: a separate random account and device per exit; the exit never learns the
 // messenger identity, and the identity of one exit is stable.
 func TestExitClientUsesPerExitIdentity(t *testing.T) {
+	t.Parallel()
 	client := newTestNode(t, cards.Hidden, false, nil, nil)
 	qb, qc := newCarrierQueue(), newCarrierQueue()
 	b := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qb}, nil, asExit, nil)
@@ -121,6 +122,7 @@ func TestExitClientUsesPerExitIdentity(t *testing.T) {
 
 // T10.4: a failure to reach the exit is NoCamouflage when its card has no cover, NoPath otherwise.
 func TestExitClientReasonWhenUnreachable(t *testing.T) {
+	t.Parallel()
 	client := newTestNode(t, cards.Hidden, false, nil, nil)
 	withCover := newTestNodeFull(t, cards.Visible, true, nil, nil, asExit, nil)
 	noCover := newTestNodeFull(t, cards.Visible, false, nil, nil, asExit, nil)
@@ -161,6 +163,7 @@ func TestExitClientReasonWhenUnreachable(t *testing.T) {
 // address (the in-memory one) has none, and ExitRemote says so; it does not fail to find the
 // session.
 func TestExitRemoteFindsTheSession(t *testing.T) {
+	t.Parallel()
 	client := newTestNode(t, cards.Hidden, false, nil, nil)
 	q := newCarrierQueue()
 	b := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{q}, nil, asExit, nil)

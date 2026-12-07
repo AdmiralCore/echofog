@@ -12,6 +12,7 @@ import (
 // daily rotation of the puzzle secret R, the ban windows and the rate windows can be moved by a
 // test and never read the wall clock behind the runtime's back.
 func TestNodeLimitsFollowTheInjectedClock(t *testing.T) {
+	t.Parallel()
 	raw := &fakeRaw{now: time.Now()}
 	n := newTestNodeWith(t, cards.Visible, true, nil, nil, func(c *node.Config) {
 		c.CarrierClock = fakeCarrierClock{raw: raw}

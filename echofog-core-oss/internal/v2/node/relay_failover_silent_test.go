@@ -12,6 +12,7 @@ import (
 // The relay stops carrying without closing anything (its machine hangs, its network is cut): the
 // call is back through the other relay within 3 s, and the silent relay is noted as dead.
 func TestRelayGoesSilentInTheMiddleOfACall(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}
@@ -65,6 +66,7 @@ func TestRelayGoesSilentInTheMiddleOfACall(t *testing.T) {
 
 // The relay that closes its lines is noted as dead too (the wiring of the penalty in the node).
 func TestRelayThatClosesIsNotedDead(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}

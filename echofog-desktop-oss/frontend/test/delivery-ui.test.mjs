@@ -82,3 +82,10 @@ test('a message whose letter waits for the address of the recipient says so', ()
   assert.equal(nextState('relayed', 'awaiting'), 'relayed');
   assert.equal(nextState('delivered', 'awaiting'), 'delivered');
 });
+
+test('a mailbox that takes nothing is told as such, not as an old address', () => {
+  const full = deliveryView('stale', 'the mailbox of the recipient is unavailable');
+  assert.equal(full.icon, 'alert');
+  assert.equal(ns.ru[full.key], 'Не доставлено: ящик получателя недоступен. Отправка повторится сама');
+  assert.equal(ns.en[full.key], "Not delivered: the recipient's mailbox is unavailable. It will be sent again by itself");
+});

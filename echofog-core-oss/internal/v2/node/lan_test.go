@@ -28,6 +28,7 @@ func (*sockErr) Error() string { return "no sockets in this test" }
 
 // R13 at the node: a node whose contacts have no bound hs key opens nothing; anonymous and strict never list interfaces.
 func TestLANNodeOpensNothingWithoutContactsOrInHardOffModes(t *testing.T) {
+	t.Parallel()
 	n := newTestNode(t, cards.Hidden, false, nil, nil)
 	for name, st := range map[string]lan.Settings{
 		"no bound contact": {Mode: lan.ModeOn},
@@ -57,6 +58,7 @@ func TestLANNodeOpensNothingWithoutContactsOrInHardOffModes(t *testing.T) {
 }
 
 func TestLANStopIsIdempotent(t *testing.T) {
+	t.Parallel()
 	n := newTestNode(t, cards.Hidden, false, nil, nil)
 	l, err := n.rt.StartLAN(node.LANOptions{
 		Contacts: func() []node.LANContact { return nil },

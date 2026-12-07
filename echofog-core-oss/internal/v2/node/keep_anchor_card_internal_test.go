@@ -18,6 +18,7 @@ import (
 // book: what a user's node, a card of a narrower scope or a node that only called us showed stays in
 // its session.
 func TestOnlyThePublicCardOfAMailServerDialedWithIsKept(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		role, flags uint32
@@ -93,6 +94,7 @@ func dialedCard(t *testing.T, role, flags uint32, scope objects.Scope) (*Runtime
 // keeps mail, however right its node ID and handshake key: nothing else a node showed to some enters
 // the book of another through a record.
 func TestOnlyThePublicCardOfAMailServerIsTakenFromARecord(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name        string
 		role, flags uint32

@@ -20,6 +20,7 @@ import (
 // is lazy and falls back to the live session (T6.7, d62fea51). The same punch network built before
 // the session must resolve the card once the session is in the table.
 func TestPunchFindsCardOfLiveSessionLazily(t *testing.T) {
+	t.Parallel()
 	var sk [32]byte
 	_, _ = rand.Read(sk[:])
 	p := &node.Noise3Punch{}

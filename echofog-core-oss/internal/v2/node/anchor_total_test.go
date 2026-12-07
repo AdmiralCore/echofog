@@ -10,6 +10,7 @@ import (
 // An anchor carries 2048 circuits in all, so that one node reached by many takes at most an eighth of
 // it; any other node that relays keeps the 200 of services.md §6.5.
 func TestAnAnchorCarriesTwoThousandCircuitsInAll(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name     string
 		platform node.Platform

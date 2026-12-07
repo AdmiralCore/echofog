@@ -12,6 +12,7 @@ import (
 // A DGRAM_ATTACH names the circuit the node opened for exactly that path: the right circuit with another
 // path's ID, and another circuit with the right path's ID, are not it.
 func TestDgramOutNamesOnlyItsOwnCircuitAndPath(t *testing.T) {
+	t.Parallel()
 	c1, c2 := &relay.Circuit{}, &relay.Circuit{}
 	o := &dgOut{circ: c1, pathID: 7}
 	for name, tc := range map[string]struct {
@@ -33,6 +34,7 @@ func TestDgramOutNamesOnlyItsOwnCircuitAndPath(t *testing.T) {
 // A node holds one unnamed datagram circuit per source: a later offer from the same node replaces the
 // earlier one, and an offer from another node leaves it be.
 func TestHeldDatagramCircuitsAreOnePerSource(t *testing.T) {
+	t.Parallel()
 	d := newDgramState()
 	mk := func(src byte) *dgHeld {
 		h := &dgHeld{source: [32]byte{src}}
@@ -58,6 +60,7 @@ func TestHeldDatagramCircuitsAreOnePerSource(t *testing.T) {
 // What a DGRAM_ATTACH takes out of the table of circuits this node opened: only the one it names, by session, cid,
 // circuit and path together; whatever else it names leaves the table as it was.
 func TestTakeOutTakesOnlyTheCircuitTheFrameNames(t *testing.T) {
+	t.Parallel()
 	d := newDgramState()
 	sess, other := &mux.Session{}, &mux.Session{}
 	c1, c2 := &relay.Circuit{}, &relay.Circuit{}
@@ -93,6 +96,7 @@ func TestTakeOutTakesOnlyTheCircuitTheFrameNames(t *testing.T) {
 
 // The held circuit goes to the frame of the node it was held for, over the relay that offered it, once.
 func TestTakeHeldTakesOnlyForItsSourceAndRelay(t *testing.T) {
+	t.Parallel()
 	d := newDgramState()
 	c, foreign := &relay.Circuit{}, &relay.Circuit{}
 	c.SetRelayDevice([32]byte{0xAA})

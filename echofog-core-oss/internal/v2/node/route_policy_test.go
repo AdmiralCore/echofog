@@ -195,6 +195,7 @@ func entryRules(t *testing.T, cidr string) *rp.Rules {
 // RU mobile → abroad: the first hop is the home entry, and no direct dial of any suite (TCP or UDP)
 // reaches the foreign address.
 func TestRUMobileToForeignGoesThroughTheHomeEntry(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetMobile, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
 	p, err := w.open(t, node.DialOpt{})
 	if err != nil {
@@ -214,6 +215,7 @@ func TestRUMobileToForeignGoesThroughTheHomeEntry(t *testing.T) {
 
 // No entry node in the own country at all: a clear event and a clear error, no quiet slow path.
 func TestRUMobileWithoutHomeEntryReportsIt(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetMobile, rules: entryRules(t, "198.51.100.0/24"), noEntry: true, bCover: true})
 	_, err := w.open(t, node.DialOpt{})
 	if !errors.Is(err, node.ErrNoDomesticEntry) {
@@ -230,6 +232,7 @@ func TestRUMobileWithoutHomeEntryReportsIt(t *testing.T) {
 // H14: an entry outside the verified ranges is not an entry; with no verified range at all the
 // answer is the honest "v2.0 does not support this".
 func TestEntryOutsideVerifiedRangesIsNotUsed(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name  string
 		rules *rp.Rules
@@ -257,6 +260,7 @@ func TestEntryOutsideVerifiedRangesIsNotUsed(t *testing.T) {
 // The same client on a wired network (or with the class unknown) is not restricted: the foreign
 // address is dialed directly first.
 func TestWiredAndUnknownNetworksDialDirectly(t *testing.T) {
+	t.Parallel()
 	for _, nc := range []rp.NetClass{rp.NetWired, rp.NetUnknown} {
 		t.Run(nc.String(), func(t *testing.T) {
 			w := newRouteWorld(t, routeOpts{net: nc, bCover: true})
@@ -272,6 +276,7 @@ func TestWiredAndUnknownNetworksDialDirectly(t *testing.T) {
 
 // RU mobile → a node in the own country: the table row allows every suite, no entry needed.
 func TestRUMobileToDomesticDialsDirectly(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetMobile, bMutate: func(c *cards.Config) { c.Listeners[0].Host = "198.51.100.50" }})
 	if _, err := w.open(t, node.DialOpt{}); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -284,6 +289,7 @@ func TestRUMobileToDomesticDialsDirectly(t *testing.T) {
 // The probe: a direct dial that the policy forbids for traffic, TCP suites only, and the socket
 // refuses to carry more than the 12 KiB budget.
 func TestProbeIsTCPOnlyAndBudgeted(t *testing.T) {
+	t.Parallel()
 	var wrote int
 	var werr error
 	hook := func(req carrier.DialRequest) {
@@ -334,6 +340,7 @@ func TestProbeIsTCPOnlyAndBudgeted(t *testing.T) {
 }
 
 func TestSetNetClass(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, bCover: true})
 	if w.a.rt.NetClass() != rp.NetWired {
 		t.Fatal("initial class from the config")
@@ -347,6 +354,7 @@ func TestSetNetClass(t *testing.T) {
 // H1: a new path of a live session (AddPath, a network change) goes through the same policy as the
 // first dial: from a Russian mobile network no direct carrier to the foreign address is opened.
 func TestPathsOfALiveSessionHonourThePolicy(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetMobile, rules: entryRules(t, "198.51.100.0/24"), bCover: true, features: true})
 	if _, err := w.open(t, node.DialOpt{}); err != nil {
 		t.Fatalf("Open: %v", err)
@@ -391,6 +399,7 @@ func (n countingPunchNet) Dial(context.Context, []netip.AddrPort, int) (mux.Carr
 // H2: the row of a Russian mobile network towards abroad says udp=false, so the relayed session
 // starts no hole punching at all: the punching network is never used.
 func TestNoHolePunchingWhereThePolicyDeniesUDP(t *testing.T) {
+	t.Parallel()
 	pn := &countingPunch{}
 	w := newRouteWorld(t, routeOpts{net: rp.NetMobile, rules: entryRules(t, "198.51.100.0/24"), bCover: true,
 		features: true, punchNet: pn})
@@ -406,6 +415,7 @@ func TestNoHolePunchingWhereThePolicyDeniesUDP(t *testing.T) {
 // M5: a card with a home and a foreign address. The punch target rules take the card's addresses as
 // legitimate targets, so the foreign one must not be among them where the row denies UDP to it.
 func TestPunchTargetsLeaveOutTheForeignAddressOfACard(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetMobile, rules: entryRules(t, "198.51.100.0/24"), bCover: true,
 		features: true,
 		bMutate: func(c *cards.Config) {
@@ -434,6 +444,7 @@ func TestPunchTargetsLeaveOutTheForeignAddressOfACard(t *testing.T) {
 // L6: a bootstrap dial has no card, but its address is still a direct dial: from a Russian mobile
 // network a foreign list address gets no TCP or UDP connection at all.
 func TestBootstrapDialHonoursThePolicy(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetMobile, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
 	mask := keys.New(keys.X25519, make([]byte, 32))
 	for _, s := range []uint32{objects.SuiteNoise3, objects.SuiteReality2QUIC, objects.SuiteReality2TCP} {

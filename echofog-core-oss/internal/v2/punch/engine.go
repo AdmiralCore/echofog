@@ -474,8 +474,8 @@ func (e *Engine) onSync(nonce uint64) {
 	go e.birthdayResponder(mode, targets, peerNAT)
 }
 
-// junk opens this end's NAT towards every target: JunkMin..JunkMax random datagrams, JunkGapMin..
-// JunkGapMax apart, one sender per target.
+// junk opens this end's NAT towards every target: JunkMin..JunkMax datagrams shaped as STUN checks,
+// JunkGapMin..JunkGapMax apart, one sender per target.
 func (e *Engine) junk(targets []netip.AddrPort) {
 	var wg sync.WaitGroup
 	for _, to := range targets {
@@ -487,9 +487,7 @@ func (e *Engine) junk(targets []netip.AddrPort) {
 				if i > 0 && e.sleep(e.ctx, e.uniform(JunkGapMin, JunkGapMax)) != nil {
 					return
 				}
-				buf := make([]byte, e.uniformInt(JunkSizeMin, JunkSizeMax))
-				_, _ = crand.Read(buf)
-				_ = e.cfg.Net.SendJunk(to, buf)
+				_ = e.cfg.Net.SendJunk(to, e.stunCheck())
 			}
 		}()
 	}

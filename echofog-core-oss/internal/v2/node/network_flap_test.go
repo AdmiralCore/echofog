@@ -53,6 +53,7 @@ func (n *countingNetwork) dial(ctx context.Context, network, address string) (ne
 // Two peers behind one address are dialed at once while the platform reports a change of the
 // network every second (acceptance of NETWORK-RETURN-1, B1).
 func TestNetworkFlappingCostsAPairOfTwoPeersFewHandshakes(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("a minute of a flapping network takes a minute")
 	}
@@ -114,6 +115,7 @@ func TestNetworkFlappingCostsAPairOfTwoPeersFewHandshakes(t *testing.T) {
 // A dial the network changed under spends nothing of the share of its dial run: the network that is
 // there now gets the whole of it.
 func TestNetworkChangeLeavesTheDialRunItsShare(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("two handshake timeouts take real time")
 	}

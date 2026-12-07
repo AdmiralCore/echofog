@@ -22,6 +22,7 @@ import (
 const netSwitchWithin = 3 * time.Second
 
 func TestAddressChangeInTheMiddleOfABatchLosesAndDoublesNothing(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	got := map[string]int{}
 	var lastNew time.Time // when the last letter that had not come before came

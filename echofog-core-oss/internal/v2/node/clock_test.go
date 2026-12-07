@@ -44,6 +44,7 @@ func (c fakeCarrierClock) AfterFunc(d time.Duration, f func()) carrier.Timer {
 // clock-skew even though its clock carries a matching learned offset: the +-600 s check of the
 // handshake uses the raw clock only (handshake.md section 7, audit M1 B-2).
 func TestRuntimeHandshakeUsesTheRawClock(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
 
@@ -94,6 +95,7 @@ func TestRuntimeHandshakeUsesTheRawClock(t *testing.T) {
 // +-600 s window) must not move the responder's offset (audit M1 B-2: only outgoing sessions
 // count).
 func TestIncomingSessionsGiveNoClockSample(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
 	b.start(t)
@@ -145,6 +147,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // 10 minutes off, the UI gets a clear event in Russian (T3.8-fix1 acceptance, finding 1). The
 // tolerance stays at 600 s.
 func TestClockSkewRejectionTellsTheUser(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
 	raw := &fakeRaw{now: time.Now().Add(15 * time.Minute)}
