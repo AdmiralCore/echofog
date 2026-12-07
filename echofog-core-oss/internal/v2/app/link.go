@@ -208,7 +208,7 @@ func timeoutEnd(until int64) string {
 }
 
 // ReadOnlyDeviceText is the banner of a device that only reads while the account is open on another one (MULTIDEVICE-1).
-const ReadOnlyDeviceText = "Этот аккаунт уже открыт на другом устройстве: здесь пока только чтение. Полная работа на нескольких устройствах — скоро"
+const ReadOnlyDeviceText = "Этот аккаунт уже открыт на другом устройстве: здесь пока только чтение"
 
 // UserMessage is the Russian text of an error for the UI, in a neutral form. It never repeats the
 // internal error text.
