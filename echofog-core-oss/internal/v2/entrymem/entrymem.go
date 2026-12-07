@@ -6,7 +6,9 @@ package entrymem
 import (
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"slices"
 	"strconv"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 // Roles and limits.
@@ -73,18 +76,37 @@ type Memory struct {
 	forgotten map[[32]byte]bool
 }
 
-// Open reads the list kept in kv. A list that cannot be read is empty.
+// Open reads the list kept in kv. A list that cannot be read is empty; what is damaged is left out
+// and said in the journal, and never stops the start.
 func Open(kv KV, now func() time.Time) *Memory {
 	m := &Memory{kv: kv, now: now}
-	if raw, err := kv.Get(recordKey); err == nil {
-		var in []node
-		if json.Unmarshal(raw, &in) == nil {
-			for _, n := range in {
-				if len(n.Device) == 32 && len(m.nodes) < Max {
-					m.nodes = append(m.nodes, n)
-				}
-			}
+	raw, err := kv.Get(recordKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return m
+	}
+	var in []node
+	switch {
+	case err != nil:
+	case len(raw) > maxRecord:
+		err = errors.New("the record is too large")
+	default:
+		err = json.Unmarshal(raw, &in)
+	}
+	if err != nil {
+		slog.Warn("entry memory: the remembered nodes cannot be read and are forgotten", "err", err)
+		return m
+	}
+	dropped := 0
+	for _, n := range in {
+		if len(n.Device) != 32 || len(m.nodes) == Max {
+			dropped++
+			continue
 		}
+		n.Lines = n.Lines[:min(len(n.Lines), perNode)]
+		m.nodes = append(m.nodes, n)
+	}
+	if dropped > 0 {
+		slog.Warn("entry memory: records that cannot be read are left out", "count", dropped)
 	}
 	return m
 }
