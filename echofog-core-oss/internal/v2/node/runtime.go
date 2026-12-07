@@ -385,6 +385,7 @@ type Runtime struct {
 	// repairing holds the sessions a repair is running for; repairOpt is what a repair dials with.
 	repairing       map[[16]byte]bool
 	sessionCards    map[[16]byte]*objects.Card
+	sessionEntry    map[[16]byte]bool // sessions opened by a dial of an entry: their repairs are such dials too
 	sessionExplicit map[[16]byte]bool // sessions opened by an explicit dial: their repairs stay explicit (JOIN-POLICY-1)
 	repairOpt       DialOpt
 	healthyFn       func(*mux.Session) bool

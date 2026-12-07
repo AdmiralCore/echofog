@@ -1,5 +1,10 @@
 export async function resolve(specifier, context, next) {
   if (specifier === 'svelte/store') return { url: new URL('./svelte-store-stub.mjs', import.meta.url).href, shortCircuit: true };
+  // the consent question for the entry node of a link: no core and no bundler behind it
+  if (/\/stores\/(entryconsent|dialog)\.js$/.test(context.parentURL || '')) {
+    if (specifier === '../i18n/index.js') return { url: new URL('./entry-consent-i18n-stub.mjs', import.meta.url).href, shortCircuit: true };
+    if (specifier === '../api.js') return { url: new URL('./entry-consent-api-stub.mjs', import.meta.url).href, shortCircuit: true };
+  }
   // the player of the sounds of reactions reads the open chat from two stores whose real modules pull in the whole app
   if (context.parentURL?.endsWith('/stores/soundreact.js')) {
     if (specifier === './chats.js') return { url: new URL('./soundreact-chats-stub.mjs', import.meta.url).href, shortCircuit: true };

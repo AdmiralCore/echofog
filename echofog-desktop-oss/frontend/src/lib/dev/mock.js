@@ -733,6 +733,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     n.enabled = !!on;
     return null;
   },
+  AllowLinkEntry: async () => {},
   CheckBootstrapNode: async (entry) => !!entry && !entry.includes('unreachable'),
   // achievements (docs/protocol/v2/achievements.md): a preview of both unlocked and locked ones
   ChatAchievements: () => ({

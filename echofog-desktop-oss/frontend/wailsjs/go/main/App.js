@@ -34,6 +34,10 @@ export function AddRelay(arg1) {
   return window['go']['main']['App']['AddRelay'](arg1);
 }
 
+export function AllowLinkEntry(arg1) {
+  return window['go']['main']['App']['AllowLinkEntry'](arg1);
+}
+
 export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }

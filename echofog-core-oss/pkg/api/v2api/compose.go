@@ -146,6 +146,8 @@ type ComposeConfig struct {
 	// (bootstrap-list.md section 5); nil: none.
 	EntryLine func() string
 	UseEntry  func(ctx context.Context, line string)
+	// EntryNeedsConsent: links.Config.EntryNeedsConsent.
+	EntryNeedsConsent func(line string) bool
 	// ChatDir replaces the DHT as the place accounts are looked up (tests).
 	ChatDir chat.Directory
 	// Log is for the link service.
@@ -307,7 +309,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		dialer = cfg.Dialer(rt)
 	}
 	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log,
-		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry, Intros: rt}
+		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry,
+		EntryNeedsConsent: cfg.EntryNeedsConsent, Intros: rt}
 	if mgr != nil {
 		lcfg.Inviter = mgr
 	}
