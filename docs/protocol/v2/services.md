@@ -887,6 +887,8 @@ outside the call see neither (P8).
 - A signed (forwarded) signal whose `timestamp` is more than 10 minutes from the receiver's corrected clock is
   dropped. Anybody on its way could keep it and send it again later, and the window of `msg_id` is 30 s. A join
   is checked by the same width by its own rules.
+- Within that width a forwarded signal is taken once: the receiver keeps a hash of the signed body for as long as the
+  signal would be taken, in a bounded memory that gives up the oldest. A join played back is refused by the join rules.
 - A claim of the lead (`room_sync`, coordinator election, tree manifest, coordinator heartbeat) is taken only from
   a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
   room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move

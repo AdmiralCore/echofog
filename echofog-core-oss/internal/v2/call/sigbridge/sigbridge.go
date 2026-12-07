@@ -7,9 +7,12 @@ package sigbridge
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"sync"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/echofog/echofog-core/internal/v2/call"
 	pb "github.com/echofog/echofog-core/internal/v2/call/pb"
@@ -73,7 +76,27 @@ type Bridge struct {
 }
 
 // replayed says whether the signed signal was taken before, and remembers it.
+// What is kept is kept while the signal would still be taken by its time; a full memory gives up the oldest.
 func (b *Bridge) replayed(m *pb.CallSignal) bool {
+	// the hash is of what the originator signed, not of the wrapper, which the passer-on could write another way
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(m)
+	if err != nil {
+		return true
+	}
+	h := sha256.Sum256(body)
+	now := b.cfg.Now()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if until, ok := b.seen[h]; ok && !now.After(until) {
+		return true
+	} else if !ok {
+		for len(b.seenOrder) > 0 && (len(b.seenOrder) >= maxSeen || now.After(b.seen[b.seenOrder[0]])) {
+			delete(b.seen, b.seenOrder[0])
+			b.seenOrder = b.seenOrder[1:]
+		}
+		b.seenOrder = append(b.seenOrder, h)
+	}
+	b.seen[h] = time.UnixMilli(m.Timestamp).Add(signedWindow)
 	return false
 }
 
@@ -100,7 +123,7 @@ func New(cfg Config) *Bridge {
 	if cfg.Context == nil {
 		cfg.Context = context.Background()
 	}
-	return &Bridge{cfg: cfg, wrapper: map[wkey]wentry{}, joined: map[pair]struct{}{}}
+	return &Bridge{cfg: cfg, wrapper: map[wkey]wentry{}, joined: map[pair]struct{}{}, seen: map[[32]byte]time.Time{}}
 }
 
 // SendSignal sends a v1 envelope the call layer produced to a neighbour. A lossy copy is skipped
@@ -211,7 +234,11 @@ func (b *Bridge) OnSignal(ctx context.Context, p call.Peer, m *pb.CallSignal, ra
 		var k wkey
 		copy(k.sender[:], m.Sender)
 		k.msgID = m.MsgId
-		b.remember(k, raw)
+		b.remember(k, raw) // a copy that comes again still keeps the wrapper at hand for the forwards of the first
+		// a join played back is refused by the guard
+		if m.Action != pb.Action_ACTION_JOIN && b.replayed(m) {
+			return
+		}
 	}
 	deliver := func() { b.cfg.Deliver(p.Device, v1) }
 	switch m.Action {
