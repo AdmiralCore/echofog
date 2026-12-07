@@ -568,6 +568,9 @@ func relayFallback(err error, opt DialOpt) bool {
 	return errors.Is(err, carrier.ErrNeedRelay) || errors.Is(err, errCarrierDial) || errors.Is(err, errPolicyBlocked)
 }
 
+// ErrRelayRequired (relay-required) is a dial that may only go through a relay and found no way through one.
+var ErrRelayRequired = errors.New("node: relay-required")
+
 // errCarrierDial marks "no direct carrier could be opened" (the handshake never started).
 var errCarrierDial = errors.New("node: carrier dial")
 
