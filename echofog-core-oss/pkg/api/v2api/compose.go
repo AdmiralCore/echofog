@@ -127,7 +127,7 @@ func Visibility(hidden bool, listeners []cards.Listener) cards.Visibility {
 // the mailbox needs, the access manager of a node without a listener, the country.
 type ComposeConfig struct {
 	// Node has Account, Device, Cards, Store, Clock, Profile, the listeners and whatever else is the
-	// host's. Compose sets Chat, ChatEvents, MailboxRelays, ChatContacts, Access (unless Access below
+	// host's. Compose sets Chat, ChatEvents, MailboxRelays, ChatContacts, ChatRenews, Access (unless Access below
 	// is set) and, with Files, FilesOnDone.
 	Node node.Config
 	// Access is the manager of a node with a listener (its invitations); nil: Compose makes the manager
@@ -265,6 +265,14 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 				host.Control(from, c)
 			}
 		},
+		Renewed: func(nd [32]byte) {
+			if a := getApp(); a != nil {
+				a.SessionRenewed(nd)
+			}
+			if host.Renewed != nil {
+				host.Renewed(nd)
+			}
+		},
 	}
 	// direct paths: the features, the punch socket and who may learn the node's address
 	if cfg.Features != nil {
@@ -281,6 +289,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	}
 	ncfg.MailboxRelays = func() [][32]byte { return MailboxRelays(ref.Get()) }
 	ncfg.ChatContacts = func() [][32]byte { return ContactNodes(getApp()) }
+	ncfg.ChatRenews = func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }
 	ncfg.ChatMembers = lazyMembers{getApp}
 	if ncfg.Files {
 		ncfg.FilesOnDone = func(fid [16]byte, nd [32]byte) {

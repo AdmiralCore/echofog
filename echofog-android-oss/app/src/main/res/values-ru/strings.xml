@@ -131,4 +131,8 @@
     <string name="take_over_why">Все остальные устройства аккаунта будут отключены</string>
     <string name="take_over_no_lock">Сначала включите блокировку экрана: без неё телефон не может забрать аккаунт</string>
     <string name="link_owner_refused">Не подтверждено: ничего не отправлено</string>
+    <string name="language" translatable="false">ru</string>
+    <string name="contact_unnamed">Контакт %1$s</string>
+    <string name="album_label">Альбом: %1$s</string>
+    <string name="core_refused">запрос отклонён</string>
 </resources>

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { writable, get } from './svelte-store-stub.mjs';
+import * as labels from '../src/lib/labels.js';
 
 // ID-V2-1: a call names its members by device; the roster says whose account each device is. The window
 // takes the name and "You" from the account. The real stores run here; their imports are stubbed.
@@ -12,6 +13,7 @@ let nodes;
 const stubs = {
   '@wailsjs/go/main/App': { GetContacts: async () => [{ peer_id: BOB, alias: 'Боб', avatar_base64: 'pic' }], GetMyID: async () => ME },
   '../i18n/index.js': { lang: writable('ru'), tr: (k) => k },
+  '../labels.js': labels,
   './chats.js': { chats },
   '../format.js': { short: (id) => 'short:' + id },
 };

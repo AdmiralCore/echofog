@@ -533,6 +533,29 @@ func (b *MsgBackend) ChatMutedUntil(ref ChatRef) (int64, error) {
 	return u, Err(err)
 }
 
+// ChatLocalNotice is a service line of a direct chat that only this device shows: its code and time (milliseconds).
+type ChatLocalNotice struct {
+	Code string `json:"code"`
+	At   int64  `json:"at"`
+}
+
+// ChatLocalNotices are those lines, oldest first; a group has none.
+func (b *MsgBackend) ChatLocalNotices(ref ChatRef) ([]ChatLocalNotice, error) {
+	out := []ChatLocalNotice{}
+	r := AppRef(ref)
+	if r.Kind == app.KindGroup {
+		return out, nil
+	}
+	lines, err := b.app.LocalNotices(r.ID)
+	if err != nil {
+		return nil, Err(err)
+	}
+	for _, n := range lines {
+		out = append(out, ChatLocalNotice{Code: n.Code, At: n.At})
+	}
+	return out, nil
+}
+
 // ---- notifications, followed threads (T7.7) -------------------------------------------------------------------
 
 func (b *MsgBackend) ChatNotify(ref ChatRef) (string, error) {

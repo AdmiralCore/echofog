@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, mount, byTag, flush } from './ui-harness.mjs';
 import { moduleOf } from './hide-stubs.mjs';
+import * as labels from '../src/lib/labels.js';
 
 // K9b: the switch "do not show my presence" saves what the person chose.
 
@@ -20,6 +21,7 @@ const app = {
 const stubs = {
   '../api.js': { App: app, errText: String },
   '../i18n/index.js': { t: writable((k) => k), lang: writable('ru') },
+  '../labels.js': labels,
   '../stores/protocol.js': { isV2: writable(true) },
   '../platform.js': { onPhone: () => false },
 };

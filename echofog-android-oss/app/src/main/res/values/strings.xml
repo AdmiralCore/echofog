@@ -131,4 +131,8 @@
     <string name="take_over_why">Every other device of the account will be disconnected</string>
     <string name="take_over_no_lock">Set a screen lock first: without it this phone cannot take the account over</string>
     <string name="link_owner_refused">Not confirmed: nothing was sent</string>
+    <string name="language" translatable="false">en</string>
+    <string name="contact_unnamed">Contact %1$s</string>
+    <string name="album_label">Album: %1$s</string>
+    <string name="core_refused">the request was refused</string>
 </resources>

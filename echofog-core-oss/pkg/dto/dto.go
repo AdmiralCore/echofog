@@ -97,6 +97,12 @@ type ContactDTO struct {
 	LastSeen int64  `json:"last_seen"`
 }
 
+// SafetyDTO is the safety code of the account and a contact, and the user's mark that it was compared.
+type SafetyDTO struct {
+	Code     string `json:"code"`
+	Verified bool   `json:"verified"`
+}
+
 func (c *ContactDTO) ToBytes() ([]byte, error) {
 	var buf bytes.Buffer
 

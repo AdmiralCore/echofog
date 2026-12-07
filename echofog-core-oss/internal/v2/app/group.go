@@ -79,8 +79,11 @@ const (
 	// refusePrefix starts the refusal of an admission (group-invite.md section 2): sent to a newcomer whose
 	// join message is right in everything but that its key is banned.
 	refusePrefix = "fogjoinno2:"
-	// refuseEvery is the least time between two refusals to one key for one group.
+	// In refuseEvery one key gets at most refuseMost refusals for one group, refuseGap apart: a person who
+	// tries again is answered, a flood of join messages is not. A newcomer remembers a refusal as long.
 	refuseEvery   = 10 * time.Minute
+	refuseGap     = 10 * time.Second
+	refuseMost    = 5
 	maxJoinMsg    = 2 << 10
 	requestPrefix = "jr/"
 	// declinedPrefix keeps the declined requests: the newcomer, told nothing, repeats the message
@@ -313,6 +316,10 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 	if out.Pending && bannedHere(cv, c) {
 		// our own log holds a ban: the line says so, also while the maker, who may have lifted it, is asked
 		out.Pending, out.Ended = false, "banned"
+	}
+	if out.Pending && a.refusedLately(g.GroupID, r.Via) {
+		// refused a short while ago: the line says so while the maker is asked again, who may let us in
+		out.Pending, out.Ended = false, "refused"
 	}
 	if !out.Pending {
 		out.Members = len(members)
@@ -1464,7 +1471,13 @@ type refuseMsg struct {
 	Nonce string `json:"n"`
 }
 
-// refuseJoin tells a banned newcomer, once in refuseEvery per group and key, that it is not let in.
+// refusals is what one key was refused for one group in the window that began at from.
+type refusals struct {
+	from, last time.Time
+	n          int
+}
+
+// refuseJoin tells a banned newcomer that it is not let in, within the limit of refuseMost.
 func (a *App) refuseJoin(ctx context.Context, m joinMsg, pub [32]byte) {
 	if a.cfg.Chat == nil {
 		return
@@ -1472,27 +1485,39 @@ func (a *App) refuseJoin(ctx context.Context, m joinMsg, pub [32]byte) {
 	now := a.cfg.Clock.Now()
 	key := m.Group + "/" + hex.EncodeToString(pub[:])
 	a.hmu.Lock()
-	if t, ok := a.refused[key]; ok && now.Sub(t) < refuseEvery {
+	r, ok := a.refused[key]
+	if !ok || now.Sub(r.from) >= refuseEvery {
+		r = refusals{from: now}
+	} else if r.n >= refuseMost || now.Sub(r.last) < refuseGap {
 		a.hmu.Unlock()
 		return
 	}
 	if a.refused == nil || len(a.refused) >= maxHanded {
-		for k, t := range a.refused {
-			if now.Sub(t) >= refuseEvery {
+		for k, x := range a.refused {
+			if now.Sub(x.from) >= refuseEvery {
 				delete(a.refused, k)
 			}
 		}
 		if a.refused == nil || len(a.refused) >= maxHanded {
-			a.refused = map[string]time.Time{}
+			a.refused = map[string]refusals{}
 		}
 	}
-	a.refused[key] = now
+	r.last, r.n = now, r.n+1
+	a.refused[key] = r
 	a.hmu.Unlock()
 	raw, err := json.Marshal(refuseMsg{V: 1, Group: m.Group, Nonce: m.Nonce})
 	if err != nil {
 		return
 	}
 	_, _ = a.cfg.Chat.Send(ctx, convsync.NodeOf(pub), &chatpb.PersonalMessageProto{Metadata: refusePrefix + string(raw)})
+}
+
+// forgetRefusals drops the count of the refusals that went to a key: after its ban is lifted, a new one
+// is answered from the beginning.
+func (a *App) forgetRefusals(group string, pub [32]byte) {
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	delete(a.refused, group+"/"+hex.EncodeToString(pub[:]))
 }
 
 // onRefusal takes the refusal of an admission. It counts only when it comes from a key the join message
@@ -1523,6 +1548,42 @@ func (a *App) onRefusal(from [32]byte, md string) {
 		return
 	}
 	b.markEnded(m.Group, "refused")
+	a.noteRefusedHere(m.Group, m.Nonce)
+}
+
+// noteRefusedHere keeps that this node was refused a link of a group, also when its line is removed:
+// the next attempt by the same link within refuseEvery names the reason at once. Another link may be the
+// word of a lifted ban, so it starts as any other.
+func (a *App) noteRefusedHere(group, nonce string) {
+	now := a.cfg.Clock.Now()
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	if a.refusedHere == nil {
+		a.refusedHere = map[string]time.Time{}
+	}
+	for g, t := range a.refusedHere {
+		if now.Sub(t) >= refuseEvery {
+			delete(a.refusedHere, g)
+		}
+	}
+	a.refusedHere[group+"/"+nonce] = now
+}
+
+func (a *App) forgetRefusedHere(group string) {
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	for k := range a.refusedHere {
+		if strings.HasPrefix(k, group+"/") {
+			delete(a.refusedHere, k)
+		}
+	}
+}
+
+func (a *App) refusedLately(group, nonce string) bool {
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	t, ok := a.refusedHere[group+"/"+nonce]
+	return ok && a.cfg.Clock.Now().Sub(t) < refuseEvery
 }
 
 // needsApproval says whether a request by inv waits for a person's decision: the link asks for one
@@ -1844,6 +1905,9 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan || m.Action == convlog.MemberUnban) && len(m.Member) == 32 {
 			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left or was unbanned may come back and be given the history again
 		}
+		if m.Action == convlog.MemberUnban && len(m.Member) == 32 {
+			a.forgetRefusals(ch.Conv.Group, [32]byte(m.Member))
+		}
 	}
 	// the member list itself says who left: a change that rebuilt the views names no members
 	a.checkSpaceMembers(ch.Conv.Group)
@@ -1851,6 +1915,7 @@ func (a *App) onGroupChange(ch convlog.Change) {
 	r, ok := b.rec(ch.Conv.Group)
 	if ok && r.Via != "" && !r.Added && l.Participant(ch.Conv, l.Self()) {
 		r.Added = true
+		a.forgetRefusedHere(ch.Conv.Group)
 		if b.put(r) == nil {
 			a.noteJoined(ch.Conv.Group, r.Issuer)
 			a.gev.mu.Lock()

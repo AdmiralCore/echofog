@@ -26,7 +26,10 @@ const TakeoverMetadata = `{"system":"devices_takeover"}`
 const takeoverText = "Устройства участника сменились (захват аккаунта)"
 
 // maxDeviceRecords bounds the records one author may have in one conversation.
-const maxDeviceRecords = 128
+const maxDeviceRecords = 32
+
+// maxTakeoverNotices bounds the takeovers of one author a conversation names: the author chooses reset_seq.
+const maxTakeoverNotices = 3
 
 // deviceMark is what an event says of the device that wrote it.
 type deviceMark struct {
@@ -57,7 +60,7 @@ type deviceRecord struct {
 	removed []string
 	listed  map[uint32]string // lane -> device key
 	seen    []chainHash
-	past    map[chainHash]bool // the causal past of seen; computed when first asked
+	past    chainSet // the causal past of seen; computed when first asked
 }
 
 // readRecord checks a record: a device list of the author, and the signature of the primary device it names.
@@ -108,9 +111,9 @@ func (m *members) addRecord(r *deviceRecord) {
 	m.invalidate()
 }
 
-func (m *members) pastOfRecord(r *deviceRecord) map[chainHash]bool {
+func (m *members) pastOfRecord(r *deviceRecord) chainSet {
 	if r.past == nil {
-		r.past = m.pastOf(r.author, r.seen)
+		r.past = m.pastOf(newChains(), r.author, r.seen)
 	}
 	return r.past
 }
@@ -150,7 +153,7 @@ func (m *members) deviceCut(author types.PeerID, h chainHash, d deviceMark) bool
 		for _, k := range r.removed {
 			applies = applies || k == signer
 		}
-		if applies && !m.pastOfRecord(r)[h] {
+		if applies && !m.pastOfRecord(r).has(h) {
 			return true
 		}
 	}

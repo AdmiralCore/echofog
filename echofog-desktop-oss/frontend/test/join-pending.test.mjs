@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { writable, get } from './svelte-store-stub.mjs';
+import * as labels from '../src/lib/labels.js';
 
 // JOIN-PENDING-UI-1: a member who is not let in yet has no history and no pins on the core, which answers
 // "Такого чата нет". The store must not ask for them while the chat waits, so the open chat shows the waiting
@@ -23,7 +24,8 @@ const stubs = {
   '../sounds.js': { play() {} },
   '../services/call.service.js': { callState: writable({ inCall: false }) },
   './call.store.js': { ringIncoming() {}, incomingCall: writable(null), declineIncomingCall() {}, convergeGroupCall() {}, peerInfo() {} },
-  '../i18n/index.js': { tr: (k) => k },
+  '../i18n/index.js': { tr: (k) => k, lang: writable('ru') },
+  '../labels.js': labels,
   './files.js': { clearTransfers() {}, onGroupPost() {} },
   './saved.js': { saved: writable(new Set()) },
   './feed.js': { reactionGate: () => true },

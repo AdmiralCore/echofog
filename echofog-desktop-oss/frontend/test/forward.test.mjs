@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { writable, get } from './svelte-store-stub.mjs';
 import { parseForward, canForward, forwardTargets } from '../src/lib/forward.js';
+import * as labels from '../src/lib/labels.js';
 
 // E29-FORWARD-1: forwarding in the window — the mark of a message (docs/protocol/v2/forward.md), what may be
 // forwarded, where to, and the one call of the core.
@@ -51,7 +52,8 @@ const stubs = {
   '../sounds.js': { play() {} },
   '../services/call.service.js': { callState: writable({ inCall: false }) },
   './call.store.js': { ringIncoming() {}, incomingCall: writable(null), declineIncomingCall() {}, convergeGroupCall() {}, peerInfo() {} },
-  '../i18n/index.js': { tr: (k) => k },
+  '../i18n/index.js': { tr: (k) => k, lang: writable('ru') },
+  '../labels.js': labels,
   './files.js': { clearTransfers() {}, onGroupPost() {} },
   './saved.js': { saved: writable(new Set()) },
   './feed.js': { reactionGate: () => true },

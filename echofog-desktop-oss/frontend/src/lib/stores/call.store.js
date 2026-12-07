@@ -7,6 +7,7 @@ import { answeredElsewhere } from '../callelsewhere.js';
 import { loadPeerDirectory } from './peers.store.js';
 import { followCallPeople } from './callnodes.js';
 import { tr } from '../i18n/index.js';
+import { contactName } from '../labels.js';
 import { callErrorMessage } from '../call-errors.js';
 import { offers } from '../platform.js';
 import { hostRings, followHost } from '../phonecall.js';
@@ -216,7 +217,7 @@ export function initCallEvents() {
             let alias = '';
             try {
                 const contacts = (await GetContacts()) || [];
-                alias = contacts.find((c) => c.peer_id === ev.from)?.alias || '';
+                alias = contactName(contacts.find((c) => c.peer_id === ev.from)?.alias, tr);
             } catch (_) { /* contacts unavailable */ }
             if (elsewhere.has(ev.callId)) return;
             incomingCall.set({

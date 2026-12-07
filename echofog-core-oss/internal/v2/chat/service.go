@@ -88,6 +88,9 @@ type Events struct {
 	// Control is a knock, a reset or a read receipt (a delivery confirmation updates the status of the
 	// message instead).
 	Control func(from [32]byte, c *chatpb.Control)
+	// Renewed says that this node started the session with an account anew, because its letters
+	// stopped opening.
+	Renewed func(node [32]byte)
 }
 
 // Self is the local identity.
@@ -135,6 +138,9 @@ type ServiceConfig struct {
 	// IsContact says whether an account may announce a queue; nil accepts every account that got through
 	// the authentication of a session (the directory is bounded either way).
 	IsContact func(node [32]byte) bool
+	// Renews says whether a session with this account may be started anew when its letters stop opening:
+	// a contact that is not blocked. Nil: never.
+	Renews func(node [32]byte) bool
 	// NoJitter turns the +-20 % of the retry pauses off (tests, AD13).
 	NoJitter bool
 	// ResolveTimeout bounds one directory lookup made for an incoming envelope (ЧМ-2); zero means
@@ -244,6 +250,7 @@ type Service struct {
 	// unauth counts refusals of envelopes whose sender is not authenticated (a sealed envelope can
 	// be made by anybody). It is bounded bookkeeping only: it never starts a reset (ЧМ-1).
 	unauth map[[32]byte][]failure
+	desync map[[32]byte]*desync // accounts whose letters did not open (desync.go)
 	// fresh marks accounts whose peer asked for a new session inside a message that opened
 	// (control Reset): the next attempt with them starts a fresh PQXDH (services.md 4.4).
 	fresh map[[32]byte]bool
@@ -374,7 +381,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers), spaces: make(chan struct{}, spaceWorkers),
 		perPeer: map[[32]byte]int{}, bulkPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
-		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
+		unauth: map[[32]byte][]failure{}, desync: map[[32]byte]*desync{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
 	var after []byte
 	for {
 		// a damaged record costs its message, not the start of the chat

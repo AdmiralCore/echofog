@@ -216,6 +216,9 @@ func TestComposeHandsTheDirectPathFieldsToTheNode(t *testing.T) {
 	if seen.ChatEvents.Message == nil || seen.ChatEvents.Status == nil || seen.ChatEvents.Control == nil {
 		t.Fatal("Compose wires the chat events")
 	}
+	if seen.ChatRenews == nil || seen.ChatRenews([32]byte{9}) {
+		t.Fatal("Compose says who is a contact, and a stranger is not")
+	}
 
 	h2 := newHost(t, nil)
 	h2.cfg.Direct = node.DirectPolicy{Peer: func([32]byte) bool { return true }}

@@ -127,9 +127,11 @@ type cut struct {
 	// demotion: a role change that takes rights away. It leaves the target's own content, and what
 	// stands after it in the log's order, where the rights of that point decide.
 	demotion bool
-	past     map[chainHash]bool // the causal past of what the actor saw (members.pastOf)
-	joins    []memberRef        // the allowed joins of the target after the cut
-	reach    map[chainHash]map[chainHash]bool
+	past     chainSet // the causal past of what the actor saw (members.pastOf)
+	// joins are the allowed joins of the target after the cut: the end of one list the cuts of a
+	// target share, from the place in it this one takes
+	joins []memberRef
+	from  int
 }
 
 // memberRef is a membership event as a chain names it and as the log orders it.
@@ -150,14 +152,14 @@ func ownContent(kind uint32) bool { return kind == KindMsg || kind == KindEdit |
 // starts a chain at the admission, or goes on with theirs through it: what reaches an admission
 // that came after the cut, and stands after it, is theirs to sign again.
 func (m *members) covers(k *cut, s signedAt, p pos, content bool) bool {
-	if k.past[s.hash] {
+	if k.past.has(s.hash) {
 		return false
 	}
 	if k.demotion {
 		return !content && p.less(k.at)
 	}
 	for _, j := range k.joins {
-		if j.at.less(p) && m.reaches(k, s.prev, j.hash) {
+		if j.at.less(p) && m.reaches(k.target, s.prev, j.hash) {
 			return false
 		}
 	}
@@ -176,6 +178,16 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 	var had Role
 	var in bool
 	rank := 0
+	index := map[types.PeerID]*chains{}
+	pastOf := func(target types.PeerID, seen []chainHash) chainSet {
+		x := index[target]
+		if x == nil {
+			x = newChains()
+			index[target] = x
+		}
+		return m.pastOf(x, target, seen)
+	}
+	joins := map[types.PeerID][]memberRef{}
 	m.replay(rules, c, excl, ri, func(ev memberEv, before *memberState) {
 		state = before
 		rank = before.roles[ev.author].Rank
@@ -197,20 +209,19 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 			if ev.author == target {
 				seen = append(seen, ev.hash) // a leaving has seen itself and what it follows
 			}
-			out = append(out, &cut{target: target, at: ev.at, rank: rank, past: m.pastOf(target, seen)})
+			out = append(out, &cut{target: target, at: ev.at, rank: rank, from: len(joins[target]), past: pastOf(target, seen)})
 		case MemberRole:
 			if now, still := state.roles[target]; in && still && (had.Perms&^now.Perms != 0 || now.Rank < had.Rank) {
-				out = append(out, &cut{target: target, at: ev.at, rank: rank, demotion: true,
-					past: m.pastOf(target, seenHashes(ev.body))})
+				out = append(out, &cut{target: target, at: ev.at, rank: rank, demotion: true, from: len(joins[target]),
+					past: pastOf(target, seenHashes(ev.body))})
 			}
 		case MemberJoin:
-			for _, k := range out {
-				if k.target == target {
-					k.joins = append(k.joins, memberRef{ev.hash, ev.at})
-				}
-			}
+			joins[target] = append(joins[target], memberRef{ev.hash, ev.at})
 		}
 	})
+	for _, k := range out {
+		k.joins = joins[k.target][k.from:]
+	}
 	return out
 }
 

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { writable, get } from './svelte-store-stub.mjs';
+import * as labels from '../src/lib/labels.js';
 
 // CALL-NAMES-1: a member of a call is shown by name and picture: the alias of the contact, else the
 // published profile (the core sends it with the roster), else a short ID; a device whose account
@@ -12,6 +13,7 @@ let nodes;
 const stubs = {
   '@wailsjs/go/main/App': { GetContacts: async () => [{ peer_id: BOB, alias: 'Сосед' }], GetMyID: async () => 'me-node' },
   '../i18n/index.js': { lang: writable('ru'), tr: (k) => k },
+  '../labels.js': labels,
 };
 globalThis.__stub = (spec) => (spec.endsWith('/callnodes.js') ? nodes : stubs[spec] || {});
 

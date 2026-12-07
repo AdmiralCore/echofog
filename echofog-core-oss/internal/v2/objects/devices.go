@@ -139,6 +139,16 @@ func (dl *DeviceList) Contains(k keys.AKey) bool {
 	return false
 }
 
+// HasDeviceBeyond reports whether the list holds a device that old does not.
+func (dl *DeviceList) HasDeviceBeyond(old *DeviceList) bool {
+	for _, d := range dl.usable {
+		if !old.Contains(d) {
+			return true
+		}
+	}
+	return false
+}
+
 // SealDeviceList encodes and signs a device list with the account key.
 func SealDeviceList(account *keys.Signer, seq, notAfter uint64, body *pb.DeviceList) ([]byte, error) {
 	if len(body.GetRevoked()) > maxRevoked {
