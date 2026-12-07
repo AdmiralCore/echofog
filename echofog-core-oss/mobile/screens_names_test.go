@@ -72,6 +72,8 @@ var screenNames = map[string]int{
 	// calls of groups and voice rooms (PHONE-GROUP-CALL-1)
 	"StartGroupCall": 1, "StartRoomCall": 2, "ActiveGroupCall": 1, "KeepGroupCallAlive": 3, "KeepRoomCallAlive": 4,
 	"EndGroupCall": 2, "EndRoomCall": 3, "LeaveRoomCall": 3, "ChatVoiceRoster": 2,
+	// the camera of a call of two (PHONE-VIDEO-CALL-1)
+	"GetStreamQualities": 0, "StartStream": 3, "StopScreenShare": 1, "WatchStream": 1, "UnwatchStream": 1,
 	// the own profile in the spaces and who may add this account from them
 	"SetOwnProfile": 2, "AllowContactFromSpaces": 0, "SetAllowContactFromSpaces": 1, "AddContactFromSpace": 2,
 }

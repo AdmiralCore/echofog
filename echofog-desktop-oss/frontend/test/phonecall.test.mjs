@@ -75,7 +75,8 @@ test('the phone offers the calls of groups and rooms, and their screen lists the
   const { offers } = await import('../src/lib/platform.js');
   globalThis.window = { __efandroid: {} };
   assert.equal(offers('groupCall'), true);
-  assert.equal(offers('videoCall'), false);
+  assert.equal(offers('videoCall'), true);
+  assert.equal(offers('screenShare'), false);
   delete globalThis.window;
   const screen = src('components/call/PhoneCall.svelte');
   assert.match(screen, /\$: group = \(\$peerInfo\.chatId \|\| ''\)\.startsWith\('g:'\);/);

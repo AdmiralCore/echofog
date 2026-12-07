@@ -1306,6 +1306,26 @@ public final class HostTests {
         boolean visible = true;
         boolean allowed = true;
         boolean refuseService;
+        boolean cameraOk = true;
+        boolean refuseCameraService;
+
+        @Override
+        public boolean cameraAllowed() {
+            return cameraOk;
+        }
+
+        @Override
+        public void askCamera() {
+            did.add("ask camera");
+        }
+
+        @Override
+        public void cameraService(boolean on) {
+            if (on && refuseCameraService) {
+                throw new IllegalStateException("not from the background");
+            }
+            did.add(on ? "camera+" : "camera-");
+        }
 
         @Override
         public boolean windowVisible() {
@@ -1461,6 +1481,99 @@ public final class HostTests {
         final Calling calls = new Calling();
         final Clockwork clock = new Clockwork();
         final Ringer ringer = new Ringer(bell, calls.gate, clock);
+    }
+
+    // PHONE-VIDEO-CALL-1: the camera of a call
+    private static void cameraTests() {
+        test("the camera goes to the app's own page, alone, and only in a call", () -> {
+            for (String origin : new String[] {"https://evil.example/", "http://app.echofog.invalid/", "", null}) {
+                Calling c = new Calling().inCall();
+                Waited w = new Waited();
+                c.gate.camera(origin, new String[] {VIDEO}, w);
+                same(w.got, Arrays.asList("deny"), "origin " + origin);
+                same(c.phone.take(), "", "what " + origin + " started");
+            }
+            for (String[] odd : new String[][] {{AUDIO}, {VIDEO, AUDIO}, {}, {"android.webkit.resource.PROTECTED_MEDIA_ID"}}) {
+                Calling c = new Calling().inCall();
+                Waited w = new Waited();
+                c.gate.camera(OWN, odd, w);
+                same(w.got, Arrays.asList("deny"), "resources " + Arrays.toString(odd));
+            }
+            Calling idle = new Calling();
+            Waited w = new Waited();
+            idle.gate.camera(OWN, new String[] {VIDEO}, w);
+            same(w.got, Arrays.asList("deny"), "no call");
+            same(idle.phone.take(), "", "nothing started outside a call");
+        });
+
+        test("a camera is given from a window in front, with the service of the call made a camera service", () -> {
+            Calling c = new Calling().inCall();
+            Waited w = new Waited();
+            c.gate.camera(OWN, new String[] {VIDEO}, w);
+            same(w.got, Arrays.asList("grant " + VIDEO), "the camera and nothing else");
+            same(c.phone.take(), "camera+", "the service");
+
+            Calling hidden = new Calling().inCall();
+            hidden.phone.visible = false;
+            Waited h = new Waited();
+            hidden.gate.camera(OWN, new String[] {VIDEO}, h);
+            same(h.got, Arrays.asList("deny"), "a window behind others");
+            same(hidden.phone.take(), "page " + CallGate.CAMERA_OFF, "the page is told");
+
+            Calling late = new Calling().inCall();
+            late.phone.refuseCameraService = true;
+            Waited l = new Waited();
+            late.gate.camera(OWN, new String[] {VIDEO}, l);
+            same(l.got, Arrays.asList("deny"), "the system refused the camera service");
+        });
+
+        test("without the permission the user is asked once; a no tells the page, a yes gives the camera", () -> {
+            Calling c = new Calling().inCall();
+            c.phone.cameraOk = false;
+            Waited w = new Waited();
+            c.gate.camera(OWN, new String[] {VIDEO}, w);
+            same(c.phone.take(), "ask camera", "the system's question");
+            same(w.got, Arrays.asList(), "waits");
+            c.gate.cameraAnswered(); // still no
+            same(w.got, Arrays.asList("deny"), "refused");
+            same(c.phone.take(), "page " + CallGate.CAMERA_DENIED, "the page is told, to say what to do");
+
+            Calling yes = new Calling().inCall();
+            yes.phone.cameraOk = false;
+            Waited y = new Waited();
+            yes.gate.camera(OWN, new String[] {VIDEO}, y);
+            yes.phone.take();
+            yes.phone.cameraOk = true;
+            yes.gate.cameraAnswered();
+            same(y.got, Arrays.asList("grant " + VIDEO), "allowed");
+            same(yes.phone.take(), "camera+", "the service");
+            yes.gate.cameraAnswered(); // a late repeat changes nothing
+            same(y.got.size(), 1, "once");
+        });
+
+        test("a window that goes behind others puts the camera out; the call stays", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.camera(OWN, new String[] {VIDEO}, new Waited());
+            c.phone.take();
+            c.gate.windowHidden();
+            same(c.phone.take(), "page " + CallGate.CAMERA_OFF + " camera-", "the page stops it, the service is the microphone's again");
+            check(c.gate.inCall(), "the call goes on");
+            c.gate.windowHidden();
+            same(c.phone.take(), "", "once");
+
+            Calling none = new Calling().inCall();
+            none.gate.windowHidden();
+            same(none.phone.take(), "", "no camera, nothing to do");
+        });
+
+        test("the end of a call ends the camera: the next call asks again", () -> {
+            Calling c = new Calling().inCall();
+            c.gate.camera(OWN, new String[] {VIDEO}, new Waited());
+            c.gate.left();
+            c.phone.take();
+            c.gate.windowHidden();
+            same(c.phone.take(), "", "no camera is left to put out");
+        });
     }
 
     private static void callTests() {
@@ -2500,6 +2613,7 @@ public final class HostTests {
     public static void main(String[] args) {
         linkTests();
         callTests();
+        cameraTests();
         lifecycleTests();
         stateTests();
         alertTests();
