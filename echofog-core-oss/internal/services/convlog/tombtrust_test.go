@@ -133,3 +133,35 @@ func TestOneMembersTombstonesDoNotHideAnothers(t *testing.T) {
 		t.Fatalf("%d marks", len(m.Bare))
 	}
 }
+
+// The bound of the unconfirmed tombstones is the author's, not each of their lanes': five devices get no more marks
+// than one, and every lane keeps the mark that says from where to ask it again.
+func TestFiveLanesDoNotGetFiveTimesTheMarks(t *testing.T) {
+	w := newPollWorld(t, "bare-lanes")
+	w.post(t, false)
+	var junk [][]byte
+	var writers []string
+	for n := byte(1); n <= 5; n++ {
+		w.ly.SetLane(func() []byte { return []byte{n} })
+		writers = append(writers, writerName(w.y.id, []byte{n}))
+		for i := 0; i < maxBarePerAuthor+5; i++ {
+			poll := EventID{byte(i), n, 7}
+			raw, _, err := w.ly.Append(w.c, Draft{Kind: KindPollVote, Target: poll, Body: encodeBody(&PollVoteBody{Choices: []uint32{0}})})
+			if err != nil {
+				t.Fatal(err)
+			}
+			junk = append(junk, tombstoneOf(t, raw))
+		}
+	}
+	ingestAll(w.ls, w.c, junk)
+	m, _ := w.ls.Meta(w.c)
+	if len(m.Bare) > maxBarePerAuthor {
+		t.Fatalf("%d marks of one author, at most %d", len(m.Bare), maxBarePerAuthor)
+	}
+	floors := m.bareFloors()
+	for _, wr := range writers {
+		if f, ok := floors[wr]; !ok || f != 0 {
+			t.Errorf("lane %s is asked again from %d (marked: %v), want from the start", wr[len(wr)-2:], f, ok)
+		}
+	}
+}

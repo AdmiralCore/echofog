@@ -797,7 +797,7 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 			}
 		case MemberTimeout:
 			// as does a timeout with what its target signed after the last event it names (none named: a member
-			// who had written nothing the actor saw)
+			// who had written nothing the actor saw), lane by lane
 			for _, w := range t.meta.writers(target) {
 				_, lane := splitWriter(w)
 				if t.meta.Max[w] > uptoOf(b, lane) {

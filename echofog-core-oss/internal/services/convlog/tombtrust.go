@@ -59,7 +59,7 @@ func (t *txn) noteBare(e *Event, author string) {
 		}
 	}
 	k := bareKey(writer, e.Kind, target)
-	if _, ok := t.meta.Bare[k]; !ok && !t.meta.roomForBare(author) {
+	if _, ok := t.meta.Bare[k]; !ok && !t.meta.roomForBare(writer) {
 		return
 	}
 	if t.meta.Bare == nil {
@@ -70,25 +70,24 @@ func (t *txn) noteBare(e *Event, author string) {
 	}
 }
 
-// roomForBare makes room for one more mark of author. A mark is given up between the lowest and the newest of its
-// author: the lowest says from where to ask again (everything above it comes with the answer), and the newest is the
-// one a peer would hide. false: every author holds one mark and the conversation is full.
-func (m *Meta) roomForBare(author string) bool {
-	count, mine, most, heavy := map[string]int{}, 0, 0, ""
-	owner := func(k string) string { // the marks of all lanes of an account count together
+// roomForBare makes room for one more mark of writer. The bound is the author's, over all their lanes: five devices get
+// no more marks than one. A mark is given up in the lane that holds the most, between its lowest and its newest: the
+// lowest says from where to ask that lane again (everything above it comes with the answer), and the newest is the one
+// a peer would hide. false: every author holds one mark and the conversation is full.
+func (m *Meta) roomForBare(writer string) bool {
+	author, _ := splitWriter(writer)
+	count, lanes := map[string]int{}, map[string]int{}
+	most, heavy := 0, ""
+	for k := range m.Bare {
 		w, _, _ := strings.Cut(k, "/")
 		a, _ := splitWriter(w)
-		return a
-	}
-	for k := range m.Bare {
-		a := owner(k)
+		lanes[w]++
 		count[a]++
 		if count[a] > most {
 			most, heavy = count[a], a
 		}
 	}
-	mine = count[author]
-	switch {
+	switch mine := count[author]; {
 	case mine >= maxBarePerAuthor:
 		heavy = author
 	case len(m.Bare) < maxBare:
@@ -99,9 +98,18 @@ func (m *Meta) roomForBare(author string) bool {
 		}
 		heavy = author
 	}
-	var first, second string // the keys of heavy's highest and next highest numbers
+	var lane string // the fullest lane of heavy; of equals the one that is asking, then the first by name
+	for w, n := range lanes {
+		if a, _ := splitWriter(w); a != heavy {
+			continue
+		}
+		if n > lanes[lane] || n == lanes[lane] && lane != writer && (w == writer || w < lane) {
+			lane = w
+		}
+	}
+	var first, second string // the keys of the lane's highest and next highest numbers
 	for k, seq := range m.Bare {
-		if owner(k) != heavy {
+		if !strings.HasPrefix(k, lane+"/") {
 			continue
 		}
 		switch {
@@ -111,8 +119,8 @@ func (m *Meta) roomForBare(author string) bool {
 			second = k
 		}
 	}
-	// the newest of the other author stays; of this one the newest is the mark that is coming
-	if heavy == author || second == "" {
+	// the newest of another lane stays; of the one that is asking the newest is the mark that is coming
+	if lane == writer || second == "" {
 		delete(m.Bare, first)
 	} else {
 		delete(m.Bare, second)
