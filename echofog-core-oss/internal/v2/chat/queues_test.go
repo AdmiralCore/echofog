@@ -144,7 +144,7 @@ func TestAFullQueueIsWaitedForAndTheAddressStands(t *testing.T) {
 	id := w.send(a, b, "no room")
 	w.later(a, 0)
 	st, why, _ := a.svc.Detail(id)
-	if st != StateStale || !strings.Contains(why, "full") {
+	if st != StateStale || !strings.Contains(why, "unavailable") {
 		t.Fatalf("%v %q", st, why)
 	}
 	w.later(a, 2*time.Minute)

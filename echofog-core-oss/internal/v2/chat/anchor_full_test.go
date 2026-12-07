@@ -6,6 +6,7 @@ import (
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 )
 
 // A mailbox with no room is no loss: the letter goes to another one, and when none takes it the sender
@@ -28,7 +29,7 @@ func TestWithEveryAnchorFullTheLetterIsToldAsNotDeliveredAndGoesLaterOnce(t *tes
 	w.later(a, 0)
 	told := func(when string) {
 		t.Helper()
-		if st, why, _ := a.svc.Detail(id); st != StateStale || why != "the mailbox of the recipient is full" {
+		if st, why, _ := a.svc.Detail(id); st != StateStale || why != "the mailbox of the recipient is unavailable" {
 			t.Fatalf("%s: %v %q", when, st, why)
 		}
 		if got := a.status[id]; got != StateStale {
@@ -79,5 +80,19 @@ func TestALetterInAMailboxStaysSoWhenTheRepeatFindsItFull(t *testing.T) {
 	w.later(a, time.Minute)
 	if st, why, _ := a.svc.Detail(id); st != StateMailbox || a.status[id] != StateMailbox {
 		t.Fatalf("%v %q, told %v", st, why, a.status[id])
+	}
+}
+
+// A refusal of any kind counts: when every mailbox refuses, the sender is told.
+func TestWithEveryAnchorRefusingTheLetterIsToldAsNotDelivered(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1], m.refuse[2] = mailbox.ErrRefused, ErrQueueFull })
+	id := w.send(a, b, "refused")
+	w.later(a, 0)
+	if st, why, _ := a.svc.Detail(id); st != StateStale || why != "the mailbox of the recipient is unavailable" || a.status[id] != StateStale {
+		t.Fatalf("%v %q, told %v", st, why, a.status[id])
+	}
+	if m.reached != 0 {
+		t.Fatal("a refusal was taken for a lost address")
 	}
 }
