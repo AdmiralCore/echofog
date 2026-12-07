@@ -190,3 +190,30 @@ func TestAnswerNumbersStartAtARandomPlace(t *testing.T) {
 		t.Fatalf("a first answer numbered 2^31-1 opens as %d, %v", n, err)
 	}
 }
+
+// The filters of two masking keys of a node live in one store: what one has taken is still there after both were
+// written and read back.
+func TestFiltersOfTwoMaskKeysKeepTheirOwnRecordsInOneStore(t *testing.T) {
+	kv := newMapKV()
+	now := time.Now()
+	pubs := [][32]byte{{1}, {2}}
+	sels := [][]byte{selFor("taken with the first key"), selFor("taken with the second key")}
+	var filters []*replayCache
+	for i, pub := range pubs {
+		filters = append(filters, acquireReplay(pub, kv, now))
+		filters[i].seen(sels[i], now)
+	}
+	for i, pub := range pubs {
+		releaseReplay(pub, filters[i], now)
+	}
+	for i, pub := range pubs {
+		f := acquireReplay(pub, kv, now)
+		if f == filters[i] {
+			t.Fatal("the filter was not read back from the store")
+		}
+		if !f.seen(sels[i], now) {
+			t.Errorf("key %d lost what it had taken", i+1)
+		}
+		releaseReplay(pub, f, now)
+	}
+}
