@@ -199,6 +199,12 @@ func TestAnnouncementsToOneMemberAreOneASecond(t *testing.T) {
 	c.say(0, "two")
 	c.say(0, "three")
 	c.advance(3 * time.Second)
+	// who is told is a random sample, so a member may still lack an event here: the announcements again and the
+	// checks bring it. Moved on the test clock, within the time the group stays active.
+	texts := []string{"one", "two", "three"}
+	for i := 0; i < 60 && c.holding(60, texts[0])+c.holding(60, texts[1])+c.holding(60, texts[2]) < 3*60; i++ {
+		c.advance(5 * time.Second)
+	}
 	last := map[[2]int]time.Time{}
 	for _, w := range *sent {
 		if w.news == nil {
@@ -210,7 +216,7 @@ func TestAnnouncementsToOneMemberAreOneASecond(t *testing.T) {
 		}
 		last[k] = w.at
 	}
-	for _, text := range []string{"one", "two", "three"} {
+	for _, text := range texts {
 		if got := c.holding(60, text); got != 60 {
 			t.Fatalf("%d of 60 have %q", got, text)
 		}
