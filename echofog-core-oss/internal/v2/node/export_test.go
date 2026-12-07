@@ -470,3 +470,11 @@ func (r *Runtime) HasSessionForTest(id DeviceID) bool {
 	}
 	return false
 }
+
+// HeldListForTest is the device list the card book holds of the account, nil: none.
+func (r *Runtime) HeldListForTest(account NodeID) []byte {
+	if dl := r.cardBook.DeviceList([32]byte(account)); dl != nil {
+		return dl.Env.Raw
+	}
+	return nil
+}

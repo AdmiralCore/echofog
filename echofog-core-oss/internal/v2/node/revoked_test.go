@@ -1,6 +1,7 @@
 package node_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -84,6 +85,10 @@ func TestARemovedDeviceGetsNoSession(t *testing.T) {
 	if s, err := dial(gone); err == nil {
 		ends(s, "the removed device got a new session")
 	}
+	// the refusal carries the list that removed it, and the device takes it
+	waitFor(t, 10*time.Second, "the removed device holds the list that removed it", func() bool {
+		return bytes.Equal(gone.rt.HeldListForTest(gone.id.NodeID), without)
+	})
 	if member.rt.HasSessionForTest(gone.id.DeviceID) {
 		t.Fatal("the member keeps a session with the removed device")
 	}
