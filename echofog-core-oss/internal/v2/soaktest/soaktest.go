@@ -75,11 +75,16 @@ func take(except []string) mark {
 			quiet++
 		}
 	}
-	runtime.GC()
-	runtime.GC()
+	// a few rounds: what finalizers and cleanups let go of is free only a collection later
+	for range 5 {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond)
+	}
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
-	held := ms.HeapInuse
+	// the bytes still alive, not the spans they lie in: on a heap of a few MB the half-empty spans alone
+	// move by a quarter
+	held := ms.HeapAlloc
 	if len(except) > 0 {
 		held = live(except)
 	}
@@ -120,7 +125,7 @@ func grown(a, b map[string]int) string {
 }
 
 // Day runs the hour Hours times and fails the test if the goroutines or the heap grew: the goroutines
-// by more than a few, the heap by more than a tenth. The heap is HeapInuse; a soak whose data is meant
+// by more than a few, the live heap by more than a tenth of the first heap in use. A soak whose data is meant
 // to grow names in except the functions that hold it, and then what is held outside them may grow by a
 // tenth of the first heap.
 func Day(t testing.TB, hour func(h int), except ...string) {
