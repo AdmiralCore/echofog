@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,7 +22,11 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 	var dials atomic.Int32
 	relay := newReachRelay(t, nil)
 	// a server of its own, with an address in its card: there is something to dial directly
-	server := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, nil, nil)}
+	// whatever arrives at that address is a direct dial: the dialer's own counter does not see them
+	port, touched := sentinel(t)
+	server := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, func(cc *cards.Config) {
+		cc.Listeners[0].Port = uint32(port)
+	}, nil)}
 	server.start(t)
 	guest := closedClient(t, &dials, func(string) {})
 	asked := make(chan node.Peer, 4)
@@ -64,10 +69,52 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 			t.Fatal("the server saw nothing")
 		}
 	}
-	if n := dials.Load(); n != 0 {
+	time.Sleep(time.Second)
+	if n := dials.Load() + touched.Load(); n != 0 {
 		t.Fatalf("%d direct dials", n)
+	}
+	for _, p := range seen {
+		if p.Path != mux.PathRelay {
+			t.Fatalf("a request came by the path %v, not through a relay", p.Path)
+		}
 	}
 	if seen[0].Node == guest.id.NodeID || seen[0].Node == seen[1].Node || seen[0].Device == seen[1].Device {
 		t.Fatalf("the requests are tied to the asker or to each other: %x %x", seen[0].Node[:4], seen[1].Node[:4])
 	}
+}
+
+// sentinel listens on one port by UDP and TCP and counts what comes.
+func sentinel(t *testing.T) (int, *atomic.Int32) {
+	t.Helper()
+	n := &atomic.Int32{}
+	tcp, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := tcp.Addr().(*net.TCPAddr).Port
+	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = tcp.Close(); _ = udp.Close() })
+	go func() {
+		for {
+			c, err := tcp.Accept()
+			if err != nil {
+				return
+			}
+			n.Add(1)
+			_ = c.Close()
+		}
+	}()
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			if _, _, err := udp.ReadFromUDP(buf); err != nil {
+				return
+			}
+			n.Add(1)
+		}
+	}()
+	return port, n
 }

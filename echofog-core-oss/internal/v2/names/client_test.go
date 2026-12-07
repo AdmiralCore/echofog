@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	pb "github.com/echofog/echofog-core/internal/v2/names/pb"
 )
 
 func listLine(key *keys.Signer, device [32]byte, role string) string {
@@ -73,6 +75,7 @@ type fakeNet struct {
 	opens int
 
 	unknown bool
+	claims  [][]byte // the claims as they were sent
 }
 
 func (f *fakeNet) Open(ctx context.Context, device [32]byte) (Stream, func(), error) {
@@ -91,7 +94,7 @@ func (f *fakeNet) Open(ctx context.Context, device [32]byte) (Stream, func(), er
 	up, down := make(chan frame.Frame, 4), make(chan frame.Frame, 4)
 	go s.Handle(ctx, sid, chanEnd{in: up, out: down, once: &sync.Once{}})
 	client := chanEnd{in: down, out: up, once: &sync.Once{}}
-	return client, func() { _ = client.CloseWrite() }, nil
+	return claimRecorder{client, f}, func() { _ = client.CloseWrite() }, nil
 }
 
 func newClientWorld(t *testing.T) (*world, *fakeNet, *Client) {
@@ -261,4 +264,62 @@ func TestRenewalIsDue(t *testing.T) {
 	// the invitation ends soon: a fresh claim goes before it does
 	require.True(t, RenewalDue(now.Add(-time.Hour), now.Add(24*time.Hour), now))
 	require.False(t, RenewalDue(now.Add(-time.Hour), now.Add(10*24*time.Hour), now))
+}
+
+type claimRecorder struct {
+	chanEnd
+	net *fakeNet
+}
+
+func (r claimRecorder) WriteFrame(typ uint64, flags byte, payload []byte) error {
+	if m := (&pb.Claim{}); typ == TypeClaim && proto.Unmarshal(payload, m) == nil {
+		r.net.mu.Lock()
+		r.net.claims = append(r.net.claims, m.GetClaim())
+		r.net.mu.Unlock()
+	}
+	return r.chanEnd.WriteFrame(typ, flags, payload)
+}
+
+// A claim that waits in the server's queue keeps its place only if the same bytes are sent again.
+func TestAQueuedClaimIsSentAgainAsItWas(t *testing.T) {
+	w, net, c := newClientWorld(t)
+	ctx := context.Background()
+	w.srv.cfg.QueueAfter = 1
+	_, err := c.Send(ctx, signerOf(t, "first"), Wish{Name: "first"})
+	require.NoError(t, err)
+
+	late := signerOf(t, "late")
+	res, err := c.Send(ctx, late, Wish{Name: "later"})
+	require.NoError(t, err)
+	require.Equal(t, StatusQueued, res.Status)
+	w.pass(11 * time.Minute) // past the freshness of a new claim
+	res, err = c.Send(ctx, late, Wish{Name: "later"})
+	require.NoError(t, err)
+	require.Contains(t, []uint32{StatusQueued, StatusOK}, res.Status)
+	require.Equal(t, net.claims[1], net.claims[2])
+
+	// another wish is another claim
+	_, err = c.Send(ctx, late, Wish{Name: "another"})
+	require.NoError(t, err)
+	require.NotEqual(t, net.claims[2], net.claims[3])
+}
+
+// A claim that never arrived goes stale; the client then signs anew by itself.
+func TestAStaleClaimIsSignedAnew(t *testing.T) {
+	w, net, c := newClientWorld(t)
+	ctx := context.Background()
+	alice := signerOf(t, "alice")
+	net.down[w.device] = true
+	_, err := c.Send(ctx, alice, Wish{Name: "alice"})
+	require.ErrorIs(t, err, ErrUnavailable)
+	net.down[w.device] = false
+	w.pass(time.Hour)
+	res, err := c.Send(ctx, alice, Wish{Name: "alice"})
+	require.NoError(t, err)
+	require.Equal(t, StatusOK, res.Status)
+
+	// accepted: the next one is a new claim, not a repeat
+	_, err = c.Send(ctx, alice, Wish{Name: "alice"})
+	require.NoError(t, err)
+	require.NotEqual(t, net.claims[len(net.claims)-2], net.claims[len(net.claims)-1])
 }
