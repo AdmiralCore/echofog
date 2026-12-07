@@ -118,6 +118,9 @@ type Config struct {
 	Dialer  Dialer
 	// Intros gives the links their parameter i and takes that of a link opened; nil: neither.
 	Intros Intros
+	// LinkCards keeps the full link on a mail anchor, and a contact link is then the short one;
+	// nil: links are long and short ones are not opened.
+	LinkCards LinkCards
 	// Clock is required.
 	Clock Clock
 	// JoinHost is the host of the join page for the web form of links ("" = no web form).
@@ -138,6 +141,12 @@ type Link struct {
 	URL     string
 	Web     string
 	Expires time.Time
+	// Full and FullWeb are the long form beside a short URL, for a reader that cannot reach the
+	// anchor; empty when URL is the long one.
+	Full    string
+	FullWeb string
+	// ShortPending: the link is the long one because the short one is not to be had yet.
+	ShortPending bool
 }
 
 // Invitation is a freshly minted invitation link. Its URL is a bearer secret (security.md §13): it
@@ -221,7 +230,11 @@ func (s *Service) ContactLinkEpoch(ctx context.Context, epoch []byte) (*Link, er
 		url = s.withIntro(url, ic.Envelope, nil, ContactQueue, s.cfg.Clock.Now().Add(contactQueueLife), true)
 	}
 	url = s.withEntry(url)
-	return &Link{URL: url, Web: s.web(url), Expires: time.Unix(int64(ic.NotAfter), 0)}, nil
+	l := &Link{URL: url, Web: s.web(url), Expires: time.Unix(int64(ic.NotAfter), 0)}
+	if epoch == nil {
+		s.Shorten(ctx, ContactQueue, l)
+	}
+	return l, nil
 }
 
 // Invite mints an invitation of a hidden node and returns its link (objects.md §10.3). The secret
@@ -370,6 +383,10 @@ func checkIntro(raw []byte, c *objects.Card, now time.Time) (*chatpb.LinkIntro, 
 // complete session (access.Manager.Redeem); the joiner receives the personal pass and the peer card
 // over that session.
 func (s *Service) Redeem(ctx context.Context, link string) (node.Peer, error) {
+	link, err := s.Expand(ctx, link)
+	if err != nil {
+		return node.Peer{}, err
+	}
 	pv, l, err := open(link, s.cfg.Clock.Now())
 	if err != nil {
 		return node.Peer{}, err
@@ -451,6 +468,8 @@ func UserMessage(err error) string {
 		return "Узел не отвечает: проверьте, что он включён и UDP-порт открыт в файрволе"
 	case errors.Is(err, ErrRevoked):
 		return "Ссылка отозвана или больше не действует"
+	case errors.Is(err, ErrNoCardReach):
+		return "Не удалось получить данные по короткой ссылке: узел, на котором они лежат, не отвечает. Можно попросить полную ссылку"
 	case errors.Is(err, ErrNotLink):
 		return "Это не ссылка EchoFog"
 	case errors.Is(err, ErrMismatch):

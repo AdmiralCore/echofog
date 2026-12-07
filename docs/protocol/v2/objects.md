@@ -647,3 +647,48 @@ Lifecycle:
 
 Because unredeemed invitations have their own masking keys, a leaked link stops working at L0 as soon
 as it is revoked.
+
+### 10.4 Short link
+
+A contact link with `i` is longer than one message of some messengers and does not fit a QR code, so
+the link handed out is a pointer to it:
+
+```
+echofog://join?v=2&k=<akey64>&p=<pointer64>&h=<sum64>[&s=<secret64>][&n=<entry64>]
+
+akey64    = base64url-nopad( the 32-byte Ed25519 account key of the owner )
+pointer64 = base64url-nopad( anchor node ID (32) ‖ token (16) )
+sum64     = base64url-nopad( SHA-256(full)[:8] )
+```
+
+`full` is the link of §10.1 without `s` and `n`, as text. `s` and `n` keep their meaning and stay in
+the short link: the anchor is not told the access secret. A link is short when it has `k`; it then
+carries no `card`. A reader of the long form only refuses it.
+
+**Where `full` lies.** In a *kept* queue ([services.md](services.md) §5.2) on a mail anchor of the
+owner that is in the signed anchor list (handshake.md), whose card readers of that list hold; with no
+such anchor the long link is handed out. The owner does not wait for the anchor: while the card is not there
+it hands out the long link and says so. A client that takes a link into its list of entry nodes fetches `full`
+of a short one first. One item per version of the link:
+
+```
+queue = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-queue", L = 16)
+seed  = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-auth",  L = 32)
+auth_key = the Ed25519 public key of seed
+```
+
+The queue lives 14 days. The owner takes a new token when the queue is 7 days old, so a link handed
+out opens for at least 7 days, and puts a new version of `full` into the same queue. Revoking the link
+acknowledges every item; an anchor that does not answer then is emptied later, and what the link led
+to (the link queue, the pass) is closed at once without it.
+
+**Reading.** `n` is used first (bootstrap-list.md §5), with its consent rules: it may be the reader's only
+way into the network. The anchor `p` names MUST be one of the signed anchor list; the reader finds its public
+card by its node ID (held, or from the DHT). It reaches the anchor through a relay that is not the anchor,
+never directly, with no address asked or punched, under an identity made for this one fetch (the queue is
+opened by the key of the token, so the anchor needs to know nobody). It fetches the queue and takes the item
+whose sum is `h`. It MUST
+refuse the link unless the sum fits and `full` parses and carries a card of the account `k`;
+everything of §10.1 is then checked as for a link received whole. No item: the link is revoked or has
+ended. An anchor that cannot be reached: the long link is the way, and a client offers it beside the
+short one.

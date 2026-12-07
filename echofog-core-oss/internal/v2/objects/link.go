@@ -177,13 +177,8 @@ func WebForm(web, link string) string {
 	return WebLink(DefaultJoinPage, link)
 }
 
-// ParseLink parses a link or its web form. It decodes the card but does not verify it (see
-// Link.Verify). Unknown parameters are ignored; the known ones must appear in the order v, card,
-// s, e, i, each at most once.
-func ParseLink(s string) (*Link, error) {
-	if len(s) > maxLink {
-		return nil, badLink("link of %d bytes", len(s))
-	}
+// linkQuery is the parameters of a link or its web form.
+func linkQuery(s string) (string, error) {
 	var q string
 	switch {
 	case strings.HasPrefix(s, linkPrefix):
@@ -200,11 +195,25 @@ func ParseLink(s string) (*Link, error) {
 		// The page may sit under a path (the published page is .../echofog/join/), but never under
 		// userinfo, a query or a fragment, which would make the page ambiguous.
 		if i <= 0 || strings.ContainsAny(rest[:i], "?#@\\ \t\r\n") {
-			return nil, badLink("not a join page")
+			return "", badLink("not a join page")
 		}
 		q = rest[i+len(marker):]
 	default:
-		return nil, badLink("not an echofog://join link")
+		return "", badLink("not an echofog://join link")
+	}
+	return q, nil
+}
+
+// ParseLink parses a link or its web form. It decodes the card but does not verify it (see
+// Link.Verify). Unknown parameters are ignored; the known ones must appear in the order v, card,
+// s, e, i, each at most once.
+func ParseLink(s string) (*Link, error) {
+	if len(s) > maxLink {
+		return nil, badLink("link of %d bytes", len(s))
+	}
+	q, err := linkQuery(s)
+	if err != nil {
+		return nil, err
 	}
 	var v, card, secret, epoch, intro, node string
 	var seenV, seenCard, seenS, seenE, seenI bool

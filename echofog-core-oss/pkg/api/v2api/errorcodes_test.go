@@ -28,7 +28,7 @@ func TestTheErrorCodesAreStable(t *testing.T) {
 		dice-under-way dice-not-here no-such-die dice-too-often room-switch-off too-often bad-group
 		timed-out removed-from-space no-right transfer-later owner-stays leave-first no-member no-transfer
 		bad-file file-too-large album-count album-kind too-many-transfers failed ef-link-other-version
-		ef-link-clock ef-link-unreachable ef-link-revoked ef-link-not-a-link ef-link-damaged ef-link-expired
+		ef-link-clock ef-link-unreachable ef-link-revoked ef-link-not-a-link ef-link-card-unreachable ef-link-damaged ef-link-expired
 		ef-link-no-public ef-link-no-inviter ef-link-failed exit-unknown exit-no-cover exit-unreachable
 		exit-busy exit-policy exit-rate-limited exit-no-path screen-other-version screen-no-cover
 		screen-quota next-version own-relay-later bad-proxy tor-no-proxy bad-anonymity bad-proxy-form

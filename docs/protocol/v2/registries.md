@@ -257,6 +257,8 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/release-cosign/2` | co-signature input prefix of a release manifest | objects.md §9 |
 | `echofog/relay2/rendezvous` | rendezvous ID of an unlisted node at a relay | services.md §6.3 |
 | `echofog/mailbox2/pow` | proof of work of a public-queue deposit | services.md §5.2 |
+| `echofog/link2/card-queue` | queue of the full form of a short link (HKDF info) | objects.md §10.4 |
+| `echofog/link2/card-auth` | key of that queue (HKDF info) | objects.md §10.4 |
 | `echofog/call2/unit` | hash prefix of a media unit in a batch authenticator | services.md §9.3 |
 | `echofog/call2/batch` | signature input prefix of a batch authenticator | services.md §9.3 |
 | `echofog/chat2/pqxdh` | HKDF info prefix of a PQXDH session key | services.md §4.0 |

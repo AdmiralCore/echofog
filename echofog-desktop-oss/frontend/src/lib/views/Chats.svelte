@@ -447,6 +447,12 @@
               {:else if !myLink}<p class="small muted">{$t('chats.linkWaiting')}</p>{/if}
               {#if $protocolKnown && !$isV2}<p class="small muted">{$t('chats.meOldProtocol')}</p>{/if}
               {#if $isV2 && v2Link}
+                {#if v2Link.fullLink}
+                  <button class="ghost small with-icon center" on:click={() => copyText('full', v2Link.fullLink)}><Icon name={copied === 'full' ? 'check' : 'link'} size={13} />{copied === 'full' ? $t('common.copied') : $t('chats.linkFull')}</button>
+                {/if}
+                {#if v2Link.shortPending}
+                  <span class="muted small">{$t('chats.linkShortLater')}</span>
+                {/if}
                 {#if newAsk}
                   <p class="small muted">{$t('chats.linkNewAsk')}</p>
                   <div class="row">

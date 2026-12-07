@@ -116,8 +116,32 @@ func (a *App) open(text string) (info LinkInfo, link string, node, device [32]by
 	return info, link, pv.Node, pv.Device, nil
 }
 
-// Preview reads a link offline: nothing is dialed.
+// expand is text with a short link in it fetched to its full form (objects.md §10.4); any other
+// text comes back as it is.
+func (a *App) expand(ctx context.Context, text string) (string, error) {
+	s, ok := a.cfg.Links.(linkShortener)
+	link, found := ExtractLink(text)
+	if !ok || !found {
+		return text, nil
+	}
+	if _, short := links.PreviewShort(link); !short {
+		return text, nil
+	}
+	return s.Expand(ctx, link)
+}
+
+// ExpandLink is text with a short link in it fetched to its full form; any other text comes back as it is.
+func (a *App) ExpandLink(ctx context.Context, text string) (string, error) {
+	return a.expand(ctx, text)
+}
+
+// Preview reads a link offline: nothing is dialed. A short link says only whose it is.
 func (a *App) Preview(text string) (LinkInfo, error) {
+	if link, ok := ExtractLink(text); ok {
+		if pv, short := links.PreviewShort(link); short {
+			return LinkInfo{Kind: pv.Kind.String(), Node: hex.EncodeToString(pv.Node[:])}, nil
+		}
+	}
 	info, _, _, _, err := a.open(text)
 	return info, err
 }
@@ -129,6 +153,10 @@ type linkIntroducer interface{ Introduce(link string) error }
 // link that does not open is refused before anything is dialed; the session that comes back must
 // be with the node and the device of the link.
 func (a *App) AddByLink(ctx context.Context, text string) (Contact, error) {
+	text, err := a.expand(ctx, text)
+	if err != nil {
+		return Contact{}, err
+	}
 	info, link, node, device, err := a.open(text)
 	if err != nil {
 		return Contact{}, err
@@ -458,7 +486,8 @@ func UserMessage(err error) string {
 		return "Слишком много передач: дождитесь завершения текущих"
 	case errors.Is(err, links.ErrNotLink), errors.Is(err, links.ErrOtherVersion), errors.Is(err, links.ErrMismatch),
 		errors.Is(err, links.ErrExpired), errors.Is(err, links.ErrRevoked), errors.Is(err, links.ErrUnreachable),
-		errors.Is(err, links.ErrClock), errors.Is(err, links.ErrNoContactLink), errors.Is(err, links.ErrNoInviter):
+		errors.Is(err, links.ErrClock), errors.Is(err, links.ErrNoContactLink), errors.Is(err, links.ErrNoInviter),
+		errors.Is(err, links.ErrNoCardReach):
 		return links.UserMessage(err)
 	default:
 		if sc, ok := Screen(err); ok {
