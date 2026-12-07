@@ -104,6 +104,7 @@ func (r *Runtime) Status() Status {
 	st.UDP = r.udpState()
 	st.SocketBuffers = sockbuf.Snapshot()
 	st.DirectSkipped = r.directSkipped()
+	st.AnchorsNotDiverse = r.anchorsShared.Load()
 	st.Profile.Roles = append([]Role(nil), st.Profile.Roles...)
 	table := r.table
 	r.mu.Unlock()
