@@ -7,6 +7,8 @@ package convlog
 import (
 	"bytes"
 	"crypto/ed25519"
+	"errors"
+	"maps"
 	"testing"
 	"time"
 
@@ -324,6 +326,8 @@ func takeovers(t *testing.T, x multi, rules testRules, c Conv, start []byte, n i
 	p := x.device(t, rules, 1)
 	ingest(t, p.log, c, start)
 	for i := 0; i < n; i++ {
+		at := time.Now().Add(-time.Duration(n-i) * 25 * time.Hour) // a takeover a day at most
+		p.log.now = func() time.Time { return at }
 		out = append(out, record(t, p, c, x.list(t, uint64(5+i), uint64(5+i), nil, p)))
 	}
 	return out
@@ -373,6 +377,30 @@ func TestTakeoverNoticesAreBounded(t *testing.T) {
 				t.Error("the conversation was computed again")
 			}
 		})
+	}
+}
+
+// A second takeover within a day is not kept: its number stays free, and nothing is shown for it.
+func TestASecondTakeoverWithinADayIsNotKept(t *testing.T) {
+	owner, x := newAccount(t), newMulti(t)
+	rules := testRules{founder: owner.id}
+	c := Group("twice")
+	lo := groupReplica(t, owner, rules)
+	start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+	one, two := x.device(t, rules, 1), x.device(t, rules, 2)
+	ingest(t, one.log, c, start)
+	ingest(t, two.log, c, start)
+	first := record(t, one, c, x.list(t, 5, 5, nil, one))
+	second := record(t, two, c, x.list(t, 6, 6, []dev{one}, two))
+	l := groupReplica(t, newAccount(t), rules)
+	ingest(t, l, c, start, first)
+	before, _ := l.Meta(c)
+	if _, _, err := l.Ingest(c, second); !errors.Is(err, ErrQuota) {
+		t.Fatalf("the second takeover: %v", err)
+	}
+	after, _ := l.Meta(c)
+	if notices(t, l, c) != 1 || !maps.Equal(before.VV, after.VV) {
+		t.Fatalf("notices %d, %v -> %v", notices(t, l, c), before.VV, after.VV)
 	}
 }
 

@@ -192,7 +192,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 		if c.Kind != KindGroup || se.e.Kind != KindDevices {
 			continue
 		}
-		if r, err := readRecord(se.e); err == nil && l.recordAllowed(c, bc, se.e, r.at) {
+		if r, err := readRecord(se.e); err == nil && l.recordAllowed(c, bc, se.e, r) && l.membersOf(bc).follows(r) {
 			l.membersOf(bc).addRecord(r)
 		}
 	}

@@ -1679,7 +1679,10 @@ writes in lane 0 and carries neither.
 `echofog/devices/2` object, and `seen` (2), the heads of the author's chains over all lanes, at most 64.
 A copy takes it only if the list is signed by the event's author and `device_sig` verifies under the key
 of the list's primary device, listed with the event's lane. Its author must be a member where it stands (one
-of a banned or removed account has no effect); it needs no other right and no timeout stops it. A copy keeps
+of a banned or removed account has no effect); it needs no other right and no timeout stops it. Its list must be
+one that may follow the list of the author's record before it (objects.md §6: the chain of the primary device, no
+removed device listed again). A takeover whose date is within 24 hours of another takeover of the same account
+in the group is not stored (its number stays free). A copy keeps
 at most 32 records of one author in a conversation. It computes the conversation again for a record only when
 the record changes what counts of the events held, and for at most 4 such records of one author an hour (one
 past that is not stored and is asked for again). The primary device writes one into every

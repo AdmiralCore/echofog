@@ -59,6 +59,8 @@ type deviceRecord struct {
 	at      pos
 	author  types.PeerID
 	reset   uint64
+	dl      *objects.DeviceList
+	ts      int64
 	removed []string
 	listed  map[uint32]string // lane -> device key
 	seen    []chainHash
@@ -75,7 +77,7 @@ func readRecord(e *Event) (*deviceRecord, error) {
 	if err != nil || !bytes.Equal(dl.Account.Key(), e.Author) {
 		return nil, ErrBadBody
 	}
-	r := &deviceRecord{at: pos{e.Lamport, idOf(e).String()}, author: AuthorID(e), reset: dl.ResetSeq(),
+	r := &deviceRecord{at: pos{e.Lamport, idOf(e).String()}, author: AuthorID(e), reset: dl.ResetSeq(), dl: dl, ts: e.TsMs,
 		listed: map[uint32]string{}}
 	mark := markOf(e)
 	signed := false
@@ -234,9 +236,48 @@ func (l *Log) withHeads(c Conv, bc string, body []byte) ([]byte, error) {
 	return encodeBody(&b), nil
 }
 
+// follows reports whether the list of r may come after the lists of the records that stand before it, by the rules
+// of the device list (objects.md §6: the chain of the primary device, no removed device listed again).
+func (m *members) follows(r *deviceRecord) bool {
+	var prev *deviceRecord
+	gone := map[string]bool{}
+	for _, x := range m.records {
+		if x.author != r.author || !x.at.less(r.at) {
+			continue
+		}
+		for _, k := range x.removed {
+			gone[k] = true
+		}
+		if prev == nil || prev.at.less(x.at) {
+			prev = x
+		}
+	}
+	return prev == nil || bytes.Equal(prev.dl.Env.Raw, r.dl.Env.Raw) || r.dl.Follows(prev.dl, gone) == nil
+}
+
+// takeoverEvery is how far apart, by their dates, two takeovers of one account in one group are at least.
+const takeoverEvery = 24 * time.Hour
+
+func (m *members) takeoverTooSoon(r *deviceRecord) bool {
+	if r.reset == 0 {
+		return false
+	}
+	soon := false
+	for _, x := range m.records {
+		if x.author != r.author || x.reset == 0 {
+			continue
+		}
+		if x.reset == r.reset {
+			return false // the same takeover, told again
+		}
+		soon = soon || time.Duration(max(x.ts-r.ts, r.ts-x.ts))*time.Millisecond < takeoverEvery
+	}
+	return soon
+}
+
 // recordAllowed reports whether the author of a record is a member where it stands, and not cut off there.
-func (l *Log) recordAllowed(c Conv, bc string, e *Event, at pos) bool {
-	author := AuthorID(e)
+func (l *Log) recordAllowed(c Conv, bc string, e *Event, r *deviceRecord) bool {
+	author, at := r.author, r.at
 	if !l.rightsAt(c, bc, author, e.Author, at).Member {
 		return false
 	}
@@ -317,8 +358,11 @@ func (l *Log) applyDevices(t *txn, e *Event, idHex string, raw []byte, mode appl
 	if err != nil {
 		return err
 	}
-	if !l.recordAllowed(t.c, t.bc, e, r.at) {
+	if !l.recordAllowed(t.c, t.bc, e, r) {
 		return ErrNotParticipant // no member where it stands: it takes nothing, shows nothing and costs nothing
+	}
+	if !l.membersOf(t.bc).follows(r) {
+		return ErrForbidden // not by the primary device the account's earlier records lead to
 	}
 	m := l.membersOf(t.bc)
 	named, count := map[uint64]bool{}, 0 // the takeovers of the author that stand before this one
@@ -333,6 +377,9 @@ func (l *Log) applyDevices(t *txn, e *Event, idHex string, raw []byte, mode appl
 	if mode == modeNew {
 		if count >= maxDeviceRecords {
 			return ErrQuota
+		}
+		if m.takeoverTooSoon(r) {
+			return ErrQuota // not kept, and the version vector does not move
 		}
 		m.addRecord(r)
 		if l.recordChanges(t.c, t.bc, r) {
