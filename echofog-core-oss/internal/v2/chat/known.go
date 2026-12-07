@@ -43,6 +43,11 @@ type BundleLink interface {
 	Bundle(ctx context.Context, device [32]byte) ([]byte, error)
 }
 
+// SessionBundleLink is a BundleLink that can also ask over a session there already is, and calls nobody.
+type SessionBundleLink interface {
+	BundleOpen(ctx context.Context, device [32]byte) ([]byte, error)
+}
+
 // ErrNotAsked is a BUNDLE_GET that was never sent: no stream to the device could be opened.
 var ErrNotAsked = errors.New("chat: the device was not asked")
 
@@ -467,13 +472,20 @@ func (d *KnownDir) touch(account [32]byte) {
 	d.mu.Unlock()
 }
 
-// fetch is step 2: one BUNDLE_GET to the device, only where a direct connection may be opened, at most once per device
-// per bundlePause. The answer is verified and kept by the rules of §4; nil when there is none.
+// fetch is step 2: one BUNDLE_GET to the device, over a new connection only where a direct one may be opened, else
+// only over a session there is (it shows the device nothing new), at most once per device per bundlePause. The answer is verified and kept by the rules of §4; nil when there is none.
 func (d *KnownDir) fetch(ctx context.Context, account, dev [32]byte, dl *objects.DeviceList, now time.Time) *objects.Prekeys {
-	if d.cfg.Link == nil || d.cfg.Direct == nil || !d.cfg.Direct() {
+	if d.cfg.Link == nil {
 		return nil
 	}
-	if !(d.cfg.Live != nil && d.cfg.Live(dev)) && d.cfg.Book.Latest(dev) == nil {
+	ask, live := d.cfg.Link.Bundle, d.cfg.Live != nil && d.cfg.Live(dev)
+	if d.cfg.Direct == nil || !d.cfg.Direct() {
+		over, ok := d.cfg.Link.(SessionBundleLink)
+		if !ok || !live {
+			return nil
+		}
+		ask = over.BundleOpen
+	} else if !live && d.cfg.Book.Latest(dev) == nil {
 		return nil // nothing to reach the device by
 	}
 	d.mu.Lock()
@@ -492,7 +504,7 @@ func (d *KnownDir) fetch(ctx context.Context, account, dev [32]byte, dl *objects
 	a.asked[dev] = now
 	d.mu.Unlock()
 
-	raw, err := d.cfg.Link.Bundle(ctx, dev)
+	raw, err := ask(ctx, dev)
 	if err != nil {
 		if errors.Is(err, ErrNotAsked) {
 			// The request never reached the device: no pause. How often it is tried again is for
@@ -717,7 +729,19 @@ func (d *KnownDir) evictLocked(keep [32]byte) [][32]byte {
 
 // Bundle is one BUNDLE_GET to a device over a chat/2 stream: the answer is a prekeys/2 object (not verified here).
 func (l *StreamLink) Bundle(ctx context.Context, device [32]byte) ([]byte, error) {
-	st, err := l.Open(ctx, device)
+	return l.bundle(ctx, l.Open, device)
+}
+
+// BundleOpen is Bundle over a session there already is (SessionBundleLink).
+func (l *StreamLink) BundleOpen(ctx context.Context, device [32]byte) ([]byte, error) {
+	if l.OpenExisting == nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotAsked, ErrNotConnected)
+	}
+	return l.bundle(ctx, l.OpenExisting, device)
+}
+
+func (l *StreamLink) bundle(ctx context.Context, open func(context.Context, [32]byte) (Stream, error), device [32]byte) ([]byte, error) {
+	st, err := open(ctx, device)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNotAsked, err)
 	}

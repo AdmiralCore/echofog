@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/retry"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -184,6 +185,8 @@ type ReceiverConfig struct {
 	Announce func(QueueRef)
 	// Limited says the node is in background=limited mode: no long-poll.
 	Limited func() bool
+	// Standby says the node is a phone with the screen off: the long poll waits as long as an anchor holds one.
+	Standby func() bool
 	// Wait is the long-poll time; zero means 30 s.
 	Wait time.Duration
 }
@@ -710,6 +713,8 @@ func (r *Receiver) wait() time.Duration {
 	switch w := r.cfg.Wait; {
 	case r.limited():
 		return 0
+	case r.cfg.Standby != nil && r.cfg.Standby():
+		return MaxStandbyWait - 5*time.Second // under the time an anchor holds a poll
 	case w == 0:
 		return MaxManyWait
 	default:
@@ -1021,6 +1026,11 @@ func (r *Receiver) poll(ctx context.Context, anchor [32]byte) {
 		case <-r.cfg.After(d):
 		case <-woke:
 			attempt = 0
+			// the first try after a wake is not made at the instant every other node makes it
+			select {
+			case <-ctx.Done():
+			case <-r.cfg.After(retry.Spread(retry.ReturnSpread)):
+			}
 		}
 	}
 	for ctx.Err() == nil {

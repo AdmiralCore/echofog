@@ -272,3 +272,52 @@ func TestMalformedAndUnknownFrames(t *testing.T) {
 		}
 	}
 }
+
+// plainBundler counts the bundles with and without a one-time prekey.
+type plainBundler struct {
+	mu          sync.Mutex
+	full, plain int
+}
+
+func (b *plainBundler) Bundle() ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.full++
+	return []byte("with-opk"), nil
+}
+
+func (b *plainBundler) BundlePlain() ([]byte, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.plain++
+	return []byte("without-opk"), nil
+}
+
+// A network unit that keeps asking, under ever new sessions, gets only BundleOPKPerHour one-time prekeys an
+// hour; the rest of its requests are answered without one, not refused (PREKEY-EXHAUST-1).
+func TestBundleGetLimitsOneTimePrekeysPerUnitPerHour(t *testing.T) {
+	t.Parallel()
+	b, c := &plainBundler{}, &clock{t: time.Unix(1_800_000_000, 0)}
+	srv := New(Config{Bundles: b, Now: c.Now})
+	served := 0
+	for i := 0; i < 100; i++ { // a hundred sessions of one /24, thirty seconds apart: about 120 in an hour
+		p := Peer{SID: [16]byte{byte(i + 1)}, Path: mux.PathDirect, Remote: netip.MustParseAddrPort("198.51.100.7:4430")}
+		st, stop := run(t, srv, p)
+		st.in <- get(t, 1)
+		wait(t, st, 1)
+		served += len(st.frames())
+		stop()
+		c.Add(30 * time.Second)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if served != 100 {
+		t.Fatalf("%d of 100 requests answered, want all (a bundle without a one-time prekey, not a refusal)", served)
+	}
+	if b.full > BundleOPKPerHour+BundleOPKPerHour/2 { // the window slides: a little over one hour's worth
+		t.Fatalf("%d bundles with a one-time prekey in about 50 minutes, want at most %d", b.full, BundleOPKPerHour)
+	}
+	if b.plain == 0 {
+		t.Fatal("no bundle without a one-time prekey was made")
+	}
+}

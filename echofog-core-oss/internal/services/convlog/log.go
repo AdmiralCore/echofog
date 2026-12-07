@@ -100,6 +100,7 @@ type Log struct {
 	// upgraded notes the conversations already checked for views of an older build
 	upgraded map[string]bool
 	healed   map[string]bool // conversations looked at for copies an older build kept (heal)
+	mended   sync.Map        // blinded conversation id -> looked over for damaged records (mend)
 	// dueAt is, by blinded conversation id, when the first event kept back for its date may count (Meta.FutureDue):
 	// a read looks here, so it costs nothing while nothing waits
 	dueAt sync.Map
@@ -322,6 +323,7 @@ func (l *Log) loadMeta(bc string, c Conv) *Meta {
 
 // Open makes sure the conversation exists (so it shows in the list before its first message).
 func (l *Log) Open(c Conv) error {
+	l.mend(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
@@ -331,6 +333,11 @@ func (l *Log) Open(c Conv) error {
 	raw, err := json.Marshal(newMeta(c))
 	if err != nil {
 		return err
+	}
+	if e, ok := l.whoEntry(c, bc); ok {
+		if err := l.st.Set(e.Key, e.Value); err != nil {
+			return err
+		}
 	}
 	return l.st.Set(metaKey(bc), raw)
 }
@@ -399,6 +406,9 @@ func (t *txn) commit(marker []byte, id string) error {
 		return err
 	}
 	sets = append(sets, storage.Entry{Key: metaKey(t.bc), Value: meta})
+	if e, ok := t.l.whoEntry(t.c, t.bc); ok {
+		sets = append(sets, e)
+	}
 	return storage.WriteBatch(t.l.st, sets, t.dels)
 }
 
@@ -450,12 +460,31 @@ func (t *txn) strip(k []byte) {
 }
 
 func (t *txn) stripEdits(v *View) {
-	for _, r := range v.EditRefs {
+	for _, r := range v.EditRefs { // views written before the edits were thinned out
 		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S))
 	}
 	for k, r := range v.Edits {
+		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S)) // every author's newest: the older ones are tombstones already
 		r.Text = ""
 		v.Edits[k] = r
+	}
+}
+
+// supersede keeps one body per (author, subject): a register that replaces cur (the author's earlier one)
+// takes the body of that event away (a tombstone: header and body hash stay, so the chain and the signature still
+// check); one that loses to cur is stored as a tombstone itself. The verdict is not touched, only what is stored.
+func (t *txn) supersede(had bool, cur, r Reg, e *Event, store *[]byte) {
+	if !had {
+		return
+	}
+	if r.after(cur) {
+		t.strip(eventKey(t.bc, t.l.ba(cur.A), cur.S))
+		return
+	}
+	if !Stripped(e) {
+		if out, err := Encode(Strip(e)); err == nil {
+			*store = out
+		}
 	}
 }
 
@@ -557,12 +586,12 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			if !rights.React {
 				return ErrForbidden
 			}
-			err = t.applyReact(e, author)
+			err = t.applyReact(e, author, &store)
 		case KindPollVote:
 			if !rights.Send {
 				return ErrForbidden
 			}
-			err = t.applyPollVote(e, author)
+			err = t.applyPollVote(e, author, &store)
 		case KindPollClose:
 			if !rights.Send {
 				return ErrForbidden
@@ -939,9 +968,14 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 		return ErrForbidden
 	}
 	if Stripped(e) {
+		t.noteBare(e, author)
 		return nil // it says nothing: an edit of a deleted message, or one whose full copy is to come
 	}
-	v.applyEdit(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}, evRef{A: author, S: e.Seq})
+	cur, had := v.Edits[author]
+	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}
+	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e, author)
+	v.applyEdit(nr, evRef{A: author, S: e.Seq})
 	if del, _ := v.deleted(); del {
 		if !Stripped(e) && t.erasable(target, v) {
 			if out, err := Encode(Strip(e)); err == nil {
@@ -972,6 +1006,10 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 		mod = true
 	}
 	v.applyDelete(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Mod: mod})
+	delete(t.meta.Bare, bareKey(author, KindEdit, target))
+	if del, _ := v.deleted(); del {
+		t.confirmDeleted(target)
+	}
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
 		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 		v.Withheld = false
@@ -989,7 +1027,11 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	return nil
 }
 
-func (t *txn) applyReact(e *Event, author string) error {
+func (t *txn) applyReact(e *Event, author string, store *[]byte) error {
+	if Stripped(e) {
+		t.noteBare(e, author)
+		return nil // a tombstone of a reaction its author has replaced
+	}
 	var body ReactBody
 	if err := proto.Unmarshal(e.Body, &body); err != nil || !validEmoji(body.Emoji) {
 		return ErrBadBody
@@ -999,7 +1041,11 @@ func (t *txn) applyReact(e *Event, author string) error {
 	if _, ok := v.Reacts[body.Emoji]; !ok && len(v.Reacts) >= maxEmojiPerMessage {
 		return ErrForbidden
 	}
-	v.applyReact(body.Emoji, Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: body.On})
+	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: body.On}
+	cur, had := v.Reacts[body.Emoji][author]
+	t.supersede(had, cur, nr, e, store)
+	t.confirmBare(e, author)
+	v.applyReact(body.Emoji, nr)
 	t.touch(target)
 	return nil
 }
@@ -1168,7 +1214,7 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 	if (e.Kind == KindReach || e.Kind == KindMemberKeys) && !Stripped(e) && len(e.Body) != 0 {
 		return l.upgradeRecord(c, bc, e, raw)
 	}
-	if (e.Kind != KindMsg && e.Kind != KindEdit) || Stripped(e) {
+	if (e.Kind != KindMsg && e.Kind != KindEdit && e.Kind != KindPollVote && e.Kind != KindReact) || Stripped(e) {
 		return nil
 	}
 	key, ok := l.strippedAt(bc, e, id)
@@ -1176,7 +1222,7 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 		return nil
 	}
 	target := id.String()
-	if e.Kind == KindEdit {
+	if e.Kind != KindMsg {
 		target = hexRef(e.Target)
 	}
 	meta := l.loadMeta(bc, c)
@@ -1524,23 +1570,33 @@ func (l *Log) page(bc, conv string, prefix []byte, cursor string, limit int) ([]
 	return out, next, nil
 }
 
+// pageOf is page under the lock of the views. A damaged record met on the way is put right and the page read again.
+func (l *Log) pageOf(c Conv, prefix []byte, cursor string, limit int) ([]Message, string, error) {
+	read := func() ([]Message, string, error) {
+		l.views.RLock()
+		defer l.views.RUnlock()
+		return l.page(l.bc(c.ID), c.ID.String(), prefix, cursor, limit)
+	}
+	seen := l.damageSeen()
+	msgs, next, err := read()
+	if l.damageSeen() != seen {
+		l.mend(c)
+		msgs, next, err = read()
+	}
+	return msgs, next, err
+}
+
 // History returns a page of a conversation, newest message first; pass the returned cursor to
 // get the page before it ("" when there is none). Thread messages are not in it (see Thread).
 func (l *Log) History(c Conv, cursor string, limit int) ([]Message, string, error) {
 	l.releaseDue(c)
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), orderPrefix(bc), cursor, limit)
+	return l.pageOf(c, orderPrefix(l.bc(c.ID)), cursor, limit)
 }
 
 // Thread returns a page of the thread under root, oldest first.
 func (l *Log) Thread(c Conv, root EventID, cursor string, limit int) ([]Message, string, error) {
 	l.releaseDue(c)
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), threadPrefix(bc, root.String()), cursor, limit)
+	return l.pageOf(c, threadPrefix(l.bc(c.ID), root.String()), cursor, limit)
 }
 
 // Pins returns the pinned messages, most recently pinned first.
@@ -1588,11 +1644,21 @@ func (l *Log) Conversations() ([]Meta, error) {
 	if err != nil {
 		return nil, err
 	}
+	if st, ok := l.st.(storage.Salvager); ok {
+		// the read above has met any damaged one
+		if unclean, seen := st.Damage(); unclean || seen > 0 {
+			l.mendList()
+			if entries, err = l.st.FindValues([]byte(pfxMeta), 0); err != nil {
+				return nil, err
+			}
+		}
+	}
 	out := make([]Meta, 0, len(entries))
 	for _, e := range entries {
 		var m Meta
 		if json.Unmarshal(e.Value, &m) == nil {
 			out = append(out, m)
+			l.noteWho(m)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -1666,7 +1732,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1678,6 +1744,7 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	_ = l.st.Delete(soundKey(bc))
+	_ = l.st.Delete(whoKey(bc))
 	_ = l.st.Delete(groupMetaKey(bc))
 	_ = l.st.Delete(groupLookKey(bc))
 	delete(l.upgraded, bc)
@@ -1775,6 +1842,7 @@ func (l *Log) Kept(c Conv) int {
 
 // releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
 func (l *Log) releaseDue(c Conv) {
+	l.mend(c)
 	l.eraseDue(c)
 	v, ok := l.dueAt.Load(l.bc(c.ID))
 	if !ok || l.now().UnixMilli() < v.(int64) {

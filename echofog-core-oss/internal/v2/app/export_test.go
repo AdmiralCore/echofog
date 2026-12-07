@@ -51,3 +51,13 @@ func SetBanAnswerWait(t testing.TB, d time.Duration) {
 func PublishMailAlone(a *App, group string) {
 	a.publishMail(context.Background(), mailRT{}, convlog.Group(group), a.cfg.Groups.cfg.Pub)
 }
+
+// CheckDisk is one look of the disk watch.
+func (a *App) CheckDisk() { a.checkDisk() }
+
+// DiskRepeatNow makes the last disk warning old enough to be said again.
+func (a *App) DiskRepeatNow() {
+	a.disk.mu.Lock()
+	defer a.disk.mu.Unlock()
+	a.disk.told = time.Time{}
+}

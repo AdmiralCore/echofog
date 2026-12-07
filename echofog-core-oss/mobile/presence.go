@@ -72,5 +72,5 @@ func (i *instance) watchPresence() (stop func()) {
 func (i *instance) inFront() bool {
 	i.stateMu.Lock()
 	defer i.stateMu.Unlock()
-	return i.wanted != node.BackgroundLimited && i.wanted != node.BackgroundSuspended
+	return i.wanted != node.BackgroundLimited && i.wanted != node.BackgroundStandby && i.wanted != node.BackgroundSuspended
 }

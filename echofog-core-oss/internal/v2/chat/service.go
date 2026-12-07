@@ -174,6 +174,8 @@ type Stats struct {
 type Service struct {
 	cfg ServiceConfig
 
+	journal journalMemory // storm.go
+
 	// the letters to and from the members of spaces (member.go)
 	memberKeys sync.Mutex
 	members    atomic.Pointer[memberSide]
@@ -258,6 +260,7 @@ type resolveEntry struct {
 
 // item is one outgoing message in the outbox.
 type item struct {
+	returned  int64    // the Next a return of the network gave it (storm.go)
 	Carry     bool     `json:"carry,omitempty"` // it carries our introduction
 	Told      []byte   `json:"told,omitempty"`  // the version of our card in its envelope
 	ID        [16]byte `json:"id"`
@@ -343,15 +346,8 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 		unauth: map[[32]byte][]failure{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
 	var after []byte
 	for {
-		var (
-			page []store.Entry
-			err  error
-		)
-		if after == nil {
-			page, err = cfg.Store.Scan([]byte(outPrefix), store.MaxScanLimit)
-		} else {
-			page, err = cfg.Store.ScanFrom([]byte(outPrefix), after, store.MaxScanLimit)
-		}
+		// a damaged record costs its message, not the start of the chat
+		page, next, err := store.ScanReadable(cfg.Store, []byte(outPrefix), after, store.MaxScanLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -371,10 +367,10 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 				s.addLocked(&it)
 			}
 		}
-		if len(page) < store.MaxScanLimit {
+		if next == nil {
 			break
 		}
-		after = page[len(page)-1].Key
+		after = next
 	}
 	if err := s.loadSeen(); err != nil {
 		return nil, err
@@ -506,20 +502,29 @@ func (s *Service) RetryNow(to *[32]byte) {
 	s.ways++
 	close(s.wayc)
 	s.wayc = make(chan struct{})
-	var due [][32]byte
+	var waiting []*item
 	for _, it := range s.items {
 		if to != nil && it.To != *to {
 			continue
 		}
 		switch it.State {
 		case StateWaiting:
-			it.Next, it.Attempts = now, 0
-			due = append(due, it.To)
+			it.Attempts = 0
+			waiting = append(waiting, it)
 		case StateMailbox:
 			// went to the mailbox for want of a way: with one now its call is not waited for
+			waiting = append(waiting, it)
+		}
+	}
+	var due [][32]byte
+	if to != nil {
+		// a way to one account: what waits for it goes now
+		for _, it := range waiting {
 			it.Next = now
 			due = append(due, it.To)
 		}
+	} else {
+		due = s.spreadLocked(waiting, now)
 	}
 	s.mu.Unlock()
 	for _, acct := range due {
@@ -580,6 +585,11 @@ func (s *Service) retry(it *item, st State) {
 	it.Attempts++
 	s.mu.Unlock()
 	pause := backoff(n)
+	s.mu.Lock()
+	if n >= unknownAfter && it.Why == whyNotFound {
+		pause = unknownEvery // nobody knows the account: it is looked up ever more rarely
+	}
+	s.mu.Unlock()
 	if !s.cfg.NoJitter {
 		pause = time.Duration(float64(pause) * (0.8 + 0.4*mrand.Float64())) // +-20 % (AD13)
 	}

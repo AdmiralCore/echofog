@@ -153,7 +153,7 @@ func (a *App) startTroubleWatch() {
 		tk := time.NewTicker(troubleEvery)
 		defer tk.Stop()
 		prev := time.Now()
-		for {
+		for ticks := 0; ; ticks++ {
 			select {
 			case <-ctx.Done():
 				return
@@ -173,6 +173,9 @@ func (a *App) startTroubleWatch() {
 				live = len(rt.Status().Sessions)
 			}
 			a.dg.sample(a.nowT(), jump > wallJump || late, net, live)
+			if ticks%5 == 0 {
+				a.checkDisk()
+			}
 		}
 	}()
 }

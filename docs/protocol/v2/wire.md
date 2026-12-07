@@ -253,9 +253,14 @@ A datagram that does not belong to an established flow (§2.6) is treated as a c
    and compare `sel` in constant time. No match: drop. All-zero `z`: drop.
 3. Open `box` with `k_init`; failure: drop.
 4. `|ts − now| > 300 s`: drop.
-5. Replay cache keyed by `sel`, kept for 900 s: a hit is dropped. The cache SHOULD be persisted across
-   restarts (a Bloom filter flushed at least every `uniform(8, 12)` s), so a restart does not reopen a
-   replay window.
+5. Replay cache keyed by `sel`, kept for 900 s: a hit is dropped. The cache is **one for every listener
+   that takes Inits for the masking key** (all addresses of a node): the responder's keys of a flow come
+   from the Init and the masking key alone, so an Init taken twice could seal two different packets under
+   one key and nonce (the random start of §2.6 only makes that unlikely). The cache SHOULD be persisted across restarts (a
+   Bloom filter flushed at least every `uniform(8, 12)` s). A responder that keeps its masking key across
+   restarts also drops an Init whose `ts` is earlier than the moment its cache came into being in this
+   process: what was taken just before a restart may be missing from the stored copy. (An initiator whose
+   clock is behind by `d` seconds is refused for the first `d` seconds after the responder starts.)
 6. **Flow choice.** The flow key is the source IP:port. If no flow exists for it, create one with this
    Init's keys (a *pending* flow). If a pending flow exists for it (an earlier Init within the last
    10 s, no data packet received yet), this Init is a *sibling*: its `inner` is delivered to the same
@@ -292,8 +297,9 @@ pn        = u32(n mod 2^32) XOR mask
 
 This is QUIC's header protection (RFC 9001 §5.4.4) applied to a 4-byte packet number.
 
-- `dir` is `i2r` or `r2i`; `n` is the packet number of that direction, starting at 0 and increasing by
-  one per packet (the Init does not count). A sender MUST NOT send with `n ≥ 2^62`.
+- `dir` is `i2r` or `r2i`; `n` is the packet number of that direction, increasing by one per packet (the
+  Init does not count). The initiator starts at 0. The responder starts each flow at a number drawn at
+  random from `[0, 2^31)`; the initiator accepts any of them. A sender MUST NOT send with `n ≥ 2^62`.
 - The receiver unmasks `pn` and reconstructs the full `n` as in RFC 9000 Appendix A.3 with 32-bit
   encoding: `expected_pn = largest_pn + 1`, where `largest_pn` is the highest packet number authenticated
   so far in this direction, and `n` is the value congruent to `pn` modulo 2^32 in the window
@@ -523,7 +529,7 @@ Rules for every inner TLS:
   negotiated group and refuses a classical group on a path that is not in sealed mode;
 - TLS and QUIC early data (0-RTT) MUST NOT be used. 0-RTT exists at L1 instead
   ([handshake.md](handshake.md) §10);
-- QUIC transport parameters (noise3): idle timeout 60 s, `max_udp_payload_size` reduced by the L0
+- QUIC transport parameters (noise3): idle timeout 5 min (longer than the silence of a path in standby, §7.4), `max_udp_payload_size` reduced by the L0
   overhead plus the profile's maximum padding, datagrams enabled, at most 256 bidirectional and
   **64 unidirectional** streams. The 64 is the Chrome value: a limit of 0 would be a visible
   difference from the browser's transport parameters. QUIC's own keepalive is off; L2 PING is used
@@ -701,6 +707,20 @@ first drops every session with that device, for the same local identity, that ha
 then applies the rule to what is left. A session with a path is never dropped this way. Nothing on
 the wire changes (session-redial.md).
 
+### 7.4 STANDBY
+
+A side that goes to the background (a phone with the screen off) says so on the control stream of every path: STANDBY
+(`0x15`, IGNORABLE), payload `u16` big-endian seconds — the longest gap between its PINGs, 25 to 120; 0 means back in
+front. It is sent again on a path added later.
+
+The side that hears it, while it holds: sends no keepalive PING, no probe PING for data it sent and no idle padding;
+does not take silence for a failing path; abandons a path only after 2.5 gaps without authenticated traffic (and never
+sooner than the usual path-dead time). PONG answers go as always; the media of a call keeps its call timers.
+
+The side in standby starts its PING gap at 25 s and grows it by half after each answered PING up to 105 s; an
+unanswered one steps back. It counts the gap from what it last heard, and abandons a path whose PING brought nothing two
+gaps after that and no later than 120 s. It reads its mailbox queues with FETCH_MANY `wait` up to 120 s (services.md 5.1).
+
 ## 8. Paths
 
 A **session** ([handshake.md](handshake.md) §9) is identified by its 16-byte session ID `sid` and
@@ -771,6 +791,12 @@ PATH_BIND_OK  payload = path_id(varint)
   for 5 s (half of the 10 s above) sends a **probe PING** on that path at once, whatever its idle
   timer says; the PONG deadline above then decides. Without the probe, a one-way sender would
   mark a healthy path as failing. A node that has no data outstanding sends no probe.
+- **A call through a relay.** A relay that hangs closes nothing. While datagrams go on the active
+  path and it is a relay path, the probe PING is sent after 1 s of silence, and a second one 0.4 s
+  later if nothing has come. Here one late PONG does not make the path failing: it takes two PINGs in
+  a row without an answer (the first past the deadline above, the second past half of it), and
+  anything that comes on the path after a PING was sent takes that PING out of the count. The
+  10 s rule above stays. Nothing changes on the wire.
 - Resuming a stream across paths (the successor of v1 TCP rotation against flow-freezing) is a later
   feature, `stream-resume` (reserved, [registries.md](registries.md) §5).
 
@@ -858,7 +884,8 @@ not even when every other path is gone.
   finish their proofs at different times.
 - **Afterwards.** While a relay path stands beside it, such a path is asked after 1.5 s of silence
   with data outstanding (after 0.5 s while a call goes on it). If it becomes failing and another
-  path takes over, it has to be proven again.
+  path takes over, it has to be proven again. The fast check is not only for such
+  paths: a call on a relay path has its own (§8.3, "A call through a relay").
 
 ### 8.7 DGRAM_ATTACH (feature `relay-datagram`)
 
@@ -963,6 +990,10 @@ through unchanged. A profile that is not built in (explicit `buckets`/`pad`) kee
 | mux stream data per frame | ≤ 16384 |
 | mux windows | 256 KiB per stream, 4 MiB per connection |
 | streams per session per side | 256 bidirectional, 64 incoming unidirectional (QUIC only: the limit a side grants its peer) |
+| bytes waiting to be written (local; the peer grants the windows, so they bound nothing of ours) | 4 MiB per connection, 1 MiB per stream |
+| a write that takes nothing (local) | 2 min since it last got on (steps of at most 128 KiB): the stream is reset with `timeout`; a carrier or control stream is closed |
+| a stream the peer opened that says nothing after OPEN (local) | 30 s |
+| a dht, pex or mailbox stream with no request (local; a mailbox stream with one being answered is not idle) | 5 min |
 | idle keepalive / path dead | `uniform(12, 24)` s / 60 s |
 | sealed replay protection | ordered records: strictly growing `n` per pipe; datagrams: window of 4096 per direction per session |
 | standby paths | ≤ 2 per session; keepalive like the active path; dead after 60 s |

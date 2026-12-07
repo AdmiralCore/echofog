@@ -178,6 +178,8 @@ type ConversationDTO struct {
 	// Upgraded: the chat runs on the log, so replies, threads, edits, deletes, reactions and pins
 	// work. A group runs on it once every member's app does; until then only plain messages.
 	Upgraded bool `json:"upgraded"`
+	// Restoring: the chat's record was damaged and it is still being computed again.
+	Restoring bool `json:"restoring,omitempty"`
 
 	// Kind is "direct", "group" or "channel"; Name is what the list shows (the contact's alias,
 	// the group's title).

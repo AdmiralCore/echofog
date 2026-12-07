@@ -18,6 +18,9 @@ import (
 // spaceMargin stays free on the disk besides the file being received (as in v1).
 const spaceMargin = 64 << 20
 
+// spaceEveryPuts is how many chunks go between two looks at the free space.
+const spaceEveryPuts = 16
+
 const (
 	leafLen   = 32
 	bitsMagic = "EFB1"
@@ -39,6 +42,8 @@ const (
 type FileStore struct {
 	mu       sync.Mutex
 	dir      string
+	free     func(dir string) (uint64, error)
+	puts     int // chunks written since it was opened
 	offer    Offer
 	n        int
 	part     *os.File
@@ -64,7 +69,7 @@ func OpenFileStore(dir string, offer Offer, free func(dir string) (uint64, error
 	}
 	id := hex.EncodeToString(offer.FID[:])
 	s := &FileStore{dir: dir, offer: offer, n: offer.Chunks(),
-		partPath: filepath.Join(dir, id+".part"), bitsPath: filepath.Join(dir, id+".bits"), leafPath: filepath.Join(dir, id+".leaves")}
+		partPath: filepath.Join(dir, partName(offer)), bitsPath: filepath.Join(dir, id+".bits"), leafPath: filepath.Join(dir, id+".leaves")}
 	s.bits = make([]byte, (s.n+7)/8)
 	trusted := s.loadResume()
 	missing := int64(0)
@@ -76,6 +81,7 @@ func OpenFileStore(dir string, offer Offer, free func(dir string) (uint64, error
 	if free == nil {
 		free = filexfer.FreeSpace
 	}
+	s.free = free
 	avail, err := free(dir)
 	if err != nil {
 		return nil, fmt.Errorf("files: free space: %w", err)
@@ -118,6 +124,9 @@ func OpenFileStore(dir string, offer Offer, free func(dir string) (uint64, error
 	s.part, s.leaves = f, lf
 	return s, nil
 }
+
+// partName is the name of the file a download of offer is written into.
+func partName(offer Offer) string { return hex.EncodeToString(offer.FID[:]) + ".part" }
 
 // loadResume reads the bitmap and checks it against the files and the offer. It fills s.bits and
 // s.have with the chunks that are still good and reports whether any of the earlier download is
@@ -220,13 +229,20 @@ func (s *FileStore) Put(i int, data []byte) error {
 	if s.bit(i) {
 		return nil
 	}
+	// the room is looked at as the file grows, not only before it starts: other things fill a disk too
+	if s.puts%spaceEveryPuts == 0 {
+		if n, err := s.free(s.dir); err == nil && n < uint64(len(data))+spaceMargin {
+			return ErrDisk
+		}
+	}
 	if _, err := s.part.WriteAt(data, int64(i)*ChunkSize); err != nil {
-		return err
+		return asDisk(err)
 	}
 	leaf := filexfer.LeafHash(data)
 	if _, err := s.leaves.WriteAt(leaf[:], int64(i)*leafLen); err != nil {
-		return err
+		return asDisk(err)
 	}
+	s.puts++
 	s.bits[i>>3] |= 1 << (uint(i) & 7)
 	s.have++
 	s.dirty = true

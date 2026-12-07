@@ -38,7 +38,9 @@ func TestWrapperCacheKeepsTheRepeatedWrapperWhenItEvicts(t *testing.T) {
 	r.b.mu.Unlock()
 	for filled+first <= maxWrapperBytes {
 		add(next)
-		next++
+		if next++; next > 1000+2*maxWrapperBytes/size {
+			t.Fatalf("the cache does not fill: %d bytes after %d signals", filled, next-1000) // never loop without end
+		}
 		r.b.mu.Lock()
 		filled = r.b.bytes
 		r.b.mu.Unlock()

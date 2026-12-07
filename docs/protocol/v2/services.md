@@ -260,6 +260,10 @@ At most one of `control`, `profile` and `call` is set. A plaintext that breaks a
 queue when the contact's private queue answers "no such queue". The contact answers with an ordinary
 message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 
+**Ringing.** A called device rings for one call of an account at a time (a newer invitation of the same
+account turns the older ringing one into a missed call) and for 60 s at most: after that the call is missed
+and cannot be answered, whether or not a `CANCEL` arrived.
+
 ### 4.4 Rules
 
 - **Sender.** In this section a *sender* is an **authenticated** sender: either the authenticated
@@ -314,7 +318,8 @@ Timeouts: QUEUE_CREATE 10 s, DEPOSIT 10 s, FORWARD 20 s, FETCH and FETCH_MANY `w
 **30** s; a waiting request wakes on an item in any of its queues. `auth` of each queue is the FETCH
 signature of that queue (§5.2, op 1) with the request number of the frame. A frame is malformed with 0
 or more than 64 queues, the same queue twice, a queue ID that is not 16 bytes, no proof or one above
-128 bytes, a cursor above 16 bytes, or `wait` above 30.
+128 bytes, a cursor above 16 bytes, or `wait` above 120. A `wait` above 30 is for a reader in standby (wire.md 7.4):
+the server holds it for up to 120 s.
 
 **Unknown queues.** `repeated bytes unknown = 4` of ITEMS names every queue of the request that the
 relay does not serve: it does not exist, has ended, or its proof does not verify (one answer for all
@@ -880,6 +885,11 @@ outside the call see neither (P8).
   never read either.
 - `msg_id = 0` is invalid: a signal that carries it is dropped, not deduplicated. The receiver drops it before
   the signature check.
+- A signed (forwarded) signal whose `timestamp` is more than 10 minutes from the receiver's corrected clock is
+  dropped. Anybody on its way could keep it and send it again later, and the window of `msg_id` is 30 s. A join
+  is checked by the same width by its own rules.
+- Within that width a forwarded signal is taken once: the receiver keeps a hash of the signed body for as long as the
+  signal would be taken, in a bounded memory that gives up the oldest. A join played back is refused by the join rules.
 - A claim of the lead (`room_sync`, coordinator election, tree manifest, coordinator heartbeat) is taken only from
   a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
   room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move
@@ -1700,3 +1710,30 @@ card envelope as its owner signed it, at most 1536 bytes}`.
 
 **What this shows.** The question tells up to three members of the space that the sender is trying to
 reach someone whose anchor it is. They already hold the records that name the anchor.
+
+### 11.4 A log with many authors: ranges and buckets
+
+A `Want` names every author the asker holds, some 56 bytes each. A log whose authors take more than
+15 KiB of a `Want` (about 270) is **large** and is not asked for in one.
+
+- Fields: `HelloItem.buckets` (3) and `reply` (4); `Want.from` (3) and `to` (4); `Events.from` (4)
+  and `to` (5).
+- **Ranges.** `from <= author < to` by the bytes of the author id; an empty bound is none. A `Want`
+  with a range names, and is answered with, events of authors in it only; the pages of the answer
+  carry the same range, and the rest (`More`) is asked for within it. A `Want` is cut so that each
+  part is under 16 KiB, and the ranges of the parts together make the range asked.
+- **Buckets.** An author belongs to bucket `first byte >> 2` (64 buckets). `buckets` is 64 digests of
+  16 bytes in order: SHA-256 over the same fields as the digest of §10, for the authors of the bucket,
+  cut to 16 bytes; a bucket with no author is zeros. A large log puts `buckets` into its `Hello`.
+- **Unconfirmed tombstones** count as in a small log: the bucket of their author differs, and a ranged
+  `Want` asks that author from below the oldest of them. The rest of a paged answer is asked for from
+  what is held.
+- **Asking.** To learn what it lacks, a node with a large log sends its `Hello` with `reply` set
+  instead of a `Want`. The other side answers with its own `Hello` with `buckets` and without `reply`,
+  and, since the digests differ, with `Want`s for the buckets that differ. The asker does the same
+  with the buckets it got. A `Hello` sent in return never asks for another.
+- A `Hello` without `buckets` that differs: a node with a small log answers with its whole `Want`; a
+  node with a large one answers with its `Hello` with `reply` set.
+- An empty page in answer to a request that came by mail (nothing new) is not sent for a ranged
+  `Want`: the `Hello` before it has already answered.
+- Version 2 is not released: no build of it without these fields is in use.

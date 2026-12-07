@@ -59,7 +59,7 @@ for (const [file, what, shape] of GATES) {
 // E19-CALL-RING-UI-1: a voice call of two works on the phone; video, calls of groups and voice rooms do not yet.
 test('the phone offers a voice call of two', async () => {
   const { offers, NOT_ON_PHONE } = await import('../src/lib/platform.js');
-  assert.deepEqual(NOT_ON_PHONE.filter((n) => /call/i.test(n)), ['videoCall']);
+  assert.deepEqual(NOT_ON_PHONE.filter((n) => /call/i.test(n)), [], 'the camera of a call is the phone\'s too (PHONE-VIDEO-CALL-1)');
   globalThis.window = { __efandroid: {} };
   assert.equal(offers('calls'), true);
   delete globalThis.window;

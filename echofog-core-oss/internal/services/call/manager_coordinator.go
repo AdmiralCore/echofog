@@ -805,7 +805,8 @@ func (m *CallManager) memberTickLocked(room *ActiveRoomState, now time.Time) {
 		m.debugOnce("ping", "Coordinator quiet, probing it", "coordinator", calllog.Peer(room.Coordinator), "silent", silent.Round(time.Millisecond).String())
 		m.sendLocked(room, room.Coordinator, signaling.ActionPing, nil)
 	}
-	if room.everJoined && silent > coordWait {
+	// its signals may still be on their way over the new path: two pings get their time first
+	if room.everJoined && silent > coordWait && now.Sub(room.coordMoved) >= 2*pingInterval {
 		m.electLocked(room, now)
 	}
 	m.stageCoordinatorTickLocked(room, now)

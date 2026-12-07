@@ -107,8 +107,6 @@ type AttView struct {
 	Mime string `json:"mime,omitempty"`
 }
 
-const maxEditRefs = 64
-
 // deleted reports whether the message is gone for everyone: deleted by its author, or by a
 // moderator.
 func (v *View) deleted() (bool, string) {
@@ -144,9 +142,7 @@ func (v *View) applyEdit(r Reg, ref evRef) {
 	if cur, ok := v.Edits[r.A]; !ok || r.after(cur) {
 		v.Edits[r.A] = r
 	}
-	if len(v.EditRefs) < maxEditRefs {
-		v.EditRefs = append(v.EditRefs, ref)
-	}
+	_ = ref // the newest edit of each author is in Edits: that is what a deletion strips
 }
 
 func (v *View) applyDelete(r Reg) {

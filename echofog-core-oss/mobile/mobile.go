@@ -191,8 +191,12 @@ func (i *instance) start(ctx context.Context) error {
 	}
 	i.startCalls()
 	i.startKeeper()
+	i.store.Arm()
 	return nil
 }
+
+// freeSpace is how much room a disk has left; a test replaces it.
+var freeSpace = filexfer.FreeSpace
 
 // Stop stops the node and closes the store. It is safe to call when nothing runs. When it returns,
 // also after waiting for another Stop, the node is closed.
@@ -326,6 +330,9 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		Dir:      store.Path(cfg.DataDir),
 		Key:      inst.account.StorageKey(),
 		MemCapMB: prof.MemCapMB,
+		// phones run full: writes stop before badger would meet a disk with no room (armed once started)
+		FreeSpace: freeSpace,
+		ArmLater:  true,
 	}); err != nil {
 		return nil, fmt.Errorf("mobile: store: %w", err)
 	}
@@ -439,7 +446,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 		App: app.Config{
 			Store: i.store.Store("v2/app"), Mode: app.ModePublic, Version: version,
 			CallPeer: types.PeerID(i.device.ID()), FileDir: filepath.Join(cfg.DataDir, "files"),
-			FileFree: filexfer.FreeSpace, FileLimits: app.FileLimits{GroupOfferTTL: groupOfferTTL},
+			DiskDir: store.Path(cfg.DataDir), FileFree: freeSpace,
+			FileLimits: app.FileLimits{GroupOfferTTL: groupOfferTTL},
 			// the https form of space invitations: the build's join page (SPACE-WEBLINK-3)
 			JoinHost: objects.JoinPageOf(""),
 		},
@@ -464,7 +472,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) {
-			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer)})
+			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer),
+				show: a.NoticeShowText, who: authorName(a.Contacts, a.NodeOfPeer)})
 		}),
 		i.watchPresence(),
 	)

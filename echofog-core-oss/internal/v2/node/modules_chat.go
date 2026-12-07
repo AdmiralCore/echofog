@@ -26,6 +26,10 @@ import (
 // chat/2 live in the namespaces of internal/v2/chat/crypto.
 const ChatNamespace = "v2/chat/outbox"
 
+// mailboxLimited says whether the receiver drops its long poll: only in limited mode. Standby, the phone with
+// the screen off, keeps it: it is the one thing that wakes the radio there (a suspended node is told apart).
+func mailboxLimited(bg Background) bool { return bg == BackgroundLimited }
+
 // mailboxLimitedPoll is how often a node in background=limited mode looks at its queues.
 const mailboxLimitedPoll = 5 * time.Minute
 
@@ -50,7 +54,7 @@ func (r *Runtime) chatDirectory() chat.Directory {
 		kd, err := chat.NewKnownDir(chat.KnownDirConfig{
 			DHT:    chatDir{r},
 			Book:   r.cardBook,
-			Link:   &chat.StreamLink{Open: r.openChatStream},
+			Link:   r.chatLink(),
 			Live:   func(device [32]byte) bool { return r.liveMainSessionExcept(DeviceID(device), nil) != nil },
 			Direct: r.directChatAllowed,
 			PrekeysHash: func(device [32]byte) []byte {
@@ -256,9 +260,10 @@ func (r *Runtime) registerChat() {
 			Handling:    r.linkFetched,
 			Taken:       r.linkTaken(svc), // a used personal link ends (card.go)
 			Announce:    func(mailbox.QueueRef) { r.announceQueues() },
-			Limited:     func() bool { return r.Background() == BackgroundLimited },
+			Limited:     func() bool { return mailboxLimited(r.Background()) },
 			Suspended:   func() bool { return r.Background() == BackgroundSuspended },
 			Wait:        r.cfg.MailboxWait,
+			Standby:     func() bool { return r.Background() == BackgroundStandby },
 		})
 		if err != nil {
 			r.log.Warn("node: mailbox receiver", "err", err)

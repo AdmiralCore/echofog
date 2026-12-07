@@ -120,6 +120,10 @@ func (n *namespace) put(key, value []byte, ttl time.Duration) error {
 	}
 	defer n.store.mu.RUnlock()
 
+	if err := n.store.space.room(n.store.dir); err != nil {
+		return err
+	}
+
 	full := n.fullKey(key)
 	sealed, err := n.store.sealValue(full, value)
 	if err != nil {
@@ -176,11 +180,18 @@ func (n *namespace) ScanFrom(prefix, start []byte, limit int) ([]Entry, error) {
 }
 
 func (n *namespace) scan(prefix, start []byte, limit int) ([]Entry, error) {
+	entries, _, err := n.walk(prefix, start, limit, false)
+	return entries, err
+}
+
+// walk is a scan. With skip set a value that does not open is named in damaged and passed over (it counts against
+// limit); without it the scan fails.
+func (n *namespace) walk(prefix, start []byte, limit int, skip bool) (entries []Entry, damaged [][]byte, err error) {
 	if limit <= 0 || limit > MaxScanLimit {
-		return nil, fmt.Errorf("%w: %d", ErrBadLimit, limit)
+		return nil, nil, fmt.Errorf("%w: %d", ErrBadLimit, limit)
 	}
 	if !n.store.open() {
-		return nil, ErrClosed
+		return nil, nil, ErrClosed
 	}
 	defer n.store.mu.RUnlock()
 
@@ -195,8 +206,7 @@ func (n *namespace) scan(prefix, start []byte, limit int) ([]Entry, error) {
 		}
 	}
 
-	var entries []Entry
-	err := n.store.db.View(func(txn *badger.Txn) error {
+	err = n.store.db.View(func(txn *badger.Txn) error {
 		opts := badger.DefaultIteratorOptions
 		opts.PrefetchValues = false
 		it := txn.NewIterator(opts)
@@ -210,20 +220,24 @@ func (n *namespace) scan(prefix, start []byte, limit int) ([]Entry, error) {
 				return err
 			}
 			value, err := n.store.openValue(full, raw)
-			if err != nil {
+			switch {
+			case err == nil:
+				entries = append(entries, Entry{Key: full[len(n.prefix):], Value: value})
+			case skip:
+				damaged = append(damaged, full[len(n.prefix):])
+			default:
 				return err
 			}
-			entries = append(entries, Entry{Key: full[len(n.prefix):], Value: value})
-			if len(entries) == limit {
+			if len(entries)+len(damaged) == limit {
 				break
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return entries, nil
+	return entries, damaged, nil
 }
 
 // sealValue encrypts value under the full badger key, which is also its associated data.
@@ -240,10 +254,12 @@ func (s *Store) sealValue(key, value []byte) ([]byte, error) {
 func (s *Store) openValue(key, raw []byte) ([]byte, error) {
 	nonceSize := s.aead.NonceSize()
 	if len(raw) < nonceSize+s.aead.Overhead() {
+		s.damaged.Add(1)
 		return nil, ErrValueDamaged
 	}
 	value, err := s.aead.Open(nil, raw[:nonceSize], raw[nonceSize:], key)
 	if err != nil {
+		s.damaged.Add(1)
 		return nil, ErrValueDamaged
 	}
 	return value, nil
