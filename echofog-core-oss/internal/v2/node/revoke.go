@@ -1,11 +1,9 @@
 package node
 
-// Removing a lost device from the account (DEVICE-REVOKE-1). No wire object says "revoked": the main device signs the
-// list without the lost one. Two sides remember what the list alone does not tell:
-//   - the device that removed another keeps the removed keys, and signs over any later list that brings one back (a device
-//     that had not heard renews its older list with a higher number);
-//   - every device keeps the keys of the last list that held it: a newer list without it that still names one of those
-//     devices removed it. A list that shares none is a profile restored on an empty directory, and revokes nothing.
+// Removing a device from the account (DEVICE-REVOKE-1, 1047b). A device is removed only when a signed list says so:
+// its key is among the removed ones, or a reset came after it and left it out (objects.md §6). A list that merely lacks
+// a device is old, or of a signer that does not know it: the device waits and erases nothing. What was removed is kept
+// beside the list and carried into every list signed later, so that a signer that had not heard cannot take it back.
 
 import (
 	"bytes"
@@ -18,7 +16,6 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
-	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -29,6 +26,8 @@ var (
 	ErrRevokeSelf = errors.New("node: a device does not remove itself")
 	// ErrNoSuchDevice refuses to remove a device the list does not hold.
 	ErrNoSuchDevice = errors.New("node: no such device in the list")
+	// ErrTooManyRemoved refuses a removal the list has no room for: none is forgotten to make some.
+	ErrTooManyRemoved = errors.New("node: the list of removed devices is full")
 )
 
 // LinkedKey marks, in the store of PublishNamespace, a profile that is a copy made by a device link.
@@ -36,16 +35,16 @@ const LinkedKey = "linked"
 
 const (
 	membershipKey = "membership"
-	// maxRemoved bounds the removed keys that are remembered; the oldest go first.
-	maxRemoved = 64
+	maxRevoked    = 64 // objects.md §6
 )
 
 // membership is what this device remembers beside the device list, one record of PublishNamespace.
 type membership struct {
-	Seq     uint64   `json:"seq,omitempty"`     // the number of the last list that held this device
-	Listed  [][]byte `json:"listed,omitempty"`  // the keys of that list
-	Gone    bool     `json:"gone,omitempty"`    // this device was removed
-	Removed [][]byte `json:"removed,omitempty"` // the keys this device removed
+	First    uint64   `json:"first,omitempty"`    // the number of the first list this device was in
+	Survived uint64   `json:"survived,omitempty"` // the last reset a list that held this device carried
+	Gone     bool     `json:"gone,omitempty"`     // this device was removed
+	Revoked  [][]byte `json:"revoked,omitempty"`  // every removed key heard of
+	Reset    uint64   `json:"reset,omitempty"`    // the last reset heard of
 }
 
 func readMembership(kv KV) (m membership, err error) {
@@ -77,38 +76,75 @@ func holds(list [][]byte, key []byte) bool {
 	return slices.ContainsFunc(list, func(k []byte) bool { return bytes.Equal(k, key) })
 }
 
-// note keeps m in step with known, the newest list: while it holds self, its keys are what self was listed with; once a
-// newer one removed self, m.Gone is set. It reports whether m changed.
-func (m *membership) note(known *objects.DeviceList, self keys.AKey) bool {
+// note takes what known, a list of the account, says: the removals it brings, and whether it removes self. It reports
+// whether m changed.
+func (m *membership) note(known *objects.DeviceList, self keys.AKey) (changed bool) {
 	if known == nil {
 		return false
 	}
-	if known.Contains(self) {
-		if !m.Gone && m.Seq == known.Env.Seq {
-			return false
-		}
-		m.Seq, m.Gone, m.Listed = known.Env.Seq, false, nil
-		for _, d := range known.Devices() {
-			m.Listed = append(m.Listed, bytes.Clone(d.GetKey()))
-		}
-		return true
-	}
-	// a full list drops its oldest entry for room, which removes nobody on purpose
-	if m.Gone || !holds(m.Listed, self) || known.Env.Seq <= m.Seq || len(known.Devices()) >= identity.MaxDevices {
-		return false
-	}
-	for _, d := range known.Devices() {
-		if holds(m.Listed, d.GetKey()) {
-			m.Gone = true
-			return true
+	for _, k := range known.Revoked() {
+		if !holds(m.Revoked, k) {
+			m.Revoked, changed = append(m.Revoked, bytes.Clone(k)), true
 		}
 	}
-	return false
+	reset := known.ResetSeq()
+	if reset > m.Reset {
+		m.Reset, changed = reset, true
+	}
+	switch {
+	case m.Gone:
+	case holds(m.Revoked, self):
+		m.Gone, changed = true, true
+	case known.Contains(self):
+		if m.First == 0 {
+			m.First, changed = known.Env.Seq, true
+		}
+		if reset > m.Survived {
+			m.Survived, changed = reset, true
+		}
+	case m.First != 0 && reset > m.Survived && m.First < reset:
+		m.Gone, changed = true, true
+	}
+	return changed
 }
 
-// brings reports whether known names a device this one removed.
-func (m *membership) brings(known *objects.DeviceList) bool {
-	return known != nil && slices.ContainsFunc(known.Devices(), func(d *pb.Device) bool { return holds(m.Removed, d.GetKey()) })
+// missing reports whether dl does not carry all the removals m knows of.
+func (m *membership) missing(dl *objects.DeviceList) bool {
+	return dl.ResetSeq() < m.Reset || slices.ContainsFunc(m.Revoked, func(k []byte) bool { return !dl.IsRevoked(k) })
+}
+
+// signed is the list this device goes on with, from known (nil: none). A removed device signs nothing. A copy made by a
+// link that is not in the list waits for one that holds it. Any other signs as chooseDeviceList says, and over again if
+// the result lacks a removal.
+func (m *membership) signed(known *objects.DeviceList, kept []byte, linked bool, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
+	me := device.Public()
+	switch {
+	case m.Gone && takeOver:
+		return nil, ErrRevoked
+	case m.Gone && known != nil:
+		return known.Env.Raw, nil
+	case m.Gone && kept != nil:
+		return kept, nil
+	case linked && !takeOver && known != nil && m.First != 0 && !known.Contains(me):
+		return known.Env.Raw, nil
+	}
+	raw, err := chooseDeviceList(known, account, device, now, takeOver)
+	if err != nil {
+		return nil, err
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil || !m.missing(dl) {
+		return raw, err
+	}
+	return account.IssueDeviceListWithout(dl, m.Revoked, m.Reset, me, now)
+}
+
+func linkedCopy(kv KV) bool {
+	if kv == nil {
+		return false
+	}
+	_, err := kv.Get([]byte(LinkedKey))
+	return err == nil
 }
 
 // RevokeDevice removes a device from the account's list (the lost phone) and publishes the list. Only the main device does
@@ -161,21 +197,19 @@ func (r *Runtime) removeDevice(k keys.AKey) error {
 		return err
 	}
 	if !known.Contains(k) {
-		if holds(m.Removed, k) {
+		if holds(m.Revoked, k) {
 			return nil
 		}
 		return ErrNoSuchDevice
 	}
-	if !holds(m.Removed, k) {
-		m.Removed = append(m.Removed, bytes.Clone(k))
-		if n := len(m.Removed) - maxRemoved; n > 0 {
-			m.Removed = m.Removed[n:]
-		}
+	if len(m.Revoked) >= maxRevoked {
+		return ErrTooManyRemoved
 	}
+	m.Revoked = append(m.Revoked, bytes.Clone(k))
 	if err := writeMembership(kv, m); err != nil {
 		return err
 	}
-	_, err = r.deviceListLocked(now, false) // signs the list without it
+	_, err = r.deviceListLocked(now, false) // signs the list that removes it
 	return err
 }
 
@@ -184,6 +218,51 @@ func (r *Runtime) publishKV() KV {
 		return nil
 	}
 	return r.cfg.Store.Store(PublishNamespace)
+}
+
+// ResetDevices signs the list that holds this device alone and removes every other one, known or not: for the person
+// who restored the account and does not trust what was linked before. Only the main device.
+func (r *Runtime) ResetDevices() error {
+	if r.Revoked() {
+		return ErrRevoked
+	}
+	if !r.DeviceRole().Primary {
+		return ErrNotPrimary
+	}
+	var others []keys.AKey
+	for _, d := range r.AccountDevices() {
+		if !d.This {
+			others = append(others, d.Key)
+		}
+	}
+	if err := r.resetDevices(); err != nil {
+		return err
+	}
+	r.tellDeviceList(others...)
+	if cl := r.DHT(); cl != nil && r.listed() {
+		cl.PublishNow()
+	}
+	return nil
+}
+
+func (r *Runtime) resetDevices() error {
+	d := &r.devList
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := r.clock.Now()
+	cur, err := r.deviceListLocked(now, false)
+	if err != nil {
+		return err
+	}
+	known, err := objects.VerifyDeviceList(cur, now)
+	if err != nil {
+		return err
+	}
+	raw, err := r.cfg.Account.ResetDeviceList(known, r.cfg.Device.Public(), now)
+	if err != nil {
+		return err
+	}
+	return r.keepDeviceList(raw, now)
 }
 
 // Revoked reports that this device was removed from the account.

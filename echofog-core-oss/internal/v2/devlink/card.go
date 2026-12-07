@@ -13,7 +13,7 @@ import (
 //	"EFDC" | 1 | key length (1) | device key | seq (8) | intro length (2) | link intro (chat/2) | signature
 //
 // The signature is the device key's over "echofog/device-card/1\x00" and everything before it. The link intro names the
-// queue of the device on its mail anchors and carries its prekeys.
+// queue of the device on its mail anchors and carries its prekeys; it has no device list.
 
 const (
 	// CardPrefix starts the wire (the metadata of a chat/2 message) that carries a card; base64 of the card follows.

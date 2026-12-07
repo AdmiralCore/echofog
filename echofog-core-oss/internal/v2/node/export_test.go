@@ -455,3 +455,6 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 
 // CurrentDeviceListForTest is the device list the runtime would publish now.
 func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDeviceList(r.clock.Now()) }
+
+// MarkLinkedForTest marks the profile of r as a copy made by a device link.
+func MarkLinkedForTest(r *Runtime) { _ = r.publishKV().Put([]byte(LinkedKey), []byte{1}) }

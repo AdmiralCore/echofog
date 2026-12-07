@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
@@ -188,4 +190,40 @@ func TestACopyBringsTheKeyOfTheContact(t *testing.T) {
 	if b.rt.Cards().Devices(id) == nil {
 		t.Fatal("B does not know whose chat the copy is of")
 	}
+}
+
+// The list keeps every removal; the card must fit however many there were.
+func TestTheCardFitsAfterManyRemovals(t *testing.T) {
+	a, b := ownPair(t)
+	for i := 0; i < 62; i++ {
+		d, err := identity.NewDevice()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.rt.AddLinkedDevice(d.Public()); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.rt.RevokeDevice(d.Public()); err != nil {
+			t.Fatal(err)
+		}
+		d.Destroy()
+	}
+	list, err := node.CurrentDeviceListForTest(a.rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.rt.AddOwnDeviceListForTest(list); err != nil {
+		t.Fatal(err)
+	}
+	a.intro(t)
+	b.intro(t)
+	var card []byte
+	a.fetch(t, "the card of the main device", func() bool {
+		card, err = a.rt.OwnCardFor(b.device.Public())
+		return err == nil
+	})
+	if err := b.rt.TakeOwnCard(card); err != nil {
+		t.Fatalf("a card of %d bytes: %v", len(card), err)
+	}
+	t.Logf("SIZES card=%d intro=%d list=%d", len(card), proto.Size(a.intro(t)), len(list))
 }

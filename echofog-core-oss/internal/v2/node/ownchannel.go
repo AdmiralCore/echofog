@@ -96,7 +96,7 @@ func (r *Runtime) ownCard(wait bool) ([]byte, uint64, error) {
 			return nil, 0, err
 		}
 	}
-	devices, prekeys, anchors, list, err := r.cardParts()
+	_, prekeys, anchors, list, err := r.cardParts()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -123,7 +123,7 @@ func (r *Runtime) ownCard(wait bool) ([]byte, uint64, error) {
 	if raw, err := kv.Get([]byte("mine")); err == nil && json.Unmarshal(raw, &kept) == nil && slices.Equal(kept.Mark, mark) {
 		return kept.Card, kept.Seq, nil
 	}
-	intro, err := proto.Marshal(&chatpb.LinkIntro{Devices: devices, Prekeys: prekeys, Anchors: anchors, Queue: q})
+	intro, err := proto.Marshal(&chatpb.LinkIntro{Prekeys: prekeys, Anchors: anchors, Queue: q}) // no device list: card.go
 	if err != nil {
 		return nil, 0, err
 	}
@@ -197,8 +197,12 @@ func (r *Runtime) takeOwnCard(c *devlink.DeviceCard, raw []byte) error {
 // readCard checks what a card says against the account: its anchors are signed by the account and its prekeys are of
 // the device that signed the card.
 func (r *Runtime) readCard(c *devlink.DeviceCard, dl *objects.DeviceList) (*chatpb.LinkIntro, *objects.Anchors, *objects.Prekeys, error) {
-	li, err := chatpb.ParseLinkIntro(c.Intro)
-	if err != nil {
+	// not chatpb.ParseLinkIntro: the intro of a card has no device list, the receiver checks against its own
+	li := &chatpb.LinkIntro{}
+	if proto.Unmarshal(c.Intro, li) != nil {
+		return nil, nil, nil, devlink.ErrCard
+	}
+	if q := li.GetQueue(); len(q.GetAnchor()) != 32 || len(q.GetQueue()) != 16 || q.GetRole() != chatpb.QueueRole_QUEUE_ROLE_LINK {
 		return nil, nil, nil, devlink.ErrCard
 	}
 	now := r.clock.Now()
@@ -343,7 +347,12 @@ func (r *Runtime) tellDeviceList(removed ...keys.AKey) {
 	if err != nil {
 		return
 	}
-	to := slices.Clone(removed)
+	var to []keys.AKey
+	for _, k := range removed {
+		if r.HasOwnCard(k) { // one that gave no card has no queue to be told in, now or later
+			to = append(to, k)
+		}
+	}
 	for _, d := range r.AccountDevices() {
 		if !d.This {
 			to = append(to, d.Key)

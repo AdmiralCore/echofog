@@ -2,6 +2,7 @@ package identity
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -17,6 +18,9 @@ const DeviceListLifetime = 30 * 24 * time.Hour
 
 // MaxDevices is the processing limit of a device list (objects.md §6).
 const MaxDevices = 16
+
+// ErrDeviceRemoved refuses to list a device the account removed.
+var ErrDeviceRemoved = errors.New("identity: the device was removed from the account")
 
 // DeviceEntry is one device in a signed device list.
 type DeviceEntry struct {
@@ -34,10 +38,18 @@ type DeviceEntry struct {
 // object is verified before it is returned, so a bad entry (for example a non-Ed25519 key) is an
 // error here rather than at the peer.
 func (a *Account) SealDeviceList(seq, notAfter uint64, entries []DeviceEntry) ([]byte, error) {
+	return a.SealDeviceListWith(seq, notAfter, entries, nil, 0)
+}
+
+// SealDeviceListWith is SealDeviceList with the removed device keys and the number of the last reset (0: none).
+func (a *Account) SealDeviceListWith(seq, notAfter uint64, entries []DeviceEntry, revoked [][]byte, reset uint64) ([]byte, error) {
 	if len(entries) > MaxDevices {
 		return nil, fmt.Errorf("identity: %d devices in a list of at most %d", len(entries), MaxDevices)
 	}
-	body := &pb.DeviceList{Devices: make([]*pb.Device, 0, len(entries))}
+	body := &pb.DeviceList{Devices: make([]*pb.Device, 0, len(entries)), ResetSeq: reset}
+	for _, r := range revoked {
+		body.Revoked = append(body.Revoked, bytes.Clone(r))
+	}
 	for _, e := range entries {
 		var flags uint32
 		if e.Primary {
@@ -137,6 +149,9 @@ func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now t
 // IssueDeviceListFor is IssueDeviceList for a device that is named by its key alone: the main device adds a device it is
 // linking (LINK) without holding any of its secrets.
 func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKey, now time.Time, takeOver bool) ([]byte, error) {
+	if known != nil && known.IsRevoked(selfKey) {
+		return nil, ErrDeviceRemoved
+	}
 	self := struct{ pub keys.AKey }{selfKey}
 	var entries []DeviceEntry
 	haveSelf, hasPrimary := false, false
@@ -204,11 +219,12 @@ func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKe
 		}
 		return string(entries[i].Key) < string(entries[j].Key)
 	})
-	var last uint64
+	var last, reset uint64
+	var revoked [][]byte
 	if known != nil {
-		last = known.Env.Seq
+		last, reset, revoked = known.Env.Seq, known.ResetSeq(), known.Revoked()
 	}
-	return a.SealDeviceList(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
+	return a.SealDeviceListWith(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, revoked, reset)
 }
 
 // RenewDeviceList signs known again with the same devices, a higher number and a new term (the list is republished when
@@ -222,17 +238,30 @@ func (a *Account) RenewDeviceList(known *objects.DeviceList, now time.Time) ([]b
 		}
 		entries = append(entries, DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()})
 	}
-	return a.SealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
+	return a.SealDeviceListWith(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Revoked(), known.ResetSeq())
 }
 
-// IssueDeviceListWithout signs known without the devices with the keys of drop (a lost one), above known's number. self
-// is listed whatever known says, and is the primary one if none is left.
-func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, drop [][]byte, self keys.AKey, now time.Time) ([]byte, error) {
+// IssueDeviceListWithout signs known above its number with the devices of revoke removed for good, beside those known
+// removes already, and with the later of the two resets. self is listed whatever known says (it must not be among the
+// removed), and is the primary one if none is left.
+func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, revoke [][]byte, reset uint64, self keys.AKey, now time.Time) ([]byte, error) {
+	var revoked [][]byte
+	for _, r := range append(slices.Clone(known.Revoked()), revoke...) {
+		if !slices.ContainsFunc(revoked, func(x []byte) bool { return bytes.Equal(x, r) }) {
+			revoked = append(revoked, r)
+		}
+	}
+	gone := func(k []byte) bool {
+		return slices.ContainsFunc(revoked, func(x []byte) bool { return bytes.Equal(x, k) })
+	}
+	if gone(self) {
+		return nil, ErrDeviceRemoved
+	}
 	var entries []DeviceEntry
 	haveSelf, hasPrimary := false, false
 	for _, d := range known.Devices() {
 		k, err := keys.Parse(d.GetKey())
-		if err != nil || slices.ContainsFunc(drop, func(x []byte) bool { return bytes.Equal(x, k) }) {
+		if err != nil || gone(k) {
 			continue
 		}
 		e := DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()}
@@ -246,5 +275,27 @@ func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, drop [][]byt
 	for i := range entries {
 		entries[i].Primary = entries[i].Primary || !hasPrimary && entries[i].Key.Equal(self)
 	}
-	return a.SealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries)
+	return a.SealDeviceListWith(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, revoked, max(reset, known.ResetSeq()))
+}
+
+// ResetDeviceList signs the list that holds self alone and removes everybody who was there before (objects.md §6): the
+// person says that no other device of the account is theirs any more. The devices known are removed by key too; the ones
+// not known are removed by the number of the reset.
+func (a *Account) ResetDeviceList(known *objects.DeviceList, self keys.AKey, now time.Time) ([]byte, error) {
+	var revoked [][]byte
+	var last uint64
+	if known != nil {
+		if known.IsRevoked(self) {
+			return nil, ErrDeviceRemoved
+		}
+		last, revoked = known.Env.Seq, slices.Clone(known.Revoked())
+		for _, d := range known.Devices() {
+			if !bytes.Equal(d.GetKey(), self) {
+				revoked = append(revoked, d.GetKey())
+			}
+		}
+	}
+	seq := NextDeviceListSeq(last, now)
+	entries := []DeviceEntry{{Key: self, Added: now, Primary: true}}
+	return a.SealDeviceListWith(seq, uint64(now.Add(DeviceListLifetime).Unix()), entries, revoked, seq)
 }

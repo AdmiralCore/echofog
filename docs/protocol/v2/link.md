@@ -51,11 +51,12 @@ its letters go, in a **device card** of at most 4096 bytes:
 `"EFDC" ‖ 0x01 ‖ key length (1) ‖ device key ‖ seq (8, big endian) ‖ intro length (2) ‖ intro ‖ signature`
 
 The signature is the device key's over `"echofog/device-card/1" ‖ 0x00` and everything before it. `intro` is a chat/2
-`LinkIntro`: the device list, the prekeys of the device, the anchors, and a queue of the device's own on its anchors that
-only the other devices are told (renewed while the device runs).
+`LinkIntro` **without its device list** (the receiver has the account's, and a list with many removals would not fit): the
+prekeys of the device, the anchors, and a queue of the device's own on its anchors that only the other devices are told
+(renewed while the device runs).
 
-A card is kept only when the signature holds, the key is in the signed list `devices/2` the receiver knows (and is not its
-own), the anchors are signed by the account, the prekeys are of that key, and `seq` is higher than that of the card kept.
+A card is kept only when the signature holds, the key is in the signed list `devices/2` the receiver knows and not among its
+`revoked` (and is not the receiver's own), the anchors are signed by the account, the prekeys are of that key, and `seq` is higher than that of the card kept.
 
 - The main device puts its card into the package of the link. The new device, once its real node is up, writes its card to
   the queue named there; the main device keeps it and sends its own again if it has changed since the package.
@@ -68,15 +69,16 @@ own), the anchors are signed by the account, the prekeys are of that key, and `s
 
 ## Removing a device (a lost phone)
 
-The main device signs `devices/2` without the lost key (number above the newest it knows), publishes it, and writes it to
-every other device **and to the removed one**, into the queue of its card: `metadata = "fogd1list|" ‖ base64(list)`. A list
-is taken by its signature.
+The main device signs `devices/2` that names the lost key in `revoked` ([objects.md](objects.md) §6), with a number above
+the newest it knows, publishes it, and writes it to every other device **and to the removed one**, into the queue of its
+card: `metadata = "fogd1list|" ‖ base64(list)`. A list is taken by its signature.
 
-- The device that removed keeps the removed keys and signs over any later list that names one again.
-- A device keeps the keys of the last list that held it. A newer list without it that still names one of those devices has
-  removed it: it signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. A list that
-  shares no device (a profile restored on an empty directory) removes nobody; a full list (16) drops its oldest for room and
-  removes nobody either.
+- Whoever signs a later list carries `revoked` and `reset_seq` on: a device that had not heard of the removal cannot undo
+  it by renewing an older list, which the others sign over.
+- A removed device signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. It is
+  removed only as [objects.md](objects.md) §6 says. A linked device that is simply not in the newest list reads nothing
+  new and waits; a profile made from the recovery phrase adds itself again.
+- The main device does not yet put back a device that an older or a foreign list dropped without removing it.
 - A removed device learns of it when the newer list reaches it: from its queue (at once while it is online), or from the
   DHT or a session. One that never gave a card is told by the latter two only.
 - Limit: every device holds the account key (variant A). Removal cuts the lost device off for honest software; whoever
