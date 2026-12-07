@@ -403,8 +403,12 @@ func TestPartitionTimeoutAndLeaving(t *testing.T) {
 // textHeld reports whether the copy still keeps the body of the message id.
 func textHeld(t *testing.T, l *Log, c Conv, id EventID) bool {
 	t.Helper()
-	for _, raw := range l.Export(c, 1<<20) {
-		e, got, err := Decode(raw)
+	entries, err := l.st.FindValues(bs(pfxEvent+l.bc(c.ID)+"/"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, en := range entries {
+		e, got, err := Decode(en.Value)
 		if err == nil && got == id {
 			return !Stripped(e)
 		}
@@ -456,5 +460,85 @@ func TestAModeratorsDeletionErasesAfterSevenDays(t *testing.T) {
 	hidden("after the term")
 	if textHeld(t, l, s.c, theirs) || textHeld(t, l, s.c, edited) {
 		t.Fatal("not erased after seven days")
+	}
+}
+
+// handedOn reports whether l gives the body of the message id to others: to a snapshot (history for a newcomer)
+// and to a copy that asks by sync.
+func handedOn(t *testing.T, s *split, l *Log, id EventID) (export, sync bool) {
+	t.Helper()
+	full := func(raws [][]byte) bool {
+		found := false
+		for _, raw := range raws {
+			if e, got, err := Decode(raw); err == nil && got == id {
+				found = true
+				if !Stripped(e) {
+					return true
+				}
+			}
+		}
+		if !found {
+			t.Fatal("the event is not handed on at all")
+		}
+		return false
+	}
+	newcomer := groupReplica(t, s.acc["ann"], s.rules)
+	var answered [][]byte
+	groups := func(ConvID) (Conv, bool) { return s.c, true }
+	for _, m := range l.HandleSync(s.acc["ann"].id, newcomer.Want(s.c), groups) {
+		answered = append(answered, m.GetEvents().GetEvents()...)
+	}
+	return full(l.Export(s.c, 1<<20)), full(answered)
+}
+
+// The term runs from the date of the deletion, not from when a copy got it; and while a body waits for it, it is
+// given to nobody.
+func TestAHeldBodyIsNotHandedOnAndItsTermRunsFromTheDeletion(t *testing.T) {
+	s := newSplit(t)
+	msg := s.say("dora", "dora's words")
+	edit := s.do("dora", func(l *Log) ([]byte, EventID, error) { return l.AppendEdit(s.c, msg, "dora's new words") })
+	start := time.Now()
+	mod := s.logs["mod"]
+	mod.SetClock(func() time.Time { return start })
+	// carl's copy hears of the deletion six days later
+	late := s.logs["carl"]
+	now := start.Add(6 * 24 * time.Hour)
+	late.SetClock(func() time.Time { return now })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+
+	for _, id := range []EventID{msg, edit} {
+		if !textHeld(t, late, s.c, id) {
+			t.Fatal("the copy that had the body lost it before the term")
+		}
+		if export, sync := handedOn(t, s, late, id); export || sync {
+			t.Fatalf("a hidden body is handed on: export %v, sync %v", export, sync)
+		}
+	}
+	// a newcomer gets the history and never the body
+	newcomer := groupReplica(t, s.acc["ann"], s.rules)
+	newcomer.ImportHistory(s.c, late.Export(s.c, 1<<20))
+	if textHeld(t, newcomer, s.c, msg) || textHeld(t, newcomer, s.c, edit) {
+		t.Fatal("a newcomer holds the hidden body")
+	}
+	now = start.Add(8 * 24 * time.Hour)
+	_, _, _ = late.History(s.c, "", 10)
+	if textHeld(t, late, s.c, msg) || textHeld(t, late, s.c, edit) {
+		t.Fatal("a copy that got the deletion on day six still holds the text on day eight")
+	}
+}
+
+// A deletion that turns out to be without the right: the body is handed on again.
+func TestABodyIsHandedOnAgainWhenTheDeletionFalls(t *testing.T) {
+	s := newSplit(t, "bob", "dora")
+	msg := s.say("dora", "dora's words")
+	s.part('A')
+	s.remove("owner", "bob")
+	s.do("bob", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+	if export, sync := handedOn(t, s, s.logs["dora"], msg); export || sync {
+		t.Fatalf("hidden, yet handed on: export %v, sync %v", export, sync)
+	}
+	s.join()
+	if export, sync := handedOn(t, s, s.logs["dora"], msg); !export || !sync {
+		t.Fatalf("shown again, yet not handed on: export %v, sync %v", export, sync)
 	}
 }
