@@ -67,6 +67,8 @@ type Node struct {
 	// (profilestore.go)
 	profileMu sync.Mutex
 	held      atomic.Pointer[heldStore]
+	// profileWait is how long a stop waits for such an operation; zero is profileStopWait.
+	profileWait time.Duration
 
 	userKey *memguard.Enclave
 
@@ -1040,6 +1042,9 @@ func (n *Node) shutdown(closeLog bool) {
 			n.Transport.Close()
 		}
 		// 7. FINALLY close BadgerDB when no background goroutine can access it
+		if !n.awaitProfile() {
+			n.Logger.Warn("stopping while an operation still has the profile database open")
+		}
 		if n.Storage != nil {
 			n.Storage.Close()
 		}
