@@ -115,6 +115,7 @@ func TestAResetRemovesWhoWasThereBeforeAndSparesWhoCameAfter(t *testing.T) {
 	node.MarkLinkedForTest(w.b.rt)
 	c := w.another()
 	_ = w.list(c)
+	time.Sleep(2100 * time.Millisecond) // lists are numbered by the second (one more for a second one in it): the reset comes later
 	if err := c.rt.ResetDevices(); err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +142,15 @@ func TestAResetRemovesWhoWasThereBeforeAndSparesWhoCameAfter(t *testing.T) {
 	w.give(e, w.sealed(w.list(c).Env.Seq, nil, reset.ResetSeq(), c.device.Public()))
 	_ = w.list(e)
 	mustStay(t, e, "an older list with the reset")
+
+	// the same for one that came after the reset in a list of a signer that had not heard of it
+	f := w.another()
+	node.MarkLinkedForTest(f.rt)
+	w.give(f, w.sealed(w.list(e).Env.Seq, nil, 0, c.device.Public(), f.device.Public()))
+	_ = w.list(f)
+	w.give(f, w.sealed(w.list(f).Env.Seq, nil, reset.ResetSeq(), c.device.Public()))
+	_ = w.list(f)
+	mustStay(t, f, "a reset from before it came")
 }
 
 func TestRemovalsAreNeverForgotten(t *testing.T) {

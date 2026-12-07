@@ -119,38 +119,18 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 	}
 	changed := false
 	if d.raw != nil { // what a profile from before the record was listed with
-		if dl, err := objects.VerifyDeviceList(d.raw, now); err == nil && dl.NodeID == self && dl.Contains(me) && m.Seq == 0 {
+		if dl, err := objects.VerifyDeviceList(d.raw, now); err == nil && dl.NodeID == self {
 			changed = m.note(dl, me)
 		}
 	}
 	changed = m.note(known, me) || changed
-	var raw []byte
-	switch {
-	case m.Gone && takeOver:
-		return nil, ErrRevoked
-	case m.Gone && known != nil:
-		raw = known.Env.Raw // never signed back in
-	case m.Gone && d.raw != nil:
-		raw = d.raw
-	case m.brings(known):
-		raw, err = r.cfg.Account.IssueDeviceListWithout(known, m.Removed, me, now)
-	default:
-		raw, err = chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver)
-	}
+	raw, err := m.signed(known, d.raw, linkedCopy(kv), r.cfg.Account, r.cfg.Device, now, takeOver)
 	if err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(raw, d.raw) {
-		if kv != nil {
-			if err := kv.Put([]byte(devicesKey), raw); err != nil {
-				return nil, err
-			}
-		}
-		d.raw = raw
-		if r.cardBook != nil {
-			if dl, err := objects.VerifyDeviceList(raw, now); err == nil {
-				_ = r.cardBook.AddDeviceList(dl)
-			}
+		if err := r.keepDeviceList(raw, now); err != nil {
+			return nil, err
 		}
 	}
 	if dl, err := objects.VerifyDeviceList(raw, now); err == nil {
@@ -162,6 +142,22 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 		}
 	}
 	return raw, nil
+}
+
+// keepDeviceList writes raw down as the list of this device and hands it to the card book. r.devList.mu is held.
+func (r *Runtime) keepDeviceList(raw []byte, now time.Time) error {
+	if kv := r.publishKV(); kv != nil {
+		if err := kv.Put([]byte(devicesKey), raw); err != nil {
+			return err
+		}
+	}
+	r.devList.raw = raw
+	if r.cardBook != nil {
+		if dl, err := objects.VerifyDeviceList(raw, now); err == nil {
+			_ = r.cardBook.AddDeviceList(dl)
+		}
+	}
+	return nil
 }
 
 // DeviceRole is what this device may do with the account (identity.Role): the primary device writes to the logs, a
@@ -289,10 +285,8 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 	if err != nil {
 		return nil, err
 	}
-	if m.Gone && kept != nil {
-		return kept, nil // a removed device does not sign itself back in at its start
-	}
-	raw, err := chooseDeviceList(known, account, device, now, false)
+	m.note(known, device.Public())
+	raw, err := m.signed(known, kept, linkedCopy(kv), account, device, now, false)
 	if err != nil {
 		return nil, err
 	}

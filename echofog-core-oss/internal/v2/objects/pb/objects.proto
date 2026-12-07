@@ -123,6 +123,8 @@ message Prekeys {
 
 message DeviceList {
   repeated Device devices = 1;          // <= 16 processed
+  repeated bytes revoked = 2;           // akeys of removed devices, <= 64; only grows
+  uint64 reset_seq = 3;                 // 0: none; <= seq of the list (objects.md 6)
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
