@@ -169,9 +169,9 @@
     loadHiddenSwitch();
     loadWrappedHidden();
     try { settings = await App.GetSettings(); } catch (err) { error = errText(err); }
-    if ($focus === 'country') {
+    if ($focus === 'country' || $focus === 'devices') {
       await tick();
-      document.getElementById('s-country')?.scrollIntoView({ block: 'center' });
+      document.getElementById('s-' + $focus)?.scrollIntoView({ block: 'center' });
       focus.set('');
     }
   });
