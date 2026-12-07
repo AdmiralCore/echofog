@@ -101,6 +101,8 @@ type Config struct {
 	// nil means the node has no queue. MailboxVia are the forwarding relays F it hands deposits to
 	// (default: the same). ChatContacts lists the accounts told about a new queue.
 	MailboxRelays func() [][32]byte
+	// Names makes the node a name server (names.md); nil: it is none.
+	Names *NamesRole
 	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
 	Volunteer *VolunteerRole
 	// NoVolunteerAnchors keeps the node's own mail off volunteers' anchors: the anonymous and the

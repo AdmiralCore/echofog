@@ -94,7 +94,7 @@ type Config struct {
 	// InviteListen is the separate listener that invitations point to. Without it invitations are
 	// off.
 	InviteListen *ListenSpec `json:"invite_listen,omitempty"`
-	// Roles are relay, exit, mailbox and dht-server.
+	// Roles are relay, exit, mailbox, dht-server and names (the name server, names.md).
 	Roles []string `json:"roles"`
 	// Cover is host:port of the site the camouflaged suites imitate. Without a camouflaged listener
 	// the node has no public card (D37) and tells the operator.
@@ -148,7 +148,7 @@ func (p *WS2ProxySpec) prefixes() ([]netip.Prefix, error) {
 	return out, nil
 }
 
-var allRoles = map[string]bool{"relay": true, "exit": true, "mailbox": true, "dht-server": true}
+var allRoles = map[string]bool{"relay": true, "exit": true, "mailbox": true, "dht-server": true, roleNames: true}
 
 var allSuites = map[string]bool{"noise3": true, "reality2-quic": true, "reality2-tcp": true, "ws2": true}
 
@@ -289,12 +289,15 @@ func (c *Config) Validate() error {
 	seen := map[string]bool{}
 	for _, r := range c.Roles {
 		if !allRoles[r] {
-			return bad("role %q: want relay, exit, mailbox or dht-server", r)
+			return bad("role %q: want relay, exit, mailbox, dht-server or names", r)
 		}
 		if seen[r] {
 			return bad("role %q twice", r)
 		}
 		seen[r] = true
+	}
+	if seen[roleNames] && c.Visibility == "hidden" {
+		return bad("a name server is reached by its node ID through relays, which a hidden node refuses")
 	}
 	if r := c.Relay; r != nil && (r.PerSession < 0 || r.Total < 0) {
 		return bad("relay limits must not be negative")

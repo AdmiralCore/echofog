@@ -66,6 +66,8 @@ type Server struct {
 	second  int64
 	asked   int
 	lastSeq uint64
+	// queueLen is how many claims wait.
+	queueLen int
 
 	streams streams
 }
@@ -123,6 +125,9 @@ type waiting struct {
 	At    uint64
 }
 
+// held marks, by skeleton, a name somebody waits for.
+type held struct{ Seq uint64 }
+
 // New returns the server over its store.
 func New(cfg Config) (*Server, error) {
 	if cfg.KV == nil || cfg.Key == nil || cfg.Device == [32]byte{} {
@@ -153,14 +158,19 @@ func New(cfg Config) (*Server, error) {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	s := &Server{cfg: cfg}
-	queue, err := cfg.KV.Scan([]byte("q/"), cfg.QueueCap+1)
-	if err != nil {
-		return nil, err
+	var after []byte
+	for {
+		page, err := cfg.KV.ScanFrom([]byte("q/"), after, store.MaxScanLimit)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			return s, nil
+		}
+		s.queueLen += len(page)
+		after = page[len(page)-1].Key
+		s.lastSeq = binary.BigEndian.Uint64(after[2:])
 	}
-	if n := len(queue); n > 0 {
-		s.lastSeq = binary.BigEndian.Uint64(queue[n-1].Key[2:])
-	}
-	return s, nil
 }
 
 // read and write keep the records as JSON; a store that fails is a server that does not answer, so
@@ -281,13 +291,28 @@ func (s *Server) BitsFor(raw []byte) uint32 {
 	return full
 }
 
-// queued is the waiting claims in the order of arrival.
-func (s *Server) queued() []store.Entry {
-	q, err := s.cfg.KV.Scan([]byte("q/"), s.cfg.QueueCap+1)
-	if err != nil {
-		s.cfg.Log.Warn("names: reading the queue", "err", err)
+// unqueue removes a waiting claim and the hold on its name.
+func (s *Server) unqueue(seq uint64) {
+	var w waiting
+	if !s.read(queueKey(seq), &w) {
+		return
 	}
-	return q
+	if c, err := OpenClaim(w.Claim); err == nil {
+		s.drop("w/" + Skeleton(c.Body.GetName()))
+	}
+	s.drop(queueKey(seq))
+	s.queueLen--
+}
+
+// waitedFor reports a name another account waits for.
+func (s *Server) waitedFor(name string, by keys.AKey) bool {
+	var h held
+	var w waiting
+	if !s.read("w/"+Skeleton(name), &h) || !s.read(queueKey(h.Seq), &w) {
+		return false
+	}
+	c, err := OpenClaim(w.Claim)
+	return err == nil && !c.Account.Equal(by)
 }
 
 // drain takes waiting claims while the hourly bound allows, and drops those that waited a day.
@@ -306,10 +331,12 @@ func (s *Server) drain(now time.Time) {
 		if !expired && s.lastHour(now) >= s.cfg.QueueAfter {
 			return
 		}
-		s.drop(string(q[0].Key))
 		if c == nil {
+			s.drop(string(q[0].Key))
+			s.queueLen--
 			continue
 		}
+		s.unqueue(binary.BigEndian.Uint64(q[0].Key[2:]))
 		a := s.account(c.Account)
 		a.Waiting = 0
 		if !expired {
@@ -392,7 +419,7 @@ func (s *Server) Claim(raw []byte) Answer {
 
 	accept := func() {
 		if a.Waiting != 0 {
-			s.drop(queueKey(a.Waiting))
+			s.unqueue(a.Waiting)
 			a.Waiting = 0
 		}
 		a.Highest, a.Last, a.FromQueue = issued, hash[:], false
@@ -421,20 +448,12 @@ func (s *Server) Claim(raw []byte) Answer {
 	if e := s.entry(name); e != nil && !c.Account.Equal(e.Account) && now.Before(e.freeAt()) {
 		return Answer{Status: StatusTaken}
 	}
-	queue, others := s.queued(), 0
-	for _, q := range queue {
-		var w waiting
-		if json.Unmarshal(q.Value, &w) != nil {
-			continue
-		}
-		o, err := OpenClaim(w.Claim)
-		if err != nil || o.Account.Equal(c.Account) {
-			continue
-		}
-		others++
-		if Skeleton(o.Body.GetName()) == Skeleton(name) {
-			return Answer{Status: StatusTaken}
-		}
+	if s.waitedFor(name, c.Account) {
+		return Answer{Status: StatusTaken}
+	}
+	others := s.queueLen
+	if a.Waiting != 0 {
+		others--
 	}
 	if a.Held != "" && a.Held != name && a.Renamed != 0 {
 		if at := time.Unix(int64(a.Renamed), 0).Add(renameEvery); now.Before(at) {
@@ -449,6 +468,8 @@ func (s *Server) Claim(raw []byte) Answer {
 		s.lastSeq++
 		a.Waiting = s.lastSeq
 		s.write(queueKey(s.lastSeq), waiting{Claim: raw, At: uint64(now.Unix())})
+		s.write("w/"+Skeleton(name), held{Seq: s.lastSeq})
+		s.queueLen++
 		s.write(accountKey(c.Account), a)
 		return Answer{Status: StatusQueued, RetryAt: later}
 	}

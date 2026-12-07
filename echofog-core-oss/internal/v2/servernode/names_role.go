@@ -1,5 +1,103 @@
 package servernode
 
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
+	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/names"
+	"github.com/echofog/echofog-core/internal/v2/node"
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
+	"github.com/echofog/echofog-core/internal/v2/service"
+)
+
+const (
+	roleNames = "names"
+	// The names key is made on this server at the first start of the role and is nowhere else: it is
+	// not derived from the recovery phrase, so a restored server needs a new line in the signed list.
+	namesKeyFile = "names-key.json"
+	// namesLineFile holds the public line of the signed list, for the operator to copy.
+	namesLineFile = "names-line.txt"
+)
+
+type namesKey struct {
+	Version int    `json:"version"`
+	Seed    string `json:"seed"`
+}
+
+// loadNamesKey reads the names key, and makes one when there is none. A file that cannot be read as
+// a key is an error: a new key would silently change what the list has to name.
+func loadNamesKey(dataDir string) (*keys.Signer, error) {
+	path := filepath.Join(dataDir, namesKeyFile)
+	raw, err := readLimited(path, 4<<10)
+	if errors.Is(err, os.ErrNotExist) {
+		seed := make([]byte, 32)
+		if _, err := rand.Read(seed); err != nil {
+			return nil, err
+		}
+		raw, err = json.Marshal(namesKey{Version: 1, Seed: hex.EncodeToString(seed)})
+		if err != nil {
+			return nil, err
+		}
+		if err := writePrivate(path, raw); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	var f namesKey
+	if err := json.Unmarshal(raw, &f); err != nil || f.Version != 1 {
+		return nil, fmt.Errorf("%s is not a names key", namesKeyFile)
+	}
+	seed, err := decodeKey(f.Seed, "names key seed")
+	if err != nil {
+		return nil, err
+	}
+	return keys.NewEd25519Signer(seed)
+}
+
+// openNames prepares the name server role: its key, its line of the signed list and what of the
+// list of this build a contact link may name.
+func (s *Server) openNames() (*node.NamesRole, error) {
+	key, err := loadNamesKey(s.dir)
+	if err != nil {
+		return nil, fmt.Errorf("names key: %w", err)
+	}
+	device := s.device.ID()
+	s.namesLine = fmt.Sprintf("#names v=1 key=%s device=%s role=primary",
+		base64.RawURLEncoding.EncodeToString(key.Public()), base64.RawURLEncoding.EncodeToString(device[:]))
+	if err := writePrivate(filepath.Join(s.dir, namesLineFile), []byte(s.namesLine+"\n")); err != nil {
+		return nil, err
+	}
+	s.log.Info("names: the line for the signed list", "line", s.namesLine)
+
+	lines := map[string]bool{}
+	if raw := bootstrap.BuiltinRaw(); len(raw) > 0 {
+		list, err := bootstrap.OpenList(raw, bootstrap.ReleaseKeys, time.Now())
+		if err != nil {
+			s.log.Warn("names: the built-in entry list is not usable; contact links with n= are refused", "err", err)
+		} else {
+			for _, e := range list.Entries {
+				lines[e.Line] = true
+			}
+		}
+	}
+	return &node.NamesRole{Key: key, EntryLine: func(line string) bool { return lines[line] }}, nil
+}
+
 // NamesLine is the line of the signed list that names this server as the name server (names.md §1),
 // empty without the role.
-func (s *Server) NamesLine() string { return "" }
+func (s *Server) NamesLine() string { return s.namesLine }
+
+// namesOffer is what the card of a name server says it serves.
+func namesOffer() *pb.ServiceOffer {
+	return &pb.ServiceOffer{Id: uint32(service.Names), Versions: []uint32{uint32(names.Version)}}
+}

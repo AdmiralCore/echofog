@@ -306,6 +306,8 @@ func sealDeviceList(account *identity.Account, device *identity.Device, idf *ide
 // Server is an open profile with its runtime and operator API.
 type Server struct {
 	sources []node.ListenerSource // as given to the runtime
+	// namesLine is the line of the signed list of a name server.
+	namesLine string
 
 	dir     string
 	cfg     *Config
@@ -365,6 +367,9 @@ func serviceOffers(names []string) []*pb.ServiceOffer {
 		}
 		sort.Slice(o.Versions, func(i, j int) bool { return o.Versions[i] < o.Versions[j] })
 		out = append(out, o)
+	}
+	if slices.Contains(names, roleNames) {
+		out = append(out, namesOffer())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Id < out[j].Id })
 	return out
@@ -856,6 +861,11 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 	}
 	if m := cfg.Mail; m != nil {
 		ncfg.MailboxQueueBytes, ncfg.MailboxQuotaBytesPerDay, ncfg.MailboxTotalBytes = int64(m.QuotaPerRecipient), int64(m.QuotaPerSender), int64(m.MaxTotal)
+	}
+	if slices.Contains(cfg.Roles, roleNames) {
+		if ncfg.Names, err = s.openNames(); err != nil {
+			return nil, err
+		}
 	}
 	s.sources = sources
 	rt, err := node.New(ncfg)

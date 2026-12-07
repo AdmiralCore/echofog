@@ -60,6 +60,9 @@ func (k *memKV) Scan(prefix []byte, limit int) ([]store.Entry, error) {
 }
 
 func (k *memKV) ScanFrom(prefix, start []byte, limit int) ([]store.Entry, error) {
+	if limit <= 0 || limit > store.MaxScanLimit {
+		return nil, store.ErrBadLimit
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	var all []string
