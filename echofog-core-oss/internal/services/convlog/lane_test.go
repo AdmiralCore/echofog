@@ -2,14 +2,28 @@ package convlog
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"fmt"
 	"testing"
 	"time"
+
+	"github.com/dgraph-io/badger/v4"
+
+	"github.com/echofog/echofog-core/internal/storage"
 )
 
-// device is one device of an account that writes in its own lane.
+// device is one device of an account that writes in its own lane. A test of the lane limit opens one
+// for each lane, so its store takes a small table: a table of the default size is held whole in memory,
+// and dozens of them take gigabytes.
 func device(t *testing.T, a account, rules testRules, n byte) *Log {
-	l := groupReplica(t, a, rules)
+	db, err := badger.Open(badger.DefaultOptions("").WithInMemory(true).WithLogger(nil).WithMemTableSize(8 << 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := storage.NewBadgerStorage(db)
+	t.Cleanup(st.Close)
+	l := New(st, a.pub, func(b []byte) ([]byte, error) { return ed25519.Sign(a.priv, b), nil })
+	l.SetGroupRules(rules)
 	l.SetLane(func() []byte { return bytes.Repeat([]byte{n}, laneLen) })
 	return l
 }
