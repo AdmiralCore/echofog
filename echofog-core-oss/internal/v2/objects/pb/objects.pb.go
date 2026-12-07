@@ -1838,6 +1838,158 @@ func (x *Artifact) GetUrl() string {
 	return ""
 }
 
+type NameClaim struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          uint32                 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"` // 1 official name; 2 TON DNS, 3 t.me reserved
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Issued        uint64                 `protobuf:"varint,3,opt,name=issued,proto3" json:"issued,omitempty"` // unix seconds; rises with every claim of the account
+	Findable      bool                   `protobuf:"varint,4,opt,name=findable,proto3" json:"findable,omitempty"`
+	Release       bool                   `protobuf:"varint,5,opt,name=release,proto3" json:"release,omitempty"` // give the name up
+	Reach         string                 `protobuf:"bytes,6,opt,name=reach,proto3" json:"reach,omitempty"`      // a contact link, <= 16384; empty unless findable
+	Server        []byte                 `protobuf:"bytes,7,opt,name=server,proto3" json:"server,omitempty"`    // device ID of the name server it is made for
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NameClaim) Reset() {
+	*x = NameClaim{}
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NameClaim) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NameClaim) ProtoMessage() {}
+
+func (x *NameClaim) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NameClaim.ProtoReflect.Descriptor instead.
+func (*NameClaim) Descriptor() ([]byte, []int) {
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *NameClaim) GetKind() uint32 {
+	if x != nil {
+		return x.Kind
+	}
+	return 0
+}
+
+func (x *NameClaim) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *NameClaim) GetIssued() uint64 {
+	if x != nil {
+		return x.Issued
+	}
+	return 0
+}
+
+func (x *NameClaim) GetFindable() bool {
+	if x != nil {
+		return x.Findable
+	}
+	return false
+}
+
+func (x *NameClaim) GetRelease() bool {
+	if x != nil {
+		return x.Release
+	}
+	return false
+}
+
+func (x *NameClaim) GetReach() string {
+	if x != nil {
+		return x.Reach
+	}
+	return ""
+}
+
+func (x *NameClaim) GetServer() []byte {
+	if x != nil {
+		return x.Server
+	}
+	return nil
+}
+
+type NameRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Claim         []byte                 `protobuf:"bytes,1,opt,name=claim,proto3" json:"claim,omitempty"`      // the name-claim/1 envelope as received
+	Since         uint64                 `protobuf:"varint,2,opt,name=since,proto3" json:"since,omitempty"`     // when this account first got this name
+	Checked       uint64                 `protobuf:"varint,3,opt,name=checked,proto3" json:"checked,omitempty"` // when this record was signed
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NameRecord) Reset() {
+	*x = NameRecord{}
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NameRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NameRecord) ProtoMessage() {}
+
+func (x *NameRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NameRecord.ProtoReflect.Descriptor instead.
+func (*NameRecord) Descriptor() ([]byte, []int) {
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *NameRecord) GetClaim() []byte {
+	if x != nil {
+		return x.Claim
+	}
+	return nil
+}
+
+func (x *NameRecord) GetSince() uint64 {
+	if x != nil {
+		return x.Since
+	}
+	return 0
+}
+
+func (x *NameRecord) GetChecked() uint64 {
+	if x != nil {
+		return x.Checked
+	}
+	return 0
+}
+
 var File_internal_v2_objects_pb_objects_proto protoreflect.FileDescriptor
 
 const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
@@ -1998,7 +2150,20 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\fR\x06sha256\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x10\n" +
-	"\x03url\x18\x05 \x01(\tR\x03urlBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
+	"\x03url\x18\x05 \x01(\tR\x03url\"\xaf\x01\n" +
+	"\tNameClaim\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06issued\x18\x03 \x01(\x04R\x06issued\x12\x1a\n" +
+	"\bfindable\x18\x04 \x01(\bR\bfindable\x12\x18\n" +
+	"\arelease\x18\x05 \x01(\bR\arelease\x12\x14\n" +
+	"\x05reach\x18\x06 \x01(\tR\x05reach\x12\x16\n" +
+	"\x06server\x18\a \x01(\fR\x06server\"R\n" +
+	"\n" +
+	"NameRecord\x12\x14\n" +
+	"\x05claim\x18\x01 \x01(\fR\x05claim\x12\x14\n" +
+	"\x05since\x18\x02 \x01(\x04R\x05since\x12\x18\n" +
+	"\achecked\x18\x03 \x01(\x04R\acheckedBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
 
 var (
 	file_internal_v2_objects_pb_objects_proto_rawDescOnce sync.Once
@@ -2012,7 +2177,7 @@ func file_internal_v2_objects_pb_objects_proto_rawDescGZIP() []byte {
 	return file_internal_v2_objects_pb_objects_proto_rawDescData
 }
 
-var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*NodeCard)(nil),      // 0: echofog.v2.objects.NodeCard
 	(*ClusterRef)(nil),    // 1: echofog.v2.objects.ClusterRef
@@ -2039,6 +2204,8 @@ var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*Release)(nil),       // 22: echofog.v2.objects.Release
 	(*Policy)(nil),        // 23: echofog.v2.objects.Policy
 	(*Artifact)(nil),      // 24: echofog.v2.objects.Artifact
+	(*NameClaim)(nil),     // 25: echofog.v2.objects.NameClaim
+	(*NameRecord)(nil),    // 26: echofog.v2.objects.NameRecord
 }
 var file_internal_v2_objects_pb_objects_proto_depIdxs = []int32{
 	3,  // 0: echofog.v2.objects.NodeCard.addrs:type_name -> echofog.v2.objects.Addr
@@ -2084,7 +2251,7 @@ func file_internal_v2_objects_pb_objects_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_v2_objects_pb_objects_proto_rawDesc), len(file_internal_v2_objects_pb_objects_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
