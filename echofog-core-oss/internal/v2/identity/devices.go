@@ -22,6 +22,12 @@ const MaxDevices = 16
 // ErrDeviceRemoved refuses to list a device the account removed.
 var ErrDeviceRemoved = errors.New("identity: the device was removed from the account")
 
+// MaxLane is the highest lane number a device list gives out (services.md §10.1).
+const MaxLane = 63
+
+// ErrLanesExhausted is a linking after the account has given out every lane number.
+var ErrLanesExhausted = errors.New("identity: every device lane of the account has been given out")
+
 // DeviceEntry is one device in a signed device list.
 type DeviceEntry struct {
 	// Key is the algorithm-tagged device signing key.
@@ -32,17 +38,24 @@ type DeviceEntry struct {
 	Primary bool
 	// Label is the device's name, at most 32 bytes.
 	Label string
+	// Lane is the number the device writes the conversation logs under (1..MaxLane); 0: none.
+	Lane uint32
 }
 
 // SealDeviceList builds and signs echofog/devices/2 with the account key (objects.md §6). The
 // object is verified before it is returned, so a bad entry (for example a non-Ed25519 key) is an
 // error here rather than at the peer.
 func (a *Account) SealDeviceList(seq, notAfter uint64, entries []DeviceEntry) ([]byte, error) {
-	return a.SealDeviceListWith(seq, notAfter, entries, nil, 0)
+	return a.sealDeviceList(seq, notAfter, entries, 0, nil, 0)
 }
 
 // SealDeviceListWith is SealDeviceList with the removed device keys and the number of the last reset (0: none).
 func (a *Account) SealDeviceListWith(seq, notAfter uint64, entries []DeviceEntry, revoked [][]byte, reset uint64) ([]byte, error) {
+	return a.sealDeviceList(seq, notAfter, entries, 0, revoked, reset)
+}
+
+// sealDeviceList is SealDeviceListWith that records lastLane, or the highest number of an entry, as the last given out.
+func (a *Account) sealDeviceList(seq, notAfter uint64, entries []DeviceEntry, lastLane uint32, revoked [][]byte, reset uint64) ([]byte, error) {
 	if len(entries) > MaxDevices {
 		return nil, fmt.Errorf("identity: %d devices in a list of at most %d", len(entries), MaxDevices)
 	}
@@ -60,8 +73,11 @@ func (a *Account) SealDeviceListWith(seq, notAfter uint64, entries []DeviceEntry
 			Added: unix(e.Added),
 			Flags: flags,
 			Label: e.Label,
+			Lane:  e.Lane,
 		})
+		lastLane = max(lastLane, e.Lane)
 	}
+	body.LastLane = lastLane
 
 	var out []byte
 	err := a.WithSigner(func(signer *keys.Signer) error {
@@ -108,10 +124,12 @@ func unix(t time.Time) uint64 {
 // Role is what a device may do given the newest device list of its account that holds it (MULTIDEVICE-1): the primary
 // device is the one that writes to the logs; any other listed device only reads until its owner makes it the primary one.
 type Role struct {
-	Listed  bool // the list holds the device
-	Primary bool // the list marks it as the primary device
-	Writer  bool // it may write to the logs: it is the primary one, or the list names no primary at all
-	Devices int  // how many devices the list holds
+	Listed  bool   // the list holds the device
+	Primary bool   // the list marks it as the primary device
+	Writer  bool   // it may write to the logs: it is the primary one, or the list names no primary at all
+	Devices int    // how many devices the list holds
+	Lane    uint32 // the number of this device's lane (0: none given)
+	Taken   uint64 // bit n: the list gives lane n to another device
 }
 
 // DeviceRole reads the role of the device with key self from dl (nil: unknown, a lone device that writes).
@@ -128,8 +146,14 @@ func DeviceRole(dl *objects.DeviceList, self keys.AKey) Role {
 		}
 		p := d.GetFlags()&objects.DevicePrimary != 0
 		anyPrimary = anyPrimary || p
+		lane := d.GetLane()
+		if lane > MaxLane {
+			lane = 0
+		}
 		if k.Equal(self) {
-			r.Listed, r.Primary = true, p
+			r.Listed, r.Primary, r.Lane = true, p, lane
+		} else if lane != 0 {
+			r.Taken |= 1 << lane
 		}
 	}
 	r.Writer = r.Listed && (r.Primary || !anyPrimary)
@@ -161,7 +185,7 @@ func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKe
 			if err != nil {
 				continue
 			}
-			e := DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()}
+			e := entryOf(k, d)
 			if k.Equal(self.pub) {
 				haveSelf = true
 			}
@@ -221,10 +245,49 @@ func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKe
 	})
 	var last, reset uint64
 	var revoked [][]byte
+	var lane uint32
 	if known != nil {
-		last, reset, revoked = known.Env.Seq, known.ResetSeq(), known.Revoked()
+		last, reset, revoked, lane = known.Env.Seq, known.ResetSeq(), known.Revoked(), known.Body.GetLastLane()
 	}
-	return a.SealDeviceListWith(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, revoked, reset)
+	return a.sealDeviceList(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, lane, revoked, reset)
+}
+
+// NumberDeviceList signs known again with a lane number for every device that has none, this device (self) first, when
+// known names more than one. floor is the highest number self knows to have been given out. It is what the primary device
+// does; a list with nothing to number is returned as it is. Past MaxLane a device is left without one.
+func (a *Account) NumberDeviceList(known *objects.DeviceList, self keys.AKey, floor uint32, now time.Time) ([]byte, error) {
+	var entries []DeviceEntry
+	last := max(floor, known.Body.GetLastLane())
+	for _, d := range known.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil {
+			continue
+		}
+		e := entryOf(k, d)
+		last = max(last, e.Lane)
+		entries = append(entries, e)
+	}
+	if len(entries) < 2 {
+		return known.Env.Raw, nil
+	}
+	changed := false
+	for _, mine := range []bool{true, false} {
+		for i := range entries {
+			if entries[i].Lane == 0 && entries[i].Key.Equal(self) == mine && last < MaxLane {
+				last++
+				entries[i].Lane, changed = last, true
+			}
+		}
+	}
+	if !changed {
+		return known.Env.Raw, nil
+	}
+	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, last, known.Revoked(), known.ResetSeq())
+}
+
+// entryOf is the entry of a verified list, k its parsed key.
+func entryOf(k keys.AKey, d *pb.Device) DeviceEntry {
+	return DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel(), Lane: d.GetLane()}
 }
 
 // RenewDeviceList signs known again with the same devices, a higher number and a new term (the list is republished when
@@ -236,9 +299,9 @@ func (a *Account) RenewDeviceList(known *objects.DeviceList, now time.Time) ([]b
 		if err != nil {
 			continue
 		}
-		entries = append(entries, DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()})
+		entries = append(entries, entryOf(k, d))
 	}
-	return a.SealDeviceListWith(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Revoked(), known.ResetSeq())
+	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Body.GetLastLane(), known.Revoked(), known.ResetSeq())
 }
 
 // IssueDeviceListWithout signs known above its number with the devices of revoke removed for good, beside those known
@@ -264,7 +327,7 @@ func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, revoke [][]b
 		if err != nil || gone(k) {
 			continue
 		}
-		e := DeviceEntry{Key: k, Added: time.Unix(int64(d.GetAdded()), 0), Primary: d.GetFlags()&objects.DevicePrimary != 0, Label: d.GetLabel()}
+		e := entryOf(k, d)
 		haveSelf = haveSelf || k.Equal(self)
 		hasPrimary = hasPrimary || e.Primary
 		entries = append(entries, e)
@@ -275,7 +338,7 @@ func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, revoke [][]b
 	for i := range entries {
 		entries[i].Primary = entries[i].Primary || !hasPrimary && entries[i].Key.Equal(self)
 	}
-	return a.SealDeviceListWith(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, revoked, max(reset, known.ResetSeq()))
+	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Body.GetLastLane(), revoked, max(reset, known.ResetSeq()))
 }
 
 // ResetDeviceList signs the list that holds self alone and removes everybody who was there before (objects.md §6): the

@@ -149,6 +149,11 @@ func signedBytes(e *Event) []byte {
 	if len(e.Prev) != 0 {
 		out = appendLP(out, e.Prev)
 	}
+	if len(e.Lane) != 0 {
+		// a previous event starts with its length (a zero byte), so the two cannot be mistaken
+		out = append(out, "lane"...)
+		out = appendLP(out, e.Lane)
+	}
 	return out
 }
 
@@ -215,6 +220,8 @@ func check(e *Event) error {
 		return errors.New("bad body hash")
 	case len(e.Prev) != 0 && len(e.Prev) != hashLen:
 		return errors.New("bad previous event")
+	case len(e.Lane) != 0 && !validLane(e.Lane):
+		return errors.New("bad lane")
 	case len(e.Sig) != ed25519.SignatureSize:
 		return errors.New("bad signature size")
 	}

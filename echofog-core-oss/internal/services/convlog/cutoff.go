@@ -11,13 +11,14 @@ import (
 
 // What a removal or a ban takes away, and the copies of events the log does not keep.
 
-// strippable are the kinds whose events may travel without their body: a deleted message, its edits,
-// and a reach record a newer one replaced. For every other kind the body says what the event does
+// strippable are the kinds whose events may travel without their body: a deleted message, its edits, a vote, a
+// reaction or an edit its author has replaced (tombstones), and a reach record a newer one replaced. For every
+// other kind the body says what the event does
 // (who is banned, which role, what the close lets through): anybody who holds an event can cut its
 // body off without breaking the signature, so such a copy is not an event the log may keep. Kept,
 // even refused, it would fill its author's number and sync would never bring the full one.
 func strippable(kind uint32) bool {
-	return kind == KindMsg || kind == KindEdit || kind == KindReach || kind == KindMemberKeys
+	return kind == KindMsg || kind == KindEdit || kind == KindPollVote || kind == KindReact || kind == KindReach || kind == KindMemberKeys
 }
 
 // metaClean marks a conversation whose stored events hold no bodyless copy of another kind.
@@ -63,7 +64,7 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 			gone[string(en.Key)] = true
 			dels = append(dels, en.Key, indexKey(bc, id.String()), linkKey(bc, id))
 			if p := prevOfEvent(e); p != (chainHash{}) {
-				dels = append(dels, nextKey(bc, l.ba(peerHex(AuthorID(e))), p))
+				dels = append(dels, nextKey(bc, l.ba(writerOf(e)), p), nextKey(bc, l.ba(peerHex(AuthorID(e)))+laneMark, p))
 			}
 			if e.Kind == KindMember {
 				dels = append(dels, memberKey(bc, e.Lamport, id.String()))
@@ -89,7 +90,7 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 			if err != nil || gone[string(en.Key)] {
 				continue
 			}
-			k := eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq)
+			k := eventKey(bc, l.ba(writerOf(e)), e.Seq)
 			if gone[string(k)] {
 				delete(gone, string(k))
 				sets = append(sets, storage.Entry{Key: k, Value: en.Value})

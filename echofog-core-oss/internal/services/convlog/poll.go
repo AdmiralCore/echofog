@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"encoding/hex"
 	"errors"
 	"sort"
 	"strconv"
@@ -208,13 +209,22 @@ func (v *View) pollView(self string) *PollView {
 	return out
 }
 
-func (t *txn) applyPollVote(e *Event, author string) error {
+func (t *txn) applyPollVote(e *Event, author string, store *[]byte) error {
+	if Stripped(e) {
+		t.noteBare(e, author)
+		return nil // a tombstone of a vote its author has replaced
+	}
 	var body PollVoteBody
 	if err := proto.Unmarshal(e.Body, &body); err != nil || !okChoices(body.Choices) {
 		return ErrBadBody
 	}
 	target := hexRef(e.Target)
-	t.view(target).applyPollVote(body.Choices, Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs})
+	v := t.view(target)
+	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}
+	cur, had := v.Votes[author]
+	t.supersede(v, KindPollVote, "", cur, had, nr, e, store)
+	t.confirmBare(e)
+	v.applyPollVote(body.Choices, nr)
 	t.touch(target)
 	return nil
 }
@@ -224,7 +234,7 @@ func (t *txn) applyPollClose(e *Event, author string) error {
 		return ErrBadBody
 	}
 	target := hexRef(e.Target)
-	t.view(target).applyPollClose(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: true})
+	t.view(target).applyPollClose(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, On: true})
 	t.touch(target)
 	return nil
 }

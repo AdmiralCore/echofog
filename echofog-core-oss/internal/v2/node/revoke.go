@@ -116,7 +116,7 @@ func (m *membership) missing(dl *objects.DeviceList) bool {
 // signed is the list this device goes on with, from known (nil: none). A removed device signs nothing. A copy made by a
 // link that is not in the list waits for one that holds it. Any other signs as chooseDeviceList says, and over again if
 // the result lacks a removal.
-func (m *membership) signed(known *objects.DeviceList, kept []byte, linked bool, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
+func (m *membership) signed(known *objects.DeviceList, kept []byte, linked bool, account *identity.Account, device *identity.Device, now time.Time, takeOver bool, floor uint32) ([]byte, error) {
 	me := device.Public()
 	switch {
 	case m.Gone && takeOver:
@@ -128,7 +128,7 @@ func (m *membership) signed(known *objects.DeviceList, kept []byte, linked bool,
 	case linked && !takeOver && known != nil && m.First != 0 && !known.Contains(me):
 		return known.Env.Raw, nil
 	}
-	raw, err := chooseDeviceList(known, account, device, now, takeOver)
+	raw, err := chooseDeviceList(known, account, device, now, takeOver, floor)
 	if err != nil {
 		return nil, err
 	}

@@ -43,7 +43,9 @@ func deviceStateOf(runtime any) DeviceState {
 		return DeviceState{Devices: 1, Primary: true}
 	}
 	r := rt.DeviceRole()
-	st := DeviceState{Devices: r.Devices, Primary: r.Primary, ReadOnly: !r.Writer}
+	st := DeviceState{Devices: r.Devices, Primary: r.Primary, ReadOnly: !r.Writer && !r.Listed}
+	// a listed device writes in its own lane, once it has one
+	st.ReadOnly = st.ReadOnly || r.Devices > 1 && r.Lane == 0
 	if st.ReadOnly {
 		st.Banner = ReadOnlyDeviceText
 	}
