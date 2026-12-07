@@ -1,0 +1,98 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { moduleOf } from './hide-stubs.mjs';
+
+// CALL-VOICE-CBR: the size of a voice packet must not follow speech, so the window asks its Opus encoder for a
+// constant bitrate and no DTX on the microphone line of every offer of the bridge, unless the person chose to save
+// traffic.
+
+globalThis.localStorage = { length: 0, key: () => null, getItem: () => null, setItem: () => {}, removeItem: () => {} };
+globalThis.setInterval = () => 0;
+globalThis.window = {};
+
+// the layout of the bridge's offer as far as it matters here: the microphone, a camera, a screen, the screen's sound
+const audio = (mid, fmtp) => `m=audio 9 UDP/TLS/RTP/SAVPF 111 118 0\r\na=mid:${mid}\r\na=rtpmap:111 opus/48000/2\r\n`
+  + (fmtp ? `a=fmtp:111 ${fmtp}\r\n` : '')
+  + 'a=rtpmap:118 opus/48000\r\na=rtpmap:0 PCMU/8000';
+const video = (mid) => `m=video 9 UDP/TLS/RTP/SAVPF 102\r\na=mid:${mid}\r\na=rtpmap:102 H264/90000`;
+const offerWith = (micFmtp) => ['v=0\r\ns=-', audio(0, micFmtp), video(1), video(2), audio(3, 'minptime=10;useinbandfec=1')].join('\r\n') + '\r\n';
+const offer = offerWith('minptime=10;useinbandfec=1;cbr=0');
+
+const given = [];
+const core = { JoinRoom: async () => offer, RestartCallBridge: async () => offer, SubmitCallAnswer: async () => {}, LeaveRoom: async () => {}, SetVADState: () => {} };
+window.go = { main: { App: core } };
+globalThis.RTCPeerConnection = class {
+  constructor() { this.iceGatheringState = 'complete'; this.lines = Array.from({ length: 28 }, () => ({ sender: { replaceTrack: async () => {} }, setCodecPreferences() {} })); }
+  async setRemoteDescription(d) { given.push(d.sdp); }
+  async createAnswer() { return { type: 'answer', sdp: '' }; }
+  async setLocalDescription(d) { this.localDescription = d; }
+  getTransceivers() { return this.lines; }
+  addEventListener() {}
+  removeEventListener() {}
+  async getStats() { return new Map(); }
+  close() {}
+};
+
+const stubs = {
+  '../api.js': { App: new Proxy(core, { get: (t, k) => t[k] ?? (k === 'then' ? undefined : async () => null) }), on: () => () => {}, errText: String },
+  '../door.js': { isDoorCall: () => false },
+};
+globalThis.__stub = (spec) => moduleOf(spec, stubs[spec] || {});
+const { callService } = await import('../src/lib/services/call.service.js?stubbed');
+const { opusVoice, voiceSaveTraffic } = await import('../src/lib/voicecbr.js');
+for (const f of ['ensureEvents', 'ensureAudioContext', 'watchConnection', 'preferH264', 'startLevelMonitor', 'startStatsLog', 'refreshDevices', 'loadQualities', 'checkNativeScreen', 'syncFromCore']) callService[f] = () => {};
+callService.logStats = async () => {};
+callService.openMic = async () => {
+  const track = { enabled: true, stop() {}, clone() { return { enabled: true, stop() {} }; } };
+  return { getAudioTracks: () => [track], getTracks: () => [track] };
+};
+
+const sections = (sdp) => sdp.split(/\r\n(?=m=)/).slice(1);
+const fmtp = (section, pt) => Object.fromEntries((new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`).exec(section)?.[1] ?? '').split(';').filter(Boolean).map((p) => p.split('=')));
+const constant = { cbr: '1', usedtx: '0', maxaveragebitrate: '24000' };
+
+function micIsConstant(sdp, where) {
+  const mic = sections(sdp)[0];
+  for (const pt of [111, 118]) {
+    const got = fmtp(mic, pt);
+    for (const [k, v] of Object.entries(constant)) assert.equal(got[k], v, `${where}: ${k} of payload type ${pt}`);
+  }
+  assert.equal(fmtp(mic, 111).useinbandfec, '1', `${where}: the other parameters stay`);
+  assert.equal((mic.match(/cbr=/g) || []).length, 2, `${where}: one cbr per payload type`);
+  assert.equal(fmtp(mic, 0).cbr, undefined, `${where}: only Opus`);
+}
+
+test('the microphone line asks for a constant bitrate and no DTX, other lines are left alone', () => {
+  const out = opusVoice(offer, [0], false);
+  micIsConstant(out, 'opusVoice');
+  assert.deepEqual(sections(out).slice(1), sections(offer).slice(1));
+  assert.equal(out.endsWith('\r\n'), true);
+  // a line with no parameters yet gets them
+  micIsConstantWithout(opusVoice(offerWith(''), [0], false));
+});
+
+function micIsConstantWithout(sdp) {
+  assert.equal(fmtp(sections(sdp)[0], 111).cbr, '1');
+}
+
+test('saving traffic leaves the offer as it came', () => {
+  assert.equal(opusVoice(offer, [0], true), offer);
+});
+
+test('a call is joined and its link restarted with a constant bitrate by default', async () => {
+  given.length = 0;
+  assert.equal(await callService.joinCall('c1', 'k'), true);
+  micIsConstant(given.at(-1), 'join');
+  await callService.restartLink(callService.pc);
+  micIsConstant(given.at(-1), 'restart');
+  await callService.leaveCall();
+});
+
+test('with saving traffic on, the call keeps the offer of the microphone', async () => {
+  voiceSaveTraffic.set(true);
+  given.length = 0;
+  assert.equal(await callService.joinCall('c2', 'k'), true);
+  assert.equal(sections(given.at(-1))[0], sections(offer)[0]);
+  await callService.leaveCall();
+  voiceSaveTraffic.set(false);
+});
