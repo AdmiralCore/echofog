@@ -1,25 +1,208 @@
 package convlog
 
-// 1124: what the log can tell about the device that wrote an event. Every device of an account signs with the
-// account key, and the lane is the writer's own word, so a copy the account removed writes as any other.
+// 1124: after the primary device records a removal in a group, what the removed device signs does not count at any
+// copy; what it had signed before stays. The threat is a stolen device running the ordinary app (services.md, threat
+// model): one that forges lists with the account key is not stopped.
 
-import "testing"
+import (
+	"crypto/ed25519"
+	"testing"
+	"time"
 
-// This states what holds today; an event that names its device by a signature of that device will turn it red.
-func TestTheLogCannotTellADeviceFromAnother(t *testing.T) {
-	owner, admin, y := newAccount(t), newAccount(t), newAccount(t)
+	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/pkg/api/types"
+)
+
+// multi is an account on several devices.
+type multi struct {
+	account
+	acc *identity.Account
+}
+
+func newMulti(t *testing.T) multi {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acc, err := identity.FromMaster(priv.Seed(), pub, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pk types.PeerPublicKey
+	copy(pk[:], acc.Public().Key())
+	return multi{account: account{pub: acc.Public().Key(), id: types.PeerPubKeyToID(pk)}, acc: acc}
+}
+
+type dev struct {
+	key  *identity.Device
+	lane uint32
+	log  *Log
+}
+
+// device is one device of m with its own copy of the log.
+func (m multi) device(t *testing.T, rules testRules, lane uint32) dev {
+	t.Helper()
+	k, err := identity.NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := New(memStore(t), m.pub, m.acc.Sign)
+	l.SetGroupRules(rules)
+	l.SetLane(func() []byte { return []byte{byte(lane)} })
+	l.SetDeviceSigner(k.Sign)
+	return dev{key: k, lane: lane, log: l}
+}
+
+// list is the account's device list; the first device is the primary one.
+func (m multi) list(t *testing.T, seq, reset uint64, removed []dev, devices ...dev) []byte {
+	t.Helper()
+	var entries []identity.DeviceEntry
+	for i, d := range devices {
+		entries = append(entries, identity.DeviceEntry{Key: d.key.Public(), Added: time.Unix(1, 0), Primary: i == 0, Lane: d.lane})
+	}
+	var gone [][]byte
+	for _, d := range removed {
+		gone = append(gone, d.key.Public())
+	}
+	raw, err := m.acc.SealDeviceListWith(seq, uint64(time.Now().Add(time.Hour).Unix()), entries, gone, reset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func record(t *testing.T, d dev, c Conv, list []byte) []byte {
+	t.Helper()
+	raw, _, err := d.log.NoteDevices(c, list)
+	if err != nil || raw == nil {
+		t.Fatalf("record: %v %v", raw != nil, err)
+	}
+	return raw
+}
+
+type revokedWorld struct {
+	rules                 testRules
+	c                     Conv
+	before, after, record []byte
+	history               [][]byte
+	beforeID, afterID     EventID
+	ban, honest           []byte
+	honestID              EventID
+	y                     account
+}
+
+// world: an admin with a primary device and a second one; the second one writes, is removed, and writes and bans
+// without having learnt of it.
+func newRevokedWorld(t *testing.T) revokedWorld {
+	t.Helper()
+	owner, admin, y := newAccount(t), newMulti(t), newAccount(t)
+	w := revokedWorld{rules: testRules{founder: owner.id}, c: Group("removed-device"), y: y}
+	lo := groupReplica(t, owner, w.rules)
+	start := member(t, lo, w.c, roster(owner, "owner", admin.account, "admin", y, "member"))
+	primary, second := admin.device(t, w.rules, 1), admin.device(t, w.rules, 2)
+	ingest(t, primary.log, w.c, start)
+	ingest(t, second.log, w.c, start)
+	w.before, w.beforeID = say(t, second.log, w.c, "while still a device of the account")
+	ingest(t, primary.log, w.c, w.before)
+	w.record = record(t, primary, w.c, admin.list(t, 2, 0, []dev{second}, primary))
+	w.after, w.afterID = say(t, second.log, w.c, "from a device the account removed")
+	w.ban = member(t, second.log, w.c, &MemberBody{Action: MemberBan, Member: y.pub})
+	w.honest, w.honestID = say(t, primary.log, w.c, "from the device that stays")
+	w.history = [][]byte{start}
+	return w
+}
+
+func (w revokedWorld) check(t *testing.T, l *Log) {
+	t.Helper()
+	if _, ok := l.Message(w.c, w.beforeID); !ok {
+		t.Error("what the device wrote before its removal is gone")
+	}
+	if _, ok := l.Message(w.c, w.afterID); ok {
+		t.Error("the removed device wrote")
+	}
+	if _, ok := l.Message(w.c, w.honestID); !ok {
+		t.Error("the device that stays cannot write")
+	}
+	if len(l.Banned(w.c)) != 0 {
+		t.Error("the removed device banned")
+	}
+}
+
+func TestARemovedDeviceDoesNotCount(t *testing.T) {
+	w := newRevokedWorld(t)
+	for name, order := range map[string][][]byte{
+		"record first": {w.before, w.record, w.after, w.ban, w.honest},
+		"record last":  {w.before, w.after, w.ban, w.honest, w.record},
+		"backwards":    {w.honest, w.ban, w.after, w.record, w.before},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := groupReplica(t, newAccount(t), w.rules)
+			ingest(t, l, w.c, w.history...)
+			for _, raw := range order {
+				_, _, _ = l.Ingest(w.c, raw) // a refused event is kept without effect
+			}
+			l.RebuildIfNeeded(w.c)
+			w.check(t, l)
+		})
+	}
+}
+
+// A takeover is named in the group, once.
+func TestATakeoverIsNamedInTheGroup(t *testing.T) {
+	owner, x := newAccount(t), newMulti(t)
 	rules := testRules{founder: owner.id}
-	c := Group("removed-device")
+	c := Group("takeover")
 	lo := groupReplica(t, owner, rules)
-	start := member(t, lo, c, roster(owner, "owner", admin, "admin", y, "member"))
-	// the admin's second device, removed from the account since; it claims the lane of the first
-	removed := groupReplica(t, admin, rules)
-	removed.SetLane(func() []byte { return []byte{1} })
-	ingest(t, removed, c, start)
-	ban := member(t, removed, c, &MemberBody{Action: MemberBan, Member: y.pub})
+	start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+	old, taken := x.device(t, rules, 1), x.device(t, rules, 2)
+	ingest(t, taken.log, c, start)
+	rec := record(t, taken, c, x.list(t, 5, 5, []dev{old}, taken))
 	l := groupReplica(t, newAccount(t), rules)
-	ingest(t, l, c, start, ban)
-	if len(l.Banned(c)) != 1 {
-		t.Fatal("the log told the removed device apart: see 1124")
+	ingest(t, l, c, start, rec)
+	for i := 0; i < 2; i++ {
+		page, _, err := l.History(c, "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, m := range page {
+			if m.Type == MsgTypeSystem && m.Metadata == TakeoverMetadata {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Fatalf("takeover named %d times", n)
+		}
+		l.mu.Lock()
+		_, err = l.rebuildLocked(c, l.bc(c.ID))
+		l.mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A record counts only when the primary device of its list signed it.
+func TestARecordOfAnotherDeviceDoesNotCount(t *testing.T) {
+	owner, x := newAccount(t), newMulti(t)
+	rules := testRules{founder: owner.id}
+	c := Group("not-primary")
+	lo := groupReplica(t, owner, rules)
+	start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+	primary, second := x.device(t, rules, 1), x.device(t, rules, 2)
+	ingest(t, primary.log, c, start)
+	ingest(t, second.log, c, start)
+	said, id := say(t, primary.log, c, "hello")
+	l := groupReplica(t, newAccount(t), rules)
+	ingest(t, l, c, start, said)
+	// the second device replays a list that names the primary one, with itself removed from nothing
+	raw, _, _ := second.log.NoteDevices(c, x.list(t, 3, 0, []dev{primary}, primary))
+	if raw != nil {
+		_, _, _ = l.Ingest(c, raw)
+		l.RebuildIfNeeded(c)
+	}
+	if _, ok := l.Message(c, id); !ok {
+		t.Fatal("a record the primary device did not sign took its message away")
 	}
 }
