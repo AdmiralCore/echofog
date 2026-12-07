@@ -342,9 +342,7 @@ func (s *ChatStates) StateOf(eventID string) (string, bool) {
 		return st, ok
 	}
 	// queued as far as the marks go, which keep less than the outbox does over a restart
-	for _, msg := range msgs {
-		s.restore(msg)
-	}
+	s.restore(msgs)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, ok = s.state[eventID]
@@ -361,9 +359,11 @@ func (s *ChatStates) ReasonOf(event string) string {
 		return ""
 	}
 	if saved != nil {
+		// of the letters of the event, one that is held as the event is shown
+		want := map[string]chat.State{StateOffline: chat.StateWaiting, StateStale: chat.StateStale, StateExpired: chat.StateFailed}[st]
 		for _, msg := range msgs {
-			_, why, ok := saved(msg) // asks the chat service: outside our lock
-			if ok && why != "" {
+			held, why, ok := saved(msg) // asks the chat service: outside our lock
+			if ok && held == want && why != "" {
 				return why
 			}
 		}
@@ -379,10 +379,28 @@ func reasonIn(states any, event string) string {
 	return ""
 }
 
-// restore takes the state the chat service holds for a message and tells it with its reason.
-func (s *ChatStates) restore(msg [16]byte) {
-	held, why, ok := s.Saved(msg) // asks the chat service: before our lock
-	if !ok {
+// restoreRank orders what the letters of one event are held as: the first of it is the state of the
+// event. A delivered one marks it, as when it happens; else one that waits leaves it queued.
+var restoreRank = map[chat.State]int{
+	chat.StateDelivered: 1, chat.StateWaiting: 2, chat.StateMailbox: 3, chat.StateStale: 4, chat.StateFailed: 5,
+}
+
+// restore takes the one state the chat service holds for the letters of an event and tells it, once,
+// with its reason.
+func (s *ChatStates) restore(msgs [][16]byte) {
+	var (
+		msg  [16]byte
+		held chat.State
+		why  string
+		rank int
+	)
+	for _, m := range msgs {
+		st, w, ok := s.Saved(m) // asks the chat service: before our lock
+		if r := restoreRank[st]; ok && r != 0 && (rank == 0 || r < rank) {
+			msg, held, why, rank = m, st, w, r
+		}
+	}
+	if rank == 0 {
 		return
 	}
 	s.mu.Lock()
