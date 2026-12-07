@@ -608,6 +608,7 @@ const impl = {
   GetLogs: () => logsMock(),
   ConnectionReport: () => ({
     version: 'v0.1.0', country: 'UA', provider: 'Kyivstar',
+    full: 'EchoFog connection report — full, NOT for publication (mock)',
     text: `EchoFog connection report — no addresses, IDs, links or contacts
 app: v0.1.0  protocol: 102  os: windows/amd64
 country: UA  provider: Kyivstar

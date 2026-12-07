@@ -136,7 +136,8 @@ func (n *NodeApi) ConnectionReport(appVersion string) (ConnectionReport, error) 
 			line("  %s", p)
 		}
 	}
-	r.Text = b.String()
+	r.Full = b.String()
+	r.Text = v2api.PublicReport(r.Full, nil)
 	return r, nil
 }
 

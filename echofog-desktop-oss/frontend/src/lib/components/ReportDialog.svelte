@@ -3,7 +3,8 @@
    * The anonymous connection report: what the node knows about how it connects (country, provider,
    * NAT, transports, guards, VPN, the latest problems), with no address, ID, link or contact in it.
    * Nothing is sent: the user reads it, then copies it, saves it, or opens the report form on
-   * GitHub with it filled in, and posts it there themselves.
+   * GitHub with it filled in, and posts it there themselves. What is shown, saved and posted is
+   * the report for publication; the full one, with IDs and addresses, is only copied.
    */
   import { onMount, createEventDispatcher } from 'svelte';
   import { App, errText, copy, openURL } from '../api.js';
@@ -20,22 +21,22 @@
 
   let report = null;
   let error = '';
-  let copied = false;
+  let copied = '';
   let savedPath = '';
 
   onMount(async () => {
     try {
       const r = await App.ConnectionReport();
-      report = { ...r, text: reportText(r.text, get(features)) }; // the hidden VPN leaves no empty fields in it
+      report = { ...r, text: reportText(r.text, get(features)), full: r.full ? reportText(r.full, get(features)) : '' }; // the hidden VPN leaves no empty fields in it
     } catch (err) { error = errText(err); }
   });
 
   const close = () => dispatch('close');
 
-  async function copyReport() {
-    await copy(report.text);
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
+  async function copyReport(which = 'text') {
+    await copy(report[which]);
+    copied = which;
+    setTimeout(() => (copied = ''), 1500);
   }
 
   async function save() {
@@ -80,6 +81,7 @@
     <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
     <pre class="text mono" tabindex="0" aria-label={$t('report.title')}>{report.text}</pre>
     <p class="small hint"><Icon name="eye" size={14} /> {$t('report.check')}</p>
+    {#if report.full}<p class="small muted">{$t('report.fullWarn')}</p>{/if}
     {#if savedPath}<p class="small muted" role="status">{$t('report.saved', { path: savedPath })}</p>{/if}
     <p class="small faint">{$t('report.nothingSent')} {$t('report.issueHint')}</p>
   {:else if !error}
@@ -87,7 +89,10 @@
   {/if}
   <svelte:fragment slot="footer">
     {#if report}
-      <Button icon={copied ? 'check' : 'copy'} on:click={copyReport}>{copied ? $t('common.copied') : $t('common.copy')}</Button>
+      <Button icon={copied === 'text' ? 'check' : 'copy'} on:click={() => copyReport('text')}>{copied === 'text' ? $t('common.copied') : $t('report.copyPublic')}</Button>
+      {#if report.full}
+        <Button icon={copied === 'full' ? 'check' : 'copy'} on:click={() => copyReport('full')}>{copied === 'full' ? $t('common.copied') : $t('report.copyFull')}</Button>
+      {/if}
       <Button icon="download" on:click={save}>{$t('common.save')}</Button>
       <span class="grow"></span>
       <Button variant="primary" icon="external" on:click={openIssue}>{$t('report.issue')}</Button>
