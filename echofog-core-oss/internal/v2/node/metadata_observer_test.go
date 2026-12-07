@@ -64,9 +64,9 @@ func recipients(t *testing.T, relay *testNode) map[[32]byte]int {
 	return out
 }
 
-// observedTalk is the scenario: A writes B twenty letters from one device and one from a second, all
-// through the relays of via, into a queue of B on M.
-func observedTalk(t *testing.T, via func(w *mailboxWorld) [32]byte) (w *mailboxWorld, atF, atM *relayNotes, a, b *testNode) {
+// observedTalk is the scenario: A writes B twenty letters from one device and one from a second, with
+// the relays of via at hand, into a queue of B on M.
+func observedTalk(t *testing.T, via func(w *mailboxWorld) [][32]byte) (w *mailboxWorld, atF, atM *relayNotes, a, b *testNode) {
 	t.Helper()
 	w = newMailboxWorld(t)
 	atF, atM = watch(w.f), watch(w.m)
@@ -110,7 +110,7 @@ func observedTalk(t *testing.T, via func(w *mailboxWorld) [32]byte) (w *mailboxW
 	send := func(from *testNode, letters int) {
 		mail := &chat.MailboxMail{
 			Sender: &mailbox.Sender{Dial: from.rt.MailboxDialer(w.dialOpts(t))},
-			Via:    func() [][32]byte { return [][32]byte{via(w)} },
+			Via:    func() [][32]byte { return via(w) },
 			HS:     func([32]byte, []byte) ([]byte, error) { return card.HsKey.Key(), nil },
 			Now:    time.Now,
 		}
@@ -134,7 +134,7 @@ func observedTalk(t *testing.T, via func(w *mailboxWorld) [32]byte) (w *mailboxW
 
 // Two hops: M names B and not A; F names A with both devices and keeps no letter.
 func TestObserverOfTwoHopsKnowsOneEndEach(t *testing.T) {
-	w, atF, atM, a, b := observedTalk(t, func(w *mailboxWorld) [32]byte { return [32]byte(w.f.id.DeviceID) })
+	w, atF, atM, a, b := observedTalk(t, func(w *mailboxWorld) [][32]byte { return [][32]byte{[32]byte(w.f.id.DeviceID)} })
 	if n := recipients(t, w.m)[[32]byte(b.id.NodeID)]; n != 21 {
 		t.Fatalf("M reads the recipient on %d letters, want 21", n)
 	}
@@ -149,9 +149,25 @@ func TestObserverOfTwoHopsKnowsOneEndEach(t *testing.T) {
 	}
 }
 
-// Nothing keeps the sender from handing a letter to the recipient's own relay: M then names both ends.
-func TestObserverOfOneHopNamesBothEnds(t *testing.T) {
-	w, _, atM, a, b := observedTalk(t, func(w *mailboxWorld) [32]byte { return [32]byte(w.m.id.DeviceID) })
+// A and B keep mail on the same relay M: M is not the one that forwards while another is at hand.
+func TestObserverOfASharedAnchorDoesNotNameTheSender(t *testing.T) {
+	w, atF, atM, a, b := observedTalk(t, func(w *mailboxWorld) [][32]byte {
+		return [][32]byte{[32]byte(w.m.id.DeviceID), [32]byte(w.f.id.DeviceID)}
+	})
+	if n := recipients(t, w.m)[[32]byte(b.id.NodeID)]; n != 21 {
+		t.Fatalf("M reads the recipient on %d letters, want 21", n)
+	}
+	if n := atM.devices([32]byte(a.id.NodeID)); n != 0 {
+		t.Fatalf("M saw %d devices of the sender, want none", n)
+	}
+	if n := atF.devices([32]byte(a.id.NodeID)); n != 2 {
+		t.Fatalf("F links %d devices to the sender's account, want 2", n)
+	}
+}
+
+// With no other relay the letter is not held back: it goes to M itself, which then names both ends.
+func TestObserverOfTheOnlyRelayNamesBothEnds(t *testing.T) {
+	w, _, atM, a, b := observedTalk(t, func(w *mailboxWorld) [][32]byte { return [][32]byte{[32]byte(w.m.id.DeviceID)} })
 	if n := recipients(t, w.m)[[32]byte(b.id.NodeID)]; n != 21 {
 		t.Fatalf("M reads the recipient on %d letters, want 21", n)
 	}

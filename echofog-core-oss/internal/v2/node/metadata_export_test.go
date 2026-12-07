@@ -2,7 +2,9 @@ package node
 
 import (
 	"context"
+	"net/netip"
 
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
@@ -18,4 +20,29 @@ func ObserveMailboxForTest(r *Runtime, saw func(account, device [32]byte)) {
 		saw([32]byte(p.Node), [32]byte(p.Device))
 		serve(ctx, p, st)
 	}
+}
+
+// MailOutForTest is the way this node's letters reach the queues of others.
+func MailOutForTest(r *Runtime) *chat.MailboxMail { return r.mailOut }
+
+// ForwarderForTest is a relay as the choice of a forwarder sees it.
+type ForwarderForTest struct {
+	Device   byte
+	Operator string
+	Network  netip.Prefix
+}
+
+// OrderForwardersForTest returns the first bytes of the relays in the order they would be asked.
+func OrderForwardersForTest(m ForwarderForTest, list ...ForwarderForTest) (out []byte) {
+	traits := func(f ForwarderForTest) forwarderTraits {
+		return forwarderTraits{device: [32]byte{f.Device}, operator: f.Operator, network: f.Network}
+	}
+	var in []forwarderTraits
+	for _, f := range list {
+		in = append(in, traits(f))
+	}
+	for _, f := range orderForwarders(traits(m), in) {
+		out = append(out, f.device[0])
+	}
+	return out
 }

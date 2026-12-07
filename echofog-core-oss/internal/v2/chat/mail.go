@@ -332,6 +332,11 @@ type MailboxMail struct {
 	// its card is held; nil: nothing is.
 	Named func(node [32]byte, hs, offered []byte) (device [32]byte, card []byte, ok bool)
 	Now   func() time.Time
+	// Prefer orders the relays that may forward to the relay m (card: its card, if given), the best
+	// first, and may drop some; nil: as listed.
+	Prefer func(m [32]byte, card []byte, via [][32]byte) [][32]byte
+	// SingleHop is told that an envelope was stored by m with no relay in between.
+	SingleHop func(m [32]byte)
 }
 
 // Deposit hands the envelope for node to its mailbox queue. A queue that ended or that M does not

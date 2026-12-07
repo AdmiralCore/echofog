@@ -215,7 +215,8 @@ func (r *Runtime) registerChat() {
 			if via == nil {
 				via = r.cfg.MailboxRelays
 			}
-			cfg.Mail = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now}
+			r.mailOut = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now}
+			cfg.Mail = r.mailOut
 		}
 	}
 	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)

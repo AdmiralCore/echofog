@@ -426,6 +426,7 @@ type Runtime struct {
 	knownUp           atomic.Pointer[chat.KnownDir] // the directory of chatDirectory, once built
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
+	mailOut           *chat.MailboxMail // how letters go to the queues of others; nil without mail
 	mailRecv          *mailbox.Receiver
 	mailWake          chan struct{} // ends the pause of the mailbox fetch loop (WakeMailbox)
 	mailboxClientOpts func([32]byte) DialOpt
