@@ -15,12 +15,20 @@ func TestWithDeadEntriesTheRememberedNodesAreDialed(t *testing.T) {
 	for name, phone := range map[string]bool{"desktop": false, "phone": true} {
 		t.Run(name, func(t *testing.T) {
 			now := time.Unix(1_700_000_000, 0)
-			k := newKeeperForTest(&fakeProbe{fp: "wifi", up: true}, &fakeLink{}, func() time.Time { return now })
+			link := &fakeLink{}
+			k := newKeeperForTest(&fakeProbe{fp: "wifi", up: true}, link, func() time.Time { return now })
 			if phone {
 				k.cfg.entrySession = func() (<-chan struct{}, bool, bool) { return nil, false, true }
 			}
 			var asked atomic.Int32
-			k.cfg.dialRemembered = func(context.Context) int { asked.Add(1); return 1 }
+			k.cfg.dialRemembered = func(ctx context.Context) int {
+				asked.Add(1)
+				link.mu.Lock()
+				link.join = true // the remembered node answers
+				link.mu.Unlock()
+				n, _ := link.dial(ctx)
+				return n
+			}
 			k.step(context.Background(), now)
 			require.Eventually(t, func() bool { return asked.Load() == 1 && k.Status().State == LinkConnected }, 2*time.Second, 10*time.Millisecond)
 		})
