@@ -90,7 +90,7 @@ Unknown datagram types are dropped silently and counted. Datagrams are never ans
 | 6 | `exit` | 2 | no | services.md §7 |
 | 7 | `files` | 2 | no | services.md §8 |
 | 8 | `call` | 2 | no | services.md §9 |
-| 9 | `names` | reserved | — | crypto usernames, later |
+| 9 | `names` | 1 (specified, not built) | no | names.md; blockchain names later |
 | 10 | `sync` | reserved | — | group log sync as its own service, later |
 | 11 | `cluster` | 2 | no | cluster.md §4 |
 | 0xf000–0xffff | — | experimental | — | — |
@@ -117,6 +117,7 @@ feature of a later version take one from the experimental range (§5).
 | exit/2 | 0x40 TCP_CONNECT, 0x41 RESULT, 0x42 DATA, 0x43 UDP_OPEN, 0x44 UDP_OK, 0x45 UDP_PKT, 0x46 ACCOUNT_GET, 0x47 ACCOUNT, 0x48 VOUCHER, 0x49 VOUCHER_RESULT, 0x4a PASS, 0x4b PASS_RESULT |
 | files/2 | 0x40 WANT, 0x41 CHUNK, 0x42 CANCEL, 0x43 DONE |
 | call/2 | 0x40 SIGNAL |
+| names/1 | 0x40 HELLO, 0x41 PUZZLE, 0x42 CLAIM, 0x43 RESULT, 0x44 LOOKUP, 0x45 RECORD, 0x46 SEARCH, 0x47 FOUND |
 | cluster/2 | 0x40 JOIN, 0x41 JOINED, 0x42 HEARTBEAT, 0x43 HEARTBEAT_ACK, 0x44 ASSIGN, 0x45 ASSIGNED, 0x46 REVOKE, 0x47 REPORT, 0x48 SYNC, 0x49 NOT_ACTIVE, 0x4a ERROR, 0x4b DESCRIPTOR_GET, 0x4c DESCRIPTOR |
 
 ## 5. Features (L2)
@@ -210,6 +211,8 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/mailbox-hint/2` | mailbox rendezvous hint | 6144 (envelope ≤ 6400) | 6 hours | objects.md §7 |
 | `echofog/name/2` | crypto-username binding (format only; not stored in the v2 DHT) | 512 (envelope ≤ 768) | 30 days | objects.md §8 |
 | `echofog/release/2` | release manifest with co-signatures | 20000 | 400 days | objects.md §9 |
+| `echofog/name-claim/1` | a user name claimed by an account (account key) | 17000 | 180 days | names.md §3 |
+| `echofog/name-record/1` | a name record of a name server (names key) | 18000 | 7 days | names.md §4 |
 | `echofog/cluster-master/2` | cluster master delegation (signed by the cluster root key) | 512 | 90 days | cluster.md §1.1 |
 | `echofog/cluster/2` | cluster membership of one node | 512 | 3 days | cluster.md §1.2 |
 | `echofog/cluster-pass/2` | cluster pass | 1024 | by term | cluster.md §7 |
@@ -255,6 +258,7 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/release-cosign/2` | co-signature input prefix of a release manifest | objects.md §9 |
 | `echofog/relay2/rendezvous` | rendezvous ID of an unlisted node at a relay | services.md §6.3 |
 | `echofog/mailbox2/pow` | proof of work of a public-queue deposit | services.md §5.2 |
+| `echofog/names1/puzzle` | proof of work of a name claim or search | names.md §7 |
 | `echofog/call2/unit` | hash prefix of a media unit in a batch authenticator | services.md §9.3 |
 | `echofog/call2/batch` | signature input prefix of a batch authenticator | services.md §9.3 |
 | `echofog/chat2/pqxdh` | HKDF info prefix of a PQXDH session key | services.md §4.0 |

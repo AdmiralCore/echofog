@@ -1,0 +1,179 @@
+# names/1 — user names on the official servers
+
+`@name → account key`, so that a person can be found without a 64-character key or a link. This is a first, free service run
+on official test nodes. It is a **directory**, not an identity: a contact is and stays its account key (the node ID is the hash
+of that key); a name is one way to learn the key and a label on it. Blockchain names (`alice.ton`, `alice.t.me`,
+[objects.md](objects.md) §8) are another kind of record, added later; the `kind` field is reserved for them.
+
+Status: specification, no code. The service number 9 `names` ([registries.md](registries.md) §3) is taken for it.
+
+## 1. Roles and trust
+
+- **Name server.** A role of an official node. It keeps the records, enforces the rules and signs what it answers with the
+  **names key**, an Ed25519 key of its own (not the list key, not a release key, not the node's identity).
+- **How a client knows it.** The signed list of entry nodes ([bootstrap-list.md](bootstrap-list.md) §2) carries lines
+  `#names v=1 key=<base64url akey> device=<base64url device ID> role=primary|copy`. They are comments, so builds that do not know
+  them skip them. They count only inside a list that passes §2 there (embedded or fetched). At most 4 lines. A build without such
+  a line has no names features and shows none.
+- **One writer.** Names are unique, so one server (`role=primary`) accepts claims. A `copy` serves lookups and search from
+  records the primary signed and never signs a record itself.
+- **Rotation of the names key.** A list names the old and the new key; records are accepted under either; a later list drops
+  the old one.
+
+## 2. Names
+
+- 3 to 32 characters of `a`–`z`, `0`–`9`, `_`. Input is lowercased; nothing outside ASCII is accepted or translated.
+- Starts with a letter; does not end with `_`; no `__`.
+- **Look-alikes.** The *skeleton* of a name removes `_` and replaces `0`→`o`, `1`→`l`, `i`→`l`, `rn`→`m`, `vv`→`w`. Two
+  accounts cannot hold names with one skeleton. The skeleton is used only for this rule: lookup is by the exact name.
+- **Reserved.** The server keeps a list compared by skeleton: `echofog`, `admin`, `administrator`, `root`, `system`, `support`,
+  `help`, `security`, `official`, `moderator`, `team`, `staff`, `abuse`, `info`, `server`, `names`, `null`, and every name whose
+  skeleton starts with that of `echofog`. The operator can add to it; a name already held is not taken away by an addition.
+
+## 3. The claim (what the account signs)
+
+A signed object ([objects.md](objects.md) §2), label `echofog/name-claim/1`, signed by the **account key**. Body ≤ 17000 bytes, lifetime ≤ 180 days.
+
+```
+message NameClaim {
+  uint32 kind     = 1;   // 1 official name; 2 TON DNS, 3 t.me reserved
+  string name     = 2;
+  uint64 issued   = 3;   // unix seconds; rises with every claim of the account
+  bool   findable = 4;
+  bool   release  = 5;   // give the name up
+  string reach    = 6;   // a contact link (objects.md §10), ≤ 16384; empty unless findable
+  bytes  server   = 7;   // device ID of the name server it is made for
+}
+```
+
+Every change is a new claim: registering, renaming, switching *findable*, refreshing `reach`, renewing, releasing. The server
+takes a claim only if the signature verifies, `server` is itself, `issued` is within 10 minutes of its clock and above that of
+the claim it holds for the account; a claim that is not findable and has a `reach` is invalid.
+
+Rules:
+
+- **One name per account.** A claim for another name replaces the old one.
+- **Renaming** is accepted at most once per 30 days. The old name is then released.
+- **Term.** A name is held until `issued + 180 days` of its newest claim. The app renews by itself: at start and once a day, if
+  its newest claim is older than 30 days, or `reach` needs refreshing (below).
+- **Release and expiry.** After a release or the end of the term the name is not given to **another** account for 90 days (its
+  skeleton too); the former holder can take it back.
+- **`reach`.** The account key alone does not reach somebody without a public listener. With `findable` the claim carries the
+  contact link the app shows its owner, without `n=`. Its card and its introduction expire sooner than the name, so the app
+  sends a fresh claim before the earliest of their terms ends (in practice every few days while it runs). A link of a hidden
+  node is an invitation: publishing it lets anybody who finds the name connect. The app makes a separate invitation for this
+  use and revokes it when *findable* is switched off.
+
+## 4. The record (what the server signs)
+
+Label `echofog/name-record/1`, signed by the names key. Body ≤ 18000 bytes.
+
+```
+message NameRecord {
+  bytes  claim    = 1;   // the NameClaim envelope as received
+  uint64 since    = 2;   // when this account first got this name
+  uint64 checked  = 3;   // when this record was signed
+}
+```
+
+Lifetime of the envelope ≤ 7 days. The account's own signature travels inside: a server, or whoever has its key, cannot bind a
+name to an account that never claimed it. It can still bind a name to an account of its own (§10).
+
+## 5. Service
+
+`OPEN{service = 9, version = 1}`. Frames ([services.md](services.md) §1 rules apply):
+
+| Type | Frame | Body | Max |
+|---|---|---|---|
+| 0x40 | HELLO | `{ uint64 req = 1; uint32 purpose = 2; }` 1 claim, 2 search | 16 |
+| 0x41 | PUZZLE | `{ uint64 req = 1; bytes challenge = 2; uint32 bits = 3; }` | 64 |
+| 0x42 | CLAIM | `{ uint64 req = 1; bytes claim = 2; bytes solution = 3; }` | 18432 |
+| 0x43 | RESULT | `{ uint64 req = 1; uint32 status = 2; uint64 retry_at = 3; bytes record = 4; }` | 19456 |
+| 0x44 | LOOKUP | `{ uint64 req = 1; string name = 2; }` | 48 |
+| 0x45 | RECORD | `{ uint64 req = 1; bytes record = 2; }` empty: nothing to say | 19456 |
+| 0x46 | SEARCH | `{ uint64 req = 1; string prefix = 2; bytes solution = 3; }` | 96 |
+| 0x47 | FOUND | `{ uint64 req = 1; repeated string names = 2; bool more = 3; }` ≤ 20 names | 1024 |
+
+`status`: 0 ok, 1 taken (also for a skeleton and the 90 days), 2 reserved, 3 bad-name, 4 too-soon (`retry_at`), 5 puzzle,
+6 rate, 7 stale, 8 invalid. Timeout 10 s per request.
+
+**LOOKUP** answers a record only for a name whose holder is findable. A name that is not held, one held by somebody not
+findable and a released one give the same empty answer. (Whether a name is free is learnt only by claiming it, at the price of
+a puzzle.)
+
+**SEARCH** takes a prefix of 3 characters or more and answers names only, findable holders only, in alphabetic order, at most
+20, with `more` when there are others. There is no paging: a longer prefix narrows. The app then looks the chosen name up.
+
+## 6. How a client talks to the server
+
+- **Through a relay only**, whatever the user's route setting: the principle of "relay only" (`relay-required`) applies to every
+  names request. The relay is not the name server's node. With no such relay there is no request and the app says why.
+- **With a throwaway identity** ([handshake.md](handshake.md) §4): a fresh account, device and handshake key and a minimal card
+  for each session, never reused. The server's card is known (the list names its device ID), so the server is authenticated; the
+  client is not. Nothing of the user's account is in a LOOKUP or SEARCH. A CLAIM names the account because that is what it is
+  about; it is sent in a session of its own, never in one that has looked anything up.
+- The name server registers on the official relays so that it can be reached this way.
+- A session carries one purpose and is closed after use.
+
+## 7. Against grabbing and enumeration
+
+The server sees no client address (§6), so limits by address do not exist. What holds instead:
+
+- **Puzzle.** HELLO gets a challenge bound to the session, valid 2 minutes, used once. The solution is a nonce with
+  `SHA-256("echofog/names1/puzzle" ‖ challenge ‖ H(request) ‖ nonce)` starting with `bits` zero bits; `H(request)` is the hash of
+  the claim or the prefix. Defaults: 22 bits for a new name or a rename, 12 for any other claim, 16 for a search; the server
+  raises them under load, never above 26. A client refuses a puzzle above 26.
+- **Per session:** 1 claim, or 10 lookups, or 5 searches.
+- **Global:** a bound on new names per hour (default 100) and on lookups and searches per second; over it, `rate` with `retry_at`
+  (a lookup over it gets the empty answer).
+- **Per relay:** the relay's own limits on circuits to one target apply.
+- Reserved names, look-alikes, one name per account and the 30 and 90 days (§2, §3). Accounts are free, so none of this stops a
+  determined squatter; the operator can remove a record by hand, and the answer is then the empty one.
+
+## 8. The client's checks and pinning
+
+A record is used only if all hold: its signature is by a names key of the list in force; it is within its term; the claim inside
+verifies under the account key it names, is of kind 1, is for the name asked, names this server and says findable and not
+release; `reach`, if present, passes every check of a contact link and its card belongs to that account. `n=` in it is ignored.
+Anything else is "not found", logged without the name.
+
+- **Adding** a contact from a record pins the **account key**, as from any link. The app keeps beside it: the name, the server's
+  key, `checked`.
+- **The mark.** The contact card says «Имя подтверждено сервером EchoFog» / "Name confirmed by the EchoFog server" with
+  `@name`, while the newest record checked within 7 days names the same account. Otherwise it shows the name as unconfirmed.
+  This is not the safety-code mark: «Проверено» is set only by the user comparing codes.
+- **A name that moves.** The app looks up the names of its contacts at most once a day, one session each, at random times. If a
+  name now leads to **another** account, nothing is replaced: the contact keeps its key and its history, loses the name mark and
+  gets a local line «Имя @name теперь ведёт на другой ключ. Это может быть другой человек» / "@name now leads to a different
+  key. It may be someone else". Adding the new key warns the same way, and says so when the old contact had a verified safety
+  code. Nothing is ever written to by name: messages go to the pinned key.
+- A name that becomes unfindable or is released just loses the mark.
+
+## 9. In the app
+
+- Registration states what it publishes and asks a choice with no preselection for it to be on: «Меня можно найти по имени» /
+  "People can find me by name". **Off by default.** Off: no `reach` is sent, the server drops the one it had, LOOKUP and SEARCH
+  answer nothing.
+- Search: an exact `@name` is looked up as typed; a prefix of 3 or more characters is searched. Requests go out when the user
+  confirms the search, not on each key press.
+- Settings: the name, the switch, when it was renewed, rename (with the date from which it is allowed), release.
+
+## 10. Threat model
+
+| Who | Can | Cannot | Held by |
+|---|---|---|---|
+| A name server (or a thief of the names key) | give another key for a name to somebody who has not pinned it; hide, refuse or remove names; see every claim, lookup and search text | read messages; change a pinned contact; bind a name to a victim's key the victim never claimed | pinning, the warning of §8, the safety code |
+| The relay | see that an address talks to the name server, when and how much | read the requests | end-to-end session |
+| Relay and name server of **one operator** | match a request to an address by time and size | — | stated to the user; volunteers' relays are preferred when there are any |
+| A stranger | collect the findable names slowly, and their contact links; write to those people | see people who did not switch *findable* on, or learn that they exist, short of paying a puzzle per claim attempt | off by default, §7; the user's contact-request controls |
+| A squatter | take names nobody holds, one per account, at a puzzle each | take a held name, a reserved one, a look-alike | §2, §7 |
+| An impostor | register a name that resembles a person's | have one with the same skeleton | §2; the safety code |
+
+What the user is told at registration: the server keeps the name and the account key; with the switch on it also keeps the
+contact link and shows it to whoever asks for the name; releasing removes the record but cannot take back what others have
+already seen.
+
+## 11. Storage on the server
+
+By skeleton: the newest claim, `since`, and for a released or expired name the former account and the date it becomes free.
+No addresses, no request log with names or prefixes. A claim that replaces one with a `reach` removes it with the old claim.
