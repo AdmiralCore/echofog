@@ -199,19 +199,25 @@ type members struct {
 type memberState struct {
 	roles    map[types.PeerID]Role
 	banned   map[types.PeerID]bool
-	defs     map[string]Role // roles defined on the log: custom ones, and changed built-in ones
+	banRank  map[types.PeerID]int // the rank of who banned
+	defs     map[string]Role      // roles defined on the log: custom ones, and changed built-in ones
 	invites  map[string]*Invite
 	timeouts map[types.PeerID]timeout
 }
 
 func newMemberState() *memberState {
 	return &memberState{roles: map[types.PeerID]Role{}, banned: map[types.PeerID]bool{}, defs: map[string]Role{},
+		banRank: map[types.PeerID]int{},
 		invites: map[string]*Invite{}}
 }
 
 func (s *memberState) clone() *memberState {
 	out := &memberState{roles: make(map[types.PeerID]Role, len(s.roles)), banned: make(map[types.PeerID]bool, len(s.banned)),
 		defs: make(map[string]Role, len(s.defs)), invites: make(map[string]*Invite, len(s.invites))}
+	out.banRank = make(map[types.PeerID]int, len(s.banRank))
+	for k, v := range s.banRank {
+		out.banRank[k] = v
+	}
 	for k, v := range s.invites {
 		out.invites[k] = v // copied on write (invite, useInvite)
 	}
@@ -287,7 +293,7 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 	case MemberDefine:
 		d := b.Def
 		if d == nil || !validRoleID(d.Id) || len(d.Title) > maxRoleTitle || !validText(d.Title) || d.Color > 0xFFFFFF ||
-			d.Perms&^PermAll != 0 {
+			d.Perms&^PermAll != 0 || !validHashes(b.Seen, maxDefineSeen) {
 			return nil, false
 		}
 	default:
@@ -296,8 +302,10 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 	return &b, true
 }
 
-func validSeen(seen [][]byte) bool {
-	if len(seen) > maxSeen {
+func validSeen(seen [][]byte) bool { return validHashes(seen, maxSeen) }
+
+func validHashes(seen [][]byte, limit int) bool {
+	if len(seen) > limit {
 		return false
 	}
 	for _, s := range seen {
@@ -406,12 +414,14 @@ func (s *memberState) step(rules GroupRules, c Conv, author types.PeerID, at pos
 		}
 		delete(s.roles, target)
 		s.banned[target] = true
+		s.banRank[target] = max(s.banRank[target], actor.Rank)
 		return true
 	case MemberUnban:
-		if !isMember || actor.Perms&PermBan == 0 || !s.banned[target] {
+		if !isMember || actor.Perms&PermBan == 0 || !s.banned[target] || actor.Rank < s.banRank[target] {
 			return false
 		}
 		delete(s.banned, target)
+		delete(s.banRank, target)
 		return true
 	}
 	return false

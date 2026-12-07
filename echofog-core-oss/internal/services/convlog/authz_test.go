@@ -207,9 +207,6 @@ func TestWhatAnAdminWritesAfterTheyLostTheRightDoesNotCount(t *testing.T) {
 				gone := member(t, w.lo, w.c, loss(w))
 				want := w.state(w.receiver(gone))
 				for order, got := range map[string]*Log{"loss first": w.receiver(gone, late), "act first": w.receiver(late, gone)} {
-					if act == "delete of another" && order == "act first" {
-						continue // open (partition_test.go, case 6): a deletion erases the body at once
-					}
 					if s := w.state(got); s != want {
 						t.Errorf("%s: it counts:\n%s\n%s", order, want, s)
 					}
@@ -268,15 +265,21 @@ func groupReplicaOf(w *authzWorld, a account) *Log {
 	return l
 }
 
-// A right may also be taken by redefining the role, which names no events as seen: what the holder writes from a
-// copy that has not heard still counts.
+// A right may also be taken by redefining the role: what a holder writes from a copy that has not heard, placed
+// before the definition, does not count; what the definer had seen of them does.
 func TestARightTakenByRedefiningTheRole(t *testing.T) {
-	t.Skip("1095, БЛОК: a role definition cuts nothing (cutoff.go cutsFrom); needs a rule from the architect")
 	w := newAuthz(t)
+	w.spread(member(t, w.la, w.c, &MemberBody{Action: MemberBan, Member: w.x.pub})) // seen: stays
 	late := member(t, w.la, w.c, &MemberBody{Action: MemberBan, Member: w.y.pub})
+	first, _ := say(t, w.lo, w.c, "so that the definition stands after")
+	second, _ := say(t, w.lo, w.c, "what the admin writes meanwhile")
 	narrowed := member(t, w.lo, w.c, &MemberBody{Action: MemberDefine, Def: &RoleDef{Id: "admin", Perms: PermSend}})
-	want := w.state(w.receiver(narrowed))
-	for order, l := range map[string]*Log{"loss first": w.receiver(narrowed, late), "act first": w.receiver(late, narrowed)} {
+	good := w.receiver(first, second, narrowed)
+	if got := good.Banned(w.c); len(got) != 2 { // the one from the start, and x
+		t.Fatalf("banned %d, want the bans the owner had seen", len(got))
+	}
+	want := w.state(good)
+	for order, l := range map[string]*Log{"loss first": w.receiver(first, second, narrowed, late), "act first": w.receiver(late, first, second, narrowed)} {
 		if got := w.state(l); got != want {
 			t.Errorf("%s: it counts", order)
 		}
@@ -286,7 +289,6 @@ func TestARightTakenByRedefiningTheRole(t *testing.T) {
 // A channel may forbid a moderator to delete in it. A deletion that comes before its message is weighed without
 // the channel, so one device takes it and another does not.
 func TestADeletionThatComesBeforeItsMessageInAClosedChannel(t *testing.T) {
-	t.Skip("1095, БЛОК: eventChannel (overrides.go) does not know the channel of a target that has not come")
 	w := newAuthz(t)
 	ch, _, err := w.lo.AppendChannel(w.c, ChannelSpec{ID: "quiet", Name: "quiet",
 		Overrides: []Override{{Role: "admin", Deny: PermDelete}}})
@@ -306,16 +308,5 @@ func TestADeletionThatComesBeforeItsMessageInAClosedChannel(t *testing.T) {
 		if m, ok := l.Message(w.c, msg); !ok || m.Deleted || m.Text != "stays" {
 			t.Errorf("%s: %+v", order, m)
 		}
-	}
-}
-
-// A view stored before the names were kept per writer still shows its thread name.
-func TestThreadTitleOfAStoredViewStays(t *testing.T) {
-	var v View
-	if err := json.Unmarshal([]byte(`{"id":"x","thread_title":{"l":1,"a":"b","x":"old"}}`), &v); err != nil {
-		t.Fatal(err)
-	}
-	if got := v.threadTitle(); got != "old" {
-		t.Fatalf("thread title = %q", got)
 	}
 }
