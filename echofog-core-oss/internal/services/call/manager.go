@@ -253,6 +253,10 @@ type ActiveRoomState struct {
 	// coordinator: a member's tile backdrop changed since the manifest last went out
 	backdropsChanged  bool
 	lastBackdropFlood time.Time
+
+	// the speaking indicator of a constant voice (voice_cbr.go): what the window said last, and when it goes next
+	vadSpeaking bool
+	vadDue      time.Time
 }
 
 // videoPressure is how much video the room's send queue has dropped so far and its deepest queue
@@ -308,7 +312,9 @@ type CallManager struct {
 
 	// whispering is the whisper gate (SetWhispering): the room hears silence while it is on.
 	whispering atomic.Bool
-	mu         sync.RWMutex
+	// voiceConstant: the window's microphone encodes at a constant bitrate (voice_cbr.go), as its answer said.
+	voiceConstant atomic.Bool
+	mu            sync.RWMutex
 	// beforeLayers makes this node report the way nodes from before temporal layers do (tests)
 	beforeLayers bool
 	logger       *slog.Logger

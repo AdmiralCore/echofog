@@ -12,6 +12,7 @@ import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
 import { createLinkKeeper } from '../medialink.js';
+import { opusVoice, voiceSaveTraffic } from '../voicecbr.js';
 import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, readInbound } from '../bridgewatch.js';
 import { rememberCallPeople } from '../stores/callnodes.js';
 
@@ -39,6 +40,7 @@ const PREVIEW_SLOTS = 1;
 // The whisper (docs/protocol/v2/vwhisper.md §7.3) takes the last two lines of the bridge's offer, so no other
 // line moves: the line the whisper branch of the microphone goes out on, and the track an incoming whisper plays on.
 const WHISPER_TX = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS + STREAM_AUDIO_SLOTS + PREVIEW_SLOTS;
+const VOICE_LINES = [LOCAL.mic, WHISPER_TX]; // what goes out as voice: both at a constant bitrate (voicecbr.js)
 const WHISPER_MAX_MS = 60_000; // the core owns the limit; this one only keeps the screen honest
 const WHISPER_POLL_MS = 400;
 // an incoming whisper plays a little louder and brighter than the room's voices: it is "closer"
@@ -183,7 +185,7 @@ class CallService {
       if (!app().JoinRoom) throw new Error(tr('call.err.unavailable'));
       const offer = await app().JoinRoom(callId, coordPeerId);
       // ask the browser to send the screen's sound in stereo (the bridge forwards it untouched)
-      await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      await pc.setRemoteDescription({ type: 'offer', sdp: bridgeOffer(offer) });
 
       const t = pc.getTransceivers();
       if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
@@ -201,7 +203,7 @@ class CallService {
       const answer = await pc.createAnswer();
       const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
       const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
-      await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+      await pc.setLocalDescription({ type: 'answer', sdp: bridgeAnswer(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
       // this call's rebuild pacer: one rebuild at a time, a pause between, a refused one deferred (FREEZE-1e)
@@ -239,11 +241,11 @@ class CallService {
    *  the call stay. The answer lines are the ones of joinCall. */
   async restartLink(pc) {
     const offer = await app().RestartCallBridge();
-    await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+    await pc.setRemoteDescription({ type: 'offer', sdp: bridgeOffer(offer) });
     const answer = await pc.createAnswer();
     const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
     const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
-    await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+    await pc.setLocalDescription({ type: 'answer', sdp: bridgeAnswer(answer.sdp, streamLines) });
     await waitIceGathering(pc, 1000);
     await app().SubmitCallAnswer(pc.localDescription.sdp);
   }
@@ -305,7 +307,7 @@ class CallService {
       this.pc = pc;
       pc.ontrack = (ev) => this.onTrack(ev);
       this.watchConnection(pc);
-      await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      await pc.setRemoteDescription({ type: 'offer', sdp: bridgeOffer(offer) });
       if (this.callGen !== gen) throw new CallEnded();
       const t = pc.getTransceivers();
       if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
@@ -332,7 +334,7 @@ class CallService {
       const answer = await pc.createAnswer();
       const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
       const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
-      await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+      await pc.setLocalDescription({ type: 'answer', sdp: bridgeAnswer(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
       if (this.callGen !== gen) throw new CallEnded();
@@ -1686,6 +1688,16 @@ async function applyAudioBitrate(sender, kbps) {
   } catch (e) {
     log.warn('call', 'could not set the audio bitrate', errAttrs(e, { kbps }));
   }
+}
+
+// The answer says the same of the microphone as the offer: the core reads there whether the voice is constant.
+function bridgeAnswer(sdp, streamLines) {
+  return opusVoice(opusStereo(sdp, streamLines), VOICE_LINES, get(voiceSaveTraffic));
+}
+
+// The bridge's offer as the window takes it: the screen's sound in stereo, the voice at a constant bitrate.
+function bridgeOffer(sdp) {
+  return opusVoice(opusStereo(sdp, [LOCAL.screenAudio]), VOICE_LINES, get(voiceSaveTraffic));
 }
 
 // opusStereo marks Opus as stereo with a music bitrate on the given m-lines (0-based): in an
