@@ -5,6 +5,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
+	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
 func TestTheNetworksOfAnAnchor(t *testing.T) {
@@ -15,5 +16,16 @@ func TestTheNetworksOfAnAnchor(t *testing.T) {
 	// each once, sorted; what is not a public address says nothing
 	if got := anchorNets(card); got != "198.18.0.0/16 203.0.0.0/16 2a01:4f8::/32" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// A configured relay is compared by the network its card names, like an anchor of the list.
+func TestAConfiguredRelayHasTheNetworkOfItsCard(t *testing.T) {
+	r, _, card := dialedCard(t, objects.RoleServer, objects.FlagMailbox, objects.ScopePublic)
+	r.anchorBook.loaded = true // no signed list
+	r.keepAnchorCard(&session.Established{Role: session.RoleInitiator}, card)
+	pool := r.anchorPool(func() []AnchorCandidate { return []AnchorCandidate{{ID: card.DeviceID}} })()
+	if len(pool) != 1 || pool[0].Nets != "203.0.0.0/16" {
+		t.Fatalf("%+v", pool)
 	}
 }
