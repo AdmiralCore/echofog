@@ -113,6 +113,8 @@ type Config struct {
 	// MailboxTotalItems and MailboxTotalBytes are what an anchor (a server that holds mail) takes in
 	// all; zero keeps mailbox.AnchorLimits.
 	MailboxTotalItems int
+	// MailboxQueueBytes is what an anchor keeps waiting in the queue of one recipient; zero keeps the default.
+	MailboxQueueBytes int64
 	MailboxTotalBytes int64
 	// MailboxQuotaItemsPerDay is what an anchor takes from one node in a day; zero keeps
 	// mailbox.AnchorLimits.
