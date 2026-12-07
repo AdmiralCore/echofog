@@ -40,7 +40,7 @@ func (s *Service) noteDesync(ctx context.Context, node, device [32]byte, id [16]
 	if !ok || p.node != node || p.device != device {
 		return
 	}
-	if s.cfg.IsContact != nil && !s.cfg.IsContact(node) {
+	if s.cfg.Renews == nil || !s.cfg.Renews(node) {
 		return
 	}
 	now := s.cfg.Now()

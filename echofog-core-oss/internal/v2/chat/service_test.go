@@ -25,14 +25,14 @@ import (
 // ---- a small world: users, a directory, direct links and a mailbox --------------------------
 
 type world struct {
-	t     *testing.T
-	clock *clock
-	mu    sync.Mutex
+	t      *testing.T
+	clock  *clock
+	mu     sync.Mutex
 	renews func([32]byte) bool // who counts as a contact; nil: everybody
-	users map[[32]byte]*peer // by node ID
-	byDev map[[32]byte]*peer
-	down  map[[32]byte]bool // devices that cannot be reached directly
-	mail  map[[32]byte][][]byte
+	users  map[[32]byte]*peer  // by node ID
+	byDev  map[[32]byte]*peer
+	down   map[[32]byte]bool // devices that cannot be reached directly
+	mail   map[[32]byte][][]byte
 	// mailDown makes Deposit fail
 	mailDown bool
 	// tune changes the configuration of every service built after it is set
