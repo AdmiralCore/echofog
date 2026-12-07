@@ -5,6 +5,7 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"errors"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -39,6 +40,12 @@ type LANOptions struct {
 	Sink func(lan.PublicEvent)
 	// OnState receives state changes (on, off, locked, unavailable).
 	OnState func(lan.State)
+	// Marked says whether the user has marked any network at all: the peer card of a node without a listener carries
+	// the LAN masking key only then (auto-lan.md §5.3). nil: never.
+	Marked func() bool
+	// Listen opens the LAN listener on an address of a marked network; port 0 asks for any port. It returns the port
+	// in use. nil opens a noise3 listener.
+	Listen func(at netip.AddrPort) (carrier.Listener, uint16, error)
 }
 
 // LAN is a running nearby-contacts feature.
