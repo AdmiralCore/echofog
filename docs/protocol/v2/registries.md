@@ -214,7 +214,8 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 
 | Label | Use | Section |
 |---|---|---|
-| `echofog/noise3/keys` | HKDF info prefix of the noise3 key schedule (selector, Init, data and packet-number keys) | wire.md §2.3 |
+| `echofog/noise3/keys` | HKDF info prefix of the noise3 Init keys (selector and Init) | wire.md §2.3 |
+| `echofog/noise3/data` | HKDF info prefix of the noise3 data and packet-number keys, salted with the responder nonce | wire.md §2.3 |
 | `echofog/reality2/token-key` | HKDF info prefix of the REALITY v2 token key | wire.md §3.2 |
 | `echofog/reality2/hello` | hash prefix of the ClientHello binding | wire.md §3.2 |
 

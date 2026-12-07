@@ -20,6 +20,9 @@ const (
 	InitOverhead = 71
 	// DataOverhead is the masked packet number(4) + AEAD tag(16).
 	DataOverhead = 22
+	// NonceLen is the length of the responder nonce: the salt of the data keys, sent in front of every
+	// responder packet until the initiator has spoken (wire.md §2.6).
+	NonceLen = 16
 	// MinInner is the smallest inner datagram a responder accepts in an Init (wire.md §2.4).
 	MinInner = 200
 	// MinInitLen is the smallest Init datagram a responder processes (wire.md §2.5 step 1).
@@ -38,8 +41,11 @@ const (
 	MaxPacketNumber = 1<<62 - 1
 )
 
-// KeyScheduleLabel is the HKDF info prefix of wire.md §2.3.
-const KeyScheduleLabel = "echofog/noise3/keys"
+// KeyScheduleLabel and DataKeyLabel are the HKDF info prefixes of wire.md §2.3.
+const (
+	KeyScheduleLabel = "echofog/noise3/keys"
+	DataKeyLabel     = "echofog/noise3/data"
+)
 
 // Errors of the datagram format.
 var (
@@ -50,15 +56,34 @@ var (
 	ErrPacketNumber = errors.New("noise3: packet number out of range")
 )
 
-// Keys is the noise3 key schedule of one flow (wire.md §2.3).
+// Keys is what one Init gives both ends (wire.md §2.3): the keys of the Init itself and the secret the
+// data keys are derived from once the responder's nonce is known.
 type Keys struct {
 	KSel  [32]byte
 	KInit [32]byte
+	Sel   [16]byte
+
+	z      [32]byte
+	public [64]byte // mask_pub and the dirty u-coordinate
+}
+
+// DataKeys are the keys of the data packets of one flow.
+type DataKeys struct {
 	KI2R  [32]byte
 	KR2I  [32]byte
 	HPI2R [32]byte
 	HPR2I [32]byte
-	Sel   [16]byte
+}
+
+// Data derives the data keys from the Init secret and the responder's nonce, so that a flow made twice from
+// one Init does not repeat a key.
+func (k Keys) Data(nonce [NonceLen]byte) (DataKeys, error) {
+	okm, err := hkdf.Key(sha256.New, k.z[:], nonce[:], DataKeyLabel+string(k.public[:]), 128)
+	if err != nil {
+		return DataKeys{}, err
+	}
+	return DataKeys{KI2R: [32]byte(okm[0:32]), KR2I: [32]byte(okm[32:64]),
+		HPI2R: [32]byte(okm[64:96]), HPR2I: [32]byte(okm[96:128])}, nil
 }
 
 // Info returns the HKDF info of wire.md §2.3: the label, mask_pub and the dirty u-coordinate.
@@ -70,7 +95,7 @@ func Info(maskPub, u []byte) []byte {
 	return out
 }
 
-// Derive computes the whole key schedule from the ECDH secret, the two public values and the
+// Derive computes the keys of an Init from the ECDH secret, the two public values and the
 // representative. An all-zero z aborts (wire.md §2.3).
 func Derive(z, maskPub, u, repr []byte) (Keys, error) {
 	if len(z) != 32 || len(maskPub) != 32 || len(u) != 32 || len(repr) != 32 {
@@ -83,17 +108,16 @@ func Derive(z, maskPub, u, repr []byte) (Keys, error) {
 	if nonzero == 0 {
 		return Keys{}, ErrAuth
 	}
-	okm, err := hkdf.Key(sha256.New, z, nil, string(Info(maskPub, u)), 192)
+	okm, err := hkdf.Key(sha256.New, z, nil, string(Info(maskPub, u)), 64)
 	if err != nil {
 		return Keys{}, err
 	}
 	var k Keys
 	copy(k.KSel[:], okm[0:32])
 	copy(k.KInit[:], okm[32:64])
-	copy(k.KI2R[:], okm[64:96])
-	copy(k.KR2I[:], okm[96:128])
-	copy(k.HPI2R[:], okm[128:160])
-	copy(k.HPR2I[:], okm[160:192])
+	copy(k.z[:], z)
+	copy(k.public[:32], maskPub)
+	copy(k.public[32:], u)
 	mac := hmac.New(sha256.New, k.KSel[:])
 	mac.Write(repr)
 	copy(k.Sel[:], mac.Sum(nil)[:16])

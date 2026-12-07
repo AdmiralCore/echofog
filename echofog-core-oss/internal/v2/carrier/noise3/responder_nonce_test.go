@@ -121,16 +121,17 @@ func TestARepeatedInitGivesOtherDataKeys(t *testing.T) {
 	}
 }
 
-// The nonce travels with every answer until the dialer has spoken; the dialer still reads a late one.
+// The nonce travels with every answer until the dialer has spoken. The dialer reads such answers until the
+// first one without it, and drops the rest.
 func TestAnswersCarryTheNonceUntilTheDialerSpeaks(t *testing.T) {
 	mk, pub := newMaskKey(t, time.Now())
 	c, pc, init := newDialing(t, pub)
 	s := newSide(t, mk)
 	f := s.open(t, init)
 
-	one, late := s.answer(t, f, "one"), s.answer(t, f, "two")
-	if len(one) != 16+22+3 || len(late) != 16+22+3 || string(one[:16]) != string(late[:16]) {
-		t.Fatalf("answers before the dialer spoke: %d and %d bytes", len(one), len(late))
+	one, two, late := s.answer(t, f, "one"), s.answer(t, f, "two"), s.answer(t, f, "ten")
+	if len(one) != 16+22+3 || len(two) != 16+22+3 || string(one[:16]) != string(two[:16]) {
+		t.Fatalf("answers before the dialer spoke: %d and %d bytes", len(one), len(two))
 	}
 	c.handle(one, time.Now())
 	if _, err := c.write([]byte("finished")); err != nil {
@@ -144,6 +145,7 @@ func TestAnswersCarryTheNonceUntilTheDialerSpeaks(t *testing.T) {
 	if len(short) != 22+3 {
 		t.Fatalf("an answer after the dialer spoke is %d bytes", len(short))
 	}
+	c.handle(two, time.Now())
 	c.handle(short, time.Now())
 	c.handle(late, time.Now())
 
@@ -157,8 +159,12 @@ func TestAnswersCarryTheNonceUntilTheDialerSpeaks(t *testing.T) {
 		}
 		got = append(got, string(buf[:n]))
 	}
-	if got[0] != "one" || got[1] != "six" || got[2] != "two" {
+	if got[0] != "one" || got[1] != "two" || got[2] != "six" {
 		t.Fatalf("delivered %v", got)
+	}
+	_ = c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if n, _, err := c.ReadFrom(buf); err == nil {
+		t.Fatalf("an answer with the nonce was read after one without: %q", buf[:n])
 	}
 }
 

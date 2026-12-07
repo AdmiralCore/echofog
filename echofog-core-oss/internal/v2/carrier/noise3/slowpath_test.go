@@ -155,6 +155,21 @@ func dialSlow(t *testing.T, oneWay time.Duration, loss float64, seed uint64, lim
 	return took, err
 }
 
+// firstAnswer is what a responder that has not heard from the dialer sends: its nonce and a data packet.
+func firstAnswer(t *testing.T, keys packet.Keys, n uint64) []byte {
+	t.Helper()
+	nonce := [packet.NonceLen]byte{1, 2, 3}
+	data, err := keys.Data(nonce)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dg, err := packet.SealData(data.KR2I, data.HPR2I, n, []byte("server flight"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(nonce[:], dg...)
+}
+
 // Before the first answer every retransmission of the inner QUIC is a fresh Init with fresh keys, and the
 // responder answers with the keys of the FIRST one. The set of the first Init must not be evicted.
 func TestFirstInitKeysSurviveRetransmissionsBeforeTheAnswer(t *testing.T) {
@@ -177,11 +192,7 @@ func TestFirstInitKeysSurviveRetransmissionsBeforeTheAnswer(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reply, err := packet.SealData(wantFirst.KR2I, wantFirst.HPR2I, 0, []byte("server flight"), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c.handle(reply, clock.Now())
+	c.handle(firstAnswer(t, wantFirst, 0), clock.Now())
 	c.mu.Lock()
 	adopted := c.adopted != nil
 	c.mu.Unlock()
@@ -231,11 +242,7 @@ func TestDialConnReportsTheMeasuredRTTOnce(t *testing.T) {
 	c.mu.Unlock()
 	clock.Advance(600 * time.Millisecond)
 	for i, n := range []uint64{0, 1} { // the second answer must not report again
-		reply, err := packet.SealData(k.KR2I, k.HPR2I, n, []byte("server flight"), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		c.handle(reply, clock.Now())
+		c.handle(firstAnswer(t, k, n), clock.Now())
 		if i == 0 {
 			select {
 			case d := <-got:

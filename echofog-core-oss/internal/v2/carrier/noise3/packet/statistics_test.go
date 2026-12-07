@@ -53,6 +53,10 @@ func TestByteDistribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	data, err := keys.Data([NonceLen]byte{1})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	const packets = 800
 	const length = 1280
@@ -88,7 +92,7 @@ func TestByteDistribution(t *testing.T) {
 		if _, err := rnd.Read(payload); err != nil {
 			t.Fatal(err)
 		}
-		dg, err := SealData(keys.KI2R, keys.HPI2R, uint64(i), payload, 0)
+		dg, err := SealData(data.KI2R, data.HPI2R, uint64(i), payload, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
