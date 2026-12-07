@@ -272,3 +272,48 @@ func TestAHeldPrekeyIsGoneAfterADay(t *testing.T) {
 		t.Fatal("a prekey held past its day stays in the store")
 	}
 }
+
+// usedWhileHeld runs a function in the middle of the move of a prekey to the held ones.
+type usedWhileHeld struct {
+	*mockStorage
+	during func()
+}
+
+func (s *usedWhileHeld) Set(k, v []byte) error {
+	if f := s.during; f != nil && strings.HasPrefix(string(k), jitHeldPrefix) {
+		s.during = nil
+		f()
+	}
+	return s.mockStorage.Set(k, v)
+}
+
+// A prekey used up while the sweep is moving it to the held ones is gone: it must not open a second init.
+func TestAPrekeyUsedUpDuringASweepOpensNoMore(t *testing.T) {
+	acc, st := testAccount(t)
+	acc.StoredJITOPKs()
+	start := time.Now().Add(-2 * time.Hour)
+	first := storeAgedJIT(t, acc, start)
+	for i := 1; i < MaxJITOPKs*8/10; i++ {
+		storeAgedJIT(t, acc, start.Add(time.Duration(i)*time.Millisecond))
+	}
+	acc.jitCount = MaxJITOPKs * 8 / 10
+	used := make(chan error, 1)
+	acc.storage = &usedWhileHeld{mockStorage: st, during: func() {
+		go func() { used <- acc.DeleteOPK(first) }()
+		time.Sleep(200 * time.Millisecond) // the use-up is under way, the move is not over
+	}}
+	if _, err := acc.CreateJITBundle(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-used:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the prekey was not moved, or the use-up hangs")
+	}
+	if _, err := acc.OpenOPK(first); err == nil {
+		t.Fatal("a used one-time prekey opens again")
+	}
+}
