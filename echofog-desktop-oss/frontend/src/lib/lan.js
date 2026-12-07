@@ -22,10 +22,12 @@ export function isNearby(l, peerId) {
   return !!peerId && !!l && Array.isArray(l.nearby) && l.nearby.includes(String(peerId).toLowerCase());
 }
 
-/** The status of a contact: 'lan' (connected, and it is on this network), 'near' (seen, not connected), or ''. */
+/** The status of a contact: 'lan' (the path in use goes over this network), 'near' (seen, not connected), or ''
+ *  (connected another way: the ordinary status says it). */
 export function nearKind(l, peerId, online) {
-  if (!isNearby(l, peerId)) return '';
-  return online ? 'lan' : 'near';
+  if (!peerId || !l) return '';
+  if (online && Array.isArray(l.overLan) && l.overLan.includes(String(peerId).toLowerCase())) return 'lan';
+  return !online && isNearby(l, peerId) ? 'near' : '';
 }
 
 /** The banner "no internet, only contacts nearby work": the feature is on and no live session goes to a device

@@ -31,6 +31,8 @@ type LANStatus struct {
 	Locked string `json:"locked,omitempty"`
 	// Nearby lists the contacts (hex node IDs) whose device answered on this network now.
 	Nearby []string `json:"nearby"`
+	// OverLAN lists the contacts with a live session that goes over this network now. Seen nearby is not enough.
+	OverLAN []string `json:"overLan"`
 	// Network says whether the network this computer is on is marked as the user's own: "own", "other", or ""
 	// when it cannot be told apart from other networks and so cannot be marked.
 	Network string `json:"network,omitempty"`
@@ -220,7 +222,7 @@ func (n *NodeApi) currentV2() *v2Stack {
 
 // GetLANDiscovery reports the switch of nearby contacts.
 func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
-	st := LANStatus{Mode: "auto", State: "unavailable", Nearby: []string{}}
+	st := LANStatus{Mode: "auto", State: "unavailable", Nearby: []string{}, OverLAN: []string{}}
 	if n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
 		return st, nil
 	}
@@ -229,19 +231,22 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 	if s := n.currentV2(); s != nil && s.lan != nil {
 		st.State = s.lan.State().State
 		st.Nearby = n.lanNearbyNodes(s)
+		if s.rt != nil {
+			st.OverLAN = lanContactsOf(s, lanSessionDevices(s.rt.Status().Sessions))
+		}
 	}
 	st.Outside = n.lanOutside()
 	st.Network = n.lanNetworkState()
 	switch {
 	case anon || n.torRunning():
 		st.State, st.Locked = "locked", "anonymous"
-		st.Nearby = []string{}
+		st.Nearby, st.OverLAN = []string{}, []string{}
 	case n.wholeRunning():
 		st.State, st.Locked = "locked", "strict"
-		st.Nearby = []string{}
+		st.Nearby, st.OverLAN = []string{}, []string{}
 	case n.relayOnly():
 		st.State, st.Locked = "locked", "relay"
-		st.Nearby = []string{}
+		st.Nearby, st.OverLAN = []string{}, []string{}
 	}
 	return st, nil
 }
@@ -267,13 +272,29 @@ func (n *NodeApi) SetLANDiscovery(mode string) error {
 
 // lanNearbyNodes maps the devices seen nearby to the contacts they belong to.
 func (n *NodeApi) lanNearbyNodes(s *v2Stack) []string {
-	out := []string{}
 	n.lan.mu.Lock()
 	near := make(map[string]bool, len(n.lan.near))
 	for d := range n.lan.near {
 		near[d] = true
 	}
 	n.lan.mu.Unlock()
+	return lanContactsOf(s, near)
+}
+
+// lanSessionDevices lists the devices (hex) whose session sends over a marked network now.
+func lanSessionDevices(sessions []v2rt.SessionStatus) map[string]bool {
+	out := map[string]bool{}
+	for _, ss := range sessions {
+		if ss.Via == v2rt.ViaLAN {
+			out[hex.EncodeToString(ss.Device[:])] = true
+		}
+	}
+	return out
+}
+
+// lanContactsOf maps devices to the contacts they belong to.
+func lanContactsOf(s *v2Stack, near map[string]bool) []string {
+	out := []string{}
 	if len(near) == 0 || s.ap == nil || s.rt == nil {
 		return out
 	}
