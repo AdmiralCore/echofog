@@ -3,6 +3,7 @@ package node_test
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
 	"testing"
 	"time"
@@ -151,5 +152,40 @@ func TestACardOfAStrangeDeviceOrAnOldOneIsRefused(t *testing.T) {
 	}
 	if err := a.rt.TakeOwnCard(first); !errors.Is(err, node.ErrStrangeCard) {
 		t.Fatalf("a card of a device not in the list: %v", err)
+	}
+}
+
+// A copy of a direct chat is of no use on a device that cannot tell whose chat it is: it brings the signed list of the
+// contact, which names the contact's key.
+func TestACopyBringsTheKeyOfTheContact(t *testing.T) {
+	a, b := ownPair(t)
+	link(t, a, b)
+	c, err := identity.NewThrowaway()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Destroy)
+	raw, err := c.DeviceList(1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rt.AddOwnDeviceListForTest(raw); err != nil {
+		t.Fatal(err)
+	}
+	of, err := objects.VerifyDeviceList(raw, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := node.NodeID(of.NodeID)
+	if b.rt.Cards().Devices(id) != nil {
+		t.Fatal("B knows C already")
+	}
+	meta := "fogself1:" + hex.EncodeToString(id[:])
+	if n := a.rt.Chat().SendOwn(&chatpb.PersonalMessageProto{Text: "copy", Metadata: meta}, time.Hour); n != 1 {
+		t.Fatalf("copies queued: %d", n)
+	}
+	pump(t, "the copy", a, b, func() bool { return b.got("copy") })
+	if b.rt.Cards().Devices(id) == nil {
+		t.Fatal("B does not know whose chat the copy is of")
 	}
 }
