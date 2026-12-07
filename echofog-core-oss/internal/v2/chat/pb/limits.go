@@ -3,7 +3,7 @@ package chatpb
 // Limits of the delivery parts of chat/2 (services.md 4).
 const (
 	// MaxIntro bounds a serialised Intro.
-	MaxIntro = 8192
+	MaxIntro = 16384
 	// MaxIntroBucket is the largest plaintext bucket of a message that carries an intro.
 	MaxIntroBucket = 16384
 	// MaxIntroAnchors bounds the anchors/1 envelope of an intro.

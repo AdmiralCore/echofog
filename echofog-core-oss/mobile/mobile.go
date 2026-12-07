@@ -112,6 +112,8 @@ type instance struct {
 	cancels []func()
 	// outbox is where the host puts the copies of the files to send (files_outbox.go).
 	outbox string
+	// dataDir is the directory of the profile (revoked.go).
+	dataDir string
 	// files is where the received files are kept; the host may be told of one of them (files_save.go).
 	files string
 	// privacy is the choice of who may write and call (screens_privacy.go).
@@ -353,6 +355,9 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		return nil, fmt.Errorf("mobile: store: %w", err)
 	}
 	if !cfg.Ephemeral {
+		if err = applyRestored(cfg.DataDir, inst.store); err != nil {
+			return nil, fmt.Errorf("mobile: restore: %w", err)
+		}
 		if err = applyLinkSeed(cfg.DataDir, ss, inst.store); err != nil {
 			return nil, fmt.Errorf("mobile: link: %w", err)
 		}
@@ -474,7 +479,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			// the root goes to a device being linked only on the person's yes (LinkConfirm), never to the page
 			LinkRoot: func() ([]byte, error) { return linkRoot(cfg.DataDir, ss) },
 			// and only after the host proved who holds the phone (LinkApprove)
-			LinkAuth: func(string) error { return linkOwner(time.Now()) },
+			LinkAuth:     func(string) error { return linkOwner(time.Now()) },
+			TakeOverAuth: func(string) error { return takeOverOwner(time.Now()) },
 		},
 		FetchFiles: true,
 		VoiceRooms: true, // who is in a voice room: the calls tell it (PHONE-GROUP-CALL-1)
@@ -487,6 +493,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
+	i.dataDir = cfg.DataDir
 	i.outbox = filepath.Join(cfg.DataDir, "outbox")
 	i.files = filepath.Join(cfg.DataDir, "files")
 	kv := i.store.Store(mobileNS)

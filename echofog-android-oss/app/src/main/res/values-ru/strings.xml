@@ -128,6 +128,8 @@
     <string name="link_owner_why">Новое устройство получит полный доступ к аккаунту</string>
     <string name="link_owner_no_lock">На телефоне нет блокировки экрана. Любой, у кого телефон в руках, может привязать устройство к аккаунту. Продолжить?</string>
     <string name="link_owner_continue">Продолжить</string>
+    <string name="take_over_why">Все остальные устройства аккаунта будут отключены</string>
+    <string name="take_over_no_lock">Сначала включите блокировку экрана: без неё телефон не может забрать аккаунт</string>
     <string name="link_owner_refused">Не подтверждено: ничего не отправлено</string>
     <string name="language" translatable="false">ru</string>
     <string name="contact_unnamed">Контакт %1$s</string>

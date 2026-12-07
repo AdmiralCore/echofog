@@ -120,9 +120,23 @@ func (a *App) TakeIncoming(ctx context.Context, from [32]byte, pm *chatpb.Person
 		a.trimRequests()
 	}
 	if taken {
+		if err == nil && !blocked && fresh == nil {
+			a.passToOwn(ctx, from, pm)
+		}
 		return true, err
 	}
 	return a.OnGroupMessage(ctx, from, pm), nil
+}
+
+// passToOwn gives the other devices what a contact wrote to this one in the direct chat. A message request waits where it
+// came.
+func (a *App) passToOwn(ctx context.Context, from [32]byte, pm *chatpb.PersonalMessageProto) {
+	m, ok := a.cfg.Convs.(interface {
+		CopyIncoming(context.Context, [32]byte, []byte)
+	})
+	if ok && len(pm.GetConvEvent()) > 0 && a.contactOK(from) == nil {
+		m.CopyIncoming(ctx, from, pm.GetConvEvent())
+	}
 }
 
 func (a *App) isJoin(pm *chatpb.PersonalMessageProto) bool {

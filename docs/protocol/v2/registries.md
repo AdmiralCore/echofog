@@ -24,7 +24,7 @@ is given by the service of the stream they appear on (§4).
 | 0x02 | HS_HELLO | H | suite offer | 64 | handshake.md §3 |
 | 0x03 | HS_MSG | H | one Noise message | 16384 | handshake.md §4 |
 | 0x04 | HS_RETRY | H | puzzle challenge | 32 | handshake.md §6 |
-| 0x05 | REJECT | H, S | `Reject` protobuf | 512 | handshake.md §8 |
+| 0x05 | REJECT | H, S | `Reject` protobuf | 16896 (512 before and inside the handshake) | handshake.md §8 |
 | 0x06 | PING | S | `u64` opaque | 8 | wire.md §7 |
 | 0x07 | PONG | S | `u64` echoed | 8 | wire.md §7 |
 | 0x08 | GOAWAY | S | `GoAway` protobuf | 256 | wire.md §7 |
@@ -32,7 +32,7 @@ is given by the service of the stream they appear on (§4).
 | 0x0a | OPEN | A (first frame of a non-control stream) | `varint service ‖ varint version ‖ u8 flags` | 24 | wire.md §6.3 |
 | 0x0b | UNSUPPORTED | A | `varint service ‖ varint min ‖ varint max` | 24 | wire.md §6.3 |
 | 0x0c | OBSERVED_ADDR | S | `u8 family ‖ addr (4/16) ‖ u16 port` | 19 | wire.md §7.2 |
-| 0x0d | CARD_UPDATE | S | a signed node card | 4096 | objects.md §3.6 |
+| 0x0d | CARD_UPDATE | S | a signed node card | 16384 | objects.md §3.6 |
 | 0x0e | PASS_GRANT | S | `{ bytes secret = 1; uint64 not_after = 2; }`; IGNORABLE; feature `reach` | 64 | drafts/reach-card.md §4, §6 |
 | 0x0f | DGRAM_ATTACH | S | `{ uint64 path_id = 1; uint64 cid = 2; uint32 max_payload = 3; }`; feature `relay-datagram` | 32 | services.md §6.2 |
 | 0x10 | PATH_BIND | H (instead of HS_HELLO) | `sid(16) ‖ varint path_id ‖ mac(32)` | 56 | wire.md §8.2 |
@@ -203,10 +203,11 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 
 | Label | Object | Max body | Max lifetime | Section |
 |---|---|---|---|---|
-| `echofog/card/2` | node card | 3800 bytes (envelope ≤ 4096) | 7 days for scopes public and peer, 30 days for scope invite (by the `scope` field) | objects.md §3 |
+| `echofog/card/2` | node card | 14848 bytes (envelope ≤ 15360) | 7 days for scopes public and peer, 30 days for scope invite (by the `scope` field) | objects.md §3 |
 | `echofog/prekeys/2` | chat prekey bundle (PQXDH) | 6144 | 30 days | objects.md §5 |
-| `echofog/devices/2` | device list (multi-device, later use) | 4096 | 30 days | objects.md §6 |
+| `echofog/devices/2` | device list | 10240 bytes (envelope ≤ 10752) | 30 days | objects.md §6 |
 | `echofog/anchors/1` | the anchors an account receives mail on | 508 (envelope ≤ 640) | 30 days | objects.md §6a |
+| `echofog/own-devices/1` | the card of one device for the others, sealed | 5000 (envelope ≤ 6144) | 30 days | link.md, cards |
 | `echofog/mailbox-hint/2` | mailbox rendezvous hint | 6144 (envelope ≤ 6400) | 6 hours | objects.md §7 |
 | `echofog/name/2` | crypto-username binding (format only; not stored in the v2 DHT) | 512 (envelope ≤ 768) | 30 days | objects.md §8 |
 | `echofog/release/2` | release manifest with co-signatures | 20000 | 400 days | objects.md §9 |
@@ -322,9 +323,9 @@ and "release" means `SHA-256("echofog/dht2/release" ‖ u32(day))`, with `day = 
 
 | Label | Key rule | Max record (envelope) | Max lifetime | Per signer | Replicas |
 |---|---|---|---|---|---|
-| `echofog/card/2` (public scope only) | signer | 4096 | 7 days | 1 | 8 |
+| `echofog/card/2` (public scope only) | signer | 15360 | 7 days | 1 | 8 |
 | `echofog/prekeys/2` | signer | 8192 | 30 days | 1 | 8 |
-| `echofog/devices/2` | signer | 6144 | 30 days | 1 | 8 |
+| `echofog/devices/2` | signer | 10752 | 30 days | 1 | 8 |
 | `echofog/mailbox-hint/2` | signer | 6400 | 6 hours | 1 | 5 |
 | `echofog/name/2` | — not stored in v2 (squatting without an on-chain check) | — | — | — | — |
 | `echofog/release/2` | release (threshold-signed) | 20480 | 400 days | 1 in total (highest `released_at`) | 20 |

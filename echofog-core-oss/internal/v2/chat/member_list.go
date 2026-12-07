@@ -117,19 +117,19 @@ func (b *MemberInbox) forged(missing *chatpb.MissingList) bool {
 	if err != nil {
 		return false
 	}
-	dl, err := objects.VerifyDeviceList(raw, b.Now())
+	dl, err := objects.VerifyCarriedDeviceList(raw, b.Now())
 	return err == nil && missing.Seq <= dl.Env.Seq && !dl.Contains(missing.Device)
 }
 
 // keepLast notes list as the newest of its account.
 func (b *MemberInbox) keepLast(list []byte) {
-	dl, err := objects.VerifyDeviceList(list, b.Now())
+	dl, err := objects.VerifyCarriedDeviceList(list, b.Now())
 	if err != nil {
 		return
 	}
 	key := []byte(memberLastKey + hex.EncodeToString(dl.Account.Key()))
 	if raw, err := b.Seen.Get(key); err == nil {
-		if had, err := objects.VerifyDeviceList(raw, b.Now()); err == nil && had.Env.Seq > dl.Env.Seq {
+		if had, err := objects.VerifyCarriedDeviceList(raw, b.Now()); err == nil && had.Env.Seq > dl.Env.Seq {
 			return
 		}
 	}

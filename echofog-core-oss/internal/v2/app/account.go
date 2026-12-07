@@ -353,7 +353,7 @@ func (a *App) ImportAccount(ctx context.Context, path, password string) (Account
 	return res, nil
 }
 
-// accountInvitesOf lists the invitations of copies that are in force in one space, made on this node.
+// accountInvitesOf lists the invitations of copies of this account that are in force in one space.
 func (a *App) accountInvitesOf(id string) []GroupInvite {
 	list, err := a.GroupInvites(id)
 	if err != nil {
@@ -362,7 +362,8 @@ func (a *App) accountInvitesOf(id string) []GroupInvite {
 	now := a.cfg.Clock.Now().Unix()
 	var out []GroupInvite
 	for _, i := range list {
-		if i.Label == "account" && !i.Revoked && i.Exp > now && (i.Uses == 0 || i.Used < i.Uses) {
+		// a link is given for the invitations of this account alone: those of others are theirs to end
+		if i.Link != "" && i.Label == "account" && !i.Revoked && i.Exp > now && (i.Uses == 0 || i.Used < i.Uses) {
 			out = append(out, i)
 		}
 	}
@@ -405,18 +406,20 @@ func (a *App) RevokeAccountInvites(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var failed error // one space that refuses does not leave the others open
 	for _, g := range gs {
 		if g.Pending {
 			continue
 		}
 		for _, i := range a.accountInvitesOf(g.ID) {
 			if err := a.GroupInviteRevoke(ctx, g.ID, i.Nonce); err != nil {
-				return n, err
+				failed = errors.Join(failed, err)
+				continue
 			}
 			n++
 		}
 	}
-	return n, nil
+	return n, failed
 }
 
 // ImportAccountPlain is ImportAccount for a copy that came in memory (a device link): no file, no password.

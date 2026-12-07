@@ -156,6 +156,8 @@ type ConvChange struct {
 	Reload bool `json:"reload,omitempty"`
 	// Rev grows with every change; one older than the last one seen for a chat is stale.
 	Rev uint64 `json:"rev"`
+	// Prefs: another device changed the silence or the rule of this chat; read them again.
+	Prefs bool `json:"prefs,omitempty"`
 }
 
 // ConversationDTO is one entry of the chat list.

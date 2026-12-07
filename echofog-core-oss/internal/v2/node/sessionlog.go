@@ -134,6 +134,7 @@ func (r *Runtime) traceCloser(sid [16]byte, who string) {
 
 func (r *Runtime) traceEnd(s *mux.Session) {
 	err := s.Err()
+	r.takeRevocation(err)
 	t := r.traceOf(s.SID(), nil)
 	r.pathsMu.Lock()
 	delete(r.traces, s.SID())

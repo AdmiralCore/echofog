@@ -44,7 +44,10 @@ type Event struct {
 	// conversation (32 bytes, the full hash); empty for the first
 	Lane []byte `protobuf:"bytes,14,opt,name=lane,proto3" json:"lane,omitempty"` // signed: the device of the author that wrote it (8 bytes); empty: lane 0.
 	// seq, prev and the version vector are per (author, lane)
-	Sig           []byte `protobuf:"bytes,15,opt,name=sig,proto3" json:"sig,omitempty"`
+	Sig []byte `protobuf:"bytes,15,opt,name=sig,proto3" json:"sig,omitempty"`
+	// signed (the account signature covers it): the signature of the device that wrote the event, over the event
+	// without it; set together with lane
+	DeviceSig     []byte `protobuf:"bytes,16,opt,name=device_sig,json=deviceSig,proto3" json:"device_sig,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -184,6 +187,66 @@ func (x *Event) GetSig() []byte {
 	return nil
 }
 
+func (x *Event) GetDeviceSig() []byte {
+	if x != nil {
+		return x.DeviceSig
+	}
+	return nil
+}
+
+// DevicesBody is a record of the devices of its author (kind 21).
+type DevicesBody struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	List          []byte                 `protobuf:"bytes,1,opt,name=list,proto3" json:"list,omitempty"` // the echofog/devices/2 object of the account
+	Seen          [][]byte               `protobuf:"bytes,2,rep,name=seen,proto3" json:"seen,omitempty"` // the heads of the author's chains when it was written (32 bytes each, <= 64)
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DevicesBody) Reset() {
+	*x = DevicesBody{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DevicesBody) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DevicesBody) ProtoMessage() {}
+
+func (x *DevicesBody) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DevicesBody.ProtoReflect.Descriptor instead.
+func (*DevicesBody) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *DevicesBody) GetList() []byte {
+	if x != nil {
+		return x.List
+	}
+	return nil
+}
+
+func (x *DevicesBody) GetSeen() [][]byte {
+	if x != nil {
+		return x.Seen
+	}
+	return nil
+}
+
 type MsgBody struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	Text     string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
@@ -207,7 +270,7 @@ type MsgBody struct {
 
 func (x *MsgBody) Reset() {
 	*x = MsgBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[1]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -219,7 +282,7 @@ func (x *MsgBody) String() string {
 func (*MsgBody) ProtoMessage() {}
 
 func (x *MsgBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[1]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -232,7 +295,7 @@ func (x *MsgBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MsgBody.ProtoReflect.Descriptor instead.
 func (*MsgBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{1}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *MsgBody) GetText() string {
@@ -304,7 +367,7 @@ type PollDef struct {
 
 func (x *PollDef) Reset() {
 	*x = PollDef{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[2]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -316,7 +379,7 @@ func (x *PollDef) String() string {
 func (*PollDef) ProtoMessage() {}
 
 func (x *PollDef) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[2]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -329,7 +392,7 @@ func (x *PollDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollDef.ProtoReflect.Descriptor instead.
 func (*PollDef) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{2}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *PollDef) GetQuestion() string {
@@ -371,7 +434,7 @@ type PollVoteBody struct {
 
 func (x *PollVoteBody) Reset() {
 	*x = PollVoteBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[3]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -383,7 +446,7 @@ func (x *PollVoteBody) String() string {
 func (*PollVoteBody) ProtoMessage() {}
 
 func (x *PollVoteBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[3]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -396,7 +459,7 @@ func (x *PollVoteBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PollVoteBody.ProtoReflect.Descriptor instead.
 func (*PollVoteBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{3}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *PollVoteBody) GetChoices() []uint32 {
@@ -420,7 +483,7 @@ type Attachment struct {
 
 func (x *Attachment) Reset() {
 	*x = Attachment{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[4]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -432,7 +495,7 @@ func (x *Attachment) String() string {
 func (*Attachment) ProtoMessage() {}
 
 func (x *Attachment) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[4]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -445,7 +508,7 @@ func (x *Attachment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Attachment.ProtoReflect.Descriptor instead.
 func (*Attachment) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{4}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Attachment) GetFid() []byte {
@@ -494,7 +557,7 @@ type CloseBody struct {
 
 func (x *CloseBody) Reset() {
 	*x = CloseBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[5]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -506,7 +569,7 @@ func (x *CloseBody) String() string {
 func (*CloseBody) ProtoMessage() {}
 
 func (x *CloseBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[5]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -519,7 +582,7 @@ func (x *CloseBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CloseBody.ProtoReflect.Descriptor instead.
 func (*CloseBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{5}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CloseBody) GetLast() []*SeqEntry {
@@ -540,7 +603,7 @@ type SeqEntry struct {
 
 func (x *SeqEntry) Reset() {
 	*x = SeqEntry{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[6]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -552,7 +615,7 @@ func (x *SeqEntry) String() string {
 func (*SeqEntry) ProtoMessage() {}
 
 func (x *SeqEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[6]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -565,7 +628,7 @@ func (x *SeqEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SeqEntry.ProtoReflect.Descriptor instead.
 func (*SeqEntry) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{6}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *SeqEntry) GetAuthor() []byte {
@@ -598,7 +661,7 @@ type EditBody struct {
 
 func (x *EditBody) Reset() {
 	*x = EditBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[7]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -610,7 +673,7 @@ func (x *EditBody) String() string {
 func (*EditBody) ProtoMessage() {}
 
 func (x *EditBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[7]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -623,7 +686,7 @@ func (x *EditBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EditBody.ProtoReflect.Descriptor instead.
 func (*EditBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{7}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *EditBody) GetText() string {
@@ -643,7 +706,7 @@ type ReactBody struct {
 
 func (x *ReactBody) Reset() {
 	*x = ReactBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[8]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -655,7 +718,7 @@ func (x *ReactBody) String() string {
 func (*ReactBody) ProtoMessage() {}
 
 func (x *ReactBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[8]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -668,7 +731,7 @@ func (x *ReactBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReactBody.ProtoReflect.Descriptor instead.
 func (*ReactBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{8}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ReactBody) GetEmoji() string {
@@ -694,7 +757,7 @@ type PinBody struct {
 
 func (x *PinBody) Reset() {
 	*x = PinBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[9]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -706,7 +769,7 @@ func (x *PinBody) String() string {
 func (*PinBody) ProtoMessage() {}
 
 func (x *PinBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[9]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -719,7 +782,7 @@ func (x *PinBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PinBody.ProtoReflect.Descriptor instead.
 func (*PinBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{9}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *PinBody) GetOn() bool {
@@ -758,7 +821,7 @@ type MemberBody struct {
 
 func (x *MemberBody) Reset() {
 	*x = MemberBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[10]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -770,7 +833,7 @@ func (x *MemberBody) String() string {
 func (*MemberBody) ProtoMessage() {}
 
 func (x *MemberBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[10]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -783,7 +846,7 @@ func (x *MemberBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemberBody.ProtoReflect.Descriptor instead.
 func (*MemberBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{10}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *MemberBody) GetAction() uint32 {
@@ -881,7 +944,7 @@ type InviteDef struct {
 
 func (x *InviteDef) Reset() {
 	*x = InviteDef{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[11]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -893,7 +956,7 @@ func (x *InviteDef) String() string {
 func (*InviteDef) ProtoMessage() {}
 
 func (x *InviteDef) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[11]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -906,7 +969,7 @@ func (x *InviteDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InviteDef.ProtoReflect.Descriptor instead.
 func (*InviteDef) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{11}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *InviteDef) GetN() string {
@@ -975,7 +1038,7 @@ type RoleDef struct {
 
 func (x *RoleDef) Reset() {
 	*x = RoleDef{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[12]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -987,7 +1050,7 @@ func (x *RoleDef) String() string {
 func (*RoleDef) ProtoMessage() {}
 
 func (x *RoleDef) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[12]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1000,7 +1063,7 @@ func (x *RoleDef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleDef.ProtoReflect.Descriptor instead.
 func (*RoleDef) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{12}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RoleDef) GetId() string {
@@ -1055,7 +1118,7 @@ type EventExt struct {
 
 func (x *EventExt) Reset() {
 	*x = EventExt{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[13]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1067,7 +1130,7 @@ func (x *EventExt) String() string {
 func (*EventExt) ProtoMessage() {}
 
 func (x *EventExt) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[13]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1080,7 +1143,7 @@ func (x *EventExt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EventExt.ProtoReflect.Descriptor instead.
 func (*EventExt) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{13}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *EventExt) GetChannel() string {
@@ -1119,7 +1182,7 @@ type ChannelBody struct {
 
 func (x *ChannelBody) Reset() {
 	*x = ChannelBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[14]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1131,7 +1194,7 @@ func (x *ChannelBody) String() string {
 func (*ChannelBody) ProtoMessage() {}
 
 func (x *ChannelBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[14]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1144,7 +1207,7 @@ func (x *ChannelBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelBody.ProtoReflect.Descriptor instead.
 func (*ChannelBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{14}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ChannelBody) GetId() string {
@@ -1249,7 +1312,7 @@ type RoleOverride struct {
 
 func (x *RoleOverride) Reset() {
 	*x = RoleOverride{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[15]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1261,7 +1324,7 @@ func (x *RoleOverride) String() string {
 func (*RoleOverride) ProtoMessage() {}
 
 func (x *RoleOverride) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[15]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1274,7 +1337,7 @@ func (x *RoleOverride) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleOverride.ProtoReflect.Descriptor instead.
 func (*RoleOverride) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{15}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RoleOverride) GetRole() string {
@@ -1308,7 +1371,7 @@ type ThreadBody struct {
 
 func (x *ThreadBody) Reset() {
 	*x = ThreadBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[16]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1320,7 +1383,7 @@ func (x *ThreadBody) String() string {
 func (*ThreadBody) ProtoMessage() {}
 
 func (x *ThreadBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[16]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1333,7 +1396,7 @@ func (x *ThreadBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ThreadBody.ProtoReflect.Descriptor instead.
 func (*ThreadBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{16}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ThreadBody) GetTitle() string {
@@ -1354,7 +1417,7 @@ type GroupMetaBody struct {
 
 func (x *GroupMetaBody) Reset() {
 	*x = GroupMetaBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[17]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1366,7 +1429,7 @@ func (x *GroupMetaBody) String() string {
 func (*GroupMetaBody) ProtoMessage() {}
 
 func (x *GroupMetaBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[17]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1379,7 +1442,7 @@ func (x *GroupMetaBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupMetaBody.ProtoReflect.Descriptor instead.
 func (*GroupMetaBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{17}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GroupMetaBody) GetName() string {
@@ -1408,7 +1471,7 @@ type GroupLookBody struct {
 
 func (x *GroupLookBody) Reset() {
 	*x = GroupLookBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[18]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1420,7 +1483,7 @@ func (x *GroupLookBody) String() string {
 func (*GroupLookBody) ProtoMessage() {}
 
 func (x *GroupLookBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[18]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1433,7 +1496,7 @@ func (x *GroupLookBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupLookBody.ProtoReflect.Descriptor instead.
 func (*GroupLookBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{18}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GroupLookBody) GetPreset() []byte {
@@ -1463,7 +1526,7 @@ type MemberProfileBody struct {
 
 func (x *MemberProfileBody) Reset() {
 	*x = MemberProfileBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[19]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1475,7 +1538,7 @@ func (x *MemberProfileBody) String() string {
 func (*MemberProfileBody) ProtoMessage() {}
 
 func (x *MemberProfileBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[19]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1488,7 +1551,7 @@ func (x *MemberProfileBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemberProfileBody.ProtoReflect.Descriptor instead.
 func (*MemberProfileBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{19}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MemberProfileBody) GetName() string {
@@ -1524,7 +1587,7 @@ type ContactPermit struct {
 
 func (x *ContactPermit) Reset() {
 	*x = ContactPermit{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[20]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1536,7 +1599,7 @@ func (x *ContactPermit) String() string {
 func (*ContactPermit) ProtoMessage() {}
 
 func (x *ContactPermit) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[20]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1549,7 +1612,7 @@ func (x *ContactPermit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContactPermit.ProtoReflect.Descriptor instead.
 func (*ContactPermit) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{20}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ContactPermit) GetKey() []byte {
@@ -1584,7 +1647,7 @@ type ProfileBody struct {
 
 func (x *ProfileBody) Reset() {
 	*x = ProfileBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[21]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1596,7 +1659,7 @@ func (x *ProfileBody) String() string {
 func (*ProfileBody) ProtoMessage() {}
 
 func (x *ProfileBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[21]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1609,7 +1672,7 @@ func (x *ProfileBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProfileBody.ProtoReflect.Descriptor instead.
 func (*ProfileBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{21}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ProfileBody) GetPhoto() []byte {
@@ -1629,7 +1692,7 @@ type RosterEntry struct {
 
 func (x *RosterEntry) Reset() {
 	*x = RosterEntry{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[22]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1641,7 +1704,7 @@ func (x *RosterEntry) String() string {
 func (*RosterEntry) ProtoMessage() {}
 
 func (x *RosterEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[22]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1654,7 +1717,7 @@ func (x *RosterEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RosterEntry.ProtoReflect.Descriptor instead.
 func (*RosterEntry) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{22}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RosterEntry) GetMember() []byte {
@@ -1689,7 +1752,7 @@ type Sync struct {
 
 func (x *Sync) Reset() {
 	*x = Sync{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[23]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1701,7 +1764,7 @@ func (x *Sync) String() string {
 func (*Sync) ProtoMessage() {}
 
 func (x *Sync) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[23]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1714,7 +1777,7 @@ func (x *Sync) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Sync.ProtoReflect.Descriptor instead.
 func (*Sync) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{23}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Sync) GetM() isSync_M {
@@ -1831,7 +1894,7 @@ type CardAsk struct {
 
 func (x *CardAsk) Reset() {
 	*x = CardAsk{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[24]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1843,7 +1906,7 @@ func (x *CardAsk) String() string {
 func (*CardAsk) ProtoMessage() {}
 
 func (x *CardAsk) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[24]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1856,7 +1919,7 @@ func (x *CardAsk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CardAsk.ProtoReflect.Descriptor instead.
 func (*CardAsk) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{24}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *CardAsk) GetConv() []byte {
@@ -1893,7 +1956,7 @@ type CardAnswer struct {
 
 func (x *CardAnswer) Reset() {
 	*x = CardAnswer{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[25]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1905,7 +1968,7 @@ func (x *CardAnswer) String() string {
 func (*CardAnswer) ProtoMessage() {}
 
 func (x *CardAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[25]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1918,7 +1981,7 @@ func (x *CardAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CardAnswer.ProtoReflect.Descriptor instead.
 func (*CardAnswer) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{25}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CardAnswer) GetConv() []byte {
@@ -1966,7 +2029,7 @@ type IHave struct {
 
 func (x *IHave) Reset() {
 	*x = IHave{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1978,7 +2041,7 @@ func (x *IHave) String() string {
 func (*IHave) ProtoMessage() {}
 
 func (x *IHave) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[26]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1991,7 +2054,7 @@ func (x *IHave) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IHave.ProtoReflect.Descriptor instead.
 func (*IHave) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{26}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *IHave) GetConv() []byte {
@@ -2031,7 +2094,7 @@ type Hello struct {
 
 func (x *Hello) Reset() {
 	*x = Hello{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[27]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2043,7 +2106,7 @@ func (x *Hello) String() string {
 func (*Hello) ProtoMessage() {}
 
 func (x *Hello) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[27]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2056,7 +2119,7 @@ func (x *Hello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hello.ProtoReflect.Descriptor instead.
 func (*Hello) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{27}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Hello) GetItems() []*HelloItem {
@@ -2079,7 +2142,7 @@ type HelloItem struct {
 
 func (x *HelloItem) Reset() {
 	*x = HelloItem{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[28]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2091,7 +2154,7 @@ func (x *HelloItem) String() string {
 func (*HelloItem) ProtoMessage() {}
 
 func (x *HelloItem) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[28]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2104,7 +2167,7 @@ func (x *HelloItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HelloItem.ProtoReflect.Descriptor instead.
 func (*HelloItem) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{28}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *HelloItem) GetConv() []byte {
@@ -2148,7 +2211,7 @@ type Want struct {
 
 func (x *Want) Reset() {
 	*x = Want{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[29]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2160,7 +2223,7 @@ func (x *Want) String() string {
 func (*Want) ProtoMessage() {}
 
 func (x *Want) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[29]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2173,7 +2236,7 @@ func (x *Want) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Want.ProtoReflect.Descriptor instead.
 func (*Want) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{29}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Want) GetConv() []byte {
@@ -2218,7 +2281,7 @@ type Have struct {
 
 func (x *Have) Reset() {
 	*x = Have{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[30]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2230,7 +2293,7 @@ func (x *Have) String() string {
 func (*Have) ProtoMessage() {}
 
 func (x *Have) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[30]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2243,7 +2306,7 @@ func (x *Have) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Have.ProtoReflect.Descriptor instead.
 func (*Have) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{30}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *Have) GetAuthor() []byte {
@@ -2295,7 +2358,7 @@ type Events struct {
 
 func (x *Events) Reset() {
 	*x = Events{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[31]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2307,7 +2370,7 @@ func (x *Events) String() string {
 func (*Events) ProtoMessage() {}
 
 func (x *Events) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[31]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2320,7 +2383,7 @@ func (x *Events) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Events.ProtoReflect.Descriptor instead.
 func (*Events) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{31}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *Events) GetConv() []byte {
@@ -2374,7 +2437,7 @@ type PixelBody struct {
 
 func (x *PixelBody) Reset() {
 	*x = PixelBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[32]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2386,7 +2449,7 @@ func (x *PixelBody) String() string {
 func (*PixelBody) ProtoMessage() {}
 
 func (x *PixelBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[32]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2399,7 +2462,7 @@ func (x *PixelBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PixelBody.ProtoReflect.Descriptor instead.
 func (*PixelBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{32}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *PixelBody) GetOp() isPixelBody_Op {
@@ -2469,7 +2532,7 @@ type PixelSet struct {
 
 func (x *PixelSet) Reset() {
 	*x = PixelSet{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[33]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2481,7 +2544,7 @@ func (x *PixelSet) String() string {
 func (*PixelSet) ProtoMessage() {}
 
 func (x *PixelSet) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[33]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2494,7 +2557,7 @@ func (x *PixelSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PixelSet.ProtoReflect.Descriptor instead.
 func (*PixelSet) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{33}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *PixelSet) GetX() uint32 {
@@ -2527,7 +2590,7 @@ type PixelClear struct {
 
 func (x *PixelClear) Reset() {
 	*x = PixelClear{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[34]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2539,7 +2602,7 @@ func (x *PixelClear) String() string {
 func (*PixelClear) ProtoMessage() {}
 
 func (x *PixelClear) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[34]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2552,7 +2615,7 @@ func (x *PixelClear) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PixelClear.ProtoReflect.Descriptor instead.
 func (*PixelClear) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{34}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *PixelClear) GetAuthor() []byte {
@@ -2574,7 +2637,7 @@ type PixelCfg struct {
 
 func (x *PixelCfg) Reset() {
 	*x = PixelCfg{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[35]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2586,7 +2649,7 @@ func (x *PixelCfg) String() string {
 func (*PixelCfg) ProtoMessage() {}
 
 func (x *PixelCfg) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[35]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2599,7 +2662,7 @@ func (x *PixelCfg) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PixelCfg.ProtoReflect.Descriptor instead.
 func (*PixelCfg) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{35}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PixelCfg) GetEnabled() bool {
@@ -2643,7 +2706,7 @@ type SoundBody struct {
 
 func (x *SoundBody) Reset() {
 	*x = SoundBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[36]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2655,7 +2718,7 @@ func (x *SoundBody) String() string {
 func (*SoundBody) ProtoMessage() {}
 
 func (x *SoundBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[36]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2668,7 +2731,7 @@ func (x *SoundBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SoundBody.ProtoReflect.Descriptor instead.
 func (*SoundBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{36}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *SoundBody) GetEmoji() string {
@@ -2703,7 +2766,7 @@ type ReachBody struct {
 
 func (x *ReachBody) Reset() {
 	*x = ReachBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[37]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2715,7 +2778,7 @@ func (x *ReachBody) String() string {
 func (*ReachBody) ProtoMessage() {}
 
 func (x *ReachBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[37]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2728,7 +2791,7 @@ func (x *ReachBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReachBody.ProtoReflect.Descriptor instead.
 func (*ReachBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{37}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ReachBody) GetCard() []byte {
@@ -2792,7 +2855,7 @@ type ReachAnchor struct {
 
 func (x *ReachAnchor) Reset() {
 	*x = ReachAnchor{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2804,7 +2867,7 @@ func (x *ReachAnchor) String() string {
 func (*ReachAnchor) ProtoMessage() {}
 
 func (x *ReachAnchor) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2817,7 +2880,7 @@ func (x *ReachAnchor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReachAnchor.ProtoReflect.Descriptor instead.
 func (*ReachAnchor) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{38}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ReachAnchor) GetNode() []byte {
@@ -2853,7 +2916,7 @@ type ReachQueue struct {
 
 func (x *ReachQueue) Reset() {
 	*x = ReachQueue{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2865,7 +2928,7 @@ func (x *ReachQueue) String() string {
 func (*ReachQueue) ProtoMessage() {}
 
 func (x *ReachQueue) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2878,7 +2941,7 @@ func (x *ReachQueue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReachQueue.ProtoReflect.Descriptor instead.
 func (*ReachQueue) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{39}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ReachQueue) GetAnchor() []byte {
@@ -2913,7 +2976,7 @@ type MemberKeysBody struct {
 
 func (x *MemberKeysBody) Reset() {
 	*x = MemberKeysBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2925,7 +2988,7 @@ func (x *MemberKeysBody) String() string {
 func (*MemberKeysBody) ProtoMessage() {}
 
 func (x *MemberKeysBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2938,7 +3001,7 @@ func (x *MemberKeysBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemberKeysBody.ProtoReflect.Descriptor instead.
 func (*MemberKeysBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{40}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *MemberKeysBody) GetKem() []byte {
@@ -2952,7 +3015,7 @@ var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
 
 const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\n" +
-	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xd0\x02\n" +
+	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xef\x02\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06author\x18\x02 \x01(\fR\x06author\x12\x10\n" +
@@ -2969,7 +3032,12 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\tbody_hash\x18\f \x01(\fR\bbodyHash\x12\x12\n" +
 	"\x04prev\x18\r \x01(\fR\x04prev\x12\x12\n" +
 	"\x04lane\x18\x0e \x01(\fR\x04lane\x12\x10\n" +
-	"\x03sig\x18\x0f \x01(\fR\x03sig\"\xe0\x01\n" +
+	"\x03sig\x18\x0f \x01(\fR\x03sig\x12\x1d\n" +
+	"\n" +
+	"device_sig\x18\x10 \x01(\fR\tdeviceSig\"5\n" +
+	"\vDevicesBody\x12\x12\n" +
+	"\x04list\x18\x01 \x01(\fR\x04list\x12\x12\n" +
+	"\x04seen\x18\x02 \x03(\fR\x04seen\"\xe0\x01\n" +
 	"\aMsgBody\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\rR\x04type\x12\x1a\n" +
@@ -3181,74 +3249,75 @@ func file_internal_services_convlog_convlog_proto_rawDescGZIP() []byte {
 	return file_internal_services_convlog_convlog_proto_rawDescData
 }
 
-var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Event)(nil),             // 0: convlog.Event
-	(*MsgBody)(nil),           // 1: convlog.MsgBody
-	(*PollDef)(nil),           // 2: convlog.PollDef
-	(*PollVoteBody)(nil),      // 3: convlog.PollVoteBody
-	(*Attachment)(nil),        // 4: convlog.Attachment
-	(*CloseBody)(nil),         // 5: convlog.CloseBody
-	(*SeqEntry)(nil),          // 6: convlog.SeqEntry
-	(*EditBody)(nil),          // 7: convlog.EditBody
-	(*ReactBody)(nil),         // 8: convlog.ReactBody
-	(*PinBody)(nil),           // 9: convlog.PinBody
-	(*MemberBody)(nil),        // 10: convlog.MemberBody
-	(*InviteDef)(nil),         // 11: convlog.InviteDef
-	(*RoleDef)(nil),           // 12: convlog.RoleDef
-	(*EventExt)(nil),          // 13: convlog.EventExt
-	(*ChannelBody)(nil),       // 14: convlog.ChannelBody
-	(*RoleOverride)(nil),      // 15: convlog.RoleOverride
-	(*ThreadBody)(nil),        // 16: convlog.ThreadBody
-	(*GroupMetaBody)(nil),     // 17: convlog.GroupMetaBody
-	(*GroupLookBody)(nil),     // 18: convlog.GroupLookBody
-	(*MemberProfileBody)(nil), // 19: convlog.MemberProfileBody
-	(*ContactPermit)(nil),     // 20: convlog.ContactPermit
-	(*ProfileBody)(nil),       // 21: convlog.ProfileBody
-	(*RosterEntry)(nil),       // 22: convlog.RosterEntry
-	(*Sync)(nil),              // 23: convlog.Sync
-	(*CardAsk)(nil),           // 24: convlog.CardAsk
-	(*CardAnswer)(nil),        // 25: convlog.CardAnswer
-	(*IHave)(nil),             // 26: convlog.IHave
-	(*Hello)(nil),             // 27: convlog.Hello
-	(*HelloItem)(nil),         // 28: convlog.HelloItem
-	(*Want)(nil),              // 29: convlog.Want
-	(*Have)(nil),              // 30: convlog.Have
-	(*Events)(nil),            // 31: convlog.Events
-	(*PixelBody)(nil),         // 32: convlog.PixelBody
-	(*PixelSet)(nil),          // 33: convlog.PixelSet
-	(*PixelClear)(nil),        // 34: convlog.PixelClear
-	(*PixelCfg)(nil),          // 35: convlog.PixelCfg
-	(*SoundBody)(nil),         // 36: convlog.SoundBody
-	(*ReachBody)(nil),         // 37: convlog.ReachBody
-	(*ReachAnchor)(nil),       // 38: convlog.ReachAnchor
-	(*ReachQueue)(nil),        // 39: convlog.ReachQueue
-	(*MemberKeysBody)(nil),    // 40: convlog.MemberKeysBody
+	(*DevicesBody)(nil),       // 1: convlog.DevicesBody
+	(*MsgBody)(nil),           // 2: convlog.MsgBody
+	(*PollDef)(nil),           // 3: convlog.PollDef
+	(*PollVoteBody)(nil),      // 4: convlog.PollVoteBody
+	(*Attachment)(nil),        // 5: convlog.Attachment
+	(*CloseBody)(nil),         // 6: convlog.CloseBody
+	(*SeqEntry)(nil),          // 7: convlog.SeqEntry
+	(*EditBody)(nil),          // 8: convlog.EditBody
+	(*ReactBody)(nil),         // 9: convlog.ReactBody
+	(*PinBody)(nil),           // 10: convlog.PinBody
+	(*MemberBody)(nil),        // 11: convlog.MemberBody
+	(*InviteDef)(nil),         // 12: convlog.InviteDef
+	(*RoleDef)(nil),           // 13: convlog.RoleDef
+	(*EventExt)(nil),          // 14: convlog.EventExt
+	(*ChannelBody)(nil),       // 15: convlog.ChannelBody
+	(*RoleOverride)(nil),      // 16: convlog.RoleOverride
+	(*ThreadBody)(nil),        // 17: convlog.ThreadBody
+	(*GroupMetaBody)(nil),     // 18: convlog.GroupMetaBody
+	(*GroupLookBody)(nil),     // 19: convlog.GroupLookBody
+	(*MemberProfileBody)(nil), // 20: convlog.MemberProfileBody
+	(*ContactPermit)(nil),     // 21: convlog.ContactPermit
+	(*ProfileBody)(nil),       // 22: convlog.ProfileBody
+	(*RosterEntry)(nil),       // 23: convlog.RosterEntry
+	(*Sync)(nil),              // 24: convlog.Sync
+	(*CardAsk)(nil),           // 25: convlog.CardAsk
+	(*CardAnswer)(nil),        // 26: convlog.CardAnswer
+	(*IHave)(nil),             // 27: convlog.IHave
+	(*Hello)(nil),             // 28: convlog.Hello
+	(*HelloItem)(nil),         // 29: convlog.HelloItem
+	(*Want)(nil),              // 30: convlog.Want
+	(*Have)(nil),              // 31: convlog.Have
+	(*Events)(nil),            // 32: convlog.Events
+	(*PixelBody)(nil),         // 33: convlog.PixelBody
+	(*PixelSet)(nil),          // 34: convlog.PixelSet
+	(*PixelClear)(nil),        // 35: convlog.PixelClear
+	(*PixelCfg)(nil),          // 36: convlog.PixelCfg
+	(*SoundBody)(nil),         // 37: convlog.SoundBody
+	(*ReachBody)(nil),         // 38: convlog.ReachBody
+	(*ReachAnchor)(nil),       // 39: convlog.ReachAnchor
+	(*ReachQueue)(nil),        // 40: convlog.ReachQueue
+	(*MemberKeysBody)(nil),    // 41: convlog.MemberKeysBody
 }
 var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
-	4,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
-	2,  // 1: convlog.MsgBody.poll:type_name -> convlog.PollDef
-	6,  // 2: convlog.CloseBody.last:type_name -> convlog.SeqEntry
-	22, // 3: convlog.MemberBody.roster:type_name -> convlog.RosterEntry
-	12, // 4: convlog.MemberBody.def:type_name -> convlog.RoleDef
-	11, // 5: convlog.MemberBody.invite:type_name -> convlog.InviteDef
-	6,  // 6: convlog.MemberBody.upto_lanes:type_name -> convlog.SeqEntry
-	15, // 7: convlog.ChannelBody.overrides:type_name -> convlog.RoleOverride
-	20, // 8: convlog.MemberProfileBody.permit:type_name -> convlog.ContactPermit
-	27, // 9: convlog.Sync.hello:type_name -> convlog.Hello
-	29, // 10: convlog.Sync.want:type_name -> convlog.Want
-	31, // 11: convlog.Sync.events:type_name -> convlog.Events
-	26, // 12: convlog.Sync.ihave:type_name -> convlog.IHave
-	24, // 13: convlog.Sync.card_ask:type_name -> convlog.CardAsk
-	25, // 14: convlog.Sync.card_answer:type_name -> convlog.CardAnswer
-	30, // 15: convlog.IHave.have:type_name -> convlog.Have
-	28, // 16: convlog.Hello.items:type_name -> convlog.HelloItem
-	30, // 17: convlog.Want.have:type_name -> convlog.Have
-	33, // 18: convlog.PixelBody.set:type_name -> convlog.PixelSet
-	35, // 19: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
-	34, // 20: convlog.PixelBody.clear:type_name -> convlog.PixelClear
-	38, // 21: convlog.ReachBody.anchors:type_name -> convlog.ReachAnchor
-	39, // 22: convlog.ReachBody.space_queue:type_name -> convlog.ReachQueue
+	5,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
+	3,  // 1: convlog.MsgBody.poll:type_name -> convlog.PollDef
+	7,  // 2: convlog.CloseBody.last:type_name -> convlog.SeqEntry
+	23, // 3: convlog.MemberBody.roster:type_name -> convlog.RosterEntry
+	13, // 4: convlog.MemberBody.def:type_name -> convlog.RoleDef
+	12, // 5: convlog.MemberBody.invite:type_name -> convlog.InviteDef
+	7,  // 6: convlog.MemberBody.upto_lanes:type_name -> convlog.SeqEntry
+	16, // 7: convlog.ChannelBody.overrides:type_name -> convlog.RoleOverride
+	21, // 8: convlog.MemberProfileBody.permit:type_name -> convlog.ContactPermit
+	28, // 9: convlog.Sync.hello:type_name -> convlog.Hello
+	30, // 10: convlog.Sync.want:type_name -> convlog.Want
+	32, // 11: convlog.Sync.events:type_name -> convlog.Events
+	27, // 12: convlog.Sync.ihave:type_name -> convlog.IHave
+	25, // 13: convlog.Sync.card_ask:type_name -> convlog.CardAsk
+	26, // 14: convlog.Sync.card_answer:type_name -> convlog.CardAnswer
+	31, // 15: convlog.IHave.have:type_name -> convlog.Have
+	29, // 16: convlog.Hello.items:type_name -> convlog.HelloItem
+	31, // 17: convlog.Want.have:type_name -> convlog.Have
+	34, // 18: convlog.PixelBody.set:type_name -> convlog.PixelSet
+	36, // 19: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
+	35, // 20: convlog.PixelBody.clear:type_name -> convlog.PixelClear
+	39, // 21: convlog.ReachBody.anchors:type_name -> convlog.ReachAnchor
+	40, // 22: convlog.ReachBody.space_queue:type_name -> convlog.ReachQueue
 	23, // [23:23] is the sub-list for method output_type
 	23, // [23:23] is the sub-list for method input_type
 	23, // [23:23] is the sub-list for extension type_name
@@ -3261,7 +3330,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 	if File_internal_services_convlog_convlog_proto != nil {
 		return
 	}
-	file_internal_services_convlog_convlog_proto_msgTypes[23].OneofWrappers = []any{
+	file_internal_services_convlog_convlog_proto_msgTypes[24].OneofWrappers = []any{
 		(*Sync_Hello)(nil),
 		(*Sync_Want)(nil),
 		(*Sync_Events)(nil),
@@ -3269,7 +3338,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 		(*Sync_CardAsk)(nil),
 		(*Sync_CardAnswer)(nil),
 	}
-	file_internal_services_convlog_convlog_proto_msgTypes[32].OneofWrappers = []any{
+	file_internal_services_convlog_convlog_proto_msgTypes[33].OneofWrappers = []any{
 		(*PixelBody_Set)(nil),
 		(*PixelBody_Cfg)(nil),
 		(*PixelBody_Clear)(nil),
@@ -3280,7 +3349,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_services_convlog_convlog_proto_rawDesc), len(file_internal_services_convlog_convlog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   41,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -103,6 +103,9 @@ func (b *CardBook) enforceLocked(keep *objects.Card) {
 			if b.book.ListCount() <= limit {
 				break
 			}
+			if b.protect != nil && b.protect(n) {
+				continue
+			}
 			b.book.DropList(n)
 			_ = b.kv.Delete(listRecord(n))
 		}

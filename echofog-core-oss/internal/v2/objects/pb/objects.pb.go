@@ -1058,6 +1058,11 @@ type DeviceList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Devices       []*Device              `protobuf:"bytes,1,rep,name=devices,proto3" json:"devices,omitempty"`                    // <= 16 processed
 	LastLane      uint32                 `protobuf:"varint,2,opt,name=last_lane,json=lastLane,proto3" json:"last_lane,omitempty"` // the highest lane number ever given out (1..63); never goes down
+	Revoked       [][]byte               `protobuf:"bytes,3,rep,name=revoked,proto3" json:"revoked,omitempty"`                    // akeys of removed devices, <= 64; only grows
+	ResetSeq      uint64                 `protobuf:"varint,4,opt,name=reset_seq,json=resetSeq,proto3" json:"reset_seq,omitempty"` // 0: none; the seq of the last takeover of chain (objects.md 6)
+	By            []byte                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`                              // akey of the device that signed the list
+	BySig         []byte                 `protobuf:"bytes,6,opt,name=by_sig,json=bySig,proto3" json:"by_sig,omitempty"`           // its signature (objects.md 6)
+	Chain         []*ChainEntry          `protobuf:"bytes,7,rep,name=chain,proto3" json:"chain,omitempty"`                        // changes of the primary device, oldest first, <= 32
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1106,20 +1111,132 @@ func (x *DeviceList) GetLastLane() uint32 {
 	return 0
 }
 
+func (x *DeviceList) GetRevoked() [][]byte {
+	if x != nil {
+		return x.Revoked
+	}
+	return nil
+}
+
+func (x *DeviceList) GetResetSeq() uint64 {
+	if x != nil {
+		return x.ResetSeq
+	}
+	return 0
+}
+
+func (x *DeviceList) GetBy() []byte {
+	if x != nil {
+		return x.By
+	}
+	return nil
+}
+
+func (x *DeviceList) GetBySig() []byte {
+	if x != nil {
+		return x.BySig
+	}
+	return nil
+}
+
+func (x *DeviceList) GetChain() []*ChainEntry {
+	if x != nil {
+		return x.Chain
+	}
+	return nil
+}
+
+type ChainEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Kind          uint32                 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"` // 1: handover (signed by from), 2: takeover (signed by to)
+	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`   // the number of the list that made the change
+	From          []byte                 `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`  // handover: the primary device before
+	To            []byte                 `protobuf:"bytes,4,opt,name=to,proto3" json:"to,omitempty"`      // the primary device after
+	Sig           []byte                 `protobuf:"bytes,5,opt,name=sig,proto3" json:"sig,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChainEntry) Reset() {
+	*x = ChainEntry{}
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChainEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChainEntry) ProtoMessage() {}
+
+func (x *ChainEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChainEntry.ProtoReflect.Descriptor instead.
+func (*ChainEntry) Descriptor() ([]byte, []int) {
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ChainEntry) GetKind() uint32 {
+	if x != nil {
+		return x.Kind
+	}
+	return 0
+}
+
+func (x *ChainEntry) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *ChainEntry) GetFrom() []byte {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *ChainEntry) GetTo() []byte {
+	if x != nil {
+		return x.To
+	}
+	return nil
+}
+
+func (x *ChainEntry) GetSig() []byte {
+	if x != nil {
+		return x.Sig
+	}
+	return nil
+}
+
 type Device struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           []byte                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"` // akey of the device identity
 	Added         uint64                 `protobuf:"varint,2,opt,name=added,proto3" json:"added,omitempty"`
-	Flags         uint32                 `protobuf:"varint,3,opt,name=flags,proto3" json:"flags,omitempty"` // bit 0: primary
-	Label         string                 `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`  // <= 32 bytes
-	Lane          uint32                 `protobuf:"varint,5,opt,name=lane,proto3" json:"lane,omitempty"`   // the number this device writes the conversation logs under (1..63); 0: none
+	Flags         uint32                 `protobuf:"varint,3,opt,name=flags,proto3" json:"flags,omitempty"`                       // bit 0: primary
+	Label         string                 `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`                        // <= 32 bytes
+	Lane          uint32                 `protobuf:"varint,5,opt,name=lane,proto3" json:"lane,omitempty"`                         // the number this device writes the conversation logs under (1..63); 0: none
+	AddedSeq      uint64                 `protobuf:"varint,6,opt,name=added_seq,json=addedSeq,proto3" json:"added_seq,omitempty"` // the number of the first list that held the device; never changes
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Device) Reset() {
 	*x = Device{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[14]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1131,7 +1248,7 @@ func (x *Device) String() string {
 func (*Device) ProtoMessage() {}
 
 func (x *Device) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[14]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1144,7 +1261,7 @@ func (x *Device) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Device.ProtoReflect.Descriptor instead.
 func (*Device) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{14}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Device) GetKey() []byte {
@@ -1182,6 +1299,13 @@ func (x *Device) GetLane() uint32 {
 	return 0
 }
 
+func (x *Device) GetAddedSeq() uint64 {
+	if x != nil {
+		return x.AddedSeq
+	}
+	return 0
+}
+
 type Anchors struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Anchors       []*Anchor              `protobuf:"bytes,1,rep,name=anchors,proto3" json:"anchors,omitempty"` // 1..2
@@ -1191,7 +1315,7 @@ type Anchors struct {
 
 func (x *Anchors) Reset() {
 	*x = Anchors{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[15]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1203,7 +1327,7 @@ func (x *Anchors) String() string {
 func (*Anchors) ProtoMessage() {}
 
 func (x *Anchors) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[15]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1216,7 +1340,7 @@ func (x *Anchors) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Anchors.ProtoReflect.Descriptor instead.
 func (*Anchors) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{15}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *Anchors) GetAnchors() []*Anchor {
@@ -1239,7 +1363,7 @@ type Anchor struct {
 
 func (x *Anchor) Reset() {
 	*x = Anchor{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[16]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1251,7 +1375,7 @@ func (x *Anchor) String() string {
 func (*Anchor) ProtoMessage() {}
 
 func (x *Anchor) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[16]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1264,7 +1388,7 @@ func (x *Anchor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Anchor.ProtoReflect.Descriptor instead.
 func (*Anchor) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{16}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *Anchor) GetNode() []byte {
@@ -1311,7 +1435,7 @@ type MailboxHint struct {
 
 func (x *MailboxHint) Reset() {
 	*x = MailboxHint{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[17]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1323,7 +1447,7 @@ func (x *MailboxHint) String() string {
 func (*MailboxHint) ProtoMessage() {}
 
 func (x *MailboxHint) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[17]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1336,7 +1460,7 @@ func (x *MailboxHint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MailboxHint.ProtoReflect.Descriptor instead.
 func (*MailboxHint) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{17}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *MailboxHint) GetHints() []*Hint {
@@ -1358,7 +1482,7 @@ type Hint struct {
 
 func (x *Hint) Reset() {
 	*x = Hint{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[18]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1370,7 +1494,7 @@ func (x *Hint) String() string {
 func (*Hint) ProtoMessage() {}
 
 func (x *Hint) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[18]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1383,7 +1507,7 @@ func (x *Hint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Hint.ProtoReflect.Descriptor instead.
 func (*Hint) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{18}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Hint) GetRelay() []byte {
@@ -1426,7 +1550,7 @@ type NameBinding struct {
 
 func (x *NameBinding) Reset() {
 	*x = NameBinding{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[19]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1438,7 +1562,7 @@ func (x *NameBinding) String() string {
 func (*NameBinding) ProtoMessage() {}
 
 func (x *NameBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[19]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1451,7 +1575,7 @@ func (x *NameBinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NameBinding.ProtoReflect.Descriptor instead.
 func (*NameBinding) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{19}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *NameBinding) GetName() string {
@@ -1492,7 +1616,7 @@ type ReleaseObject struct {
 
 func (x *ReleaseObject) Reset() {
 	*x = ReleaseObject{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[20]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1504,7 +1628,7 @@ func (x *ReleaseObject) String() string {
 func (*ReleaseObject) ProtoMessage() {}
 
 func (x *ReleaseObject) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[20]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1517,7 +1641,7 @@ func (x *ReleaseObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseObject.ProtoReflect.Descriptor instead.
 func (*ReleaseObject) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{20}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ReleaseObject) GetManifest() []byte {
@@ -1544,7 +1668,7 @@ type CoSig struct {
 
 func (x *CoSig) Reset() {
 	*x = CoSig{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[21]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1556,7 +1680,7 @@ func (x *CoSig) String() string {
 func (*CoSig) ProtoMessage() {}
 
 func (x *CoSig) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[21]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1569,7 +1693,7 @@ func (x *CoSig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CoSig.ProtoReflect.Descriptor instead.
 func (*CoSig) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{21}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *CoSig) GetKey() []byte {
@@ -1604,7 +1728,7 @@ type Release struct {
 
 func (x *Release) Reset() {
 	*x = Release{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[22]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1616,7 +1740,7 @@ func (x *Release) String() string {
 func (*Release) ProtoMessage() {}
 
 func (x *Release) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[22]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1629,7 +1753,7 @@ func (x *Release) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Release.ProtoReflect.Descriptor instead.
 func (*Release) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{22}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Release) GetVersion() string {
@@ -1714,7 +1838,7 @@ type Policy struct {
 
 func (x *Policy) Reset() {
 	*x = Policy{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[23]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1726,7 +1850,7 @@ func (x *Policy) String() string {
 func (*Policy) ProtoMessage() {}
 
 func (x *Policy) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[23]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1739,7 +1863,7 @@ func (x *Policy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Policy.ProtoReflect.Descriptor instead.
 func (*Policy) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{23}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Policy) GetComponent() string {
@@ -1783,7 +1907,7 @@ type Artifact struct {
 
 func (x *Artifact) Reset() {
 	*x = Artifact{}
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[24]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1795,7 +1919,7 @@ func (x *Artifact) String() string {
 func (*Artifact) ProtoMessage() {}
 
 func (x *Artifact) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[24]
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1808,7 +1932,7 @@ func (x *Artifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Artifact.ProtoReflect.Descriptor instead.
 func (*Artifact) Descriptor() ([]byte, []int) {
-	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{24}
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *Artifact) GetPlatform() string {
@@ -1844,6 +1968,51 @@ func (x *Artifact) GetUrl() string {
 		return x.Url
 	}
 	return ""
+}
+
+// The body of echofog/own-devices/1 (link.md "cards"): the card of one device, sealed for one other device.
+type OwnRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sealed        []byte                 `protobuf:"bytes,1,opt,name=sealed,proto3" json:"sealed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnRecord) Reset() {
+	*x = OwnRecord{}
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnRecord) ProtoMessage() {}
+
+func (x *OwnRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnRecord.ProtoReflect.Descriptor instead.
+func (*OwnRecord) Descriptor() ([]byte, []int) {
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *OwnRecord) GetSealed() []byte {
+	if x != nil {
+		return x.Sealed
+	}
+	return nil
 }
 
 var File_internal_v2_objects_pb_objects_proto protoreflect.FileDescriptor
@@ -1944,17 +2113,30 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\vkem_created\x18\x05 \x01(\x04R\n" +
 	"kemCreated\x12\x12\n" +
 	"\x04opks\x18\x06 \x03(\fR\x04opks\x12\x19\n" +
-	"\bseal_kem\x18\a \x01(\fR\asealKem\"_\n" +
+	"\bseal_kem\x18\a \x01(\fR\asealKem\"\xf3\x01\n" +
 	"\n" +
 	"DeviceList\x124\n" +
 	"\adevices\x18\x01 \x03(\v2\x1a.echofog.v2.objects.DeviceR\adevices\x12\x1b\n" +
-	"\tlast_lane\x18\x02 \x01(\rR\blastLane\"p\n" +
+	"\tlast_lane\x18\x02 \x01(\rR\blastLane\x12\x18\n" +
+	"\arevoked\x18\x03 \x03(\fR\arevoked\x12\x1b\n" +
+	"\treset_seq\x18\x04 \x01(\x04R\bresetSeq\x12\x0e\n" +
+	"\x02by\x18\x05 \x01(\fR\x02by\x12\x15\n" +
+	"\x06by_sig\x18\x06 \x01(\fR\x05bySig\x124\n" +
+	"\x05chain\x18\a \x03(\v2\x1e.echofog.v2.objects.ChainEntryR\x05chain\"h\n" +
+	"\n" +
+	"ChainEntry\x12\x12\n" +
+	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x12\n" +
+	"\x04from\x18\x03 \x01(\fR\x04from\x12\x0e\n" +
+	"\x02to\x18\x04 \x01(\fR\x02to\x12\x10\n" +
+	"\x03sig\x18\x05 \x01(\fR\x03sig\"\x8d\x01\n" +
 	"\x06Device\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
 	"\x05added\x18\x02 \x01(\x04R\x05added\x12\x14\n" +
 	"\x05flags\x18\x03 \x01(\rR\x05flags\x12\x14\n" +
 	"\x05label\x18\x04 \x01(\tR\x05label\x12\x12\n" +
-	"\x04lane\x18\x05 \x01(\rR\x04lane\"?\n" +
+	"\x04lane\x18\x05 \x01(\rR\x04lane\x12\x1b\n" +
+	"\tadded_seq\x18\x06 \x01(\x04R\baddedSeq\"?\n" +
 	"\aAnchors\x124\n" +
 	"\aanchors\x18\x01 \x03(\v2\x1a.echofog.v2.objects.AnchorR\aanchors\"\x9a\x01\n" +
 	"\x06Anchor\x12\x12\n" +
@@ -2007,7 +2189,9 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\fR\x06sha256\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x10\n" +
-	"\x03url\x18\x05 \x01(\tR\x03urlBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
+	"\x03url\x18\x05 \x01(\tR\x03url\"#\n" +
+	"\tOwnRecord\x12\x16\n" +
+	"\x06sealed\x18\x01 \x01(\fR\x06sealedBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
 
 var (
 	file_internal_v2_objects_pb_objects_proto_rawDescOnce sync.Once
@@ -2021,7 +2205,7 @@ func file_internal_v2_objects_pb_objects_proto_rawDescGZIP() []byte {
 	return file_internal_v2_objects_pb_objects_proto_rawDescData
 }
 
-var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*NodeCard)(nil),      // 0: echofog.v2.objects.NodeCard
 	(*ClusterRef)(nil),    // 1: echofog.v2.objects.ClusterRef
@@ -2037,17 +2221,19 @@ var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*ExitOffer)(nil),     // 11: echofog.v2.objects.ExitOffer
 	(*Prekeys)(nil),       // 12: echofog.v2.objects.Prekeys
 	(*DeviceList)(nil),    // 13: echofog.v2.objects.DeviceList
-	(*Device)(nil),        // 14: echofog.v2.objects.Device
-	(*Anchors)(nil),       // 15: echofog.v2.objects.Anchors
-	(*Anchor)(nil),        // 16: echofog.v2.objects.Anchor
-	(*MailboxHint)(nil),   // 17: echofog.v2.objects.MailboxHint
-	(*Hint)(nil),          // 18: echofog.v2.objects.Hint
-	(*NameBinding)(nil),   // 19: echofog.v2.objects.NameBinding
-	(*ReleaseObject)(nil), // 20: echofog.v2.objects.ReleaseObject
-	(*CoSig)(nil),         // 21: echofog.v2.objects.CoSig
-	(*Release)(nil),       // 22: echofog.v2.objects.Release
-	(*Policy)(nil),        // 23: echofog.v2.objects.Policy
-	(*Artifact)(nil),      // 24: echofog.v2.objects.Artifact
+	(*ChainEntry)(nil),    // 14: echofog.v2.objects.ChainEntry
+	(*Device)(nil),        // 15: echofog.v2.objects.Device
+	(*Anchors)(nil),       // 16: echofog.v2.objects.Anchors
+	(*Anchor)(nil),        // 17: echofog.v2.objects.Anchor
+	(*MailboxHint)(nil),   // 18: echofog.v2.objects.MailboxHint
+	(*Hint)(nil),          // 19: echofog.v2.objects.Hint
+	(*NameBinding)(nil),   // 20: echofog.v2.objects.NameBinding
+	(*ReleaseObject)(nil), // 21: echofog.v2.objects.ReleaseObject
+	(*CoSig)(nil),         // 22: echofog.v2.objects.CoSig
+	(*Release)(nil),       // 23: echofog.v2.objects.Release
+	(*Policy)(nil),        // 24: echofog.v2.objects.Policy
+	(*Artifact)(nil),      // 25: echofog.v2.objects.Artifact
+	(*OwnRecord)(nil),     // 26: echofog.v2.objects.OwnRecord
 }
 var file_internal_v2_objects_pb_objects_proto_depIdxs = []int32{
 	3,  // 0: echofog.v2.objects.NodeCard.addrs:type_name -> echofog.v2.objects.Addr
@@ -2068,18 +2254,19 @@ var file_internal_v2_objects_pb_objects_proto_depIdxs = []int32{
 	8,  // 15: echofog.v2.objects.Junk.count:type_name -> echofog.v2.objects.Range
 	8,  // 16: echofog.v2.objects.Junk.len:type_name -> echofog.v2.objects.Range
 	8,  // 17: echofog.v2.objects.Junk.gap_ms:type_name -> echofog.v2.objects.Range
-	14, // 18: echofog.v2.objects.DeviceList.devices:type_name -> echofog.v2.objects.Device
-	16, // 19: echofog.v2.objects.Anchors.anchors:type_name -> echofog.v2.objects.Anchor
-	3,  // 20: echofog.v2.objects.Anchor.addrs:type_name -> echofog.v2.objects.Addr
-	18, // 21: echofog.v2.objects.MailboxHint.hints:type_name -> echofog.v2.objects.Hint
-	21, // 22: echofog.v2.objects.ReleaseObject.cosigs:type_name -> echofog.v2.objects.CoSig
-	23, // 23: echofog.v2.objects.Release.policies:type_name -> echofog.v2.objects.Policy
-	24, // 24: echofog.v2.objects.Release.artifacts:type_name -> echofog.v2.objects.Artifact
-	25, // [25:25] is the sub-list for method output_type
-	25, // [25:25] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	15, // 18: echofog.v2.objects.DeviceList.devices:type_name -> echofog.v2.objects.Device
+	14, // 19: echofog.v2.objects.DeviceList.chain:type_name -> echofog.v2.objects.ChainEntry
+	17, // 20: echofog.v2.objects.Anchors.anchors:type_name -> echofog.v2.objects.Anchor
+	3,  // 21: echofog.v2.objects.Anchor.addrs:type_name -> echofog.v2.objects.Addr
+	19, // 22: echofog.v2.objects.MailboxHint.hints:type_name -> echofog.v2.objects.Hint
+	22, // 23: echofog.v2.objects.ReleaseObject.cosigs:type_name -> echofog.v2.objects.CoSig
+	24, // 24: echofog.v2.objects.Release.policies:type_name -> echofog.v2.objects.Policy
+	25, // 25: echofog.v2.objects.Release.artifacts:type_name -> echofog.v2.objects.Artifact
+	26, // [26:26] is the sub-list for method output_type
+	26, // [26:26] is the sub-list for method input_type
+	26, // [26:26] is the sub-list for extension type_name
+	26, // [26:26] is the sub-list for extension extendee
+	0,  // [0:26] is the sub-list for field type_name
 }
 
 func init() { file_internal_v2_objects_pb_objects_proto_init() }
@@ -2093,7 +2280,7 @@ func file_internal_v2_objects_pb_objects_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_v2_objects_pb_objects_proto_rawDesc), len(file_internal_v2_objects_pb_objects_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

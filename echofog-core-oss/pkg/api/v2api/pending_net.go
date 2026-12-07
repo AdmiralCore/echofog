@@ -156,6 +156,10 @@ func (PendingNet) MakeDevicePrimary() error {
 	return ErrNotBuilt
 }
 
+func (PendingNet) TakeOverAccount(password string) error {
+	return ErrNotBuilt
+}
+
 func (PendingNet) RotateAccessSecret() (string, error) {
 	return "", ErrNotBuilt
 }
@@ -191,5 +195,9 @@ func (PendingNet) StopLocalDiscovery() {
 }
 
 func (PendingNet) UnpinGuard(entry string) error {
+	return ErrNotBuilt
+}
+
+func (PendingNet) RevokeDevice(id string) error {
 	return ErrNotBuilt
 }

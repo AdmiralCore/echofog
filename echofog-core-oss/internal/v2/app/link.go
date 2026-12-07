@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	maxLinkText = 16 << 10 // objects.maxLink: a longer link is never valid
+	maxLinkText = 48 << 10 // objects.maxLink: a longer link is never valid
 	webMarker   = "/join/#join"
 	trimTail    = ".,;:!?)]}>\"'»…"
 )
@@ -236,7 +236,7 @@ func timeoutEnd(until int64) string {
 }
 
 // ReadOnlyDeviceText is the banner of a device that only reads while the account is open on another one (MULTIDEVICE-1).
-const ReadOnlyDeviceText = "Этот аккаунт уже открыт на другом устройстве: здесь пока только чтение. Полная работа на нескольких устройствах — скоро"
+const ReadOnlyDeviceText = "Этот аккаунт уже открыт на другом устройстве: здесь пока только чтение"
 
 // UserMessage is the Russian text of an error for the UI, in a neutral form. It never repeats the
 // internal error text.
@@ -267,7 +267,11 @@ func UserMessage(err error) string {
 	case errors.Is(err, links.ErrEntryNeedsConsent):
 		return links.ErrEntryNeedsConsent.Error() // a code: the window asks its question for it
 	case errors.Is(err, node.ErrNotCaughtUp):
-		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
+		return "Роль основного передаёт само основное устройство"
+	case errors.Is(err, node.ErrRevoked):
+		return RevokedDeviceText
+	case errors.Is(err, node.ErrLinkedCopy):
+		return "Привязанная копия не может забрать аккаунт"
 	case errors.Is(err, identity.ErrLanesExhausted):
 		return "Лимит привязок исчерпан"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):

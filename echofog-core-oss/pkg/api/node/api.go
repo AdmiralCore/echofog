@@ -130,7 +130,10 @@ func (n *NodeApi) Recover(mnemonic string, mnemonicPassphrase string, newAppPass
 	if err != nil {
 		return err
 	}
-	return n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword))
+	if err := n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword)); err != nil {
+		return err
+	}
+	return n.seedRestored()
 }
 
 // RecoverFromRoot makes the profile of a device that is linked to an account from the root of its key tree (64 bytes, wiped

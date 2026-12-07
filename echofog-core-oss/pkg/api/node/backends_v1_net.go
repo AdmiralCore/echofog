@@ -103,6 +103,10 @@ func (n *NodeApi) LinkDeviceConfirm(yes bool, code, password string) error {
 	return n.netDomain().LinkDeviceConfirm(yes, code, password)
 }
 
+func (n *NodeApi) TakeOverAccount(password string) error {
+	return n.netDomain().TakeOverAccount(password)
+}
+
 func (n *NodeApi) MakeDevicePrimary() error {
 	return n.netDomain().MakeDevicePrimary()
 }
@@ -227,4 +231,8 @@ func (n *NodeApi) StopLocalDiscovery() {
 
 func (n *NodeApi) UnpinGuard(entry string) error {
 	return n.netDomain().UnpinGuard(entry)
+}
+
+func (n *NodeApi) RevokeDevice(id string) error {
+	return n.netDomain().RevokeDevice(id)
 }

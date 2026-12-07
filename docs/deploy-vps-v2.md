@@ -476,7 +476,12 @@ $DC run --rm -T node v2 restore < recovery-phrase.txt
 The command takes the configuration from `.env`, as the first start does, and prints the node ID.
 **Go on only if it succeeded and the ID is that of the lost node**: after a failure `up -d` would
 create a new node, and another valid phrase gives another node (to try again, remove the volume,
-section 10). Then:
+section 10). The restored node has no device list until it takes the account over: this removes every
+other device of that account, the lost server among them. Then:
+
+```sh
+$DC run --rm -T node v2 takeover --confirm-wipe-other-devices
+```
 
 ```sh
 $DC up -d

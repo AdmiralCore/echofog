@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 )
@@ -365,6 +366,14 @@ func TestTooLargeCardIsRejected(t *testing.T) {
 		})
 	}
 	cfg.Listeners = listeners
+	// the limit leaves room for a long device list: listeners alone no longer pass it, long service offers do
+	versions := make([]uint32, 100)
+	for i := range versions {
+		versions[i] = 1<<28 + uint32(i)
+	}
+	for i := range 16 {
+		cfg.Services = append(cfg.Services, &pb.ServiceOffer{Id: uint32(100 + i), Versions: versions})
+	}
 	b, err := New(cfg)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -372,6 +381,36 @@ func TestTooLargeCardIsRejected(t *testing.T) {
 	_, err = b.Issue(context.Background(), objects.ScopePeer)
 	if !errors.Is(err, objects.ErrTooLarge) {
 		t.Fatalf("Issue = %v, want objects.ErrTooLarge", err)
+	}
+}
+
+// A card carries the list of an account with all the devices it may have, and stays within what carries it (16 KiB).
+func TestACardHoldsAFullDeviceList(t *testing.T) {
+	m := newMaterial(t)
+	cfg := baseConfig(t, m, newMapKV(), newFakeClock())
+	list := m.devices
+	for range 15 {
+		have, err := objects.VerifyDeviceList(list, testNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := identity.NewDevice()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(d.Destroy)
+		if list, err = m.account.IssueDeviceListFor(have, d.Public(), testNow, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg.Devices = list
+	b, err := New(cfg)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	issued, err := b.Issue(context.Background(), objects.ScopePeer)
+	if err != nil || len(issued.Envelope) > objects.MaxCardEnvelope || objects.MaxCardEnvelope > 16<<10 {
+		t.Fatalf("Issue = %v, limit %d", err, objects.MaxCardEnvelope)
 	}
 }
 
