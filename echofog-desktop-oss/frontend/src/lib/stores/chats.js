@@ -137,7 +137,7 @@ export function norm(m) {
     },
     can: m.can || {},
     state,
-    reason: reasons.get(m.id) || '',
+    reason: reasons.get(m.id) || m.reason || '',
     pending: !!state && !SETTLED.includes(state),
     failed: state === 'expired',
     replyTo: m.replyTo || '',
