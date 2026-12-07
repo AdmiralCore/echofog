@@ -4,11 +4,13 @@ import (
 	"context"
 	mrand "math/rand/v2"
 	"net"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/noise3/packet"
 )
 
 // tap forwards datagrams between one client and the server and keeps what the client sent.
@@ -152,4 +154,39 @@ func TestInitMadeBeforeTheRestartIsRefused(t *testing.T) {
 		t.Fatal("a restarted listener answered an Init made before it started")
 	}
 	dial(b, b.Addr().(*net.UDPAddr).Port)
+}
+
+// The numbers of the answers of a flow start at a random place below 2^31, so two flows that ever got the same
+// keys do not walk the same nonces. A dialer that has received nothing yet reads any of them (wire.md §2.6).
+func TestAnswerNumbersStartAtARandomPlace(t *testing.T) {
+	mk, _ := newMaskKey(t, time.Now())
+	l, err := Listen("127.0.0.1:0", ListenerConfig{Keys: []MaskKey{mk}, Profile: mustProfile(t)})
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	var keys packet.Keys
+	seen := map[uint64]bool{}
+	for i := range 8 {
+		f := l.newFlow(netip.AddrPortFrom(netip.AddrFrom4([4]byte{192, 0, 2, byte(i + 1)}), 1000), keys, packet.MinInitLen, 0, time.Now())
+		if f == nil {
+			t.Fatal("no flow")
+		}
+		if f.sendN >= 1<<31 {
+			t.Fatalf("first number %d", f.sendN)
+		}
+		seen[f.sendN] = true
+	}
+	if len(seen) != 8 {
+		t.Fatalf("8 flows start at %d different numbers", len(seen))
+	}
+
+	dg, err := packet.SealData(keys.KR2I, keys.HPR2I, 1<<31-1, []byte("inner"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := packet.OpenData(keys.KR2I, keys.HPR2I, dg, new(packet.Window).Highest()); err != nil || n != 1<<31-1 {
+		t.Fatalf("a first answer numbered 2^31-1 opens as %d, %v", n, err)
+	}
 }
