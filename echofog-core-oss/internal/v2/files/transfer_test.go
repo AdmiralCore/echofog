@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -591,4 +592,60 @@ func TestNoGoroutinesLeak(t *testing.T) {
 		}
 	}
 	t.Fatalf("goroutines: %d before, %d after 5 rounds", before, after)
+}
+
+// countingSource counts how the server holds a source that is opened only for a transfer.
+type countingSource struct {
+	io.ReaderAt
+	mu             sync.Mutex
+	held, acquired int
+}
+
+func (c *countingSource) Acquire() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held++
+	c.acquired++
+	return nil
+}
+
+func (c *countingSource) Release() {
+	c.mu.Lock()
+	c.held--
+	c.mu.Unlock()
+}
+
+func (c *countingSource) counts() (int, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.held, c.acquired
+}
+
+func TestASourceIsHeldOnlyWhileItIsFetched(t *testing.T) {
+	l := newLab(t, ServerConfig{})
+	data := content(3*ChunkSize, 5)
+	sh, err := PrepareShare(bytes.NewReader(data), int64(len(data)), "x.bin", "", nodeA.node(), [][32]byte{nodeB.node()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &countingSource{ReaderAt: sh.Source}
+	sh.Source = src
+	if err := l.srv.Add(sh); err != nil {
+		t.Fatal(err)
+	}
+	if held, acquired := src.counts(); held != 0 || acquired != 0 {
+		t.Fatalf("an offer nobody fetches: held %d, acquired %d", held, acquired)
+	}
+	if err := l.fetch(l.dial(nodeB), sh.Offer, newMemStore(sh.Offer), fast()); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 500; i++ {
+		if held, _ := src.counts(); held == 0 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if held, acquired := src.counts(); held != 0 || acquired != 1 {
+		t.Fatalf("after the transfer: held %d, acquired %d, want 0 and 1", held, acquired)
+	}
 }

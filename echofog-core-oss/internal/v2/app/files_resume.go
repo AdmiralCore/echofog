@@ -124,11 +124,8 @@ func (a *App) shareAgain(ctx context.Context, x *xfer) {
 			return
 		}
 	}
-	sh, f, why := reopen(ctx, path, x.offer)
+	sh, why := reopen(ctx, path, x.offer)
 	if ctx.Err() != nil { // stopped: the next start tries again
-		if f != nil {
-			_ = f.Close()
-		}
 		return
 	}
 	if why != "" {
@@ -136,16 +133,17 @@ func (a *App) shareAgain(ctx context.Context, x *xfer) {
 		return
 	}
 	sh.Recipients = to
+	src := a.sourceOf(path, sh)
+	sh.Source = src
 	if group != "" {
 		sh.Authorize = a.fileAuth(x.offer.FID)
 	}
 	s.mu.Lock()
 	if final(x.rec.State) { // cancelled or expired while it was hashed
 		s.mu.Unlock()
-		_ = f.Close()
 		return
 	}
-	x.src, x.resume = f, false
+	x.src, x.resume = src, false
 	s.mu.Unlock()
 	if err := a.cfg.Files.Add(sh); err != nil {
 		a.fail(x, errors.New(FileErrShare))
@@ -158,32 +156,30 @@ func (a *App) shareAgain(ctx context.Context, x *xfer) {
 	}
 }
 
-// reopen opens the source of an offer and checks that it still is the file that was offered. why is the
-// code of the failure, empty on success.
-func reopen(ctx context.Context, path string, o files.Offer) (sh files.Share, f *os.File, why string) {
+// reopen hashes the source of an offer again and checks that it still is the file that was offered. why is the
+// code of the failure, empty on success. The share has no source yet.
+func reopen(ctx context.Context, path string, o files.Offer) (sh files.Share, why string) {
 	st, err := os.Stat(path)
 	if err != nil || !st.Mode().IsRegular() {
-		return sh, nil, FileErrSourceMissing
+		return sh, FileErrSourceMissing
 	}
 	if st.Size() != int64(o.Size) {
-		return sh, nil, FileErrSourceChanged
+		return sh, FileErrSourceChanged
 	}
-	if f, err = os.Open(path); err != nil {
-		return sh, nil, FileErrSourceMissing
+	f, err := os.Open(path)
+	if err != nil {
+		return sh, FileErrSourceMissing
 	}
+	defer f.Close()
 	sh, err = files.PrepareShare(stoppable{ctx, f}, st.Size(), o.Name, o.Mime, o.Sender, nil)
 	switch {
 	case err != nil:
-		why = FileErrSourceMissing
+		return files.Share{}, FileErrSourceMissing
 	case sh.Offer.Root != o.Root:
-		why = FileErrSourceChanged
+		return files.Share{}, FileErrSourceChanged
 	}
-	if why != "" {
-		_ = f.Close()
-		return files.Share{}, nil, why
-	}
-	sh.Offer, sh.Source = o, f // the offer the recipients hold, not the new file id
-	return sh, f, ""
+	sh.Offer = o // the offer the recipients hold, not the new file id
+	return sh, ""
 }
 
 // stoppable lets Stop end the hashing of a large file.
