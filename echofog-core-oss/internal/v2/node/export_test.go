@@ -464,3 +464,6 @@ func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDevi
 
 // MailboxLimited exposes the rule of the receiver's long poll to the tests.
 func MailboxLimited(bg Background) bool { return mailboxLimited(bg) }
+
+// LANListen is the listener the node opens on a marked network.
+var LANListen = (*Runtime).lanListen

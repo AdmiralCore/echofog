@@ -56,6 +56,14 @@ type LAN struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
+
+	opt      LANOptions
+	settings func() lan.Settings
+
+	tick      sync.Mutex // a Poke and Stop do not overlap: a late Poke must not open sockets again
+	lmu       sync.Mutex
+	listeners map[netip.Addr]*lanListener // §5.3, by local address
+	stopped   bool
 }
 
 // lanKeys exposes the device's Noise static key to the feature without handing out its bytes.
@@ -146,18 +154,24 @@ func (r *Runtime) StartLAN(opt LANOptions) (*LAN, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	l := &LAN{r: r, eng: eng, cancel: cancel, done: make(chan struct{})}
+	l := &LAN{r: r, eng: eng, cancel: cancel, done: make(chan struct{}), opt: opt, listeners: map[netip.Addr]*lanListener{}}
+	l.settings = func() lan.Settings {
+		st := opt.Settings()
+		st.Strict = st.Strict || r.lanRelayOnly()
+		return st
+	}
 	l.mgr = lan.NewManager(lan.ManagerConfig{
-		Engine: eng, Transport: tr, Settings: opt.Settings, Own: opt.Own, OnState: opt.OnState,
+		Engine: eng, Transport: tr, Settings: l.settings, Own: opt.Own, OnState: opt.OnState,
 		Sink: func(ev lan.Event) {
 			if pe, ok := lan.ToPublic(ev); ok && opt.Sink != nil {
 				opt.Sink(pe)
 			}
 			if ev.Kind == lan.EventDial {
-				go r.lanDial(ctx, ev, l.dialAllowed(opt.Settings))
+				go r.lanDial(ctx, ev, l.dialAllowed(l.settings))
 			}
 		},
 	})
+	r.lanFeature.Store(l)
 	go l.loop(ctx)
 	return l, nil
 }
@@ -167,6 +181,7 @@ func (l *LAN) loop(ctx context.Context) {
 	start := time.Now()
 	for {
 		l.mgr.Tick()
+		l.syncListener()
 		wait := lan.Interval(rand.Reader, time.Since(start) < 60*time.Second)
 		t := time.NewTimer(wait)
 		select {
@@ -191,7 +206,15 @@ func (l *LAN) dialAllowed(settings func() lan.Settings) func() bool {
 func (l *LAN) Networks() []string { return l.mgr.Networks() }
 
 // Poke runs a tick now. The app calls it when a setting or the contact list changed.
-func (l *LAN) Poke() { l.mgr.Poke() }
+func (l *LAN) Poke() {
+	l.tick.Lock()
+	defer l.tick.Unlock()
+	if l.stopped {
+		return
+	}
+	l.mgr.Poke()
+	l.syncListener()
+}
 
 // Stats returns the drop and traffic counters: no address, tag, nonce or contact (auto-lan.md §7.3).
 func (l *LAN) Stats() lan.Stats { return l.eng.Stats() }
@@ -204,6 +227,10 @@ func (l *LAN) Stop() {
 	l.once.Do(func() {
 		l.cancel()
 		<-l.done
+		l.r.lanFeature.CompareAndSwap(l, nil)
+		l.tick.Lock()
+		defer l.tick.Unlock()
+		l.closeListeners()
 		l.mgr.Close()
 		l.eng.Close()
 	})
@@ -220,6 +247,9 @@ func (r *Runtime) lanPorts() []lan.PortSuite {
 		return nil
 	}
 	var out []lan.PortSuite
+	if p := r.lanPort.Load(); p != 0 {
+		out = append(out, lan.PortSuite{Suite: uint16(objects.SuiteNoise3), Port: uint16(p)})
+	}
 	for _, a := range card.Addrs() {
 		if a.GetSuite() == objects.SuiteNoise3 && a.GetPort() > 0 && a.GetPort() < 65536 {
 			out = append(out, lan.PortSuite{Suite: uint16(a.GetSuite()), Port: uint16(a.GetPort())})
@@ -258,7 +288,7 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool
 // lanDialCard dials card over the endpoint of ev.
 func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.Card, allowed func() bool) {
 	peer := DeviceID(ev.Device)
-	base := lanBaseAddr(card)
+	card, base := lanTarget(card)
 	if base == nil {
 		return
 	}

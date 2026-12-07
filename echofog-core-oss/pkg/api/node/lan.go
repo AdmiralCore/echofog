@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/lan"
 	v2rt "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/pkg/events"
@@ -99,6 +100,16 @@ func (n *NodeApi) torRunning() bool {
 func (n *NodeApi) wholeRunning() bool {
 	b := n.lan.vpn.Load()
 	return b != nil && b.KillSwitchOn()
+}
+
+// relayOnly says that the user connects through relays only (not behind a proxy, where the switch decides as before).
+func (n *NodeApi) relayOnly() bool {
+	s := n.currentV2()
+	if s == nil || s.rt == nil || s.rt.CallRoute() != route.Relay {
+		return false
+	}
+	_, _, proxy := n.lanSaved()
+	return !proxy
 }
 
 // lanSettings is the switch the feature reads on every tick and datagram. The anonymous mode counts when it
@@ -233,6 +244,9 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 	case n.wholeRunning():
 		st.State, st.Locked = "locked", "strict"
 		st.Nearby = []string{}
+	case n.relayOnly():
+		st.State, st.Locked = "locked", "relay"
+		st.Nearby = []string{}
 	}
 	return st, nil
 }
@@ -314,6 +328,7 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 	l, err := s.rt.StartLAN(v2rt.LANOptions{
 		Settings: n.lanSettings,
 		Own:      n.lanOwn,
+		Marked:   func() bool { return len(n.lanMarked()) > 0 },
 		Sink:     n.lanSink,
 		Contacts: func() []v2rt.LANContact {
 			cs, err := s.ap.Contacts()

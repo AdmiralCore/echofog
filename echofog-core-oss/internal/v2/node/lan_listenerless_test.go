@@ -7,11 +7,16 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
 	"github.com/echofog/echofog-core/internal/v2/lan"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 	rp "github.com/echofog/echofog-core/internal/v2/routepolicy"
 )
 
@@ -20,6 +25,7 @@ type ordinaryPC struct {
 	*reachClient
 	queue          *carrierQueue
 	dialer         *lanDialer
+	real           bool // real noise3 sockets over loopback
 	marked         atomic.Bool
 	opened, closed atomic.Int32
 }
@@ -31,11 +37,17 @@ type countedListener struct {
 
 func (l countedListener) Close() error { l.closed.Add(1); return l.Listener.Close() }
 
-func newOrdinaryPC(t *testing.T) *ordinaryPC {
+func newOrdinaryPC(t *testing.T) *ordinaryPC { return newPC(t, false) }
+
+func newPC(t *testing.T, real bool) *ordinaryPC {
 	t.Helper()
-	p := &ordinaryPC{queue: newCarrierQueue(), dialer: &lanDialer{}}
+	p := &ordinaryPC{queue: newCarrierQueue(), dialer: &lanDialer{}, real: real}
 	reg := carrier.NewRegistry()
-	reg.RegisterDialer(objects.SuiteNoise3, p.dialer)
+	if real {
+		reg.RegisterDialer(objects.SuiteNoise3, realDialer{noise3.NewDialer(noise3.DialerConfig{})})
+	} else {
+		reg.RegisterDialer(objects.SuiteNoise3, p.dialer)
+	}
 	p.reachClient = reachClientWith(t, func(c *node.Config) {
 		c.Registry = reg
 		c.Country = func(netip.Addr) (string, bool) { return "", false }
@@ -47,18 +59,28 @@ func newOrdinaryPC(t *testing.T) *ordinaryPC {
 func (p *ordinaryPC) startLAN(t *testing.T, seg *segment, other *ordinaryPC, ip string, slot uint16) {
 	t.Helper()
 	addr := netip.MustParseAddr(ip)
-	l, err := p.rt.StartLAN(node.LANOptions{
-		Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
-		Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
-		Own:      func(string) bool { return p.marked.Load() },
-		Marked:   p.marked.Load,
-		Listen: func(at netip.AddrPort) (carrier.Listener, uint16, error) {
+	var listen func(netip.AddrPort) (carrier.Listener, uint16, error)
+	if p.real {
+		// the node's own listener, bound to loopback: the segment's addresses do not exist on this computer
+		listen = func(at netip.AddrPort) (carrier.Listener, uint16, error) {
+			return node.LANListen(p.rt, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), at.Port()))
+		}
+	}
+	if !p.real {
+		listen = func(at netip.AddrPort) (carrier.Listener, uint16, error) {
 			if at.Addr() != addr {
 				t.Errorf("the listener is bound to %v, not to the address on the network", at.Addr())
 			}
 			p.opened.Add(1)
 			return countedListener{p.queue, &p.closed}, 4101, nil
-		},
+		}
+	}
+	l, err := p.rt.StartLAN(node.LANOptions{
+		Listen:   listen,
+		Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
+		Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
+		Own:      func(string) bool { return p.marked.Load() },
+		Marked:   p.marked.Load,
 		Transport: &segTransport{seg: seg, slot: slot, ifc: lan.IfaceInfo{
 			Iface: lan.Iface{Index: 1, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
 			Name:  "lan0", Up: true, NetID: "home"}},
@@ -86,6 +108,7 @@ func pairOverRelay(t *testing.T, a, b *ordinaryPC) {
 	t.Helper()
 	relay := newReachRelay(t, nil)
 	a.join(t, relay)
+	b.join(t, relay)
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()
 	link, _, err := a.rt.ReachLink(ctx)
@@ -146,4 +169,28 @@ func TestLANNoKeyAndNoListenerWithoutAMarkOrWithRelayOnly(t *testing.T) {
 			t.Errorf("%s: key %v, listeners %d, dials %v", name, p.lanMask(t), p.opened.Load(), p.dialer.hosts())
 		}
 	}
+}
+
+// The same with the real noise3 listener and dialer, over the loopback interface.
+func TestLANOrdinaryComputersOverRealSockets(t *testing.T) {
+	a, b := newPC(t, true), newPC(t, true)
+	a.marked.Store(true)
+	b.marked.Store(true)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "both cards carry the LAN key", func() bool { return a.lanMask(t) && b.lanMask(t) })
+	pairOverRelay(t, a, b)
+	waitFor(t, 60*time.Second, "a session over the local network", func() bool {
+		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
+	})
+}
+
+// realDialer is the noise3 dialer with the host of the segment turned into loopback.
+type realDialer struct{ d carrier.Dialer }
+
+func (r realDialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carrier, error) {
+	req.Addr = proto.Clone(req.Addr).(*pb.Addr)
+	req.Addr.Host = "127.0.0.1"
+	return r.d.Dial(ctx, req)
 }

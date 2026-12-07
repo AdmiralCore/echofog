@@ -128,6 +128,9 @@ func (r *Runtime) SetCallRoute(rt route.Route) {
 		rt = route.Relay // behind a proxy a direct media path would show the address (T11.6a)
 	}
 	r.callRoute.Store(uint32(rt))
+	if l := r.lanFeature.Load(); l != nil {
+		go l.Poke() // relay only closes the LAN sockets at once, not at the next tick
+	}
 }
 
 // CallRoute returns the current call_route.
