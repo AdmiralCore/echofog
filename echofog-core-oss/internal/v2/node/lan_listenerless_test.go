@@ -331,3 +331,36 @@ func TestLANNothingWithRelayOnlyChosenBehindAProxy(t *testing.T) {
 	a.rt.SetCallRoute(route.Relay)
 	waitFor(t, 10*time.Second, "the listener closed by the relay-only choice", func() bool { return closed.Load() > 0 })
 }
+
+// The take-over of a lost path asks the settings before it dials: a device remembered from earlier is not dialed on a
+// network the user did not mark, nor after "relay only" was chosen. The dial on the marked network between the two
+// shows that the remembered entry is a live one.
+func TestLANTakeOverDialsOnlyWhereTheFeatureIsOn(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a.dialer.target = b.queue
+	b.marked.Store(true)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "b's card carries the LAN key", func() bool { return b.lanMask(t) })
+	pairOverRelay(t, a, b)
+	b.rt.SetCallRoute(route.Relay) // b stays silent from here on: only what a remembers can make a dial
+	a.startLAN(t, &segment{conns: map[netip.AddrPort]*segConn{}}, b, "192.168.7.10", 1)
+	node.LANRemember(a.rt, b.id.DeviceID, netip.MustParseAddr("192.168.7.20"))
+	quiet := func(why string) {
+		t.Helper()
+		before := len(a.dialer.hosts())
+		time.Sleep(9 * time.Second) // past the wait of the higher device ID and the first retry
+		if n := len(a.dialer.hosts()); n != before {
+			t.Fatalf("%s: %d dials of the remembered address", why, n-before)
+		}
+	}
+	quiet("the network is not marked")
+	a.marked.Store(true)
+	waitFor(t, 60*time.Second, "the take-over dials on the marked network", func() bool { return len(a.dialer.hosts()) > 0 })
+	a.rt.SetCallRoute(route.Relay)
+	for _, est := range node.TableSessions(a.rt) {
+		_ = est.Session.Close()
+	}
+	time.Sleep(2 * time.Second) // a dial already under way ends
+	quiet("relay only")
+}
