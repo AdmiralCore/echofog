@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -343,7 +344,7 @@ type MailboxMail struct {
 	SingleHop func(m [32]byte)
 
 	mu   sync.Mutex
-	held map[[32]byte]*heldHop // by the relay of the queue: since when no other relay takes for it
+	held map[holdKey]*heldHop // the letters no forwarding relay takes
 }
 
 // Deposit hands the envelope for node to its mailbox queue. A queue that ended or that M does not
@@ -392,8 +393,9 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 		others = m.Prefer(t.Relay, t.RelayCard, others)
 	}
 	forwarded := len(others) > 0
+	key, known := holdKey{t.Relay, sha256.Sum256(envelope)}, slices.Clone(others)
 	if forwarded {
-		others, forwarded = m.afterHold(t.Relay, others)
+		others, forwarded = m.afterHold(key, others)
 	}
 	if !forwarded {
 		others = [][32]byte{t.Relay}
@@ -451,7 +453,7 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			}
 			switch a.st {
 			case mailbox.StatusStored:
-				m.release(t.Relay)
+				m.release(key)
 				if a.via == t.Relay && m.SingleHop != nil {
 					m.SingleHop(t.Relay)
 				}
@@ -479,33 +481,44 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	if !forwarded {
 		return last
 	}
-	m.hold(t.Relay, via[:next])
+	m.hold(key, known, via[:next])
 	return fmt.Errorf("%w: %w", ErrSingleHopHeld, last)
 }
 
-// holdGap ends a hold nothing was retried for: a waiting letter is tried about once a minute, and the
+// holdGap ends a wait nothing was retried in: a waiting letter is tried about once a minute, and the
 // time before the single hop is a time of retries.
 const holdGap = 3 * time.Minute
 
-type heldHop struct {
-	since time.Time
-	last  time.Time // of the last failure
-	tried map[[32]byte]bool
+// holdKey is one letter on its way to one relay of a queue.
+type holdKey struct {
+	relay, envelope [32]byte
 }
 
-// afterHold orders the forwarders for the relay m, those not tried since it is held first. It says
-// false when the hold has lasted and none is left to try: the relay then takes the letter itself, and
-// if it does not, the wait starts over.
-func (m *MailboxMail) afterHold(relay [32]byte, others [][32]byte) ([][32]byte, bool) {
+// heldHop is the current run of failures of the forwarding relays for a letter.
+type heldHop struct {
+	since, last  time.Time
+	known, tried map[[32]byte]bool // the forwarders seen in it, and those asked
+}
+
+// afterHold orders the forwarders for a letter, those not tried first; one not seen before starts the
+// wait over. It says false when the wait has lasted and none is left to try: the relay of the queue
+// then takes the letter itself, and if it does not, the wait starts over.
+func (m *MailboxMail) afterHold(key holdKey, others [][32]byte) ([][32]byte, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	h := m.held[relay]
-	if h != nil && m.Now().Sub(h.last) > holdGap {
-		delete(m.held, relay)
+	now := m.Now()
+	h := m.held[key]
+	if h != nil && now.Sub(h.last) > holdGap {
+		delete(m.held, key)
 		h = nil
 	}
 	if h == nil {
 		return others, true
+	}
+	for _, v := range others {
+		if !h.known[v] {
+			h.known[v], h.since = true, now
+		}
 	}
 	rank := func(v [32]byte) int {
 		if h.tried[v] {
@@ -514,33 +527,42 @@ func (m *MailboxMail) afterHold(relay [32]byte, others [][32]byte) ([][32]byte, 
 		return 0
 	}
 	slices.SortStableFunc(others, func(a, b [32]byte) int { return rank(a) - rank(b) })
-	if m.Now().Sub(h.since) >= SingleHopAfter && rank(others[0]) == 1 {
-		delete(m.held, relay)
+	if now.Sub(h.since) >= SingleHopAfter && rank(others[0]) == 1 {
+		delete(m.held, key)
 		return nil, false
 	}
 	return others, true
 }
 
-func (m *MailboxMail) hold(relay [32]byte, tried [][32]byte) {
+func (m *MailboxMail) hold(key holdKey, known, tried [][32]byte) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	h := m.held[relay]
+	now := m.Now()
+	h := m.held[key]
 	if h == nil {
-		h = &heldHop{since: m.Now(), tried: map[[32]byte]bool{}}
 		if m.held == nil {
-			m.held = map[[32]byte]*heldHop{}
+			m.held = map[holdKey]*heldHop{}
 		}
-		m.held[relay] = h
+		for k, old := range m.held { // letters nothing tries any more
+			if now.Sub(old.last) > holdGap {
+				delete(m.held, k)
+			}
+		}
+		h = &heldHop{since: now, known: map[[32]byte]bool{}, tried: map[[32]byte]bool{}}
+		m.held[key] = h
 	}
-	h.last = m.Now()
+	h.last = now
+	for _, v := range known {
+		h.known[v] = true
+	}
 	for _, v := range tried {
 		h.tried[v] = true
 	}
 }
 
-func (m *MailboxMail) release(relay [32]byte) {
+func (m *MailboxMail) release(key holdKey) {
 	m.mu.Lock()
-	delete(m.held, relay)
+	delete(m.held, key)
 	m.mu.Unlock()
 }
 
