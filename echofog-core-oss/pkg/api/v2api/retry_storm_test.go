@@ -112,3 +112,21 @@ func TestEntryPausesStartOverAfterAReturnAndAreDrawnApart(t *testing.T) {
 	pass(&r, g, "line", 5*time.Second)
 	require.Equal(t, time.Second, g.dials[0], "the first pause of two seconds, drawn to one")
 }
+
+// The platform says the network changed while the probe sees nothing new: the dials of its clients are
+// still not made at one instant.
+func TestAReportOfThePlatformAloneIsNotDialedByAllAtOnce(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	ks, _, links := clients1000(t, &now)
+	for _, k := range ks {
+		k.step(context.Background(), now)
+	}
+	now = now.Add(time.Hour)
+	before := dialsSoFar(links)
+	for _, k := range ks {
+		require.NoError(t, k.NetworkChanged(context.Background()))
+	}
+	first, all := stepFor(ks, links, &now, before)
+	require.Less(t, first, 700, "dials in the first second")
+	require.Equal(t, 1000, all)
+}
