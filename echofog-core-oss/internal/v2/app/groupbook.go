@@ -90,6 +90,8 @@ type groupRec struct {
 	Until int64 `json:"until,omitempty"`
 	// Approval: the link we joined by asks for a decision.
 	Approval bool `json:"approval,omitempty"`
+	// Queues are the admission queues the link we joined by carries.
+	Queues []inviteQueue `json:"queues,omitempty"`
 	// Asks are the chat/2 message ids (hex) of the join messages of Via sent last, by the key (hex) they
 	// went to. The map is replaced, never changed: copies of a record share it.
 	Asks map[string]string `json:"asks,omitempty"`
@@ -425,6 +427,8 @@ type invitePayload struct {
 	// D and C are signed only in a :3 link (grouplink.go).
 	D []string   `json:"d,omitempty"`
 	C *inviteWay `json:"c,omitempty"`
+	// Q are the admission queues of those who may let in; signed only in a :3 link.
+	Q []inviteQueue `json:"q,omitempty"`
 }
 
 func (p *invitePayload) digest() []byte {
@@ -440,9 +444,9 @@ func (p *invitePayload) digest() []byte {
 	return append(b, p.Issuer...)
 }
 
-func (b *GroupBook) signInvite(g *groups.GroupGenesisManifest, nonce string, exp int64, approval bool, way *inviteWay) (string, error) {
+func (b *GroupBook) signInvite(g *groups.GroupGenesisManifest, nonce string, exp int64, approval bool, way *inviteWay, queues []inviteQueue) (string, error) {
 	return b.encodeInvite(&invitePayload{Genesis: g, Nonce: nonce, Exp: exp, Approval: approval,
-		Issuer: hex.EncodeToString(b.cfg.Pub[:]), C: way})
+		Issuer: hex.EncodeToString(b.cfg.Pub[:]), C: way, Q: queues})
 }
 
 // parseInvite checks a link: its form, the group's genesis and the maker's signature. Whether it

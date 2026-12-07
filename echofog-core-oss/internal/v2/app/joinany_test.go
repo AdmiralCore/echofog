@@ -9,6 +9,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 )
 
 // away cuts the nodes off: nothing goes to them or comes from them.
@@ -31,6 +32,28 @@ func adminLink(t *testing.T, w *gWorld, maker *gNode, id string, uses uint32) ap
 	}
 	w.drain()
 	return inv
+}
+
+// A link without approval is refused by its maker only: a refusal of anybody else leaves the wait.
+func TestARefusalOfAnotherThanTheMakerDoesNotEndAnOpenLink(t *testing.T) {
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	inv := adminLink(t, w, bob, id, 0)
+	w.drop = away(alice, bob)
+	ctx := context.Background()
+	if _, err := carol.app.JoinGroup(ctx, inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	refuse := &chatpb.PersonalMessageProto{Metadata: `fogjoinno2:{"v":1,"g":"` + id + `","n":"` + inv.Nonce + `"}`}
+	carol.app.OnGroupMessage(ctx, alice.node, refuse)
+	if pending, ended, _ := lineOf(t, carol, id); !pending || ended != "" {
+		t.Fatalf("pending %v, ended %q after the refusal of the creator", pending, ended)
+	}
+	carol.app.OnGroupMessage(ctx, bob.node, refuse)
+	if pending, ended, _ := lineOf(t, carol, id); pending || ended != "refused" {
+		t.Fatalf("pending %v, ended %q after the refusal of the maker", pending, ended)
+	}
 }
 
 func TestTheCreatorLetsInWhenTheMakerIsAway(t *testing.T) {

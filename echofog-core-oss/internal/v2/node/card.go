@@ -511,7 +511,7 @@ func (r *Runtime) linkIntroduced(account [32]byte, envelope []byte) {
 		maps.DeleteFunc(r.card.fetched, func(_ [32]byte, n string) bool { return n == name })
 	}
 	r.card.mu.Unlock()
-	if ok {
+	if ok && !strings.HasPrefix(name, admitPrefix) { // a join request is no word by a contact link
 		r.TellLinkLetter(account, public)
 	}
 }

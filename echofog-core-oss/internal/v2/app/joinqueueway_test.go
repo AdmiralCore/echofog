@@ -20,9 +20,9 @@ type admitMail struct {
 	knows map[[32]byte]map[[32]byte]bool // reader -> accounts it holds an introduction of
 }
 
-// admitRuntime is the node of one account as the app needs it for admission queues.
+// admitRuntime is the node of one account as the app needs it for spaces and admission queues.
 type admitRuntime struct {
-	*fakeRuntime
+	*spaceFake
 	m    *admitMail
 	self [32]byte
 }
@@ -61,11 +61,18 @@ func (r admitRuntime) OfferAdmit(_ context.Context, account, _ [32]byte, token [
 func TestTheNewcomerComesInThroughTheAdmissionQueueOfAHiddenCreator(t *testing.T) {
 	m := &admitMail{kept: map[[16]byte][32]byte{}, knows: map[[32]byte]map[[32]byte]bool{}}
 	groupWorldConfig = func(c *app.Config) {
-		c.Runtime = admitRuntime{fakeRuntime: c.Runtime.(*fakeRuntime), m: m, self: c.DoorPub}
+		c.Runtime = admitRuntime{spaceFake: &spaceFake{fakeRuntime: c.Runtime.(*fakeRuntime), self: c.Self}, m: m, self: c.Self}
 	}
 	t.Cleanup(func() { groupWorldConfig = nil })
 	w, ns, id := adminTeam(t, 3)
 	alice, bob, carol := ns[0], ns[1], ns[2]
+	pass := func() {
+		for _, n := range ns[:2] {
+			n.app.RefreshSpacesForTest(context.Background())
+		}
+		w.drain()
+	}
+	pass()
 	inv := adminLink(t, w, bob, id, 0)
 
 	off := away(bob)
@@ -74,7 +81,7 @@ func TestTheNewcomerComesInThroughTheAdmissionQueueOfAHiddenCreator(t *testing.T
 		if l.from == carol.node && l.to == alice.node {
 			m.mu.Lock()
 			defer m.mu.Unlock()
-			return !m.knows[carol.pub][alice.pub]
+			return !m.knows[carol.node][alice.node]
 		}
 		return off(l)
 	}

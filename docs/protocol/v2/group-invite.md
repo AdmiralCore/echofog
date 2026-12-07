@@ -100,19 +100,21 @@ always begins with `eyJ`). Revoking the invitation also revokes the maker's acce
 ### 1.4 Admission queues (`q`)
 
 A hidden node, and often a node without a listener, cannot be found by the directory. A link therefore
-names the ways to those who may let a newcomer in, as pointers to cards (objects.md §10.4).
+names the ways to those who may let a newcomer in, as pointers to introductions (objects.md §10.4).
 
-**Admission card.** A member who may let in (the creator, and who may manage roles) opens a link queue
-of its own for the group (public: a deposit asks proof of work), makes the contact link of objects.md
-§10.1 over it (`card` and `i`, without `s` and `n`) and keeps it on a mail anchor as the full link of a
-short link (§10.4: kept queue by a token, 14 days, a new token after 7). It writes the pointer into its
-reach record of the group's log:
+**Admission queue.** A member who may let in (the creator, and who may manage roles) opens a link queue
+of its own for the group (public: a deposit asks proof of work) and keeps the introduction of that queue
+(the bytes of `i`, objects.md §10.1; no card, so a node without a public card has one too) on a mail
+anchor of the signed list as the full link of a short link is kept (§10.4: kept queue by a token,
+14 days, a new token after 7). The introduction is made again at most every 3 days or when the queue
+changes. It writes the pointer into its reach record of the group's log:
 
 ```
 ReachBody.admit = 8   AdmitPointer { bytes anchor = 1 (32); bytes token = 2 (16); bytes sum = 3 (8) }
 ```
 
-It writes a new record when the token changes, and closes the queue when it loses the right or leaves.
+It writes a new record when the pointer changes, and closes the queue when it loses the right or leaves.
+`admit` is not counted in the 1152-byte bound of a record.
 A reader ignores the pointer of a member that may not let in.
 
 **In the link.** `:3` gets one more field (`a` is taken by approval):
@@ -126,8 +128,8 @@ The maker copies the pointers its log holds: the creator's first, then one other
 `count (1 byte) || per entry: k (64 characters) || anchor (32) || token (16) || sum (8)`; without `q`
 it is as before. A link longer than 4096 bytes loses the second entry first, then `d`, then the first.
 
-**Newcomer.** For each entry it fetches the card (§10.4, "Reading"; the card must be of account `k`),
-takes its introduction as of a link it opens, and sends the join message of §2 to `k` as to the maker.
+**Newcomer.** For each entry it fetches the introduction (§10.4, "Reading"; it must be of account `k`),
+takes it as that of a link it opens, and sends the join message of §2 to `k` as to the maker.
 An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) of a link without approval counts from the maker only; of a link with approval from `k` too.
 
 **What the anchor sees.** An anchor of `q` never learns the newcomer's node ID. The newcomer reads the

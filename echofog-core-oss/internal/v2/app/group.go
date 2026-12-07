@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1053,7 +1054,7 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 			return GroupInvite{}, err
 		}
 	}
-	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way)
+	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way, a.admitQueues(cv, c, r))
 	if err != nil {
 		a.endWay(ctx, way)
 		return GroupInvite{}, err
@@ -1110,7 +1111,7 @@ func (a *App) GroupInvites(id string) ([]GroupInvite, error) {
 	for _, i := range cv.Log().Invites(c) {
 		gi := inviteInfo(i)
 		if i.Issuer == self && !i.Spent() {
-			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, a.inviteWayOf(id, i.N))
+			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, a.inviteWayOf(id, i.N), a.admitQueues(cv, c, r))
 			gi.Web = a.webInvite(gi.Link)
 		}
 		out = append(out, gi)
@@ -1139,7 +1140,7 @@ func (a *App) GroupQuickLink(id string) (string, bool, error) {
 		if way == nil && a.reachOnly() {
 			continue // made on a node that could not carry its way: a new one is made
 		}
-		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way)
+		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way, a.admitQueues(cv, c, r))
 		if err != nil {
 			return "", false, err
 		}
@@ -1269,8 +1270,8 @@ func (a *App) stillQueued(r groupRec, to string) bool {
 }
 
 // askToJoin sends the join message to everybody the link names who may let us in: the maker of the
-// invitation and the creator of the group (one message when they are the same), whichever of them is
-// there. A key whose last copy is still queued gets no other. It reports whether a message was taken
+// invitation, the creator of the group and those whose admission queue it carries (one message for
+// each key), whichever of them is there. A key whose last copy is still queued gets no other. It reports whether a message was taken
 // for sending.
 func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	self := a.cfg.Groups.cfg.Pub
@@ -1282,6 +1283,12 @@ func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
 	if creator := [32]byte(r.Genesis.CreatorPub); creator != self && (len(to) == 0 || to[0] != creator) {
 		to = append(to, creator)
 	}
+	for _, q := range r.Queues {
+		if k, ok := keyOfHex(q.K); ok && k != self && !slices.Contains(to, k) {
+			to = append(to, k)
+		}
+	}
+	a.offerQueues(ctx, r.Queues) // the way into their queues, before anything is sent
 	sent := false
 	for _, k := range to {
 		key := hex.EncodeToString(k[:])
@@ -1321,7 +1328,7 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	if old, ok := b.rec(id); ok && cv.Log().Participant(c, cv.Log().Self()) {
 		return a.info(cv, c, old), nil
 	}
-	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp, Approval: p.Approval}
+	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp, Approval: p.Approval, Queues: p.Q}
 	if old, ok := b.rec(id); ok && old.Via == p.Nonce {
 		rec.Asks = old.Asks // the same link again: its message may still wait to go
 	}
@@ -1522,8 +1529,8 @@ func (a *App) forgetRefusals(group string, pub [32]byte) {
 	delete(a.refused, group+"/"+hex.EncodeToString(pub[:]))
 }
 
-// onRefusal takes the refusal of an admission. It counts only when it comes from a key the join message
-// of the record went to (the maker of the invitation or the creator), names the
+// onRefusal takes the refusal of an admission. It counts only when it comes from the maker of the
+// invitation or, for a link with approval, from another the join message went to; it names the
 // invitation we hold and we are not in: then the wait is over.
 func (a *App) onRefusal(from [32]byte, md string) {
 	b, cv, err := a.groupEnv()
@@ -1542,8 +1549,15 @@ func (a *App) onRefusal(from [32]byte, md string) {
 	if issuer, ok := keyOfHex(r.Issuer); ok && convsync.NodeOf(issuer) == from {
 		asked = true
 	}
-	if creator := [32]byte(r.Genesis.CreatorPub); convsync.NodeOf(creator) == from {
-		asked = true
+	if r.Approval {
+		if creator := [32]byte(r.Genesis.CreatorPub); convsync.NodeOf(creator) == from {
+			asked = true
+		}
+		for _, q := range r.Queues {
+			if k, ok := keyOfHex(q.K); ok && convsync.NodeOf(k) == from {
+				asked = true
+			}
+		}
 	}
 	c := convlog.Group(m.Group)
 	if !asked || cv.Log().Open(c) != nil || cv.Log().Participant(c, cv.Log().Self()) {

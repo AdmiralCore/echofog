@@ -2697,6 +2697,7 @@ type ReachBody struct {
 	Anchors       []*ReachAnchor         `protobuf:"bytes,5,rep,name=anchors,proto3" json:"anchors,omitempty"`                         // <= 2: the mailbox relays of the author
 	SpaceQueue    *ReachQueue            `protobuf:"bytes,6,opt,name=space_queue,json=spaceQueue,proto3" json:"space_queue,omitempty"` // the author's queue for this group, on one of the anchors
 	SealKey       []byte                 `protobuf:"bytes,7,opt,name=seal_key,json=sealKey,proto3" json:"seal_key,omitempty"`          // X25519 key (32 bytes) letters to the author are sealed to
+	Admit         *AdmitPointer          `protobuf:"bytes,8,opt,name=admit,proto3" json:"admit,omitempty"`                             // the admission queue of an author who may let in (group-invite.md 1.4)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2780,6 +2781,74 @@ func (x *ReachBody) GetSealKey() []byte {
 	return nil
 }
 
+func (x *ReachBody) GetAdmit() *AdmitPointer {
+	if x != nil {
+		return x.Admit
+	}
+	return nil
+}
+
+// AdmitPointer names where the introduction of an admission queue lies (objects.md 10.4).
+type AdmitPointer struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Anchor        []byte                 `protobuf:"bytes,1,opt,name=anchor,proto3" json:"anchor,omitempty"` // node ID (32 bytes) of the mail anchor
+	Token         []byte                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`   // 16 bytes
+	Sum           []byte                 `protobuf:"bytes,3,opt,name=sum,proto3" json:"sum,omitempty"`       // the first 8 bytes of SHA-256 of what lies there
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AdmitPointer) Reset() {
+	*x = AdmitPointer{}
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AdmitPointer) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AdmitPointer) ProtoMessage() {}
+
+func (x *AdmitPointer) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AdmitPointer.ProtoReflect.Descriptor instead.
+func (*AdmitPointer) Descriptor() ([]byte, []int) {
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *AdmitPointer) GetAnchor() []byte {
+	if x != nil {
+		return x.Anchor
+	}
+	return nil
+}
+
+func (x *AdmitPointer) GetToken() []byte {
+	if x != nil {
+		return x.Token
+	}
+	return nil
+}
+
+func (x *AdmitPointer) GetSum() []byte {
+	if x != nil {
+		return x.Sum
+	}
+	return nil
+}
+
 // ReachAnchor is one anchor of a member, compactly: enough to forward a deposit to it.
 type ReachAnchor struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -2792,7 +2861,7 @@ type ReachAnchor struct {
 
 func (x *ReachAnchor) Reset() {
 	*x = ReachAnchor{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2804,7 +2873,7 @@ func (x *ReachAnchor) String() string {
 func (*ReachAnchor) ProtoMessage() {}
 
 func (x *ReachAnchor) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[38]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2817,7 +2886,7 @@ func (x *ReachAnchor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReachAnchor.ProtoReflect.Descriptor instead.
 func (*ReachAnchor) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{38}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ReachAnchor) GetNode() []byte {
@@ -2853,7 +2922,7 @@ type ReachQueue struct {
 
 func (x *ReachQueue) Reset() {
 	*x = ReachQueue{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2865,7 +2934,7 @@ func (x *ReachQueue) String() string {
 func (*ReachQueue) ProtoMessage() {}
 
 func (x *ReachQueue) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[39]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2878,7 +2947,7 @@ func (x *ReachQueue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReachQueue.ProtoReflect.Descriptor instead.
 func (*ReachQueue) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{39}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ReachQueue) GetAnchor() []byte {
@@ -2913,7 +2982,7 @@ type MemberKeysBody struct {
 
 func (x *MemberKeysBody) Reset() {
 	*x = MemberKeysBody{}
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2925,7 +2994,7 @@ func (x *MemberKeysBody) String() string {
 func (*MemberKeysBody) ProtoMessage() {}
 
 func (x *MemberKeysBody) ProtoReflect() protoreflect.Message {
-	mi := &file_internal_services_convlog_convlog_proto_msgTypes[40]
+	mi := &file_internal_services_convlog_convlog_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2938,7 +3007,7 @@ func (x *MemberKeysBody) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemberKeysBody.ProtoReflect.Descriptor instead.
 func (*MemberKeysBody) Descriptor() ([]byte, []int) {
-	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{40}
+	return file_internal_services_convlog_convlog_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *MemberKeysBody) GetKem() []byte {
@@ -3147,7 +3216,7 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\rinterval_secs\x18\x04 \x01(\rR\fintervalSecs\"7\n" +
 	"\tSoundBody\x12\x14\n" +
 	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x14\n" +
-	"\x05audio\x18\x02 \x01(\fR\x05audio\"\xeb\x01\n" +
+	"\x05audio\x18\x02 \x01(\fR\x05audio\"\x98\x02\n" +
 	"\tReachBody\x12\x12\n" +
 	"\x04card\x18\x01 \x01(\fR\x04card\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\fR\x06secret\x12\x14\n" +
@@ -3156,7 +3225,12 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\aanchors\x18\x05 \x03(\v2\x14.convlog.ReachAnchorR\aanchors\x124\n" +
 	"\vspace_queue\x18\x06 \x01(\v2\x13.convlog.ReachQueueR\n" +
 	"spaceQueue\x12\x19\n" +
-	"\bseal_key\x18\a \x01(\fR\asealKey\"E\n" +
+	"\bseal_key\x18\a \x01(\fR\asealKey\x12+\n" +
+	"\x05admit\x18\b \x01(\v2\x15.convlog.AdmitPointerR\x05admit\"N\n" +
+	"\fAdmitPointer\x12\x16\n" +
+	"\x06anchor\x18\x01 \x01(\fR\x06anchor\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\fR\x05token\x12\x10\n" +
+	"\x03sum\x18\x03 \x01(\fR\x03sum\"E\n" +
 	"\vReachAnchor\x12\x12\n" +
 	"\x04node\x18\x01 \x01(\fR\x04node\x12\x0e\n" +
 	"\x02hs\x18\x02 \x01(\fR\x02hs\x12\x12\n" +
@@ -3181,7 +3255,7 @@ func file_internal_services_convlog_convlog_proto_rawDescGZIP() []byte {
 	return file_internal_services_convlog_convlog_proto_rawDescData
 }
 
-var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_internal_services_convlog_convlog_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*Event)(nil),             // 0: convlog.Event
 	(*MsgBody)(nil),           // 1: convlog.MsgBody
@@ -3221,9 +3295,10 @@ var file_internal_services_convlog_convlog_proto_goTypes = []any{
 	(*PixelCfg)(nil),          // 35: convlog.PixelCfg
 	(*SoundBody)(nil),         // 36: convlog.SoundBody
 	(*ReachBody)(nil),         // 37: convlog.ReachBody
-	(*ReachAnchor)(nil),       // 38: convlog.ReachAnchor
-	(*ReachQueue)(nil),        // 39: convlog.ReachQueue
-	(*MemberKeysBody)(nil),    // 40: convlog.MemberKeysBody
+	(*AdmitPointer)(nil),      // 38: convlog.AdmitPointer
+	(*ReachAnchor)(nil),       // 39: convlog.ReachAnchor
+	(*ReachQueue)(nil),        // 40: convlog.ReachQueue
+	(*MemberKeysBody)(nil),    // 41: convlog.MemberKeysBody
 }
 var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	4,  // 0: convlog.MsgBody.att:type_name -> convlog.Attachment
@@ -3247,13 +3322,14 @@ var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	33, // 18: convlog.PixelBody.set:type_name -> convlog.PixelSet
 	35, // 19: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
 	34, // 20: convlog.PixelBody.clear:type_name -> convlog.PixelClear
-	38, // 21: convlog.ReachBody.anchors:type_name -> convlog.ReachAnchor
-	39, // 22: convlog.ReachBody.space_queue:type_name -> convlog.ReachQueue
-	23, // [23:23] is the sub-list for method output_type
-	23, // [23:23] is the sub-list for method input_type
-	23, // [23:23] is the sub-list for extension type_name
-	23, // [23:23] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	39, // 21: convlog.ReachBody.anchors:type_name -> convlog.ReachAnchor
+	40, // 22: convlog.ReachBody.space_queue:type_name -> convlog.ReachQueue
+	38, // 23: convlog.ReachBody.admit:type_name -> convlog.AdmitPointer
+	24, // [24:24] is the sub-list for method output_type
+	24, // [24:24] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_internal_services_convlog_convlog_proto_init() }
@@ -3280,7 +3356,7 @@ func file_internal_services_convlog_convlog_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_services_convlog_convlog_proto_rawDesc), len(file_internal_services_convlog_convlog_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   41,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
