@@ -130,7 +130,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		targets = live(all.Recovery, now)
 	}
 	if mark := addressMark(targets); !bytes.Equal(it.Addr, mark) {
-		it.Addr, it.Gone, it.Posted = mark, nil, 0
+		it.Addr, it.Gone, it.Posted, it.Owed = mark, nil, 0, nil
 	}
 	since := now.Sub(time.Unix(0, it.Posted))
 	fresh := it.Posted == 0 || !bytes.Equal(it.Boxed, envMark(env)) || since >= DepositEvery
@@ -138,6 +138,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	gone := slices.Clone(it.Gone)
 	s.mu.Unlock()
 	if !fresh && !second {
+		s.bringOwed(ctx, qm, it, targets, env)
 		return true
 	}
 	stored, why := -1, whyNoAddress
@@ -191,6 +192,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	case fresh:
 		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0 || it.Call, envMark(env)
 		it.Stale, it.Why = false, ""
+		s.oweLocked(it, targets[:stored], gone, now)
 	default:
 		it.Second = true
 		it.Stale, it.Why = false, ""
@@ -284,6 +286,9 @@ func (s *Service) nextDue(it *item, pause time.Duration) time.Time {
 	due := []time.Time{posted.Add(DepositEvery)}
 	if !it.Second {
 		due = append(due, posted.Add(SecondAnchorAfter))
+	}
+	if len(it.Owed) > 0 {
+		due = append(due, time.Unix(0, it.OwedAt))
 	}
 	for _, t := range due {
 		if t.After(now) && t.Before(next) {
