@@ -84,7 +84,7 @@ func usage(w *os.File) {
 	fmt.Fprint(w, `efv2 — EchoFog v2 laboratory CLI
 usage:
   efv2 init   --data DIR --profile server|desktop|android
-  efv2 run    --data DIR [--listen noise3=HOST:PORT[,reality2-quic=HOST:PORT,reality2-tcp=HOST:PORT,ws2=HOST:PORT --cover HOST:PORT --site-dir DIR]] [--bootstrap LIST]
+  efv2 run    --data DIR [--listen noise3=HOST:PORT[,reality2-quic=HOST:PORT,reality2-tcp=HOST:PORT,ws2=HOST:PORT --cover HOST:PORT --site-dir DIR]] [--bootstrap LIST] [--anchor-list FILE]
   efv2 card   --data DIR [--scope public|peer] [--listen ...]
   efv2 link   --data DIR [--join-host HOST]
   efv2 link open <link>
