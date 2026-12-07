@@ -217,6 +217,10 @@ type KeeperConfig struct {
 	background      func() v2node.Background
 	dialCards       func(context.Context) (joined int, class string)
 	dialEntries     func(context.Context) (joined int, class string)
+	// dialRemembered dials the nodes reached before, when no entry answers; remember notes the trusted
+	// nodes that have a session now.
+	dialRemembered func(context.Context) (joined int)
+	remember       func(context.Context)
 	networkChanged  func(context.Context) error
 	interval        time.Duration
 	timeout         time.Duration

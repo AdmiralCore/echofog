@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
@@ -33,6 +34,10 @@ func card(t *testing.T, name string, life time.Duration) *objects.Card {
 	account, _ := keys.NewEd25519Signer(seed("account"))
 	device, _ := keys.NewEd25519Signer(seed("device"))
 	x := keys.New(keys.X25519, seed("x25519"))
+	sni, err := objects.Marshal(&pb.SuiteParams{Sni: "example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	until := uint64(start.Add(life).Unix())
 	devices, err := objects.SealDeviceList(account, 1, until, &pb.DeviceList{Devices: []*pb.Device{{Key: device.Public(), Added: uint64(start.Unix())}}})
 	if err != nil {
@@ -41,7 +46,7 @@ func card(t *testing.T, name string, life time.Duration) *objects.Card {
 	env, err := objects.SealCard(device, 1, until, &pb.NodeCard{ProtoVer: 200, HsKey: x, L1Suites: []uint32{1, 2},
 		Account: account.Public(), Devices: devices, Scope: uint32(objects.ScopePublic),
 		MaskKeys: []*pb.MaskKey{{Key: x, NotAfter: until}},
-		Addrs:    []*pb.Addr{{Suite: objects.SuiteReality2QUIC, Host: "192.0.2.10", Port: 443, Mask: 1}}, Release: "test"})
+		Addrs:    []*pb.Addr{{Suite: objects.SuiteReality2QUIC, Host: "192.0.2.10", Port: 443, Mask: 1, Params: sni}}, Release: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,11 +57,11 @@ func card(t *testing.T, name string, life time.Duration) *objects.Card {
 	return c
 }
 
-const long = 90 * 24 * time.Hour
+const long = 6 * 24 * time.Hour // a card lives at most a week; what is remembered of it lasts longer
 
 func names(m *Memory) (out [][32]byte) {
-	for _, c := range m.Cards() {
-		out = append(out, c.DeviceID)
+	for _, l := range m.Lines() {
+		out = append(out, l.Device)
 	}
 	return out
 }
@@ -83,11 +88,11 @@ func TestARecordLastsThirtyDaysFromItsLastSuccess(t *testing.T) {
 	a := card(t, "a", long)
 	m.Note(a, RoleEntry)
 	now = start.Add(29 * 24 * time.Hour)
-	if len(m.Cards()) != 1 {
+	if len(m.Lines()) != 1 {
 		t.Fatal("gone before thirty days")
 	}
 	now = start.Add(31 * 24 * time.Hour)
-	if len(m.Cards()) != 0 || len(m.List()) != 0 {
+	if len(m.Lines()) != 0 || len(m.List()) != 0 {
 		t.Fatal("kept past thirty days")
 	}
 }
@@ -118,5 +123,20 @@ func TestPastTheCapTheMostFailedGoesAndTheBestComesFirst(t *testing.T) {
 	m.Failed(extra.DeviceID)
 	if names(m)[0] == extra.DeviceID {
 		t.Fatal("one that failed is still tried first")
+	}
+}
+
+// What is remembered is a line the entry list takes: the address, the mask and the device that must answer.
+func TestARememberedNodeIsAnEntryLine(t *testing.T) {
+	m := Open(kv{}, func() time.Time { return start })
+	a := card(t, "a", long)
+	m.Note(a, RoleEntry)
+	lines := m.Lines()
+	if len(lines) != 1 {
+		t.Fatalf("%d lines", len(lines))
+	}
+	es, err := bootstrap.Parse(lines[0].Text, start)
+	if err != nil || len(es) != 1 || es[0].Kind != bootstrap.KindDevice || es[0].Device != a.DeviceID || es[0].Addr.GetHost() != "192.0.2.10" {
+		t.Fatalf("%q: %v %+v", lines[0].Text, err, es)
 	}
 }

@@ -102,7 +102,7 @@ func TestLinkedAddsAndNeverDisplaces(t *testing.T) {
 	if len(es) != before+bootstrap.LinkedMax {
 		t.Fatalf("%d entries, want %d beside the %d old ones", len(es), bootstrap.LinkedMax, before)
 	}
-	if !es[0].Builtin || !es[1].Builtin || es[2].Line != own {
+	if es[0].Line != own || !es[1].Builtin || !es[2].Builtin {
 		t.Fatalf("the official or the user's entries moved: %+v", es[:3])
 	}
 	if got := m.Linked(); len(got) != bootstrap.LinkedMax || got[0].Entry.Line != linkLine("203.0.113.7", 1002) {

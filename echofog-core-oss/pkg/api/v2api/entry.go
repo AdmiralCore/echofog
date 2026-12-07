@@ -487,3 +487,6 @@ func (e *Entry) SetCountry(choice string) error {
 	}
 	return nil
 }
+
+// trustedDevices are the devices that may be remembered, with their role.
+func (e *Entry) trustedDevices(anchors [][32]byte) map[[32]byte]string { return nil }
