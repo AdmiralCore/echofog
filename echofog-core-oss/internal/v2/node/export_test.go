@@ -456,10 +456,15 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 // CurrentDeviceListForTest is the device list the runtime would publish now.
 func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDeviceList(r.clock.Now()) }
 
-// HasSessionForTest says the session table holds a session with the device.
+// HasSessionForTest says the session table holds a session with the device that has not ended.
 func (r *Runtime) HasSessionForTest(id DeviceID) bool {
 	for _, e := range r.table.Sessions() {
-		if e.Peer.DeviceID == [32]byte(id) {
+		if e.Peer.DeviceID != [32]byte(id) {
+			continue
+		}
+		select {
+		case <-e.Session.Done():
+		default:
 			return true
 		}
 	}

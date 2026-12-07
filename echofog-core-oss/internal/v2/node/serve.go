@@ -88,6 +88,7 @@ func (r *Runtime) serveCarrierAs(ctx context.Context, c mux.Carrier, kind mux.Pa
 		Clock:              r.carrierClock,
 		Kind:               kind,
 		AdmitVersion:       r.admitVersion(),
+		Revoked:            r.revokedPeer,
 		Policy:             r.policyFunc,
 		Verifier:           nil,
 		Binder:             r.binder,

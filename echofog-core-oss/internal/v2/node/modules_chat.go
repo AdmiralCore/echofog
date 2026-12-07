@@ -186,12 +186,13 @@ func (r *Runtime) registerChat() {
 			Account:   r.cfg.Account.Public(),
 			DeviceKey: r.cfg.Device.Public(),
 		},
-		Crypto: cr,
-		Dir:    r.chatDirectory(),
-		Link:   r.chatLink(),
-		Store:  r.cfg.Store.Store(ChatNamespace),
-		Now:    r.clock.Now,
-		Events: r.cfg.ChatEvents,
+		Crypto:  cr,
+		Dir:     r.chatDirectory(),
+		Link:    r.chatLink(),
+		Store:   r.cfg.Store.Store(ChatNamespace),
+		Now:     r.clock.Now,
+		Events:  r.cfg.ChatEvents,
+		Revoked: r.cardBook.Revoked,
 		OwnDevices: func() (out [][32]byte) {
 			for _, d := range r.AccountDevices() {
 				if k, err := keys.Parse(d.Key); err == nil && !d.This {

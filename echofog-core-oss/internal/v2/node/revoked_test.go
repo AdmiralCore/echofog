@@ -72,7 +72,14 @@ func TestARemovedDeviceGetsNoSession(t *testing.T) {
 	if err := member.rt.AddOwnDeviceListForTest(without); err != nil {
 		t.Fatal(err)
 	}
-	ends(live, "the live session with the removed device stays")
+	waitFor(t, 10*time.Second, "the member ends the live session with the removed device", func() bool {
+		return !member.rt.HasSessionForTest(gone.id.DeviceID)
+	})
+	select {
+	case <-live.Done():
+	default:
+		_ = live.Close() // the other end may not have heard yet
+	}
 
 	if s, err := dial(gone); err == nil {
 		ends(s, "the removed device got a new session")

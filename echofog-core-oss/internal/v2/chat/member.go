@@ -245,6 +245,9 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 			return true, true
 		}
 	}
+	if b.Revoked != nil && b.Revoked(node, letter.Device.ID(), letter.Devices.Env.Seq) {
+		return true, true
+	}
 	pm, err := chatpb.ParsePersonal(letter.Content)
 	if err != nil || !spaceMail(pm) {
 		return true, true
@@ -354,6 +357,7 @@ func (s *Service) SetMembers(self MemberSelf, h MemberHandler) error {
 	}
 	s.members.Store(&memberSide{self: self, inbox: &MemberInbox{
 		Self: s.cfg.Self.Node, Keys: k, Seen: s.cfg.Store, Now: s.cfg.Now, Handler: h,
+		Revoked: s.cfg.Revoked,
 		Newer: func(node [32]byte) *objects.DeviceList {
 			if res, _, ok := s.cachedResolve(node); ok && res != nil {
 				return res.Devices
