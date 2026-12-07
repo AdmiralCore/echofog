@@ -11,6 +11,17 @@ type Batcher interface {
 
 var _ Batcher = (*namespace)(nil)
 
+// BatchLimit is what a caller should put into one batch of this namespace: half of what badger takes in one
+// transaction (15 % of the memtable, so it is small on a phone), to leave room for the keys' prefix, the sealing
+// and badger's own bookkeeping.
+func (n *namespace) BatchLimit() (bytes, entries int) {
+	if !n.store.open() {
+		return 0, 0
+	}
+	defer n.store.mu.RUnlock()
+	return int(n.store.db.MaxBatchSize() / 2), int(n.store.db.MaxBatchCount() / 2)
+}
+
 // ApplyBatch writes sets and then deletes in one transaction. A batch too large for one transaction is
 // refused with badger.ErrTxnTooBig and nothing of it is written.
 func (n *namespace) ApplyBatch(sets []Entry, deletes [][]byte) error {

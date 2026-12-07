@@ -2,11 +2,15 @@ package convsync
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dgraph-io/badger/v4"
+
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/storage"
 	"github.com/echofog/echofog-core/internal/v2/secret"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
@@ -35,6 +39,41 @@ func (k dyingKV) BatchLimit() (int, int) {
 		return l.BatchLimit()
 	}
 	return 0, 0
+}
+
+// countingKV counts the batches a store refused as too big.
+type countingKV struct {
+	store.KV
+	tooBig *int
+}
+
+func (k countingKV) ApplyBatch(sets []store.Entry, dels [][]byte) error {
+	err := k.KV.(batcher).ApplyBatch(sets, dels)
+	if errors.Is(err, badger.ErrTxnTooBig) {
+		*k.tooBig++
+	}
+	return err
+}
+
+func (k countingKV) BatchLimit() (int, int) {
+	return k.KV.(interface{ BatchLimit() (int, int) }).BatchLimit()
+}
+
+// A record larger than any transaction of the phone's store is still written: refused for good it would be asked
+// for again and again.
+func TestABatchNoTransactionTakesIsStillWritten(t *testing.T) {
+	kv, ids := phoneKV(t)
+	st := &kvStorage{kv: kv, ids: ids}
+	var sets []storage.Entry
+	for i := 0; i < 100; i++ {
+		sets = append(sets, storage.Entry{Key: []byte{'k', byte(i)}, Value: make([]byte, 20<<10)})
+	}
+	if err := st.ApplyBatch(sets, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := st.Get(sets[99].Key); err != nil || len(got) != 20<<10 {
+		t.Fatalf("not written: %v", err)
+	}
 }
 
 // askRebuild marks the conversation to be computed again, as a late membership event does.
@@ -89,7 +128,12 @@ func TestRebuildOfALongChatOnAPhone(t *testing.T) {
 		}
 	}
 	askRebuild(t, kv)
+	tooBig := 0
+	l = logOn(countingKV{kv, &tooBig}, ids, a)
 	l.RebuildIfNeeded(c)
+	if tooBig != 0 {
+		t.Fatalf("%d batches of the rebuild were larger than a transaction", tooBig)
+	}
 	if n := historyLen(t, l, c); n != total {
 		t.Fatalf("after a rebuild: %d of %d messages", n, total)
 	}

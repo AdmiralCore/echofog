@@ -7,6 +7,12 @@ type Batcher interface {
 	ApplyBatch(sets []Entry, deletes [][]byte) error
 }
 
+// BatchLimiter is a Batcher that says how much one transaction takes: a caller with a lot to write cuts it into
+// batches below that. Zero or less says nothing.
+type BatchLimiter interface {
+	BatchLimit() (bytes, entries int)
+}
+
 // WriteBatch writes sets and deletes in one atomic step when st can, and otherwise one by one in
 // the order given, so a caller that orders its writes from "data" to "marker" stays safe to
 // re-run after a crash in between.
