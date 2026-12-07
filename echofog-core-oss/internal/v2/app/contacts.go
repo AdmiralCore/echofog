@@ -230,6 +230,7 @@ func (a *App) DeleteContact(node string) error {
 	a.cmu.Unlock()
 	if err == nil {
 		a.dropDrafts("d:" + node)
+		err = a.dropLocalNotices(node)
 	}
 	return err
 }

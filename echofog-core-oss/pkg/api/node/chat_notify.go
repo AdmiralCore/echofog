@@ -64,6 +64,15 @@ func (n *NodeApi) GroupVoice(groupID, channel string) ([]VoiceMemberDTO, error) 
 	return b.GroupVoice(groupID, channel)
 }
 
+// ChatLocalNotices are the service lines of a chat that only this device shows.
+func (n *NodeApi) ChatLocalNotices(ref ChatRef) ([]ChatLocalNotice, error) {
+	b, err := n.v2msg()
+	if err != nil {
+		return nil, err
+	}
+	return b.ChatLocalNotices(ref)
+}
+
 // SetChatMutedUntil silences a chat's channel until the unix time until (0 clears it). Local to this device.
 func (n *NodeApi) SetChatMutedUntil(ref ChatRef, until int64) error {
 	b, err := n.v2msg()

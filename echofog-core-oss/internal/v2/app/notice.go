@@ -134,23 +134,21 @@ func (a *App) LastUpdate() *UpdateView {
 }
 
 func (a *App) onEvent(e node.Event) {
+	if e.Kind == node.EventContactDevice {
+		a.contactGotDevice(e.Contact)
+		return
+	}
 	n, ok := noticeOf(e)
 	if !ok {
 		return
 	}
-	a.ntc.mu.Lock()
 	if n.Update != nil {
 		u := *n.Update
+		a.ntc.mu.Lock()
 		a.ntc.update = &u
+		a.ntc.mu.Unlock()
 	}
-	subs := make([]*subscriber, 0, len(a.ntc.subs))
-	for s := range a.ntc.subs {
-		subs = append(subs, s)
-	}
-	a.ntc.mu.Unlock()
-	for _, s := range subs {
-		s.fn(n)
-	}
+	a.tell(n)
 }
 
 func noticeOf(e node.Event) (Notice, bool) {
