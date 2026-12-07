@@ -293,6 +293,15 @@ count the call as missed. The devices also tell each other directly (sync.md, `c
   apply (every circuit comes from the relay); other relayed sessions are refused
   ([drafts/reach-card.md](drafts/reach-card.md) §2.1).
 - Delivery when the recipient is offline: mailbox/2 (§5).
+- A recipient reached through a mailbox does not say that an envelope did not open, and a ratchet keeps skipped keys
+  of four chains only. A sender therefore MAY seal a message that waits in a mailbox anew, under the same `id`, when
+  the same device has confirmed a message sent after it and 10 minutes have passed without a receipt for this one; or,
+  failing that, when the envelope is a day old and something from that device has opened since it was made. Limits: 8
+  times per message (shared with a refusal on a session), 32 per recipient account per hour. A session start,
+  controls, receipts and call signals are never sealed anew, nor is what goes to the sender's own account. A new
+  envelope does not renew the term of the message: it counts from the first deposit, and past it (7 days) nothing is
+  sealed anew, so that the recipient still remembers what it took. Nothing is added on the wire: the recipient shows a
+  message once by device and `id`.
 - Later: SPQR (`spqr`), encrypted ratchet headers (`sealed-header`), per-device fan-out, MLS groups
   (`mls`). Group logs keep travelling inside chat/2 plaintexts as in v1.
 
