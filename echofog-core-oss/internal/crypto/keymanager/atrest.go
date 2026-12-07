@@ -38,6 +38,11 @@ const (
 	// asked for it is about to use it. When only such prekeys fill the table, no more are handed out.
 	JITMinAge = time.Hour
 
+	// JITHeldFor: a handed-out prekey evicted to make room is kept this much longer, only to open an init that
+	// names it (one that lay in a mailbox); it is never handed out again.
+	JITHeldFor    = 24 * time.Hour
+	jitHeldPrefix = "jheld:"
+
 	spkCurrentKey = "spk:current"
 	spkOldPrefix  = "spk:old:"
 	opkPrefix     = "opk:"
