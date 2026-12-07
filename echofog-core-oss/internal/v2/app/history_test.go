@@ -341,3 +341,32 @@ func TestTheHistoryDoesNotGoBackFurtherThanItsWindow(t *testing.T) {
 		t.Fatalf("%d messages older than the window", n)
 	}
 }
+
+// Both sides of a chat have used every lane there is: the request is long and still goes.
+func TestAChatOfEveryLaneOfBothSidesIsStillAskedFor(t *testing.T) {
+	p := newOwnPair(t)
+	n := 0
+	say := func(from, to *chatNode, lane byte) {
+		t.Helper()
+		from.eng.Log().SetLane(func() []byte { return []byte{lane} })
+		p.w.other = nil
+		defer func() { p.w.other = p.a2 }()
+		if _, err := from.app.ChatSend(context.Background(), dm(to.nodeHex()), app.SendReq{Text: "m" + strconv.Itoa(n)}); err != nil {
+			t.Fatal(err)
+		}
+		p.net.drain(t)
+		n++
+	}
+	for lane := byte(1); lane <= 63; lane++ {
+		say(p.a, p.b, lane)
+		if lane%2 == 0 { // the letters of a contact are rated and the clock of the tests stands
+			say(p.b, p.a, lane)
+		}
+	}
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	say(p.a, p.b, 1)
+	p.a2.app.HistoryPull()
+	pullAll(p)
+	checkTexts(t, texts(t, p.a2, p.b.nodeHex()), 0, n)
+}
