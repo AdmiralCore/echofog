@@ -176,6 +176,9 @@ type Stats struct {
 type Service struct {
 	cfg ServiceConfig
 
+	// hidden are the IDs of the copies of a message for other devices: no status of theirs is told
+	hidden sync.Map
+
 	journal journalMemory // storm.go
 
 	// the letters to and from the members of spaces (member.go)
@@ -278,21 +281,28 @@ type item struct {
 	Next      int64    `json:"next"` // unix nanoseconds
 	ForceInit bool     `json:"force_init,omitempty"`
 	Control   bool     `json:"control,omitempty"`
-	Receipt   bool     `json:"receipt,omitempty"`
-	Wire      bool     `json:"wire,omitempty"`   // the wire of another service, not a letter of a person
-	Sync      bool     `json:"sync,omitempty"`   // a sync of conversations: no letter of a person either
-	Created   int64    `json:"created"`          // unix seconds
-	Seq       uint64   `json:"seq"`              // order of sending, so that messages made in one instant keep it
-	Init      bool     `json:"init,omitempty"`   // its envelope starts the chat session with the device
-	Boxed     []byte   `json:"boxed,omitempty"`  // the mark of the envelope that is in the mailbox
-	Urgent    bool     `json:"urgent,omitempty"` // what a window says now (an announcement of a call): it is not held back by the pace
-	Only      []byte   `json:"only,omitempty"`   // the one device of the account it is written to (a copy for an own device); zero: any
-	acct      int      // bytes counted for it while it is active, 0 when it is not counted
-	acctBulk  bool     // counted as catch-up of a space (accounting.go)
-	trying    bool     // an attempt is at work on it; tried is s.ways when it began
-	tried     uint64
-	way       chan struct{} // s.wayc when the attempt began: closed when a way came since
-	Since     int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
+	// Fan-out to the devices of an account (MULTIDEVICE-4): the item of the message goes to one device;
+	// for each other device a copy is made that carries the same message ID on the wire.
+	Msg      [16]byte `json:"msg,omitempty"`    // the message ID of a copy (it is the ID of the item that made it)
+	Pin      bool     `json:"pin,omitempty"`    // a copy: it goes to Device only and is not shown
+	Fanned   bool     `json:"fanned,omitempty"` // the copies are made
+	Fam      bool     `json:"fam,omitempty"`    // a device of the account has confirmed the message
+	Multi    bool     `json:"multi,omitempty"`  // its account has several devices: no queue of the account
+	Receipt  bool     `json:"receipt,omitempty"`
+	Wire     bool     `json:"wire,omitempty"`   // the wire of another service, not a letter of a person
+	Sync     bool     `json:"sync,omitempty"`   // a sync of conversations: no letter of a person either
+	Created  int64    `json:"created"`          // unix seconds
+	Seq      uint64   `json:"seq"`              // order of sending, so that messages made in one instant keep it
+	Init     bool     `json:"init,omitempty"`   // its envelope starts the chat session with the device
+	Boxed    []byte   `json:"boxed,omitempty"`  // the mark of the envelope that is in the mailbox
+	Urgent   bool     `json:"urgent,omitempty"` // what a window says now (an announcement of a call): it is not held back by the pace
+	Only     []byte   `json:"only,omitempty"`   // the one device of the account it is written to (a copy for an own device); zero: any
+	acct     int      // bytes counted for it while it is active, 0 when it is not counted
+	acctBulk bool     // counted as catch-up of a space (accounting.go)
+	trying   bool     // an attempt is at work on it; tried is s.ways when it began
+	tried    uint64
+	way      chan struct{} // s.wayc when the attempt began: closed when a way came since
+	Since    int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
 	// where it lies in the queues of the account (addresses.go)
 	Posted int64      `json:"posted,omitempty"` // unix nanoseconds of the last deposit of the day
 	Second bool       `json:"second,omitempty"` // the second anchor has it, or the first would not take it
@@ -366,6 +376,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 				it.Created = cfg.Now().Unix() // a record from before the lifetimes: it starts now
 			}
 			s.items[it.ID] = &it
+			if it.Pin {
+				s.hidden.Store(it.ID, true)
+			}
 			if it.Seq > s.seq {
 				s.seq = it.Seq
 			}
@@ -506,6 +519,9 @@ func (s *Service) Status(id [16]byte) (State, bool) {
 }
 
 func (s *Service) emitStatus(id [16]byte, st State) {
+	if _, copyOf := s.hidden.Load(id); copyOf {
+		return // the copy for another device is not a message of the user
+	}
 	if f := s.cfg.Events.Status; f != nil {
 		f(id, st)
 	}
@@ -584,6 +600,9 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		s.dlState(it, st)
 		s.emitStatus(it.ID, shown) // a stale address outlasts a pause
 	}
+	if st == StateDelivered && it.Pin {
+		s.familyConfirmed(it.Msg, it.To)
+	}
 }
 
 // afterWayLocked is when the item is due next. An attempt that began before a way to its account
@@ -618,7 +637,7 @@ func (s *Service) retry(it *item, st State) {
 // envelope makes sure the item has an envelope for a device of the answer res. false: it did not
 // and the item is dealt with.
 func (s *Service) envelope(it *item, res *dht.Resolved) bool {
-	pk := pickPrekeysFor(res, it.Only)
+	pk := pickPrekeysOf(res, it)
 	if pk == nil {
 		s.why(it, whyNotFound)
 		s.dlOut(it, "not-sent", "", "no-prekeys")
@@ -713,6 +732,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	if !s.envelope(it, res) {
 		return
 	}
+	s.fanOut(it, res)
 	// A received Reset (forceFresh) or a new session (invalidate) may drop the envelope concurrently:
 	// read the device and the envelope under the same lock they are written with (ЧМ-6).
 	s.mu.Lock()
@@ -805,7 +825,7 @@ func (s *Service) keepBoxed(ctx context.Context, it *item, to [32]byte, env []by
 var errTooLarge = errors.New("chat: envelope above the limit")
 
 // pickPrekeys chooses the device to send to: the first listed device whose prekeys the list vouches
-// for (per-device fan-out is later, services.md 4.4).
+// for; the other devices get copies of their own (fanout.go, services.md 4.4).
 func pickPrekeys(res *dht.Resolved) *objects.Prekeys {
 	for _, p := range res.Prekeys {
 		if p != nil && p.VouchedBy(res.Devices) {
@@ -815,12 +835,33 @@ func pickPrekeys(res *dht.Resolved) *objects.Prekeys {
 	return nil
 }
 
+// pickPrekeysOf is the choice for an item: what is meant for one device, a copy of an own account
+// (Only) or of the recipient's (Pin), is sealed for that device and no other.
+func pickPrekeysOf(res *dht.Resolved, it *item) *objects.Prekeys {
+	switch {
+	case len(it.Only) == 32:
+		return pickPrekeysFor(res, it.Only)
+	case it.Pin:
+		return pickPrekeysFor(res, it.Device[:])
+	}
+	return pickPrekeys(res)
+}
+
+// wireID is the message ID its envelope carries.
+func (it *item) wireID() [16]byte {
+	if it.Msg != ([16]byte{}) {
+		return it.Msg
+	}
+	return it.ID
+}
+
 // build makes the sealed envelope of an item for a device.
 func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) ([]byte, error) {
 	s.mu.Lock()
 	plain, force := it.Plain, it.ForceInit
 	s.mu.Unlock()
-	in := &chatpb.Inner{Sender: s.cfg.Self.Account, Device: s.cfg.Self.DeviceKey, Id: it.ID[:], Time: uint64(s.cfg.Now().Unix())}
+	wire := it.wireID()
+	in := &chatpb.Inner{Sender: s.cfg.Self.Account, Device: s.cfg.Self.DeviceKey, Id: wire[:], Time: uint64(s.cfg.Now().Unix())}
 	if !force {
 		m, err := s.cfg.Crypto.Encrypt(pk.DeviceID, plain)
 		switch {
@@ -914,6 +955,14 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 					if old, ok := s.cfg.MailDir.Get(node); !ok || !t.NotAfter.Before(old.NotAfter) {
 						_ = s.cfg.MailDir.Put(node, t)
 					}
+					// and for the device that announced it: the envelope of a device goes to its own queue
+					dk := MailDeviceKey(node, device)
+					if old, ok := s.cfg.MailDir.Get(dk); !ok || !t.NotAfter.Before(old.NotAfter) {
+						_ = s.cfg.MailDir.Put(dk, t)
+						if !ok || old.Queue != t.Queue || old.Relay != t.Relay {
+							s.RetryNow(&node) // what waits for this device goes now
+						}
+					}
 				}
 			}
 			return nil
@@ -928,8 +977,13 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				s.mu.Unlock()
 				if confirmed {
 					s.dlOut(it, "receipt", "", "")
-					s.set(it, StateDelivered, time.Time{})
+					if it.Device != device && it.Device != ([32]byte{}) && s.hasCopies(mid) {
+						s.familyConfirmed(mid, node) // another device of the account: this envelope goes on
+					} else {
+						s.set(it, StateDelivered, time.Time{})
+					}
 				}
+				s.deviceConfirmed(mid, node, device)
 			}
 			return nil
 		}

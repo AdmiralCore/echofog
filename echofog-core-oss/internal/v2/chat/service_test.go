@@ -40,6 +40,8 @@ type world struct {
 	// resolves counts Directory.Resolve calls by node
 	resolves map[[32]byte]int
 	sent     []sentEnv // every envelope given to Link.Deliver or Mail.Deposit
+	// more are the other devices of an account, by node ID (a test of several devices)
+	more map[[32]byte][]*peer
 }
 
 type sentEnv struct {
@@ -61,10 +63,12 @@ type peer struct {
 	self   Self
 	inbox  []Incoming
 	status map[[16]byte]State
-	ctrl   []*chatpb.Control
-	evMu   sync.Mutex // the event callbacks run on the goroutines of other peers
-	sibs   []*peer    // other devices of the same account (owndev_test.go)
-	full   atomic.Bool // no room on its disk
+	// delivered counts the Delivered events of each message
+	delivered map[[16]byte]int
+	ctrl      []*chatpb.Control
+	evMu      sync.Mutex  // the event callbacks run on the goroutines of other peers
+	sibs      []*peer     // other devices of the same account (owndev_test.go)
+	full      atomic.Bool // no room on its disk
 }
 
 func newWorld(t *testing.T) *world {
@@ -92,7 +96,7 @@ func (w *world) newPeer() *peer {
 	}
 	k := make([]byte, 32)
 	_, _ = rand.Read(k)
-	p := &peer{w: w, tw: tw, key: secret.New(k), dir: t.TempDir(), dl: dl, status: map[[16]byte]State{},
+	p := &peer{w: w, tw: tw, key: secret.New(k), dir: t.TempDir(), dl: dl, status: map[[16]byte]State{}, delivered: map[[16]byte]int{},
 		self: Self{Node: tw.Account.NodeID(), Device: tw.Device.ID(), Account: tw.Account.Public(), DeviceKey: tw.Device.Public()}}
 	t.Cleanup(func() { p.close(); p.key.Destroy() })
 	p.open()
@@ -131,7 +135,14 @@ func (p *peer) open() {
 				p.evMu.Unlock()
 				return nil
 			},
-			Status:  func(id [16]byte, s State) { p.evMu.Lock(); p.status[id] = s; p.evMu.Unlock() },
+			Status: func(id [16]byte, s State) {
+				p.evMu.Lock()
+				p.status[id] = s
+				if s == StateDelivered {
+					p.delivered[id]++
+				}
+				p.evMu.Unlock()
+			},
 			Control: func(from [32]byte, c *chatpb.Control) { p.evMu.Lock(); p.ctrl = append(p.ctrl, c); p.evMu.Unlock() },
 		},
 	}
@@ -184,11 +195,14 @@ func (d *dirFake) Resolve(ctx context.Context, node [32]byte) (*dht.Resolved, er
 	if p == nil {
 		return nil, errors.New("not found")
 	}
-	res := &dht.Resolved{Devices: p.dl, Prekeys: []*objects.Prekeys{p.prekeys()}}
-	for _, sb := range p.sibs {
-		res.Prekeys = append(res.Prekeys, sb.prekeys())
+	pks := []*objects.Prekeys{p.prekeys()}
+	w.mu.Lock()
+	more := w.more[node]
+	w.mu.Unlock()
+	for _, o := range append(append([]*peer(nil), more...), p.sibs...) {
+		pks = append(pks, o.prekeys())
 	}
-	return res, nil
+	return &dht.Resolved{Devices: p.dl, Prekeys: pks}, nil
 }
 
 type linkFake struct {
