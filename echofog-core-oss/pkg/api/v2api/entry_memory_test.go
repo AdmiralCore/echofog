@@ -191,3 +191,17 @@ func TestABadRememberedLineDoesNotStopTheOthers(t *testing.T) {
 	require.True(t, es[0].Remembered, "no exemption of the user's own entries")
 	require.False(t, es[0].FromLink, "a remembered node asks for no consent")
 }
+
+// With the consent of the user the node of a link is one to keep, as the order of the memory says.
+func TestANodeFromALinkIsTrustedAfterConsent(t *testing.T) {
+	m := bootstrap.OpenManager(bootstrap.ManagerConfig{Now: time.Now})
+	line := "noise3://203.0.113.7:443?mask=" + strings.Repeat("02", 32) + "&device=" + strings.Repeat("01", 32)
+	_, _, err := m.AddFromLink(line)
+	require.NoError(t, err)
+	e := NewEntry(EntryConfig{Boot: m})
+	require.Len(t, e.linkedOnly(), 1)
+	_, err = m.Consent(line)
+	require.NoError(t, err)
+	require.Len(t, e.trustedDevices(nil), 1)
+	require.Empty(t, e.linkedOnly())
+}
