@@ -151,7 +151,7 @@ only as 1–64 of `A-Z a-z 0-9 _ -`.
 - `backends_v2_stage.go`: StageGive, StageHand, StageInfo, StageSetMode, StageTake
 - `backends_v2_whisper.go`: SetWhisperLine, SetWhisperReceiveState, StartWhisper, StopWhisper, WhisperActive
 - `exit_link.go`: GetExitLink, SharingNewLink
-- `lan.go`: GetLANDiscovery, SetLANDiscovery
+- `lan.go`: GetLANDiscovery, SetLANDiscovery, SetLANNetwork
 - `net.go`: GetVPNStatus, StartVPN, StopVPN, StopVPNForSwitch
 - `phone.go`: PhoneGame
 - `pixelwall.go`: PixelClear, PixelExport, PixelHistory, PixelPlace, PixelSetup, PixelWall

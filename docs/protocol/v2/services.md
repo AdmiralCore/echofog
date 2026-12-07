@@ -547,7 +547,7 @@ not learn which condition failed.
    receipt of PUNCH_SYNC.
 4. A, the noise3 initiator, sends fresh Init datagrams (wire.md §2.4) to each target using the `mask`
    of B's offer with the default shape profile; without `mask`, the noise3 key of B's peer card (a node
-   that punches from its listener). B sends 3–6 junk datagrams of `uniform(32, 256)` bytes, `uniform(10, 40)` ms
+   that punches from its listener). B sends 3–6 junk datagrams shaped as STUN Binding Requests (about 90–110 bytes), `uniform(10, 40)` ms
    apart, to each of A's targets to open its NAT mapping, and accepts A's Inits on its punch socket or, if it
    punches from its listener, on its noise3 listener.
    A sends at most 24 datagrams per attempt.
@@ -640,7 +640,7 @@ side is symmetric. mutual: neither side has a stable address, and the end with t
 is the noise3 initiator (it sends Init), the other answers; if it lacks the other's noise3 key the
 mode is none.
 
-**Datagrams.** Every punching datagram is a junk datagram of step 4 (`uniform(32, 256)` bytes of
+**Datagrams.** Every punching datagram is a junk datagram (`uniform(32, 256)` bytes of
 random content) until a flow is found; then the usual Init (≤ 24, step 4) follows. Nothing else is
 ever sent and no fixed-size or fixed-content packet appears.
 

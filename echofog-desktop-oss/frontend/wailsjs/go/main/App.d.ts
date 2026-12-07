@@ -188,6 +188,8 @@ export function SendPickedGroupFile(arg1:string,arg2:string,arg3:string,arg4:str
 
 export function SetLANDiscovery(arg1:string):Promise<void>;
 
+export function SetLANNetwork(arg1:boolean):Promise<void>;
+
 export function GetAnonymity():Promise<node.AnonymityStatus>;
 
 export function GetAutostart():Promise<main.AutostartDTO>;

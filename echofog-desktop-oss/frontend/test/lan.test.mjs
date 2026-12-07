@@ -1,12 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { lanAvailable, lanChecked, isNearby, nearKind, lanBanner } from '../src/lib/lan.js';
+import { lanAvailable, lanMarkable, lanChecked, isNearby, nearKind, lanBanner } from '../src/lib/lan.js';
 import lanNs from '../src/lib/i18n/ns/lan.js';
 
 const read = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 
-const on = { mode: 'auto', state: 'on', locked: '', nearby: ['aa'.repeat(32)] };
+const on = { mode: 'auto', state: 'on', locked: '', network: 'own', nearby: ['aa'.repeat(32)] };
 
 test('the switch is off and unusable while anonymous mode locks it, whatever the saved mode says', () => {
   const locked = { mode: 'on', state: 'locked', locked: 'anonymous', nearby: [] };
@@ -15,6 +15,13 @@ test('the switch is off and unusable while anonymous mode locks it, whatever the
   assert.equal(lanAvailable({ mode: 'auto', state: 'unavailable', locked: '', nearby: [] }), false);
   assert.equal(lanChecked(on), true);
   assert.equal(lanChecked({ ...on, mode: 'off', state: 'off' }), false);
+});
+
+test('the switch is on only on a network marked as one\'s own, and cannot be flipped where none can be told', () => {
+  assert.equal(lanChecked({ ...on, network: 'other', state: 'off' }), false);
+  assert.equal(lanMarkable({ ...on, network: 'other', state: 'off' }), true);
+  assert.equal(lanMarkable({ ...on, network: '', state: 'off' }), false);
+  assert.equal(lanChecked({ ...on, mode: 'on', network: '' }), true);
 });
 
 test('a contact is nearby only when the core lists it; the status line tells connected from seen', () => {
@@ -41,7 +48,7 @@ test('every lan text exists in English and Russian, with the same keys and no le
   const ru = Object.keys(lanNs.ru).sort();
   assert.deepEqual(en, ru);
   for (const k of ru) assert.ok(lanNs.ru[k].trim(), k);
-  assert.match(lanNs.ru['lan.title'], /Находить друзей в локальной сети/);
+  assert.match(lanNs.ru['lan.title'], /Устройства в этой сети/);
 });
 
 test('the screens are wired: settings card, contact mark, status line, banner, QR from a file', () => {
@@ -70,4 +77,5 @@ test('the core binding exists for the switch and its state', () => {
   const js = readFileSync(new URL('../wailsjs/go/main/App.js', import.meta.url), 'utf8');
   assert.match(js, /GetLANDiscovery/);
   assert.match(js, /SetLANDiscovery/);
+  assert.match(js, /SetLANNetwork/);
 });

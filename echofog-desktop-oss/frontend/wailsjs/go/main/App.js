@@ -362,6 +362,10 @@ export function SetLANDiscovery(arg1) {
   return window['go']['main']['App']['SetLANDiscovery'](arg1);
 }
 
+export function SetLANNetwork(arg1) {
+  return window['go']['main']['App']['SetLANNetwork'](arg1);
+}
+
 export function GetAnonymity() {
   return window['go']['main']['App']['GetAnonymity']();
 }

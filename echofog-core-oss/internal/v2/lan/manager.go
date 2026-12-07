@@ -3,6 +3,7 @@ package lan
 import (
 	"encoding/hex"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -62,6 +63,9 @@ type IfaceInfo struct {
 	Tunnel       bool
 	Virtual      bool
 	Network      NetworkKind
+	// NetID identifies the network the interface is on, so that the user can mark it as their own; "" when it
+	// cannot be told apart from others.
+	NetID string
 }
 
 func (i IfaceInfo) link() int {
@@ -112,8 +116,8 @@ type ManagerConfig struct {
 	Sink      func(Event)
 	// After runs f after d. Nil uses time.AfterFunc.
 	After func(d time.Duration, f func())
-	// Asked answers "find friends on this network?" for a network name (§8); nil means never asked.
-	Asked func(name string) (allowed, answered bool)
+	// Own says whether the user marked the network with this identifier as their own (§8); nil means none is.
+	Own func(netID string) bool
 	// OnState is called when the state changes.
 	OnState func(State)
 }
@@ -207,27 +211,39 @@ func (m *Manager) hardOff() bool {
 // Poke runs a tick now: the app calls it when a setting changed, so sockets close within the same second.
 func (m *Manager) Poke() { m.Tick() }
 
-// allowed applies the switch of §8 to one interface.
+// usable says whether discovery could run on the interface at all.
+func usable(ifc IfaceInfo) bool {
+	return ifc.Up && !ifc.Loopback && !ifc.PointToPoint && !ifc.Tunnel && !ifc.Virtual && ifc.Addr.IsValid()
+}
+
+// allowed applies the switch of §8 to one interface. In auto mode only a network the user marked gets anything.
 func (m *Manager) allowed(st Settings, ifc IfaceInfo) bool {
-	if !ifc.Up || ifc.Loopback || ifc.PointToPoint || ifc.Tunnel || ifc.Virtual || !ifc.Addr.IsValid() {
+	if !usable(ifc) {
 		return false
 	}
 	switch st.Mode {
 	case ModeOn:
 		return true
 	case ModeAuto:
-		switch ifc.Network {
-		case NetworkPrivate:
-			return true
-		case NetworkPublic:
-			return false
-		}
-		if m.cfg.Asked != nil {
-			ok, answered := m.cfg.Asked(ifc.Name)
-			return answered && ok
-		}
+		return ifc.Network != NetworkPublic && ifc.NetID != "" && m.cfg.Own != nil && m.cfg.Own(ifc.NetID)
 	}
 	return false
+}
+
+// Networks lists the identifiers of the networks this computer is on now, whatever the switch says: what the user
+// can mark. It opens and sends nothing of the feature.
+func (m *Manager) Networks() []string {
+	cands, err := m.cfg.Transport.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, ifc := range cands {
+		if usable(ifc) && ifc.NetID != "" && !slices.Contains(out, ifc.NetID) {
+			out = append(out, ifc.NetID)
+		}
+	}
+	return out
 }
 
 // Tick evaluates the switch, opens or closes sockets, sends the beacons of this tick and sweeps.
@@ -261,8 +277,10 @@ func (m *Manager) Tick() {
 	want := map[int]IfaceInfo{}
 	var order []int
 	links := map[int]bool{}
+	unmarked := false
 	for _, ifc := range cands {
 		if !m.allowed(st, ifc) {
+			unmarked = unmarked || st.Mode == ModeAuto && usable(ifc)
 			continue
 		}
 		if !links[ifc.link()] {
@@ -312,6 +330,8 @@ func (m *Manager) Tick() {
 		m.setState(State{"on", ""})
 	case failed > 0:
 		m.setState(State{"unavailable", "socket"})
+	case unmarked:
+		m.setState(State{"off", "unmarked"})
 	default:
 		m.setState(State{"off", "no network"})
 	}
