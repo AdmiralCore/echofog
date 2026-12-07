@@ -95,12 +95,16 @@ func TestAnUnsignedLetterOfAnUnknownListIsNotKept(t *testing.T) {
 	}
 }
 
-// a mail whose anchor never answers
-type silentMail struct{ stop chan struct{} }
+// a mail whose anchor never answers; asked says that a deposit reached it
+type silentMail struct{ asked, stop chan struct{} }
 
 func (silentMail) Deposit(context.Context, [32]byte, []byte) error { return nil }
 
 func (m silentMail) DepositTo(context.Context, MailTarget, []byte) error {
+	select {
+	case m.asked <- struct{}{}:
+	default:
+	}
 	<-m.stop
 	return nil
 }
@@ -114,8 +118,9 @@ func (s *addressedSink) MemberAddressOf([32]byte) (MemberAddress, bool) { return
 
 func TestDispatchDoesNotWaitForALetterAboutLists(t *testing.T) {
 	p := newMemberPair(t)
-	mail := silentMail{make(chan struct{})}
+	mail := silentMail{make(chan struct{}, 1), make(chan struct{})}
 	w := newWorld(t)
+	w.clock.t = time.Now() // the list of the pair is signed against the real clock
 	w.tune = func(sc *ServiceConfig) { sc.Mail = mail }
 	a := w.newPeer()
 	sink := &addressedSink{memberSink: memberSink{member: true}, to: p.to}
@@ -133,6 +138,11 @@ func TestDispatchDoesNotWaitForALetterAboutLists(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Error("Dispatch waits for the anchor")
+	}
+	select {
+	case <-mail.asked:
+	case <-time.After(5 * time.Second):
+		t.Error("the letter about lists never reached the anchor")
 	}
 	close(mail.stop)
 	<-done
