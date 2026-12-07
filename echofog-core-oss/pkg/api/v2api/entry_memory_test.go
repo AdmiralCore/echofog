@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/entrymem"
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/stretchr/testify/require"
 )
 
@@ -137,3 +139,54 @@ func (m memoryKV) Get(k []byte) ([]byte, error) {
 }
 
 func (m memoryKV) Put(k, v []byte) error { m[string(k)] = append([]byte(nil), v...); return nil }
+
+// keptNode is a memory with one node in it.
+func keptNode(t *testing.T) (*entrymem.Memory, [32]byte) {
+	t.Helper()
+	var one [32]byte
+	one[0] = 1
+	raw, err := json.Marshal([]map[string]any{{"d": one[:], "r": "relay", "l": []string{"x"}, "ok": time.Now().Unix()}})
+	require.NoError(t, err)
+	disk := memoryKV{}
+	require.NoError(t, disk.Put([]byte("nodes"), raw))
+	return entrymem.Open(disk, time.Now), one
+}
+
+// In anonymous mode there is no memory, not even one handed in: nothing is noted, listed or dialed.
+func TestAnAnonymousNodeHasNoMemory(t *testing.T) {
+	m, _ := keptNode(t)
+	boot := bootstrap.OpenManager(bootstrap.ManagerConfig{Now: time.Now, Anonymous: true})
+	e := NewEntry(EntryConfig{Runtime: &v2node.Runtime{}, Boot: boot, Memory: m})
+	require.Nil(t, e.Memory())
+	require.Empty(t, e.Remembered())
+	require.Zero(t, e.DialRemembered(context.Background()))
+	e.Remember(context.Background())
+}
+
+// The services of one stack share the memory: what one forgets, the other does not hold either.
+func TestWhatOneServiceForgetsTheOtherDoesNotKeep(t *testing.T) {
+	m, one := keptNode(t)
+	boot := bootstrap.OpenManager(bootstrap.ManagerConfig{Now: time.Now})
+	cfg := EntryConfig{Runtime: &v2node.Runtime{}, Boot: boot, Memory: m}
+	screen, keeper := NewEntry(cfg), NewEntry(cfg)
+	require.Len(t, keeper.Remembered(), 1)
+	require.NoError(t, screen.ForgetRemembered(hex.EncodeToString(one[:])))
+	require.Empty(t, keeper.Remembered())
+}
+
+// A node that came with a link is not remembered: nobody has agreed to keep it.
+func TestANodeFromALinkIsNotTrusted(t *testing.T) {
+	m := bootstrap.OpenManager(bootstrap.ManagerConfig{Now: time.Now})
+	_, added, err := m.AddFromLink("noise3://203.0.113.7:443?mask=" + strings.Repeat("02", 32) + "&device=" + strings.Repeat("01", 32))
+	require.NoError(t, err)
+	require.True(t, added)
+	require.Empty(t, NewEntry(EntryConfig{Boot: m}).trustedDevices(nil))
+}
+
+// One remembered line that does not read leaves the others to be dialed.
+func TestABadRememberedLineDoesNotStopTheOthers(t *testing.T) {
+	good := "noise3://192.0.2.11:4430?mask=" + strings.Repeat("02", 32) + "&device=" + strings.Repeat("01", 32)
+	es := rememberedEntries([]entrymem.Line{{Text: "garbage"}, {Text: good}}, time.Now())
+	require.Len(t, es, 1)
+	require.True(t, es[0].FromLink, "no exemption of the user's own entries")
+}
