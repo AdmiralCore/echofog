@@ -1,6 +1,7 @@
 import { writable, derived, get } from 'svelte/store';
 import { GetContacts, GetMyID } from '@wailsjs/go/main/App';
 import { lang, tr } from '../i18n/index.js';
+import { contactName } from '../labels.js';
 import { accountOf, callCard, unknownMember } from './callnodes.js';
 
 // Who is who: our own peer ID and the contact book, used to label call members and messages.
@@ -28,7 +29,7 @@ export const peerName = derived([selfId, contactsById, accountOf, callCard, unkn
     const id = $account(member);
     if (id === $self) return tr('chats.You');
     if ($unknown(member)) return `${tr('call.unknownMember')} · ${shortId(member)}`;
-    return $contacts[id]?.alias || $card(id)?.name || shortId(id);
+    return contactName($contacts[id]?.alias, tr) || $card(id)?.name || shortId(id);
 });
 
 export const peerAvatar = derived([contactsById, accountOf, callCard], ([$contacts, $account, $card]) => (member) => {

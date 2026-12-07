@@ -7,6 +7,7 @@
   import { short, when } from '../format.js';
   import Icon from './ui/Icon.svelte';
   import { t, lang } from '../i18n/index.js';
+  import { contactName } from '../labels.js';
   import { ask } from '../stores/dialog.js';
   import { features } from '../features.js';
 
@@ -32,7 +33,7 @@
   $: mode = st ? st.nextMode || st.mode : 'public';
   $: hidden = st && st.mode !== 'public';
   $: modeInfo = MODES.find((m) => m.id === mode);
-  $: contactName = (id) => contacts.find((c) => (c.peer_id || '').toLowerCase() === id)?.alias || '';
+  $: nameOf = (id) => contactName(contacts.find((c) => (c.peer_id || '').toLowerCase() === id)?.alias, $t);
 
   async function load() {
     try {
@@ -161,7 +162,7 @@
         {#each st.joined as j (j.peerId)}
           <div class="peer-row">
             <span class="dot" class:on={j.connected}></span>
-            <span class="grow">{#if contactName(j.peerId)}{contactName(j.peerId)} <span class="faint mono">· {short(j.peerId)}</span>{:else}<span class="mono">{short(j.peerId)}</span>{/if}
+            <span class="grow">{#if nameOf(j.peerId)}{nameOf(j.peerId)} <span class="faint mono">· {short(j.peerId)}</span>{:else}<span class="mono">{short(j.peerId)}</span>{/if}
               <span class="small faint">· {when(j.joinedAt, $lang)}</span></span>
             <button class="icon tiny" title={$t('access.remove')} disabled={!!busy} on:click={() => remove(j.peerId)}><Icon name="trash" size={14} /></button>
           </div>

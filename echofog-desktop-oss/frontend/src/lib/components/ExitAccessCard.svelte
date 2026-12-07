@@ -8,6 +8,7 @@
   import { App, errText, copy } from '../api.js';
   import { when } from '../format.js';
   import { t, lang } from '../i18n/index.js';
+  import { contactName } from '../labels.js';
   import { ask } from '../stores/dialog.js';
   import { toast } from '../stores/toast.js';
   import { EXIT_FORM_APP, EXIT_FORM_WEB, QR_FILE, exitLinkValue, shareLinkValue, shareMessage } from '../exitshare.js';
@@ -115,7 +116,7 @@
       const value = shareLinkValue(info, form);
       if (!value) return;
       await App.SendMessage(contactKey(contact), shareMessage(value, $t('proxy.xs.shareWarn')));
-      const name = contact.alias || short(contact.peer_id || contactId);
+      const name = contactName(contact.alias, $t) || short(contact.peer_id || contactId);
       toast({ kind: 'success', message: $t('proxy.xs.shareSent', { name }) });
       shareOpen = false;
     } catch (e) {
@@ -200,7 +201,7 @@
                 <span class="small faint">{$t('proxy.xs.shareTo')}</span>
                 <select bind:value={contactId}>
                   {#each contacts as c}
-                    <option value={contactKey(c)}>{c.alias || short(c.peer_id || contactKey(c))}</option>
+                    <option value={contactKey(c)}>{contactName(c.alias, $t) || short(c.peer_id || contactKey(c))}</option>
                   {/each}
                 </select>
               </label>

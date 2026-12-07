@@ -1001,6 +1001,43 @@ public final class HostTests {
 
     // PHONE-NOTIFY-REPLY-1: one notification per chat, and the actions kept while the core is down
     private static void chatNoticeTests() {
+        test("no Russian text outside values-ru", () -> {
+            try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.walk(java.nio.file.Paths.get("main"))) {
+                for (java.nio.file.Path file : (Iterable<java.nio.file.Path>) files::iterator) {
+                    String name = file.toString().replace('\\', '/');
+                    if (!name.matches(".*\\.(java|kt|xml)") || name.contains("/values-ru/")) {
+                        continue;
+                    }
+                    String text = new String(java.nio.file.Files.readAllBytes(file), java.nio.charset.StandardCharsets.UTF_8);
+                    check(text.chars().noneMatch(c -> Character.UnicodeBlock.of(c) == Character.UnicodeBlock.CYRILLIC), name);
+                }
+            }
+        });
+        test("labels the core wrote are said in the words of the phone", () -> {
+            java.util.Map<String, String> fields = new java.util.HashMap<>();
+            fields.put("name", "stored name");
+            fields.put("contact", "1a2b3c");
+            fields.put("author", "stored author");
+            fields.put("authorContact", "4d5e6f");
+            fields.put("text", "stored text");
+            fields.put("album", "3");
+            ChatNotices.say(fields, "Contact %s", "Album: %s");
+            same(fields.get("name"), "Contact 1a2b3c", "name");
+            same(fields.get("author"), "Contact 4d5e6f", "author");
+            same(fields.get("text"), "Album: 3", "text");
+            java.util.Map<String, String> own = new java.util.HashMap<>();
+            own.put("name", "Ann");
+            ChatNotices.say(own, "Contact %s", "Album: %s");
+            same(own.get("name"), "Ann", "a name of a person stays");
+            check(!own.containsKey("text"), "no text appears from nothing");
+        });
+        test("a Russian text of the core is not shown on a phone in another language", () -> {
+            String russian = new String(Character.toChars(0x43d)) + new String(Character.toChars(0x435));
+            same(CoreText.shown(russian, false, "refused"), "refused", "english phone");
+            same(CoreText.shown(russian, true, "refused"), russian, "russian phone");
+            same(CoreText.shown("bad link", false, "refused"), "bad link", "latin text");
+            same(CoreText.shown(null, false, "refused"), "refused", "no text");
+        });
         test("an event with its chat is a message, and makes one notice per chat with its last five lines", () -> {
             String head = "{\"kind\":\"message.new\",\"source\":\"chat\"";
             String hidden = head + ",\"chatKind\":\"dm\",\"chat\":\"c1\",\"msg\":\"m1\"}";

@@ -31,6 +31,9 @@ final class MessageNotice {
     /** A message of a chat; false when the event names no chat. */
     static boolean chat(Context context, String event) {
         java.util.Map<String, String> fields = ChatNotices.parse(event);
+        if (fields != null) {
+            ChatNotices.say(fields, context.getString(R.string.contact_unnamed), context.getString(R.string.album_label));
+        }
         ChatNotices.Chat chat = fields == null ? null : CHATS.add(fields);
         if (chat == null) {
             return false;

@@ -9,6 +9,7 @@
   import Toggle from './ui/Toggle.svelte';
   import Icon from './ui/Icon.svelte';
   import { t, lang } from '../i18n/index.js';
+  import { contactName } from '../labels.js';
 
   let privacy = null;
   let fromSpaces = null; // null: the node has no such setting
@@ -187,7 +188,7 @@
       <div class="eyebrow">{$t('settings.blocked')}</div>
       {#each blocked as b (b.peer_id)}
         <div class="peer-row">
-          <span class="grow">{#if b.alias}{b.alias} <span class="faint mono">· {short(b.peer_id)}</span>{:else}<span class="mono">{short(b.peer_id)}</span>{/if}
+          <span class="grow">{#if b.alias}{contactName(b.alias, $t)} <span class="faint mono">· {short(b.peer_id)}</span>{:else}<span class="mono">{short(b.peer_id)}</span>{/if}
             {#if b.at}<span class="small faint">· {when(b.at, $lang)}</span>{/if}</span>
           <button class="small" disabled={!!busy} on:click={() => unblock(b.peer_id)}>{$t('chats.unblock')}</button>
         </div>

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -50,6 +51,17 @@ func (r contactRec) contact(node string) Contact {
 
 // defaultAlias is the name of a contact nobody has named yet.
 func defaultAlias(node string) string { return "Контакт " + node[:6] }
+
+var unnamed = regexp.MustCompile(`^Контакт ([0-9A-Za-z]{6})$`)
+
+// UnnamedContact is the ID inside the name of a contact nobody has named yet, "" for any other name: a screen says
+// such a name in its own language.
+func UnnamedContact(name string) string {
+	if m := unnamed.FindStringSubmatch(name); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // maxContacts is the contact limit in force.
 func (a *App) maxContacts() int {

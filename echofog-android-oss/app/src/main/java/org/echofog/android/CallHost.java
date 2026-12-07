@@ -193,13 +193,15 @@ final class CallHost implements CallGate.Phone {
     }
 
     /** The alias of the contact whose field is value, or null. Off the main thread. */
-    private static String alias(String field, String value) {
+    private String alias(String field, String value) {
         try {
             JSONArray contacts = new JSONArray(Mobile.call("GetContacts", "[]"));
             for (int i = 0; i < contacts.length(); i++) {
                 JSONObject c = contacts.getJSONObject(i);
                 if (value != null && value.equalsIgnoreCase(c.optString(field))) {
-                    return c.optString("alias");
+                    String alias = c.optString("alias");
+                    String unnamed = Mobile.unnamedContact(alias);
+                    return unnamed.isEmpty() ? alias : context.getString(R.string.contact_unnamed, unnamed);
                 }
             }
         } catch (Exception e) {

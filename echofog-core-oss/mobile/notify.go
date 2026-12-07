@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,9 +42,17 @@ func noticeOfMessage(signal string, c app.ConvChange, m convlog.Message, r newsR
 	field("thread", m.Thread)
 	field("msg", m.ID)
 	if r.show != nil && r.show() {
+		// contact, authorContact and album say that the name or the text is the core's own label, with its number: the
+		// host says it in the language of the phone
 		field("name", c.Conversation.Name)
+		field("contact", app.UnnamedContact(c.Conversation.Name))
 		if c.Ref.Kind == app.KindGroup && r.who != nil {
-			field("author", r.who(m.Author))
+			author := r.who(m.Author)
+			field("author", author)
+			field("authorContact", app.UnnamedContact(author))
+		}
+		if n := app.CaptionlessAlbum(m.Metadata); n > 0 && !m.Edited {
+			field("album", strconv.Itoa(n))
 		}
 		text := []rune(m.Text)
 		if len(text) > maxNoticeText {
@@ -53,6 +62,9 @@ func noticeOfMessage(signal string, c app.ConvChange, m convlog.Message, r newsR
 	}
 	return strings.TrimSuffix(signal, "}") + extra.String() + "}"
 }
+
+// UnnamedContact is the ID inside the name of a contact nobody has named yet, "" for any other name.
+func UnnamedContact(name string) string { return app.UnnamedContact(name) }
 
 // authorName names the author of a message in a space: the user's own name for the contact, else the
 // start of the node ID.

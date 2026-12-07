@@ -6,6 +6,7 @@ import { moduleOf } from './hide-stubs.mjs';
 import * as platform from '../src/lib/platform.js';
 import * as rules from '../src/lib/forward.js';
 import settings from '../src/lib/i18n/ns/settings.js';
+import * as labels from '../src/lib/labels.js';
 
 // E19-PHONE-E29-1: forwarding, who may write, drafts on the phone.
 
@@ -50,6 +51,7 @@ globalThis.__stub = (spec) => moduleOf(spec, {
   '../stores/chats.js': { loadChats: async () => {} },
   '../stores/protocol.js': { isV2: writable(true) },
   '../i18n/index.js': { t: writable((k) => k), lang: writable('ru') },
+  '../labels.js': labels,
 }[spec] || {});
 
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); flush(); };

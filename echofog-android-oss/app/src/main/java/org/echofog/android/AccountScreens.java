@@ -161,7 +161,7 @@ final class AccountScreens {
             phrase = Mobile.newMnemonic();
         } catch (Exception e) {
             welcome();
-            text(activity.getString(R.string.account_failed, e.getMessage()), 15);
+            text(activity.getString(R.string.account_failed, reason(e)), 15);
             return;
         }
         showPhrase(phrase);
@@ -334,7 +334,7 @@ final class AccountScreens {
                 linkStarted = SystemClock.elapsedRealtime();
             } catch (Exception e) {
                 Mobile.linkGuestCancel(guestDir().getAbsolutePath());
-                linkError = String.valueOf(e.getMessage());
+                linkError = reason(e);
                 activity.runOnUiThread(() -> { linking = false; showLink(); });
                 return;
             }
@@ -364,7 +364,7 @@ final class AccountScreens {
                 received = Mobile.linkGuestReceive(CoreHost.dataDir(activity), guestDir().getAbsolutePath(), new KeystoreSecretStore());
             }
         } catch (Exception e) {
-            linkError = String.valueOf(e.getMessage());
+            linkError = reason(e);
             linking = false;
             Mobile.linkGuestCancel(guestDir().getAbsolutePath());
         }
@@ -433,7 +433,7 @@ final class AccountScreens {
             try {
                 Mobile.linkGuestMatched(yes);
             } catch (Exception e) {
-                linkError = String.valueOf(e.getMessage());
+                linkError = reason(e);
             }
             activity.runOnUiThread(() -> {
                 if (yes && linkError.isEmpty()) {
@@ -499,6 +499,11 @@ final class AccountScreens {
         };
     }
 
+    private String reason(Exception e) {
+        return CoreText.shown(e.getMessage(), "ru".equals(activity.getString(R.string.language)),
+                activity.getString(R.string.core_refused));
+    }
+
     private String describe(PhraseProblem problem) {
         switch (problem.kind) {
             case NONE:
@@ -527,7 +532,7 @@ final class AccountScreens {
                 Mobile.createAccount(dir, phrase, new KeystoreSecretStore());
                 return null;
             } catch (Exception e) {
-                return String.valueOf(e.getMessage()); // the binding's errors hold no phrase
+                return reason(e); // the binding's errors hold no phrase
             }
         }), go, status);
     }
