@@ -102,12 +102,13 @@ func TestAnInvitationThatReachedOneDeviceRingsOnTheOthers(t *testing.T) {
 	p.a2.app.Ring().Subscribe(func(e app.CallEvent) { mu.Lock(); defer mu.Unlock(); seen = append(seen, e.State) })
 	invite := &chatpb.CallSignal{CallId: "call_one", Kind: chatpb.CallKind_CALL_KIND_INVITE, Coordinator: make([]byte, 32)}
 	p.a.app.Ring().Handle(p.b.node, invite, testNow)
-	p.a2.app.Ring().Handle(p.b.node, invite, testNow) // it may come from the caller too: one ring
-	mu.Lock()
-	got := append([]app.CallState(nil), seen...)
-	mu.Unlock()
-	if len(got) != 1 || got[0] != app.CallIncoming {
+	rung := func() []app.CallState { mu.Lock(); defer mu.Unlock(); return append([]app.CallState(nil), seen...) }
+	if got := rung(); len(got) != 1 || got[0] != app.CallIncoming {
 		t.Fatalf("on the other device: %v", got)
+	}
+	p.a2.app.Ring().Handle(p.b.node, invite, testNow) // it may come from the caller too: still one ring
+	if got := rung(); len(got) != 1 {
+		t.Fatalf("after a repeat: %v", got)
 	}
 	if err := p.a.app.Ring().Decline("call_one"); err != nil {
 		t.Fatal(err)
