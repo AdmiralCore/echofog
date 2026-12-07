@@ -275,3 +275,30 @@ func TestCorruptSignatureMetByRebuild(t *testing.T) {
 	}
 	resync(t, l, src, a, b)
 }
+
+// With its counter record damaged the chat is still in the list after a restart, with its last message, before
+// anything asks for it by name. That also holds where only this side has written.
+func TestCorruptCountersKeepTheChatListed(t *testing.T) {
+	s, _, a, b, _ := twoSides(t)
+	own := logOn(s.st.Store("own"), s.ids, a)
+	if _, _, err := own.AppendMessage(convlog.DM(a.id(), b.id()), "alone", 0, "", convlog.EventID{}, convlog.EventID{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, ns := range []string{"v2/app/convs", "own"} {
+		s.damage(func(k []byte) bool { return bytes.Contains(k, []byte(ns)) && under("cl/v/")(k) })
+	}
+	for _, x := range []struct {
+		ns   string
+		w    who
+		peer types.PeerID
+		seq  uint64
+	}{{"v2/app/convs", b, a.id(), talk}, {"own", a, b.id(), 1}} {
+		list, err := logOn(s.st.Store(x.ns), s.ids, x.w).Conversations()
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%s: %d chats listed (%v)", x.ns, len(list), err)
+		}
+		if m := list[0]; m.LastID == "" || m.VV[a.id().String()] != x.seq || m.Peer != x.peer.String() {
+			t.Fatalf("%s: %+v", x.ns, m)
+		}
+	}
+}
