@@ -1,6 +1,7 @@
 import { tr } from './i18n/index.js';
 import { log } from './uilog.js';
 import { isNoRightError } from './rights.js';
+import { worded } from './coreerr.js';
 
 // The core's "not built" answer (ErrV2NotBuilt). Screens hide what is not there yet; whatever still
 // gets through is said in plain words, with a code for the screens that have a line of their own.
@@ -25,7 +26,7 @@ export const App = new Proxy({}, {
         // refusal that still comes goes to the debug log
         if (isNoRightError(err)) log.debug('api', 'the core refused: no right', { method: String(name) });
         else log.warn('api', 'call to the core failed', { method: String(name), err });
-        throw err;
+        throw worded(err, tr);
       });
     };
   },
