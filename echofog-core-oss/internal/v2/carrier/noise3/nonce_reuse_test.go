@@ -109,3 +109,47 @@ func TestReplayedInitIsRefusedByEveryListenerOfTheNode(t *testing.T) {
 		t.Fatal("another listener with the same masking key answered the replayed Init")
 	}
 }
+
+// A node that comes back with an older filter (killed before the filter was written, a store restored from a copy)
+// takes no Init made before it started, so what was recorded before the restart opens no second flow. A new dial
+// is taken as usual.
+func TestInitMadeBeforeTheRestartIsRefused(t *testing.T) {
+	mk, pub := newMaskKey(t, time.Now())
+	listen := func() *Listener {
+		l, err := Listen("127.0.0.1:0", ListenerConfig{Keys: []MaskKey{mk}, KV: newMapKV(), Profile: mustProfile(t),
+			Rand: mrand.New(mrand.NewPCG(1, 2))})
+		if err != nil {
+			t.Fatalf("Listen: %v", err)
+		}
+		t.Cleanup(func() { _ = l.Close() })
+		return l
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	dial := func(l *Listener, port int) {
+		t.Helper()
+		addr := noise3Addr(t, l, 1)
+		addr.Port = uint32(port)
+		go func() {
+			if c, err := l.Accept(ctx); err == nil {
+				t.Cleanup(func() { _ = c.Close() })
+			}
+		}()
+		c, err := newClient(t).Dial(ctx, carrier.DialRequest{Card: cardWith(t, pub), Addr: addr})
+		if err != nil {
+			t.Fatalf("Dial: %v", err)
+		}
+		t.Cleanup(func() { _ = c.Close() })
+	}
+	a := listen()
+	p := newTap(t, a.Addr().(*net.UDPAddr))
+	dial(a, p.conn.LocalAddr().(*net.UDPAddr).Port)
+	_ = a.Close()
+	time.Sleep(1100 * time.Millisecond) // the timestamp of an Init counts seconds
+
+	b := listen()
+	if p.replayTo(t, b.Addr().(*net.UDPAddr)) {
+		t.Fatal("a restarted listener answered an Init made before it started")
+	}
+	dial(b, b.Addr().(*net.UDPAddr).Port)
+}
