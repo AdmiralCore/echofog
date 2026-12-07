@@ -12,6 +12,7 @@ import (
 // The configuration of a node sets what its anchor holds in all; it changes nothing of an ordinary
 // relay.
 func TestTheTotalsOfAnAnchorComeFromTheConfigurationOfTheNode(t *testing.T) {
+	t.Parallel()
 	relayOn := func(p node.Platform) *testNode {
 		n := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{newCarrierQueue()}, nil, func(c *node.Config) {
 			c.Profile = node.Profile{Platform: p, Roles: []node.Role{node.RoleMailbox}}

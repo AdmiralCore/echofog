@@ -80,6 +80,7 @@ func (g *redialRig) liveSessions() int {
 
 // The defect: a session that has lost every path stays in the table for the grace period and Open returned "no live path".
 func TestOpenOnASessionWithoutAPathRedialsOnce(t *testing.T) {
+	t.Parallel()
 	g := newRedialRig(t, 0)
 	p1, s1 := g.connect(t)
 	g.loseEveryPath(t, p1, s1)
@@ -104,6 +105,7 @@ func TestOpenOnASessionWithoutAPathRedialsOnce(t *testing.T) {
 
 // A flapping network must not turn every Open into a dial: the second redial of one peer inside the gap is refused, and the session stays.
 func TestRedialOfOnePeerIsSpacedByTheGap(t *testing.T) {
+	t.Parallel()
 	g := newRedialRig(t, 600*time.Millisecond)
 	p1, s1 := g.connect(t)
 	g.loseEveryPath(t, p1, s1)
@@ -144,6 +146,7 @@ func TestRedialOfOnePeerIsSpacedByTheGap(t *testing.T) {
 
 // A session with a live path is never redialled: Open uses it and the pushed carrier is not taken.
 func TestAHealthySessionIsNotRedialled(t *testing.T) {
+	t.Parallel()
 	g := newRedialRig(t, 0)
 	_, s1 := g.connect(t)
 	p2 := memcarrier.NewQUIC()
@@ -164,6 +167,7 @@ func TestAHealthySessionIsNotRedialled(t *testing.T) {
 
 // The table of last redials is bounded and keeps only a time and a peer ID.
 func TestRedialTableIsBounded(t *testing.T) {
+	t.Parallel()
 	g := newRedialRig(t, 0)
 	for i := 0; i < 2000; i++ {
 		var d node.DeviceID
@@ -185,6 +189,7 @@ func TestRedialTableIsBounded(t *testing.T) {
 
 // Only the dead session goes: the session to another peer is untouched.
 func TestOnlyTheDeadSessionIsDropped(t *testing.T) {
+	t.Parallel()
 	g := newRedialRig(t, 0)
 	qc := newCarrierQueue()
 	c := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{qc}, nil, func(cfg *node.Config) { cfg.Chat = true })
@@ -217,6 +222,7 @@ func TestOnlyTheDeadSessionIsDropped(t *testing.T) {
 
 // NET-REDIAL-2 (1): the dead session is not cut for a redial that fails: a recoverable session keeps its place.
 func TestAFailedRedialLeavesTheOldSessionAlone(t *testing.T) {
+	t.Parallel()
 	g := newRedialRig(t, 0)
 	p1, s1 := g.connect(t)
 	g.loseEveryPath(t, p1, s1)
@@ -245,6 +251,7 @@ func TestAFailedRedialLeavesTheOldSessionAlone(t *testing.T) {
 
 // N1: one redial per call, whatever the gap: a session that is dead again after the redial is reported, not redialled in a loop.
 func TestOneRedialPerCallEvenWithATinyGap(t *testing.T) {
+	t.Parallel()
 	g := newRedialRig(t, time.Nanosecond)
 	p1, s1 := g.connect(t)
 	g.loseEveryPath(t, p1, s1)
@@ -270,6 +277,7 @@ func TestOneRedialPerCallEvenWithATinyGap(t *testing.T) {
 
 // N6: the gap is exact: refused just inside it, allowed when it has passed.
 func TestRedialGapBoundaryIsExact(t *testing.T) {
+	t.Parallel()
 	const gap = 5 * time.Second
 	raw := &fakeRaw{now: time.Unix(1_800_000_000, 0)}
 	n := newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {

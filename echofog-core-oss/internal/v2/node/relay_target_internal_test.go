@@ -10,6 +10,7 @@ import (
 // swept. A rendezvous CONNECT reaches the account, so the relay invites whichever session it finds
 // first; the one without a path never answers (RESTORED-FLAKE-1).
 func TestTheRelayInvitesTheSessionThatHasAPath(t *testing.T) {
+	t.Parallel()
 	at := time.Unix(1_800_000_000, 0)
 	stale := inviteCandidate{id: 1, path: false, active: at.Add(time.Minute)} // even when it was the latest to be active
 	live := inviteCandidate{id: 2, path: true, active: at}

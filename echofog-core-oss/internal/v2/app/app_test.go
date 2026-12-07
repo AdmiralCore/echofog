@@ -821,6 +821,21 @@ func TestReportCountsBirthdayWithoutAddresses(t *testing.T) {
 	}
 }
 
+// The report says when the mail anchors share a network, with no address (ANCHOR-DIVERSITY).
+func TestReportSaysWhenTheAnchorsShareANetwork(t *testing.T) {
+	r := newRig(t, app.ModeHidden)
+	r.rt.status = node.Status{Sessions: sessions(), AnchorsNotDiverse: true}
+	_ = r.a.Start(context.Background())
+	rep := r.a.Report()
+	if !strings.Contains(rep, "mail anchors: not diverse") || ipv4.MatchString(rep) {
+		t.Fatalf("report:\n%s", rep)
+	}
+	r.rt.status.AnchorsNotDiverse = false
+	if rep := r.a.Report(); strings.Contains(rep, "mail anchors") {
+		t.Fatalf("report:\n%s", rep)
+	}
+}
+
 // The report says why no direct path is tried, with no address and no ID (DIRECT-WHY-COUNTRY-1).
 func TestReportSaysWhyNoDirectPathIsTried(t *testing.T) {
 	r := newRig(t, app.ModeHidden)

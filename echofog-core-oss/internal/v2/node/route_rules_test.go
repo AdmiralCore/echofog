@@ -61,6 +61,7 @@ func (g *rulesRig) manifestWith(t *testing.T, rules []byte) []byte {
 var entryIP = netip.MustParseAddr("198.51.100.9")
 
 func TestManifestRulesChangeTheDecision(t *testing.T) {
+	t.Parallel()
 	g, n := newRulesRig(t, true)
 	if n.rt.RouteRules().Version != "builtin-1" || n.rt.RouteRules().HasVerifiedEntries() {
 		t.Fatal("the built-in table is not the start")
@@ -82,6 +83,7 @@ func TestManifestRulesChangeTheDecision(t *testing.T) {
 }
 
 func TestManifestRulesRefusals(t *testing.T) {
+	t.Parallel()
 	_, otherPriv, _ := ed25519.GenerateKey(rand.Reader)
 	cases := []struct {
 		name    string
@@ -110,6 +112,7 @@ func TestManifestRulesRefusals(t *testing.T) {
 }
 
 func TestManifestRulesRollbackKeepsTheLastGood(t *testing.T) {
+	t.Parallel()
 	g, n := newRulesRig(t, true)
 	good := rp.Sign(g.priv, rulesBody(7, time.Hour, ""))
 	if err := node.OfferRouteRules(n.rt, good); err != nil {
@@ -130,6 +133,7 @@ func TestManifestRulesRollbackKeepsTheLastGood(t *testing.T) {
 }
 
 func TestManifestRulesSwapIsRaceFree(t *testing.T) {
+	t.Parallel()
 	g, n := newRulesRig(t, true)
 	var wg sync.WaitGroup
 	for i := 0; i < 4; i++ {
@@ -149,6 +153,7 @@ func TestManifestRulesSwapIsRaceFree(t *testing.T) {
 }
 
 func TestNetClassSources(t *testing.T) {
+	t.Parallel()
 	n := newTestNode(t, cards.Hidden, false, nil, nil)
 	rt := n.rt
 	if rt.NetClass().Effective() != rp.NetWired || rt.NetClassSource() != rp.NetSourceNone {

@@ -24,6 +24,7 @@ func observation(n byte, peerAddr, reported string) session.Observation {
 // the runtime event fires, and the card of a following listener carries the new host with a
 // higher seq. A single liar changes nothing.
 func TestPublicAddrDecisionReissuesCardsAndEmitsEvent(t *testing.T) {
+	t.Parallel()
 	ev := &captureEvents{}
 	n := newTestNodeFull(t, cards.Visible, true, nil, ev, func(c *cards.Config) {
 		c.Listeners[0].FollowPublic = true

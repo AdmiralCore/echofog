@@ -21,6 +21,7 @@ import (
 // TestFailingOnlyPathIsReplacedByANewPath: with path-migration the dialer binds a second carrier and
 // makes it the active path.
 func TestFailingOnlyPathIsReplacedByANewPath(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, pathFeatures)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, pathFeatures)
@@ -64,6 +65,7 @@ func TestFailingOnlyPathIsReplacedByANewPath(t *testing.T) {
 // TestFailingOnlyPathWithoutMigrationIsReplacedByANewSession: without path-migration the session
 // cannot take another carrier, so the dialer ends it and dials a new one.
 func TestFailingOnlyPathWithoutMigrationIsReplacedByANewSession(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, nil)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, nil)
@@ -113,6 +115,7 @@ func TestFailingOnlyPathWithoutMigrationIsReplacedByANewSession(t *testing.T) {
 // book; the repair has to dial with the card the session was opened with. The lab found it: the
 // repair failed with "no card for the peer device" in every loaded run.
 func TestRepairDialsWithTheCardTheSessionWasOpenedWith(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, pathFeatures)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, pathFeatures)
@@ -144,6 +147,7 @@ func TestRepairDialsWithTheCardTheSessionWasOpenedWith(t *testing.T) {
 // When the peer refuses the new path (it lost the session during the outage: the lab saw
 // "PATH_BIND refused" six times in a row), the dialer gives up on the session and dials a new one.
 func TestRepairFallsBackToANewSessionWhenThePeerRefusesPaths(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, pathFeatures)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, pathFeatures)

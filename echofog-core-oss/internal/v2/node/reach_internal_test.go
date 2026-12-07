@@ -64,6 +64,7 @@ func grantFrame(secretByte byte, notAfter time.Time) frame.Frame {
 }
 
 func TestReachGrantIsTakenOnlyOnAPassSession(t *testing.T) {
+	t.Parallel()
 	r := reachTestRuntime(t)
 	soon := time.Now().Add(24 * time.Hour)
 
@@ -96,6 +97,7 @@ func TestReachGrantIsTakenOnlyOnAPassSession(t *testing.T) {
 }
 
 func TestReachGrantTerm(t *testing.T) {
+	t.Parallel()
 	r := reachTestRuntime(t)
 	for name, at := range map[string]time.Time{
 		"past":            time.Now().Add(-time.Minute),
@@ -113,6 +115,7 @@ func TestReachGrantTerm(t *testing.T) {
 }
 
 func TestReachStoreForgetsAnAccount(t *testing.T) {
+	t.Parallel()
 	r := reachTestRuntime(t)
 	soon := time.Now().Add(time.Hour)
 	r.acceptGrant(dialedWithPass(r, 6), grantFrame(6, soon))
@@ -142,6 +145,7 @@ type noCards struct{ access.CardIssuer }
 
 // A grant of a blocked account is not kept, whatever session it comes on (review H1).
 func TestReachGrantOfABarredAccountIsIgnored(t *testing.T) {
+	t.Parallel()
 	r := reachTestRuntime(t)
 	barred := map[[32]byte]bool{{8, 1}: true}
 	reachOnly(t, r, barred)
@@ -154,6 +158,7 @@ func TestReachGrantOfABarredAccountIsIgnored(t *testing.T) {
 // A node without a listener asks for the address exchange only towards a contact the user keeps:
 // not towards a redeemer it answers (review M2).
 func TestReachNoAddressExchangeWithAStranger(t *testing.T) {
+	t.Parallel()
 	r := reachTestRuntime(t)
 	peerCard := &objects.Card{Scope: objects.ScopePeer, NodeID: [32]byte{3}}
 	secretOfPeer := bytes.Repeat([]byte{1}, 16)
@@ -190,6 +195,7 @@ func (w fixedWays) Way([32]byte) ([]byte, bool) { return w.secret, w.secret != n
 // A pass the device gave this node alone wins over the way a space tells; that wins over the secret
 // of a link, which may be spent or revoked (review F7).
 func TestReachWayOfADevice(t *testing.T) {
+	t.Parallel()
 	r := reachTestRuntime(t)
 	device := [32]byte{4}
 	if err := r.reach.store.put(reachEntry{secret: bytes.Repeat([]byte{1}, 16), notAfter: time.Now().Add(time.Hour),
@@ -215,6 +221,7 @@ func TestReachWayOfADevice(t *testing.T) {
 
 // INCOMING is answered only for a rendezvous ID of a pass that is active now.
 func TestReachIncomingTarget(t *testing.T) {
+	t.Parallel()
 	s := bytes.Repeat([]byte{8}, 16)
 	noon := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	night := time.Date(2026, 12, 1, 1, 59, 0, 0, time.UTC)
@@ -248,6 +255,7 @@ func TestReachIncomingTarget(t *testing.T) {
 }
 
 func TestReachCircuitLimitsPerID(t *testing.T) {
+	t.Parallel()
 	c := newRelayClient(nil)
 	id := [32]byte{1}
 	_, first, _ := c.takeCircuit(id, nil, nil)
@@ -275,6 +283,7 @@ func openCircuit(c *relayClient, rid byte, pass access.PassID, source []byte) (b
 // A link is shared: each who opens it holds at most two circuits on it, whichever day's rendezvous
 // ID they came by, and all of them together at most 64.
 func TestReachCircuitLimitsOfAnInvitation(t *testing.T) {
+	t.Parallel()
 	c := newRelayClient(nil)
 	pass, other := access.PassID{1}, access.PassID{2}
 	who := func(i int) []byte { return bytes.Repeat([]byte{byte(i + 1)}, 32) }
@@ -324,6 +333,7 @@ func TestReachCircuitLimitsOfAnInvitation(t *testing.T) {
 // A circuit whose caller the relay does not name (no CONNECT.expect) says nothing about who asks:
 // all of them together count as one caller.
 func TestReachCircuitsWithoutASource(t *testing.T) {
+	t.Parallel()
 	c := newRelayClient(nil)
 	pass := access.PassID{1}
 	for i := 0; i < maxCircuitsPerCaller; i++ {

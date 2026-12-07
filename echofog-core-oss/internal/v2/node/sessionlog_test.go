@@ -71,6 +71,7 @@ func wantAttrs(t *testing.T, line string, attrs ...string) {
 // The journal says that a session ended, why and who ended it, under a local number: a GOAWAY of
 // the peer, whose free text never reaches the journal.
 func TestJournalSaysThePeerEndedTheSession(t *testing.T) {
+	t.Parallel()
 	_, b, s, journal := journalPair(t)
 	wantAttrs(t, journalLine(t, journal, "node: session open"), "session=1 ")
 	// The frame alone: Session.GoAway of a session without streams also closes the carrier at once,
@@ -99,6 +100,7 @@ func TestJournalSaysThePeerEndedTheSession(t *testing.T) {
 
 // A lost path has its own line with its class, and the end of the session repeats it.
 func TestJournalSaysAPathWasLost(t *testing.T) {
+	t.Parallel()
 	_, b, s, journal := journalPair(t)
 	_ = node.TableSessions(b.rt)[0].Session.Close()
 	wantAttrs(t, journalLine(t, journal, "node: session path lost"), "session=1 ", "path=", "by=")
@@ -113,6 +115,7 @@ func TestJournalSaysAPathWasLost(t *testing.T) {
 // A path that stops answering (keepalive) has a line too, and a session the repair gives up says
 // that the repair closed it: otherwise it reads as an unexplained local close.
 func TestJournalSaysTheRepairClosedASessionThatStoppedAnswering(t *testing.T) {
+	t.Parallel()
 	a, _, s, journal := journalPair(t)
 	node.TriggerPathFailing(a.rt, s)
 	wantAttrs(t, journalLine(t, journal, "node: session path failing"), "session=1 ")
@@ -123,6 +126,7 @@ func TestJournalSaysTheRepairClosedASessionThatStoppedAnswering(t *testing.T) {
 // The threshold of a session of the node reaches the journal: its path falls silent, and the line
 // with RTT and threshold appears.
 func TestJournalSaysAPathOfASessionFellQuiet(t *testing.T) {
+	t.Parallel()
 	qb := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{qb}, nil, nil)
 	journal := &lockedBuffer{}

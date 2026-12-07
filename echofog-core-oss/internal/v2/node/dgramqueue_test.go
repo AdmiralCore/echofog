@@ -9,6 +9,7 @@ import (
 // A server holds many sessions, so its datagram queue ceiling is 1 MiB; a client keeps the mux
 // default of 3 MiB (0 here means "default"). STREAM-FIX-6.
 func TestProfileDatagramQueueBytesByRole(t *testing.T) {
+	t.Parallel()
 	if got := node.DefaultProfile(node.PlatformServer).DatagramQueueBytes(); got != 1<<20 {
 		t.Fatalf("server ceiling = %d, want %d", got, 1<<20)
 	}

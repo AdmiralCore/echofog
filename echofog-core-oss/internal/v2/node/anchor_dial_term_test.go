@@ -25,6 +25,7 @@ func (hungDialer) Dial(ctx context.Context, _ carrier.DialRequest) (mux.Carrier,
 // A dial of an anchor of the node has a term of its own: the loop of the mailbox has none, and a dial that hangs ends with a line
 // in the journal.
 func TestADialOfAnOwnAnchorEndsByItsTerm(t *testing.T) {
+	t.Parallel()
 	journal := &lockedBuffer{}
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
 		reg := carrier.NewRegistry()
@@ -57,6 +58,7 @@ func TestADialOfAnOwnAnchorEndsByItsTerm(t *testing.T) {
 // The dial of the anchor that another caller began without a term hangs: the receiver still ends by its term, and that dial ends by
 // the term every dial has, so that the next try of the anchor can begin one of its own.
 func TestADialBegunWithoutATermEndsToo(t *testing.T) {
+	t.Parallel()
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
 		reg := carrier.NewRegistry()
 		reg.RegisterDialer(objects.SuiteReality2TCP, hungDialer{})

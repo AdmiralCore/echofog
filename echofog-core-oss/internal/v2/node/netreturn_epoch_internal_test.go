@@ -10,6 +10,7 @@ import (
 // A path opened before the change of the network fails after it: that says nothing about the
 // network that is there now. The failure of a path opened after it counts as ever.
 func TestAFailedPathCountsOnlyOnTheNetworkItWasOpenedOn(t *testing.T) {
+	t.Parallel()
 	var sid [16]byte
 	sid[0] = 9
 	for _, tc := range []struct {

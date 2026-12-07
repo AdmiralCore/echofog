@@ -19,6 +19,7 @@ import (
 // entry and is in within 30 seconds of real time. Once the node has had a session, a lost entry has
 // the ordinary pause again, also after every session is gone.
 func TestTheKeeperOfANewNodeGetsInSoonAfterALostFirstDial(t *testing.T) {
+	t.Parallel()
 	server := func(queue *carrierQueue, host string) *testNode {
 		n := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(c *cards.Config) {
 			c.Listeners = []cards.Listener{{Suite: objects.SuiteReality2TCP, Host: host, Port: 443,

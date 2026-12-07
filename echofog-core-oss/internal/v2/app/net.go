@@ -119,6 +119,9 @@ func (a *App) Report() string {
 		line("udp: carriers are tried")
 	}
 	a.routeLines(st, line)
+	if st.AnchorsNotDiverse {
+		line("mail anchors: not diverse (one network or provider)")
+	}
 	line("birthday punch: tried %d, direct %d", st.Birthday.Tried, st.Birthday.OK)
 	for _, s := range st.DirectSkipped {
 		line("direct path not tried: %s (peers: %d)", s.Reason, s.Peers)

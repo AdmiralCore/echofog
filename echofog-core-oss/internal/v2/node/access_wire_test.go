@@ -250,6 +250,7 @@ func personalPass(t *testing.T, mgr *access.Manager) *access.Info {
 // contact receives the peer card over the session and later enters with the personal pass and no
 // link; revoking the contact then makes the handshake fail with the uniform silent close.
 func TestRuntimeAccessInvitationRedeemedAndContactReturns(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	server, contacts, mgr := newHiddenAccessNode(t, f.build)
 	server.start(t)
@@ -359,6 +360,7 @@ func TestRuntimeAccessInvitationRedeemedAndContactReturns(t *testing.T) {
 // removed from the installed L0 listener as soon as the runtime operation returns, and that the
 // listener of the slot disappears when no key is left.
 func TestRuntimeAccessRevokedInvitationUpdatesL0(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	server, _, _ := newHiddenAccessNode(t, f.build)
 	server.start(t)
@@ -402,6 +404,7 @@ func TestRuntimeAccessRevokedInvitationUpdatesL0(t *testing.T) {
 // switches to the new key, the next peer card carries it, and the reissued invitations are
 // returned to the owner for delivery.
 func TestRuntimeAccessRotateKeysUpdatesBuilder(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	server, _, _ := newHiddenAccessNode(t, f.build)
 	server.start(t)

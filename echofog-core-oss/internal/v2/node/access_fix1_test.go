@@ -60,6 +60,7 @@ func redeemContact(t *testing.T, ctx context.Context, server *testNode, mgr *acc
 // N1: a revoked contact with a live session must not receive the rotated card (it carries the
 // key it was revoked to rotate away), and its session is closed.
 func TestAccessRevokedContactLiveSessionGetsNoCardAndIsClosed(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	server, _, mgr := newHiddenAccessNode(t, f.build)
 	server.start(t)
@@ -85,6 +86,7 @@ func TestAccessRevokedContactLiveSessionGetsNoCardAndIsClosed(t *testing.T) {
 // N1: an outgoing session of the hidden node to a public node is in the same table; it must not
 // get the peer card (contacts key and hidden listener address).
 func TestAccessRotationCardNotPushedToOutgoingSessions(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	server, _, mgr := newHiddenAccessNode(t, f.build)
 	server.start(t)
@@ -155,6 +157,7 @@ func hasAKey(raw [][]byte, akey []byte) bool {
 // N3: the rotation reaches the contacts listener: the new key plus the previous one until its
 // RetireAfter; the revoked-away key is gone once it retires.
 func TestAccessRotationReachesContactListener(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	cl := &contactListener{carrierQueue: newCarrierQueue()}
 	server, _, mgr := newHiddenAccessNodeCfg(t, f.build, func(c *node.Config, q *carrierQueue) {
@@ -200,6 +203,7 @@ func TestAccessRotationReachesContactListener(t *testing.T) {
 // N4(a): the owner receives the reissued link only after the new key is installed at L0, and
 // still receives it when the refresh fails.
 func TestAccessReissuedDeliveredAfterRefreshEvenOnError(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	var failBuild atomic.Bool
 	var installedAtDelivery atomic.Bool
@@ -245,6 +249,7 @@ func TestAccessReissuedDeliveredAfterRefreshEvenOnError(t *testing.T) {
 // N4(b): a slow listener refresh (it holds the access lock) must not stop the accept loop from
 // taking the next contact session.
 func TestAccessSlowRefreshDoesNotBlockAcceptLoop(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	var block atomic.Bool
 	release := make(chan struct{})

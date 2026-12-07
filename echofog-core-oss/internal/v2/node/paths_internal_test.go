@@ -25,6 +25,7 @@ func attemptTo(host string) carrier.Attempt {
 // TestReserveAttemptsAppliesH11 pins H11 on the first dial: attempts to a pair that already has
 // two carriers are not started at all, while another address is still dialed.
 func TestReserveAttemptsAppliesH11(t *testing.T) {
+	t.Parallel()
 	r := &Runtime{policy: session.NewPathPolicy(session.PathPolicyConfig{})}
 	full := session.Pair{Host: "203.0.113.10"}
 	for i := 0; i < 2; i++ {
@@ -56,6 +57,7 @@ func TestReserveAttemptsAppliesH11(t *testing.T) {
 // TestReserveAttemptsRespectsBackoff pins H15 before the handshake: an attempt to a backed-off
 // pair is never started.
 func TestReserveAttemptsRespectsBackoff(t *testing.T) {
+	t.Parallel()
 	r := &Runtime{policy: session.NewPathPolicy(session.PathPolicyConfig{})}
 	pair := session.Pair{Host: "203.0.113.10"}
 	if err := r.policy.Acquire(pair); err != nil {
@@ -72,6 +74,7 @@ func TestReserveAttemptsRespectsBackoff(t *testing.T) {
 // TestRecordPairRejectsDeadPath pins the recordPair race fix: a path that failed (or a session
 // that closed) before its pair was recorded cannot leave a stale H11/H15 slot.
 func TestRecordPairRejectsDeadPath(t *testing.T) {
+	t.Parallel()
 	r := &Runtime{
 		policy:    session.NewPathPolicy(session.PathPolicyConfig{}),
 		pathPairs: map[pathKey]boundPair{},
@@ -97,6 +100,7 @@ func TestRecordPairRejectsDeadPath(t *testing.T) {
 // TestPathAttemptsPrefersAnotherFamily pins the T3.3 "other address / IPv6" choice: a v6 address
 // is preferred over an unused v4 one, and the address of the current path goes last.
 func TestPathAttemptsPrefersAnotherFamily(t *testing.T) {
+	t.Parallel()
 	var sid [16]byte
 	sid[0] = 9
 	r := &Runtime{pathPairs: map[pathKey]boundPair{
@@ -141,6 +145,7 @@ func runtimeWithPair(clk carrier.Clock, sid [16]byte) (*Runtime, session.Pair) {
 // the carrier worked until the network went away, and an outage of seconds must not close the pair
 // for two minutes. A reset still does.
 func TestSilentPathDeathStartsNoBackoff(t *testing.T) {
+	t.Parallel()
 	clk := &fakeClock{now: time.Unix(1_800_000_000, 0)}
 	var sid [16]byte
 	r, pair := runtimeWithPair(clk, sid)

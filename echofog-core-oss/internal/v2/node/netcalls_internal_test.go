@@ -13,6 +13,7 @@ import (
 // Whom a node calls back after a change of the network (netcalls.go): contacts only, on a session of
 // its own identity, a bounded number, the latest first, and not for ever.
 func TestOnlyContactsOfTheOwnIdentityAreRemembered(t *testing.T) {
+	t.Parallel()
 	own, other := throwaway(t), throwaway(t)
 	clk := &fakeClock{now: time.Unix(1_800_000_000, 0)}
 	r := &Runtime{carrierClock: clk, identity: Identity{DeviceID: DeviceID(own.Device.ID())}}

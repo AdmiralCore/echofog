@@ -52,6 +52,7 @@ func waitPaths(t *testing.T, rt *node.Runtime, peer node.DeviceID, want []uint64
 // TestAddPathBindsSecondCarrierAndKeepsTheStandbyLimit pins wire.md Â§8.2â€“Â§8.3 at the runtime
 // level: another carrier to the same peer becomes a path, and at most two standby paths stay.
 func TestAddPathBindsSecondCarrierAndKeepsTheStandbyLimit(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, pathFeatures)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, pathFeatures)
@@ -94,6 +95,7 @@ func TestAddPathBindsSecondCarrierAndKeepsTheStandbyLimit(t *testing.T) {
 // a new carrier is bound to every live session and the old paths are abandoned (wire.md Â§8.2,
 // Â§8.3).
 func TestNetworkChangedOpensANewPathAndAbandonsTheOld(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	events := &captureEvents{}
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, events, pathFeatures)
@@ -139,6 +141,7 @@ func TestNetworkChangedOpensANewPathAndAbandonsTheOld(t *testing.T) {
 
 // TestAddPathRefusedUnderLowPower pins platforms.md Â§2: low_power keeps no standby paths.
 func TestAddPathRefusedUnderLowPower(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, pathFeatures)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(cfg *node.Config) {
@@ -174,6 +177,7 @@ func TestAddPathRefusedUnderLowPower(t *testing.T) {
 // yet a network change must move it to the new path (the new one is bound and made active, the
 // old one is abandoned), not lose the new path and keep the old one.
 func TestNetworkChangedLowPower(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	events := &captureEvents{}
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(cfg *node.Config) {
@@ -235,6 +239,7 @@ func TestNetworkChangedLowPower(t *testing.T) {
 // TestAddPathClosesSuppliedCarrierOnEarlyErrors pins resource ownership: when AddPath refuses
 // before handing the carrier to addPathTo, it still closes the carrier the caller gave it.
 func TestAddPathClosesSuppliedCarrierOnEarlyErrors(t *testing.T) {
+	t.Parallel()
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, pathFeatures)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

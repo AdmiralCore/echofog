@@ -454,6 +454,7 @@ func (a *App) LeaveGroup(ctx context.Context, id string) error {
 		b.forget(id)
 		a.dropRequests(id)
 		a.dropDrafts("g:" + id)
+		a.cancelOffersIn(id)
 		return cv.Log().Drop(c)
 	}
 	self := cv.Log().Self()
@@ -478,6 +479,7 @@ func (a *App) LeaveGroup(ctx context.Context, id string) error {
 	b.forget(id)
 	a.dropRequests(id)
 	a.dropDrafts("g:" + id)
+	a.cancelOffersIn(id)
 	return cv.Log().Drop(c)
 }
 
@@ -494,6 +496,7 @@ func (a *App) ForgetGroup(id string) error {
 	b.forget(id)
 	a.dropRequests(id)
 	a.dropDrafts("g:" + id)
+	a.cancelOffersIn(id)
 	return cv.Log().Drop(c)
 }
 

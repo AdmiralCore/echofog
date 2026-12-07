@@ -7,6 +7,7 @@ import (
 
 // F4: a relay that refuses REGISTER is retried with a growing pause, not every 3 s for ever.
 func TestRegisterBackoffGrowsAndCaps(t *testing.T) {
+	t.Parallel()
 	prev := time.Duration(0)
 	for fails := 0; fails < 12; fails++ {
 		d := registerBackoff(fails)

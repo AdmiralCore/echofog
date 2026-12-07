@@ -17,6 +17,7 @@ import (
 // (neutral form) that says what the connection does about it, belongs to its network, and is
 // forgotten when the network changes, as the freeze mark is (T3.12, T6.4d).
 func TestNarrowPathMarkTellsTheUserAndFollowsTheNetwork(t *testing.T) {
+	t.Parallel()
 	events := &captureEvents{}
 	a := newTestNodeWith(t, cards.Hidden, false, nil, events, nil)
 	a.rt.SetNetworkID("net-a")
@@ -55,6 +56,7 @@ func narrowEvent(c *captureEvents) (node.Event, bool) {
 // The silent-noise3 mark is about the UDP carrier, not about MTU: the message must not claim a
 // narrow path (architect's decision on M2).
 func TestNoise3SilentMessageIsAboutTheUDPCarrier(t *testing.T) {
+	t.Parallel()
 	events := &captureEvents{}
 	a := newTestNodeWith(t, cards.Hidden, false, nil, events, nil)
 	a.rt.SetNetworkID("net-a")
@@ -74,6 +76,7 @@ func TestNoise3SilentMessageIsAboutTheUDPCarrier(t *testing.T) {
 // T3: the node hands the narrow-path marks, the network and the MSS opener to the carrier of every
 // direct dial; with a proxy there is no MSS opener (a proxy opens its own sockets).
 func TestDirectDialCarriesTheNarrowPathState(t *testing.T) {
+	t.Parallel()
 	for _, proxy := range []bool{false, true} {
 		var mu sync.Mutex
 		var got []carrier.DialRequest

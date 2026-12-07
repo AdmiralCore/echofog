@@ -21,6 +21,7 @@ import (
 // F1 of the T11.7 acceptance: Stop ends the sessions of the runtime, it does not leave them draining for
 // the 15 s of a GOAWAY (wire.md §7.3) with their loops running: the peer sees the session end at once.
 func TestStopEndsTheSessionsOfTheRuntime(t *testing.T) {
+	t.Parallel()
 	for _, stopper := range []string{"dialer", "listener"} {
 		t.Run(stopper, func(t *testing.T) {
 			queue := newCarrierQueue()
@@ -66,6 +67,7 @@ func TestStopEndsTheSessionsOfTheRuntime(t *testing.T) {
 
 // A session that a path repair dialed after the first one failed (T3.13) is a live session too: Stop ends it.
 func TestStopEndsTheSessionDialedByARepair(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, pathFeatures)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, pathFeatures)

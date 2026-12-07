@@ -200,6 +200,7 @@ func (l *Log) answer(c Conv, have []*Have, asked authorRange) []*Sync {
 			unsound = true // not handed on; set aside below
 			return true
 		}
+		raw = l.Shareable(c, raw)
 		if total+len(raw) > syncAnswerBytes {
 			return false
 		}

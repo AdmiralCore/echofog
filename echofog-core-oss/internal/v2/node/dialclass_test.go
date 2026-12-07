@@ -13,6 +13,7 @@ import (
 // The journal names why an entry gave nothing, by class only. Each class the field asks for has a
 // representative error (V2-FIELD-1).
 func TestDialFailureClasses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		err  error
