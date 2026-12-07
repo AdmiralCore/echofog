@@ -12,6 +12,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -73,8 +74,9 @@ type relayedCall struct {
 	relay          *reachRelay
 	caller, callee *reachClient
 	calleeLine     *memcarrier.Pair
-	session        *mux.Session // the caller's session with the callee
-	linkSecret     []byte       // the secret of the callee's link the call was made by
+	session        *mux.Session  // the caller's session with the callee
+	linkSecret     []byte        // the secret of the callee's link the call was made by
+	card           *objects.Card // the card of that link
 
 	mu      sync.Mutex
 	arrived []time.Time
@@ -93,7 +95,7 @@ func newRelayedCall(t *testing.T, relayCfg, callerCfg, calleeCfg func(*node.Conf
 		t.Fatalf("the callee's link: %v", err)
 	}
 	card, secret := openLink(t, link)
-	w.linkSecret = secret
+	w.card, w.linkSecret = card, secret
 	_, sess, err := w.caller.rt.Session(ctx, w.callee.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true})
 	if err != nil {
 		t.Fatalf("dial the callee through the relay: %v", err)
