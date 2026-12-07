@@ -15,7 +15,7 @@ import (
 // Variables: a test compresses the time.
 var (
 	bgKeepaliveStart = 25 * time.Second
-	bgKeepaliveCap   = 120 * time.Second
+	bgKeepaliveCap   = 105 * time.Second // leaves 15 s to wait for the answer under bgDeadCap
 )
 
 // bgKeepalive is the adaptive interval of one session in the background.
@@ -66,6 +66,7 @@ func (s *Session) SetBackgroundKeepalive(on bool) {
 	s.bgOn = on
 	s.bgKA.reset()
 	for _, p := range s.paths {
+		p.bgAsked = 0
 		if on {
 			p.keepalive = s.bgKA.next()
 		} else {
@@ -159,5 +160,13 @@ func (s *Session) tellStandby(p *path) {
 // bgDeadCap is the longest a phone in the background takes to give up a path that fell silent.
 var bgDeadCap = 120 * time.Second
 
-// bgAnswerWait is how long the answer to a keepalive PING of the background is waited for.
-func bgAnswerWait(gap time.Duration) time.Duration { return gap }
+// bgAnswerWait is how long the answer to a keepalive PING of the background is waited for, after a silence of gap: the
+// path is given up two gaps after the last it was heard, and no later than bgDeadCap.
+func bgAnswerWait(gap time.Duration) time.Duration { return min(2*gap, bgDeadCap) - gap }
+
+// bgUnanswered (s.mu held) says whether the keepalive PING of the background on p has had no answer for too long.
+// Anything authenticated that came since counts as the answer.
+func (s *Session) bgUnanswered(p *path, now time.Time) bool {
+	return s.bgOn && p.bgAsked != 0 && p.lastRecv.Load() < p.bgAsked && !s.callOnDirectLocked(p, now) &&
+		now.Sub(time.Unix(0, p.bgAsked)) >= p.bgWait
+}
