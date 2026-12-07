@@ -12,8 +12,8 @@ func FuzzStartWithADamagedQueueRecord(f *testing.F) {
 	f.Add(noKeyOld)
 	f.Add([]byte{queueRecordVersionOpen, 1, 2})
 	f.Add([]byte{})
+	cfg, _, create := ownerWorld(f) // one store: a new one per input stalls the fuzzer
 	f.Fuzz(func(t *testing.T, raw []byte) {
-		cfg, _, create := ownerWorld(t)
 		if err := cfg.Store.Put(queueKey(create.Queue), raw); err != nil {
 			t.Skip()
 		}
