@@ -195,7 +195,10 @@ func (r *Runtime) registerChat() {
 		Store:  r.cfg.Store.Store(ChatNamespace),
 		Now:    r.clock.Now,
 		Events: r.cfg.ChatEvents,
-		Renews: r.cfg.ChatRenews,
+		Renews: r.cfg.ChatIsContact,
+
+		IsContact: r.cfg.ChatIsContact,
+		IsBlocked: r.cfg.ChatIsBlocked,
 	}
 	if r.cfg.ChatMail != nil {
 		cfg.Mail = r.cfg.ChatMail

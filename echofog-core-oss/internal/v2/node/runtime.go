@@ -108,8 +108,11 @@ type Config struct {
 	NoVolunteerAnchors bool
 	MailboxVia         func() [][32]byte
 	ChatContacts       func() [][32]byte
-	// ChatRenews is chat.ServiceConfig.Renews.
-	ChatRenews func(node [32]byte) bool
+	// ChatIsContact says whether an account is a contact that is not blocked (chat.ServiceConfig.IsContact and
+	// Renews).
+	ChatIsContact func(node [32]byte) bool
+	// ChatIsBlocked is chat.ServiceConfig.IsBlocked.
+	ChatIsBlocked func(node [32]byte) bool
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 	// MailboxTotalItems and MailboxTotalBytes are what an anchor (a server that holds mail) takes in
