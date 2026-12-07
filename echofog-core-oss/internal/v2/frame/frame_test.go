@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/netip"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -12,7 +13,7 @@ import (
 func TestSessionRegistryMaxima(t *testing.T) {
 	// registries.md §1, "Max payload" column.
 	want := map[uint64]int{
-		TypePadding: 16384, TypeHsHello: 64, TypeHsMsg: 16384, TypeHsRetry: 32, TypeReject: 512,
+		TypePadding: 16384, TypeHsHello: 64, TypeHsMsg: 16384, TypeHsRetry: 32, TypeReject: 16896,
 		TypePing: 8, TypePong: 8, TypeGoAway: 256, TypeClose: 210, TypeOpen: 24, TypeUnsupported: 24,
 		TypeObservedAddr: 19, TypeCardUpdate: 4096, TypePassGrant: 64, TypeDgramAttach: 32, TypePathBind: 56, TypePathBindOK: 8,
 		TypePathAbandon: 16, TypePunchOffer: 256, TypePunchSync: 8, TypeMuxStream: 16400,
@@ -262,7 +263,7 @@ func TestProtobufUnknownFieldsSkipped(t *testing.T) {
 	r := Reject{Reason: 4, RetryAfter: 9, Detail: "busy"}
 	rb := append(r.Append(nil), 0x48, 0x01) // field 9
 	gr, err := ParseReject(rb)
-	if err != nil || gr != r {
+	if err != nil || !reflect.DeepEqual(gr, r) {
 		t.Fatalf("%+v %v", gr, err)
 	}
 }

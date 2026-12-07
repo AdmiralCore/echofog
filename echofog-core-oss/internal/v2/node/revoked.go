@@ -1,8 +1,11 @@
 package node
 
 import (
+	"errors"
+
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
@@ -13,6 +16,33 @@ func (r *Runtime) revokedPeer(info *handshake.CardInfo) bool {
 		carried = c.Devices.Env.Seq
 	}
 	return r.cardBook.Revoked(info.NodeID, info.DeviceID, carried)
+}
+
+// revokedList is the list that removed the device of the peer, nil when it is not removed.
+func (r *Runtime) revokedList(info *handshake.CardInfo) []byte {
+	if !r.revokedPeer(info) {
+		return nil
+	}
+	dl := r.cardBook.DeviceList(info.NodeID)
+	if dl == nil {
+		return nil
+	}
+	return dl.Env.Raw
+}
+
+// takeRevocation takes the list a peer refused this device with: signed by this account, it goes into the card book like
+// any other list of it, and the book's rules say whether it counts.
+func (r *Runtime) takeRevocation(ended error) {
+	var rej *mux.RejectError
+	if !errors.As(ended, &rej) || len(rej.Devices) == 0 {
+		return
+	}
+	dl, err := objects.VerifyDeviceList(rej.Devices, r.clock.Now())
+	if err != nil || dl.NodeID != [32]byte(r.identity.NodeID) {
+		return
+	}
+	r.log.Info("node: a peer refused this device with a list of the account")
+	_ = r.cardBook.AddDeviceList(dl)
 }
 
 // dropRevoked ends the sessions with devices their account has removed.
