@@ -198,6 +198,9 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 			return
 		}
 		if ev.body.Action == MemberDefine {
+			if len(ev.body.Seen) == 0 {
+				return // see withHeld
+			}
 			seen := seenHashes(ev.body)
 			for i, id := range holders {
 				if lost := lostBy(held[i], state.roles[id]); lost != 0 {

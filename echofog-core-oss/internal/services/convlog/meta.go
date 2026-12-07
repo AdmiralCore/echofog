@@ -85,6 +85,8 @@ type Meta struct {
 	HeldLamport uint64 `json:"held_lamport,omitempty"`
 	// FutureDue is the time (unix ms) when the first event kept back for its date (ErrFuture) may count; 0 when none waits.
 	FutureDue int64 `json:"future_due,omitempty"`
+	// Waiting counts, by author, the operations that wait for their message (MaxWaitingPerAuthor).
+	Waiting map[string]uint32 `json:"waiting,omitempty"`
 	// ModDeleted is, by message and moderator, when this copy first applied the deletion (modEraseDelay).
 	ModDeleted map[string]int64 `json:"mod_deleted,omitempty"`
 	// Bare notes the tombstones whose replacement is not held (tombtrust.go): key author/kind/subject, the newest seq.

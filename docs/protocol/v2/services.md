@@ -1587,13 +1587,15 @@ not count. It cannot be placed back where the lost right was still held.
 **A role definition that takes rights** (a permission, or rank, which takes those that go by rank) from a
 role is a demotion of each of its holders that takes only the events that need a taken right: such an event
 of a holder that stands before the definition and is not in the causal past of `seen` does not count. Its
-`seen` holds, for each holder who used a taken right, the full hash of their last such event, at most 256;
-a holder beyond that loses what the definer had seen too. A definition that only adds cuts nothing.
+`seen` holds 32 zero bytes and then, for each holder who used a taken right, the full hash of their last such
+event, at most 256 in all; a holder beyond that loses what the definer had seen too. A definition with an
+empty `seen` (an older build's) or one that only adds cuts nothing.
 
 **Operations ahead of their message.** A deletion, an edit, a pin, a reaction, a vote, the closing of a
 poll or a thread name whose message is not held has no effect yet (a thread name in a direct chat too); when
 the message comes, the conversation is computed again and the operation is weighed with the rights of the
-message's channel. It waits as long as it is stored.
+message's channel. It waits as long as it is stored. A copy keeps at most 1000 waiting operations of one
+author in a conversation; one past that is not stored and is asked for again.
 
 **A moderator's deletion** hides the message at once. Its body stays stored for 24 hours from the moment
 the copy first applied the deletion and is then erased; if the deletion is cut off before that (the

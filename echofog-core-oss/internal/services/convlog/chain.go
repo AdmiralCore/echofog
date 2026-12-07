@@ -373,6 +373,12 @@ func (l *Log) withHeld(c Conv, bc string, b *MemberBody, body []byte) ([]byte, e
 	if !ok {
 		return body, nil
 	}
+	// A definition that takes rights names the zero hash first: only one that names something cuts (a build
+	// before this one named nothing, and what was done before its definitions stays).
+	if cur, ok := st.role(rules, b.Def.Id); !ok || lostBy(cur, next) == 0 {
+		return body, nil
+	}
+	b.Seen = [][]byte{make([]byte, hashLen)}
 	for _, id := range st.holders(b.Def.Id) {
 		lost := lostBy(st.roles[id], next)
 		if lost == 0 || len(b.Seen) >= maxDefineSeen {
@@ -392,9 +398,6 @@ func (l *Log) withHeld(c Conv, bc string, b *MemberBody, body []byte) ([]byte, e
 			h := hashOf(last)
 			b.Seen = append(b.Seen, h[:])
 		}
-	}
-	if len(b.Seen) == 0 {
-		return body, nil
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(b)
 }

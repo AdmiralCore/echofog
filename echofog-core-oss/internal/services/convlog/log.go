@@ -570,6 +570,13 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 		l.rightsAt(t.c, t.bc, authorID, e.Author, at).Member {
 		// it cannot be weighed without the channel of what it acts on: kept without effect, and the arrival of
 		// the target computes the conversation again
+		if mode == modeNew && t.meta.Waiting[author] >= MaxWaitingPerAuthor {
+			return fmt.Errorf("%w: operations waiting for their message", ErrQuota)
+		}
+		if t.meta.Waiting == nil {
+			t.meta.Waiting = map[string]uint32{}
+		}
+		t.meta.Waiting[author]++ // a rebuild counts them again, without those whose message came
 		t.put(parkKey(t.bc, hexRef(e.Target)), []byte(idHex))
 	} else if e.Kind == KindMember {
 		err = l.applyMember(t, e, at, raw, mode)
