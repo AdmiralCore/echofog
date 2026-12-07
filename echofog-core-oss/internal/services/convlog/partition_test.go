@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A group split in two for a while and joined again: whatever each half did, every copy must show the same
@@ -365,7 +366,6 @@ func TestPartitionBanAndRoleChange(t *testing.T) {
 // 6. An admin the owner removes in one half deletes another's message and removes a channel in the other:
 // neither counts, and the message is there for every copy, also for one that got the deletion first.
 func TestPartitionRemovedAdminDeletes(t *testing.T) {
-	t.Skip("open: a deletion erases the body at once, so a copy that got the deletion before the removal of its author cannot take it back")
 	for _, ahead := range []byte{'A', 'B'} {
 		t.Run("ahead="+string(ahead), func(t *testing.T) {
 			s := newSplit(t, "bob", "dora")
@@ -398,4 +398,58 @@ func TestPartitionTimeoutAndLeaving(t *testing.T) {
 	}, func(t *testing.T, _ byte, got string) {
 		wantIn(t, got, "members=", false, "bob=")
 	})
+}
+
+// textHeld reports whether the copy still keeps the body of the message id.
+func textHeld(t *testing.T, l *Log, c Conv, id EventID) bool {
+	t.Helper()
+	for _, raw := range l.Export(c, 1<<20) {
+		e, got, err := Decode(raw)
+		if err == nil && got == id {
+			return !Stripped(e)
+		}
+	}
+	t.Fatal("the event is not held")
+	return false
+}
+
+// What a moderator deletes is hidden at once and erased seven days after the copy took the deletion; what the
+// author deletes is erased at once.
+func TestAModeratorsDeletionErasesAfterSevenDays(t *testing.T) {
+	s := newSplit(t)
+	theirs := s.say("dora", "dora's words")
+	edited := s.do("dora", func(l *Log) ([]byte, EventID, error) { return l.AppendEdit(s.c, theirs, "dora's new words") })
+	own := s.say("carl", "carl's words")
+	l := s.logs["mod"]
+	now := time.Now()
+	l.SetClock(func() time.Time { return now })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, theirs) })
+	s.do("carl", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, own) })
+
+	hidden := func(when string) {
+		t.Helper()
+		for text := range texts(t, l, s.c) {
+			if strings.Contains(text, "words") {
+				t.Fatalf("%s: %q is shown", when, text)
+			}
+		}
+	}
+	hidden("at once")
+	if textHeld(t, l, s.c, own) {
+		t.Fatal("the author's own deletion did not erase at once")
+	}
+	if !textHeld(t, l, s.c, theirs) || !textHeld(t, l, s.c, edited) {
+		t.Fatal("a moderator's deletion erased at once")
+	}
+	now = now.Add(7*24*time.Hour - time.Minute)
+	hidden("before the term")
+	l.RebuildIfNeeded(s.c)
+	if !textHeld(t, l, s.c, theirs) {
+		t.Fatal("erased before seven days")
+	}
+	now = now.Add(2 * time.Minute)
+	hidden("after the term") // a read finds the term past
+	if textHeld(t, l, s.c, theirs) || textHeld(t, l, s.c, edited) {
+		t.Fatal("not erased after seven days")
+	}
 }
