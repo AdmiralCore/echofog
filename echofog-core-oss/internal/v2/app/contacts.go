@@ -33,6 +33,8 @@ type Contact struct {
 	Alias   string
 	Added   time.Time
 	Blocked bool
+	// Verified: the user compared the safety code with this contact.
+	Verified bool
 }
 
 type contactRec struct {
