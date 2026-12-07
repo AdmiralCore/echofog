@@ -99,6 +99,14 @@ type Share struct {
 	Authorize func(node [32]byte) bool
 }
 
+// Transient is a Source that holds its file open only while somebody fetches it: the server acquires it before
+// the first chunk of a stream and releases it when the stream ends or turns to another file.
+type Transient interface {
+	io.ReaderAt
+	Acquire() error
+	Release()
+}
+
 // Stats counts what the server did.
 type Stats struct {
 	ChunksSent atomic.Uint64
@@ -321,6 +329,13 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		}
 	}()
 	var scratch, buf []byte
+	var taken Transient // the source this stream holds open
+	var takenOf *shared
+	defer func() {
+		if taken != nil {
+			taken.Release()
+		}
+	}()
 	for {
 		f, err := s.readWithin(st, s.lim.IdleTimeout)
 		if err != nil {
@@ -347,6 +362,20 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 			if sh == nil {
 				s.refuse(st, w.FID)
 				return
+			}
+			if sh != takenOf {
+				if taken != nil {
+					taken.Release()
+					taken = nil
+				}
+				takenOf = sh
+				if t, ok := sh.Source.(Transient); ok {
+					if err := t.Acquire(); err != nil {
+						s.refuse(st, w.FID) // the file is gone or changed
+						return
+					}
+					taken = t
+				}
 			}
 			if buf == nil {
 				buf = make([]byte, ChunkSize)

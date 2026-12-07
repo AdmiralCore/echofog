@@ -137,8 +137,6 @@ type FileLimits struct {
 	// (no more than files.Server keeps shared): past it the oldest ends early.
 	MaxOutPerPeer int
 	MaxOutOffers  int
-	// SweepEvery is how often a running app ends the offers whose time is over.
-	SweepEvery time.Duration
 }
 
 // Defaults of FileLimits.
@@ -149,7 +147,6 @@ const (
 	defaultMaxTransfers = 4096
 	defaultOfferTTL     = 7 * 24 * time.Hour
 	defaultOutPerPeer   = 64
-	defaultSweepEvery   = time.Minute
 	maxVoiceClips       = 64
 	fetchRetryFirst     = 15 * time.Second
 	fetchRetryMax       = 5 * time.Minute
@@ -184,9 +181,6 @@ func (l FileLimits) fill() FileLimits {
 	}
 	if l.MaxOutOffers <= 0 || l.MaxOutOffers > files.DefaultFiles {
 		l.MaxOutOffers = files.DefaultFiles
-	}
-	if l.SweepEvery <= 0 {
-		l.SweepEvery = defaultSweepEvery
 	}
 	return l
 }
@@ -226,7 +220,7 @@ type xfer struct {
 	offer     files.Offer
 	members   map[[32]byte]struct{}
 	delivered map[[32]byte]struct{}
-	src       io.Closer // the open source of an outgoing file
+	src       io.Closer // the source of an outgoing file (fileSource)
 	entry     *voice.Entry
 
 	resume   bool // left unfinished by the last process: Start goes on with it (files_resume.go)
@@ -673,15 +667,16 @@ func (a *App) prepareAs(path, mime string, as *postedAs, recipients [][32]byte) 
 		name = as.name
 	}
 	sh, err := files.PrepareShare(f, st.Size(), name, mime, a.cfg.Self, recipients)
+	_ = f.Close() // hashed: the file is opened again only for a transfer
 	if err != nil {
-		_ = f.Close()
 		return files.Share{}, nil, fmt.Errorf("%w: %v", ErrBadFile, err)
 	}
 	if as != nil && hex.EncodeToString(sh.Offer.Root[:]) != as.root {
-		_ = f.Close()
 		return files.Share{}, nil, ErrForwardNotLocal
 	}
-	return sh, f, nil
+	src := a.sourceOf(path, sh)
+	sh.Source = src
+	return sh, src, nil
 }
 
 func (a *App) contactNode(peerHex string) ([32]byte, error) {
