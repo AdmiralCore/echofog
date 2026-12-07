@@ -128,7 +128,7 @@ it is as before. A link longer than 4096 bytes loses the second entry first, the
 
 **Newcomer.** For each entry it fetches the card (§10.4, "Reading"; the card must be of account `k`),
 takes its introduction as of a link it opens, and sends the join message of §2 to `k` as to the maker.
-An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) counts from `k` too.
+An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) of a link without approval counts from the maker only; of a link with approval from `k` too.
 
 **Admitter.** A join message that came through the admission queue is read as any other (§2), from a
 stranger too; the answer and the history go to the sender by the introduction its letter carried.
