@@ -40,6 +40,14 @@ func announces(c app.ConvChange, r newsRules) bool {
 }
 
 // rules are the news rules with a given alert and nobody blocked.
+// isNewMessage: the signal of a plain new message, alone or with its chat after it.
+func isNewMessage(e string) bool {
+	return e == newMessageEvent || strings.HasPrefix(e, strings.TrimSuffix(newMessageEvent, "}")+",") && !strings.Contains(e, `,"loud":true`)
+}
+
+// isAnyMessage: any signal of a new message, a mention too.
+func isAnyMessage(e string) bool { return strings.HasPrefix(e, `{"kind":"message.new",`) }
+
 func rules(alert func(convlog.Message) string) newsRules {
 	return newsRules{now: time.Now, alert: alert, blocked: func(string) bool { return false }}
 }
@@ -165,7 +173,7 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		defer cb.mu.Unlock()
 		signals := 0
 		for _, e := range cb.events {
-			if e == newMessageEvent {
+			if isNewMessage(e) {
 				signals++
 			}
 			if strings.Contains(e, "secret") {
@@ -199,7 +207,7 @@ func TestDeliveryOnARunningNode(t *testing.T) {
 		time.Sleep(300 * time.Millisecond) // the signal would follow its change at once
 		cb.mu.Lock()
 		defer cb.mu.Unlock()
-		if slices.Contains(cb.events, newMessageEvent) {
+		if slices.ContainsFunc(cb.events, isAnyMessage) {
 			t.Fatalf("my own message is announced: %v", cb.events)
 		}
 		if got := handled.Load(); got == 0 {

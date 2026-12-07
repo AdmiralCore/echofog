@@ -127,6 +127,8 @@ export function installShim(win, { unavailable, onRefused = () => {}, onCoreDown
     const ask = async (what) => JSON.parse(await bridge.host(what));
     win.__efandroid = {
       connection: () => ask('connection'),
+      // the system's page of this app, where a refused camera is allowed
+      openSettings: () => ask('app.settings'),
       setConnection: (on) => ask(on ? 'connection.ask' : 'connection.off'),
       // the phone's side of a call: the ring the user accepted, and where the sound goes. There is no request
       // that accepts a call or starts one: the user does that on the host's own buttons.

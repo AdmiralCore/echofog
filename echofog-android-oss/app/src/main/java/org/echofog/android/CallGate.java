@@ -18,6 +18,11 @@ final class CallGate {
     static final long ROOM_MS = 5_000;
 
     private static final String AUDIO_CAPTURE = "android.webkit.resource.AUDIO_CAPTURE";
+    private static final String VIDEO_CAPTURE = "android.webkit.resource.VIDEO_CAPTURE";
+    /** The page is told to put its camera out: the window went behind others, or the camera cannot be kept. */
+    static final String CAMERA_OFF = "{\"event\":\"call:camera_off\"}";
+    /** The user did not allow the camera: the page says so and offers the settings of the app. */
+    static final String CAMERA_DENIED = "{\"event\":\"call:camera_denied\"}";
     private static final String LINK = "\"event\":\"call:media_link\"";
 
     /** Why there is no call. */
@@ -53,6 +58,14 @@ final class CallGate {
     /** What the gate does on the phone. None of these may call back before it returns. */
     interface Phone {
         boolean windowVisible();
+
+        boolean cameraAllowed();
+
+        /** Asks the user for the camera (the system's question); cameraAnswered() follows. */
+        void askCamera();
+
+        /** The service of the call becomes a camera service too (on), or the microphone's alone again. Throws if refused. */
+        void cameraService(boolean on);
 
         boolean micAllowed();
 
@@ -115,6 +128,8 @@ final class CallGate {
     private Waiter inviting; // the invitation that waits for the answer
     private boolean invitationOut; // allowed by the user, and not answered by the core yet
     private Runnable hangWait;
+    private boolean cameraOn; // the page holds the camera, in this call
+    private Grant cameraWait; // the web view's question about the camera, while the system's question is shown
 
     CallGate(Phone phone, CoreState.Timer timer) {
         this.phone = phone;
@@ -143,6 +158,87 @@ final class CallGate {
                 grant.deny();
             }
         });
+    }
+
+    /**
+     * The web view asks for the camera. Only the app's own page gets it, alone (no other device with it), only
+     * while a call runs, and only from a window in front: Android cuts a camera in the background anyway, and the
+     * service of the call is a camera service from a visible window only.
+     */
+    synchronized void camera(String origin, String[] resources, Grant grant) {
+        boolean own = Assets.ORIGIN.equals(origin) || (Assets.ORIGIN + "/").equals(origin);
+        if (!own || resources == null || resources.length != 1 || !VIDEO_CAPTURE.equals(resources[0])
+                || state != State.ACTIVE || cameraWait != null) {
+            grant.deny();
+            return;
+        }
+        if (!phone.windowVisible()) {
+            phone.tellPage(CAMERA_OFF);
+            grant.deny();
+            return;
+        }
+        if (!phone.cameraAllowed()) {
+            cameraWait = grant;
+            phone.askCamera();
+            return;
+        }
+        openCamera(grant);
+    }
+
+    private void openCamera(Grant grant) {
+        try {
+            phone.cameraService(true);
+        } catch (RuntimeException e) {
+            grant.deny(); // the system refused a camera service: the call stays a voice call
+            return;
+        }
+        cameraOn = true;
+        grant.grant(new String[] {VIDEO_CAPTURE});
+    }
+
+    /** The system's answer about the camera. */
+    synchronized void cameraAnswered() {
+        Grant waiting = cameraWait;
+        cameraWait = null;
+        if (waiting == null) {
+            return;
+        }
+        if (state != State.ACTIVE || !phone.windowVisible()) {
+            waiting.deny();
+            return;
+        }
+        if (!phone.cameraAllowed()) {
+            phone.tellPage(CAMERA_DENIED);
+            waiting.deny();
+            return;
+        }
+        openCamera(waiting);
+    }
+
+    /** The service could not become a camera service: the page lets the camera go, the call stays. */
+    synchronized void cameraServiceFailed() {
+        if (cameraOn) {
+            cameraOn = false;
+            phone.tellPage(CAMERA_OFF);
+        }
+    }
+
+    /** The window went behind others: the camera goes out (Android takes it anyway), the call stays. */
+    synchronized void windowHidden() {
+        Grant waiting = cameraWait;
+        cameraWait = null;
+        if (waiting != null) {
+            waiting.deny();
+        }
+        if (cameraOn) {
+            cameraOn = false;
+            phone.tellPage(CAMERA_OFF);
+            try {
+                phone.cameraService(false);
+            } catch (RuntimeException e) {
+                // the service goes on as it was: it is the microphone's too
+            }
+        }
     }
 
     /** The user said yes outside the page: to one call, or (null) to the next one. */
@@ -431,6 +527,12 @@ final class CallGate {
     private void end(boolean leave, boolean drop) {
         State was = state;
         state = State.IDLE;
+        cameraOn = false;
+        Grant cam = cameraWait;
+        cameraWait = null;
+        if (cam != null) {
+            cam.deny();
+        }
         boundCall = null;
         Waiter invitation = inviting;
         inviting = null;

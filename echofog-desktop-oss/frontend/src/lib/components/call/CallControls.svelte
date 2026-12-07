@@ -7,6 +7,7 @@
     import Popover from '../ui/Popover.svelte';
     import Pills from '../ui/Pills.svelte';
     import { t } from '../../i18n/index.js';
+    import { offers } from '../../platform.js';
     import { App } from '../../api.js';
     import { protocolRunning } from './protocol.js';
     import { callErrorMessage } from '../../call-errors.js';
@@ -161,6 +162,7 @@
         </div>
     {/if}
 
+    {#if offers('screenShare')}
     <div class="split" bind:this={shareAnchor}>
         <button
             class="ctl {compact ? '' : 'lab'} {s.isScreenSharing ? 'ctl-on' : ''}"
@@ -177,6 +179,7 @@
             </button>
         {/if}
     </div>
+    {/if}
 
     <button class="ctl ctl-leave {compact ? '' : 'lab'}" title={$t('call.leave')} aria-label={$t('call.leave')} on:click={endCall}>
         <Icon name="hangup" size={18} />{#if !compact}<span class="lbl">{$t('call.leaveShort')}</span>{/if}

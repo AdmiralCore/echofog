@@ -358,6 +358,9 @@ func (r *Runtime) relayWide(raw []byte) []netip.Prefix {
 
 // markRelayDead notes that the relay that carried the session with peer lost its circuit.
 func (c *relayClient) markRelayDead(peer [32]byte) {
+	if c == nil {
+		return
+	}
 	r := c.r
 	c.mu.Lock()
 	dev, ok := c.lastRelay[peer]
