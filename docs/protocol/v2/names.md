@@ -19,6 +19,7 @@ Status: specification, no code. The service number 9 `names` ([registries.md](re
   records the primary signed and never signs a record itself. While the primary does not answer, registering and every other
   change **wait** (the app keeps the wish and tries again, and says so), and lookups and search go to the copy. A record lives 7
   days (§4), so after that long without the primary the copy has nothing to answer.
+  **Later (not built):** the copy pulls from the primary an append-only log of the signed records, numbered by `seq`.
 - **Rotation of the names key.** A list names the old and the new key; records are accepted under either; a later list drops
   the old one.
 
