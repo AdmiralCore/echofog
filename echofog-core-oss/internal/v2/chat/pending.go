@@ -172,8 +172,10 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	}
 	raw, err := s.cfg.Crypto.OpenEnvelope(s.cfg.Self.Node, envelope)
 	if err != nil {
-		s.dlIn(ctx, nil, nil, chatpb.StatusRefused, false) // not for us, or damaged
-		return nil, chatpb.StatusRefused, false, false
+		// not for us or damaged; anything else is our keys for now, and the letter is needed
+		transient = !errors.Is(err, chatcrypto.ErrOpen)
+		s.dlIn(ctx, nil, nil, chatpb.StatusRefused, transient)
+		return nil, chatpb.StatusRefused, transient, false
 	}
 	in, err := chatpb.ParseInner(raw)
 	if err != nil {

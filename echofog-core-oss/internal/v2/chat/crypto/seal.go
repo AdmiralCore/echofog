@@ -84,25 +84,26 @@ func sealAAD(to, eph, kemText []byte) []byte {
 }
 
 // OpenEnvelope opens an envelope addressed to the node ID self with the device's identity key and
-// one of its sealing KEM keys. Any failure is ErrOpen.
+// one of its sealing KEM keys. A failure is ErrOpen, unless the keys could not be read or written:
+// then it is that error, and the same envelope may open later.
 func (c *Crypto) OpenEnvelope(self [32]byte, env []byte) ([]byte, error) {
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
 		return nil, errClosed
 	}
-	kems, err := c.sealOpeners(c.cfg.Now())
+	kems, keysErr := c.sealOpeners(c.cfg.Now())
 	c.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
 	var inner []byte
-	err = c.ikSecret.Use(func(sk []byte) error {
+	err := c.ikSecret.Use(func(sk []byte) error {
 		var err error
 		inner, err = openWith(sk, c.ikPub, self, kems, env)
 		return err
 	})
 	if err != nil {
+		if keysErr != nil {
+			return nil, keysErr
+		}
 		return nil, ErrOpen
 	}
 	return inner, nil

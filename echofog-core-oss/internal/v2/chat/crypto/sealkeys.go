@@ -22,8 +22,9 @@ type sealKey struct {
 }
 
 // sealKeys returns the keys that open envelopes now, the current one last: it makes the first, takes
-// a new one when the current is SealKEMRotation old and drops those retired SealKEMKept ago. The
-// caller holds c.mu.
+// a new one when the current is SealKEMRotation old and drops those retired SealKEMKept ago. When a
+// change cannot be written the keys kept so far come back with the error: they still open, and the
+// new one, which a restart would lose, is not used. The caller holds c.mu.
 func (c *Crypto) sealKeys(now time.Time) ([]sealKey, error) {
 	var all []sealKey
 	raw, err := c.keysKV.Get([]byte(sealKeysKey))
@@ -42,23 +43,24 @@ func (c *Crypto) sealKeys(now time.Time) ([]sealKey, error) {
 		}
 	}
 	changed := len(kept) != len(all)
-	if n := len(kept); n == 0 || kept[n-1].Retired != 0 || now.Sub(time.Unix(kept[n-1].Made, 0)) >= SealKEMRotation {
+	n := len(kept)
+	if n == 0 || kept[n-1].Retired != 0 || now.Sub(time.Unix(kept[n-1].Made, 0)) >= SealKEMRotation {
 		if n > 0 && kept[n-1].Retired == 0 {
 			kept[n-1].Retired = now.Unix()
 		}
 		seed := make([]byte, mlkem.SeedSize)
 		if _, err := io.ReadFull(rand.Reader, seed); err != nil {
-			return nil, err
+			return kept[:n], err
 		}
 		kept, changed = append(kept, sealKey{Seed: seed, Made: now.Unix()}), true
 	}
 	if changed {
 		raw, err := json.Marshal(kept)
 		if err != nil {
-			return nil, err
+			return kept[:n], err
 		}
 		if err := c.keysKV.Put([]byte(sealKeysKey), raw); err != nil {
-			return nil, err
+			return kept[:n], err
 		}
 	}
 	return kept, nil
@@ -77,12 +79,10 @@ func (c *Crypto) sealPublic(now time.Time) ([]byte, error) {
 	return dk.EncapsulationKey().Bytes(), nil
 }
 
-// sealOpeners are the keys an envelope is tried with, the current one first. The caller holds c.mu.
+// sealOpeners are the keys an envelope is tried with, the current one first; with an error, those
+// that could still be had. The caller holds c.mu.
 func (c *Crypto) sealOpeners(now time.Time) ([]*mlkem.DecapsulationKey768, error) {
-	all, err := c.sealKeys(now)
-	if err != nil {
-		return nil, err
-	}
+	all, kept := c.sealKeys(now)
 	out := make([]*mlkem.DecapsulationKey768, 0, len(all))
 	for i := len(all) - 1; i >= 0; i-- {
 		dk, err := mlkem.NewDecapsulationKey768(all[i].Seed)
@@ -91,5 +91,5 @@ func (c *Crypto) sealOpeners(now time.Time) ([]*mlkem.DecapsulationKey768, error
 		}
 		out = append(out, dk)
 	}
-	return out, nil
+	return out, kept
 }
