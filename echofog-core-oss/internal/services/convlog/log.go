@@ -1706,6 +1706,7 @@ func (l *Log) Export(c Conv, maxBytes int) [][]byte {
 	size := 0
 	seen := map[string]bool{}
 	add := func(raw []byte) bool {
+		raw = l.shareable(bc, raw)
 		if size+len(raw) > maxBytes {
 			return false
 		}

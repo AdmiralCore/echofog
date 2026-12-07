@@ -2,13 +2,16 @@ package convlog
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 )
 
 // A deletion by the author erases the body at once. A deletion of another's message (by a moderator) hides it at
-// once and erases it only eraseAfter after this copy first took the deletion: if it turns out that the one who
-// deleted had no right to (a removal that came late, after a split of the network), the rebuild shows the message
-// again. A local rule of storage: nothing of it travels.
+// once and erases it eraseAfter after the date of the deletion (one dated ahead counts from when this copy took it):
+// if it turns out that the one who deleted had no right to (a removal that came late, after a split of the
+// network), the rebuild shows the message again. A hidden body is handed to nobody (shareable).
 const eraseAfter = 7 * 24 * time.Hour
 
 // holdKey keeps, per deleted message and moderator, until when the body stays (unix ms). It outlives rebuilds.
@@ -27,7 +30,7 @@ func (t *txn) erasable(target string, v *View) bool {
 			continue
 		}
 		k := holdKey(t.bc, target, by)
-		until := now + eraseAfter.Milliseconds()
+		until := min(r.TS, now) + eraseAfter.Milliseconds()
 		if raw, err := t.l.st.Get(k); err == nil && len(raw) == 8 {
 			until = int64(binary.BigEndian.Uint64(raw))
 		} else {
@@ -45,6 +48,42 @@ func (t *txn) erasable(target string, v *View) bool {
 		t.l.eraseAt.Store(t.bc, due)
 	}
 	return false
+}
+
+// shareable is what a stored event is handed on as: a message or an edit of a deleted message goes without its
+// body, also while this copy still keeps it. Call with l.mu held.
+func (l *Log) shareable(bc string, raw []byte) []byte {
+	var e Event
+	if proto.Unmarshal(raw, &e) != nil || (e.Kind != KindMsg && e.Kind != KindEdit) || Stripped(&e) {
+		return raw
+	}
+	target := idOf(&e).String()
+	if e.Kind == KindEdit {
+		target = hexRef(e.Target)
+	}
+	k := viewKey(bc, target)
+	if !l.st.Exists(k) {
+		return raw
+	}
+	var v View
+	if b, err := l.st.Get(k); err != nil || json.Unmarshal(b, &v) != nil {
+		return raw
+	}
+	if del, _ := v.deleted(); !del {
+		return raw
+	}
+	out, err := Encode(Strip(&e))
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+// Shareable is shareable for an event that is passed on as it came.
+func (l *Log) Shareable(c Conv, raw []byte) []byte {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.shareable(l.bc(c.ID), raw)
 }
 
 // eraseDue erases the bodies whose term is past (a read, an event or a sync finds them).

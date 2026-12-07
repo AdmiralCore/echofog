@@ -205,6 +205,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		size = 0
 	}
 	add := func(raw []byte) bool {
+		raw = l.Shareable(c, raw)
 		if total+len(raw) > syncAnswerBytes {
 			return false
 		}
