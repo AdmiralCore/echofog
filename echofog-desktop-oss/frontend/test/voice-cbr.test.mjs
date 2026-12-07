@@ -15,7 +15,10 @@ const audio = (mid, fmtp) => `m=audio 9 UDP/TLS/RTP/SAVPF 111 118 0\r\na=mid:${m
   + (fmtp ? `a=fmtp:111 ${fmtp}\r\n` : '')
   + 'a=rtpmap:118 opus/48000\r\na=rtpmap:0 PCMU/8000';
 const video = (mid) => `m=video 9 UDP/TLS/RTP/SAVPF 102\r\na=mid:${mid}\r\na=rtpmap:102 H264/90000`;
-const offerWith = (micFmtp) => ['v=0\r\ns=-', audio(0, micFmtp), video(1), video(2), audio(3, 'minptime=10;useinbandfec=1')].join('\r\n') + '\r\n';
+// the whisper's own voice line comes after the 4 local lines and the received ones (WHISPER_TX in call.service.js)
+const WHISPER_LINE = 29;
+const between = Array.from({ length: WHISPER_LINE - 4 }, (_, i) => video(4 + i));
+const offerWith = (micFmtp) => ['v=0\r\ns=-', audio(0, micFmtp), video(1), video(2), audio(3, 'minptime=10;useinbandfec=1'), ...between, audio(WHISPER_LINE, micFmtp)].join('\r\n') + '\r\n';
 const offer = offerWith('minptime=10;useinbandfec=1;cbr=0');
 
 const given = [];
@@ -55,8 +58,14 @@ const sections = (sdp) => sdp.split(/\r\n(?=m=)/).slice(1);
 const fmtp = (section, pt) => Object.fromEntries((new RegExp(`a=fmtp:${pt} ([^\\r\\n]*)`).exec(section)?.[1] ?? '').split(';').filter(Boolean).map((p) => p.split('=')));
 const constant = { cbr: '1', usedtx: '0', maxaveragebitrate: '24000' };
 
+// both voice lines: the microphone and the whisper's branch of it
 function micIsConstant(sdp, where) {
-  const mic = sections(sdp)[0];
+  lineIsConstant(sdp, 0, where);
+  lineIsConstant(sdp, WHISPER_LINE, `${where}, whisper line`);
+}
+
+function lineIsConstant(sdp, line, where) {
+  const mic = sections(sdp)[line];
   for (const pt of [111, 118]) {
     const got = fmtp(mic, pt);
     for (const [k, v] of Object.entries(constant)) assert.equal(got[k], v, `${where}: ${k} of payload type ${pt}`);
@@ -68,7 +77,7 @@ function micIsConstant(sdp, where) {
 
 test('the microphone line asks for a constant bitrate and no DTX, other lines are left alone', () => {
   const out = opusVoice(offer, [0], false);
-  micIsConstant(out, 'opusVoice');
+  lineIsConstant(out, 0, 'opusVoice');
   assert.deepEqual(sections(out).slice(1), sections(offer).slice(1));
   assert.equal(out.endsWith('\r\n'), true);
   // a line with no parameters yet gets them
@@ -109,6 +118,7 @@ test('with saving traffic on, the call keeps the offer of the microphone', async
   given.length = 0;
   assert.equal(await callService.joinCall('c2', 'k'), true);
   assert.equal(sections(given.at(-1))[0], sections(offer)[0]);
+  assert.equal(sections(given.at(-1))[WHISPER_LINE], sections(offer)[WHISPER_LINE]);
   await callService.leaveCall();
   voiceSaveTraffic.set(false);
 });
