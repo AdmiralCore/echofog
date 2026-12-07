@@ -34,6 +34,9 @@ base64.
 | `c` | cards of the contact's devices, at most 8 |
 | `p` | passes the contact gave, at most 8: `d` device ID, `s` secret (16 bytes), `t` end (unix seconds), `h` others hold it too |
 
+In the outbox the records have room of their own, and copies of what came in take the room of catch-up: neither shuts
+out a copy of what was written on this device.
+
 A record that does not fit goes without `l` (when `i` is there), then with fewer cards.
 
 - **Sent** for the contacts the user keeps, never for strangers or blocked accounts: all of them to a device that has just
@@ -45,10 +48,12 @@ A record that does not fit goes without `l` (when `i` is there), then with fewer
 - **Removal:** a removed device is sent nothing more and keeps what it had. The contact refuses it by its identity
   (`device-revoked`), not by the pass.
 
-## Copy of an outgoing message
+## Copy of a message of a direct chat
 
 `metadata = "fogself1:" ‖ hex(node ID of the contact) [‖ "|" ‖ base64(the contact's devices/2)]`, `conv_event` = the event of the direct chat exactly as it was sent to
-the contact (message, edit, delete, reaction). The receiving device takes it into its log of the chat of the account with that
+the contact (message, edit, delete, reaction). A contact writes to one device of the account, so the device that takes an
+event from a contact sends it to the others the same way (not a message request, nothing of a blocked account); what came
+as a copy is not sent on, and the log shows an event once however many ways it came. The receiving device takes it into its log of the chat of the account with that
 contact; the log checks the signature and the chat id, so a copy can bring nothing the chat could not. Groups are not copied.
 Term: 24 hours.
 

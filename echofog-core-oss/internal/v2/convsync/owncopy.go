@@ -29,7 +29,9 @@ type Own interface {
 }
 
 // copyOwn sends an event of a direct chat to the other devices.
-func (e *Engine) copyOwn(c convlog.Conv, raw []byte) {
+func (e *Engine) copyOwn(c convlog.Conv, raw []byte) { e.copyBy(e.cfg.Own.SendOwn, c, raw) }
+
+func (e *Engine) copyBy(send func(*chatpb.PersonalMessageProto, time.Duration) int, c convlog.Conv, raw []byte) {
 	e.mu.Lock()
 	pub, ok := e.byID[c.Peer]
 	e.mu.Unlock()
@@ -37,7 +39,7 @@ func (e *Engine) copyOwn(c convlog.Conv, raw []byte) {
 		return
 	}
 	node := NodeOf(pub)
-	e.cfg.Own.SendOwn(&chatpb.PersonalMessageProto{ConvEvent: raw, Metadata: OwnCopyPrefix + hex.EncodeToString(node[:])}, OwnCopyLife)
+	send(&chatpb.PersonalMessageProto{ConvEvent: raw, Metadata: OwnCopyPrefix + hex.EncodeToString(node[:])}, OwnCopyLife)
 }
 
 // TakeOwn takes a copy another device of this account sent (chat/2 has checked that the device is in the signed list of
@@ -69,4 +71,26 @@ func (e *Engine) TakeOwn(ctx context.Context, pm *chatpb.PersonalMessageProto) (
 		return true, err
 	}
 	return true, nil
+}
+
+// CopyIncoming passes an event a contact sent in the direct chat to the other devices of the account: the contact writes
+// to one of them. What is not of that chat is left alone.
+func (e *Engine) CopyIncoming(ctx context.Context, from [32]byte, raw []byte) {
+	if e.cfg.Own == nil || len(raw) == 0 {
+		return
+	}
+	pub, ok := e.pubOf(ctx, from)
+	if !ok || pub == e.cfg.Pub {
+		return
+	}
+	c := e.DM(pub)
+	if cid, ok := convlog.PeekConv(raw); ok && cid == c.ID {
+		send := e.cfg.Own.SendOwn
+		if low, ok := e.cfg.Own.(interface {
+			SendOwnLow(*chatpb.PersonalMessageProto, time.Duration) int
+		}); ok {
+			send = low.SendOwnLow
+		}
+		e.copyBy(send, c, raw)
+	}
 }

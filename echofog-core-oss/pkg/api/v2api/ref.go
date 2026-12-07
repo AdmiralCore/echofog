@@ -73,6 +73,14 @@ func (l LazyChat) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) in
 }
 
 // SendOwnTo writes to one other device of this account; false when the chat is not running.
+// SendOwnLow implements the optional part of convsync.Own for copies of what came in.
+func (l LazyChat) SendOwnLow(m *chatpb.PersonalMessageProto, life time.Duration) int {
+	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
+		return rt.Chat().SendOwnLow(m, life)
+	}
+	return 0
+}
+
 func (l LazyChat) SendOwnTo(dev [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) bool {
 	rt := l.Ref.Get()
 	return rt != nil && rt.Chat() != nil && rt.Chat().SendOwnTo(dev, m, life)

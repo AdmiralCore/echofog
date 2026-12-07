@@ -879,6 +879,7 @@ func (d *KnownDir) OfferKeys(account [32]byte, in *chatpb.Intro) error {
 // anything is kept, then the keys go the way of a bundle (keep). An intro with older anchors than the
 // ones kept changes nothing and is no fault: letters overtake each other. ErrBadIntro is final, any
 // other error is the store.
+// The signed list and the keys of a device are taken even when the addresses are older than the kept ones.
 func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 	return d.offer(account, in, true)
 }

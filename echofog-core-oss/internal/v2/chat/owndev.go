@@ -29,6 +29,16 @@ type OwnPeers interface {
 	Lost(device [32]byte)
 }
 
+// ContactWirePrefix starts the wire that carries what a device knows of a contact (sync.md, "contacts"). Such records
+// have room of their own in the outbox.
+const ContactWirePrefix = "fogd1contact|"
+
+// SendOwnLow is SendOwn for what another device can also get by itself (a copy of what came in): it takes the room of
+// catch-up, so it never shuts out a copy of what was written here.
+func (s *Service) SendOwnLow(m *chatpb.PersonalMessageProto, life time.Duration) int {
+	return s.sendOwn(m, life, func(it *item) { it.Low = true })
+}
+
 // noCardPause is how long an item for a device without a card rests; a card ends the rest at once.
 const noCardPause = time.Hour
 
@@ -131,6 +141,10 @@ func pickPrekeysFor(res *dht.Resolved, only []byte) *objects.Prekeys {
 // SendOwn queues m for the other devices of this account, each for itself, and says how many. m must be a wire (it
 // carries metadata): it is no letter of a person. life is how long it is tried; what is not delivered by then is let go.
 func (s *Service) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) int {
+	return s.sendOwn(m, life)
+}
+
+func (s *Service) sendOwn(m *chatpb.PersonalMessageProto, life time.Duration, mark ...func(*item)) int {
 	if m == nil || m.GetMetadata() == "" || life <= 0 {
 		return 0
 	}
@@ -139,8 +153,10 @@ func (s *Service) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) in
 	}
 	n := 0
 	for _, dev := range s.otherDevices() {
-		if _, err := s.putTo(s.cfg.Self.Node, dev, life, m, false, false, false); err == nil {
+		if _, err := s.putTo(s.cfg.Self.Node, dev, life, m, false, false, false, mark...); err == nil {
 			n++
+		} else {
+			Journal(s.cfg.Log, "out", "state", "not-queued", "kind", "wire", "reason", "own-copy", "err", err)
 		}
 	}
 	return n

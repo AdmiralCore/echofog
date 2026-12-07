@@ -52,7 +52,7 @@ func (it *item) size() int { return len(it.Plain) + len(it.Env) + itemOverhead }
 
 // bulk reports whether the item is catch-up of a space (an event, a comparison, a page of history): it is not the
 // letter of a person, and does not take the room such a letter needs.
-func (it *item) bulk() bool { return it.Space || it.Sync }
+func (it *item) bulk() bool { return it.Space || it.Sync || it.Low }
 
 // paced marks the DELIVER of the item with its class: all are counted in the pace of a session, and those that wait
 // are served in the order call, letter of a person, service, catch-up.
@@ -60,7 +60,7 @@ func (it *item) paced(ctx context.Context) context.Context {
 	switch {
 	case it.Call || it.Urgent:
 		return urgent(ctx)
-	case it.bulk():
+	case it.bulk() || it.Dir:
 		return withClass(ctx, classBulk)
 	case it.Control || it.Receipt || it.Recovery:
 		return withClass(ctx, classService)
@@ -71,7 +71,11 @@ func (it *item) paced(ctx context.Context) context.Context {
 // addLocked starts counting an active item. s.mu is held.
 func (s *Service) addLocked(it *item) {
 	s.count++
-	s.perPeer[it.To]++
+	if it.Dir {
+		s.dirN++
+	} else {
+		s.perPeer[it.To]++
+	}
 	if it.Receipt {
 		s.receipts[it.To]++
 		s.receiptN++
@@ -91,7 +95,9 @@ func (s *Service) dropLocked(it *item) {
 		return // not counted
 	}
 	s.count--
-	if s.perPeer[it.To]--; s.perPeer[it.To] <= 0 {
+	if it.Dir {
+		s.dirN--
+	} else if s.perPeer[it.To]--; s.perPeer[it.To] <= 0 {
 		delete(s.perPeer, it.To)
 	}
 	if it.Receipt {
@@ -136,7 +142,9 @@ func (s *Service) removeLocked(it *item) {
 func (s *Service) admitLocked(it *item) bool {
 	switch {
 	case s.count >= s.cfg.maxOutbox(),
-		s.perPeer[it.To] >= s.cfg.maxPerPeer(),
+		!it.Dir && s.perPeer[it.To] >= s.cfg.maxPerPeer(),
+		// records of contacts: a quarter of what an account may have, beside it; what does not fit is offered again
+		it.Dir && s.dirN >= max(1, s.cfg.maxPerPeer()/4),
 		s.bytes+it.size() > s.cfg.maxBytes():
 		return false
 	case it.Receipt && (s.receipts[it.To] >= MaxReceiptsPerPeer || s.receiptN >= s.cfg.maxOutbox()/2):
@@ -173,7 +181,9 @@ func (s *Service) Recount() Stats {
 			return
 		}
 		st.Outbox++
-		st.PerPeer[it.To]++
+		if !it.Dir {
+			st.PerPeer[it.To]++
+		}
 		st.Bytes += it.size()
 	})
 	_ = s.scan(seenIndexPrefix, func(store.Entry) { st.Seen++ })

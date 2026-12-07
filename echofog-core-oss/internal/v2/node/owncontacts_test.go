@@ -123,4 +123,17 @@ func TestAContactLearnsOfARemovalFromTheMainDevice(t *testing.T) {
 	if !node.DeviceRevokedAtForTest(k.rt, own, b.device.ID()) {
 		t.Fatal("the contact does not know the device is removed")
 	}
+	// the removed device writes: it learns where it stands, and the contact takes nothing of it
+	_, _ = b.rt.Chat().Send(context.Background(), account, &chatpb.PersonalMessageProto{Text: "from the removed one"})
+	pumpAll(t, "the removed device knowing it", b.rt.Revoked, b, k)
+	for range 20 {
+		b.rt.RetryChat(nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_ = node.MailboxReceiverTick(k.rt, ctx)
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+	}
+	if k.got("from the removed one") {
+		t.Fatal("the contact took a letter of a removed device")
+	}
 }
