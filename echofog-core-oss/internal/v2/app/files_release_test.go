@@ -74,7 +74,7 @@ func TestDeletingOrBlockingAContactTakesItsOffersBack(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantReleased(t, a, 1)
-			if got := a.state(gone.ID); got.State != app.FileCancelled {
+			if got := a.state(gone.ID); got.State != app.FileFailed || got.Error != app.FileErrShare {
 				t.Fatalf("the offer to the contact that is gone: %+v", got)
 			}
 			if got := a.state(kept.ID); got.State != app.FileOffered {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/files"
 )
@@ -23,7 +24,8 @@ func (a *App) resumeFiles() {
 	a.load()
 	out := a.interruptedLocked(DirOut)
 	root := a.ctx()
-	s.wg.Add(1)
+	s.wg.Add(2)
+	go a.sweepWhile(root, a.limits().SweepEvery)
 	go func() {
 		defer s.wg.Done()
 		a.resumeDownloads(root)
@@ -32,6 +34,22 @@ func (a *App) resumeFiles() {
 			a.shareAgain(root, x)
 		}
 	}()
+}
+
+// sweepWhile ends the offers whose time is over while the app runs, so that their sources do not wait for
+// somebody to look at the transfers.
+func (a *App) sweepWhile(root context.Context, every time.Duration) {
+	defer a.fx.wg.Done()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-root.Done():
+			return
+		case <-t.C:
+			a.sweep()
+		}
+	}
 }
 
 // interruptedLocked lists the transfers of one direction that wait to go on, oldest first.

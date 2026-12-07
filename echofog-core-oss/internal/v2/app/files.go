@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -147,6 +148,8 @@ const (
 	defaultMaxPerSender = 32
 	defaultMaxTransfers = 4096
 	defaultOfferTTL     = 7 * 24 * time.Hour
+	defaultOutPerPeer   = 64
+	defaultSweepEvery   = time.Minute
 	maxVoiceClips       = 64
 	fetchRetryFirst     = 15 * time.Second
 	fetchRetryMax       = 5 * time.Minute
@@ -175,6 +178,15 @@ func (l FileLimits) fill() FileLimits {
 	}
 	if l.GroupOfferTTL <= 0 {
 		l.GroupOfferTTL = l.OfferTTL
+	}
+	if l.MaxOutPerPeer <= 0 {
+		l.MaxOutPerPeer = defaultOutPerPeer
+	}
+	if l.MaxOutOffers <= 0 || l.MaxOutOffers > files.DefaultFiles {
+		l.MaxOutOffers = files.DefaultFiles
+	}
+	if l.SweepEvery <= 0 {
+		l.SweepEvery = defaultSweepEvery
 	}
 	return l
 }
@@ -453,6 +465,79 @@ func (a *App) sweepLocked() (changed []Transfer, drop []*xfer) {
 	return
 }
 
+// makeOfferRoomLocked ends the oldest waiting offers until one more fits: next to the others for the same
+// contact or group, and among all. It returns what changed and the shares to drop, as sweepLocked does.
+func (a *App) makeOfferRoomLocked(next *xfer) (changed []Transfer, drop []*xfer) {
+	lim := a.limits()
+	var all, same []*xfer
+	for _, x := range a.fx.m {
+		if x.rec.Dir == DirOut && x.rec.State == FileOffered {
+			all = append(all, x)
+		}
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].rec.Created != all[j].rec.Created {
+			return all[i].rec.Created < all[j].rec.Created
+		}
+		return all[i].rec.ID < all[j].rec.ID
+	})
+	for _, x := range all {
+		if x.rec.Peer == next.rec.Peer && x.rec.Group == next.rec.Group {
+			same = append(same, x)
+		}
+	}
+	end := func(x *xfer, why string) {
+		x.rec.State, x.rec.Error = FileFailed, FileErrExpired
+		a.save(x)
+		changed = append(changed, snap(x))
+		drop = append(drop, x)
+		slog.Info("files: a waiting offer ended early", "reason", why)
+	}
+	for len(same) >= lim.MaxOutPerPeer {
+		end(same[0], "too many offers to one recipient")
+		same = same[1:]
+	}
+	n := len(all) - len(drop)
+	for _, x := range all {
+		if n < lim.MaxOutOffers {
+			break
+		}
+		if x.rec.State == FileOffered {
+			end(x, "too many offers")
+			n--
+		}
+	}
+	return
+}
+
+// cancelOutgoing ends the waiting offers that match: the chat they were made in is gone, and so is the right
+// to fetch them. They read like an offer that cannot be served again after a restart.
+func (a *App) cancelOutgoing(match func(peer, group string) bool) {
+	a.fx.mu.Lock()
+	a.load()
+	var changed []Transfer
+	var drop []*xfer
+	for _, x := range a.fx.m {
+		if x.rec.Dir == DirOut && !final(x.rec.State) && match(x.rec.Peer, x.rec.Group) {
+			x.rec.State, x.rec.Error = FileFailed, FileErrShare
+			a.save(x)
+			changed = append(changed, snap(x))
+			drop = append(drop, x)
+		}
+	}
+	a.fx.mu.Unlock()
+	a.release(drop...)
+	a.emit(changed...)
+}
+
+func (a *App) cancelOffersTo(node string) {
+	a.cancelOutgoing(func(peer, group string) bool { return group == "" && strings.EqualFold(peer, node) })
+}
+
+func (a *App) cancelOffersIn(id string) {
+	a.cancelOutgoing(func(_, group string) bool { return strings.EqualFold(group, id) })
+}
+
 // release stops sharing and closes the source of outgoing transfers.
 func (a *App) release(drop ...*xfer) {
 	for _, x := range drop {
@@ -544,9 +629,12 @@ func (a *App) publish(ctx context.Context, sh files.Share, src io.Closer, path, 
 		}
 		return Transfer{}, err
 	}
+	ended, drop := a.makeOfferRoomLocked(x)
 	a.fx.m[x.rec.ID] = x
 	a.save(x)
 	a.fx.mu.Unlock()
+	a.release(drop...) // before the new share: the holder has its own bound
+	a.emit(ended...)
 	if err := a.cfg.Files.Add(sh); err != nil {
 		return fail(err)
 	}
