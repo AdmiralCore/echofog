@@ -235,7 +235,7 @@ The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
 ```
 message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; bool hides_presence = 4; }
 enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
-message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
+message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; bytes answered_by = 4; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
 message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
 ```
@@ -263,6 +263,12 @@ message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 **Ringing.** A called device rings for one call of an account at a time (a newer invitation of the same
 account turns the older ringing one into a missed call) and for 60 s at most: after that the call is missed
 and cannot be answered, whether or not a `CANCEL` arrived.
+
+**Several devices.** A call signal goes to every device of the account's device list, each with its own copy, under one
+`call_id`. The caller goes on with the device whose `ACCEPT` or `DECLINE` arrives first (the device that sent the
+envelope), and sends the account a `CANCEL` whose `answered_by` is that device's ID (32 bytes; allowed in a `CANCEL`
+only). The device named ignores it; any other stops ringing, or leaves the call if it answered too late, and does not
+count the call as missed. The devices also tell each other directly (sync.md, `call` and `ring`).
 
 ### 4.4 Rules
 

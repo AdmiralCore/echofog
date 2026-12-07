@@ -640,6 +640,14 @@ func (a *App) SubmitCallAnswer(sdpAnswer string) error {
 }
 
 // LeaveRoom exits the call room and releases media loopback resources.
+func (a *App) DeclineCall(callID string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return nil
+	}
+	return nodeAPI.DeclineCall(callID)
+}
+
 func (a *App) LeaveRoom() error {
 	a.StopNativeScreen()
 	nodeAPI := a.getAPI()

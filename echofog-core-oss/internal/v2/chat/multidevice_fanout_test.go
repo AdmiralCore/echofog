@@ -363,3 +363,17 @@ func TestTheDirectoryAnswersWithTheKeysOfEveryDevice(t *testing.T) {
 		})
 	}
 }
+
+// An invitation of a call reaches every device of the account, not the first listed one alone.
+func TestACallSignalReachesEveryDeviceOfTheAccount(t *testing.T) {
+	w, a, b1, b2, m, _ := twoDeviceWorld(t)
+	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
+	if _, err := a.svc.SendCall(b1.self.Node, invite("call_both")); err != nil {
+		t.Fatal(err)
+	}
+	w.later(a, 0)
+	w.later(a, 0)
+	if len(m.at(1)) == 0 || len(m.at(2)) == 0 {
+		t.Fatalf("queues hold %d and %d envelopes, want the invitation in each", len(m.at(1)), len(m.at(2)))
+	}
+}
