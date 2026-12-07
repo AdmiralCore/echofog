@@ -28,6 +28,16 @@ export async function toggleBell(set, id, ref, call, nowSec) {
   return next;
 }
 
+/** The set of silenced chats after the node said how long `id` is silenced; the same set when nothing changes. */
+export function mutedWith(set, id, until, nowSec) {
+  const on = until > nowSec;
+  if (set.has(id) === on) return set;
+  const next = new Set(set);
+  if (on) next.add(id);
+  else next.delete(id);
+  return next;
+}
+
 /** The unix time a mute choice runs to, from `nowSec`; 0 turns the sound back on (or an unknown choice). */
 export function muteUntilFor(choice, nowSec) {
   if (choice === '1h') return nowSec + HOUR;

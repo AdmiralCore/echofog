@@ -3,7 +3,7 @@ import { dropDrafts, reviveDrafts } from './drafts.js';
 import { messageThumb } from '../thumb.js';
 import { App, on, errText } from '../api.js';
 import { playEvent } from '../sounds.js';
-import { soundFor, toggleBell, resolveMode } from '../notifychoices.js';
+import { soundFor, toggleBell, mutedWith, resolveMode } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
 import { tr } from '../i18n/index.js';
@@ -65,8 +65,19 @@ export const muted = writable(new Set((() => {
 /** Silences or unsilences a chat in this window and at the node (the phone's notification is the node's); a refusal throws and nothing changes. */
 export async function toggleMuted(id, ref) {
   const next = await toggleBell(get(muted), id, ref, (r, until) => App.SetChatMutedUntil(r, until), Math.floor(Date.now() / 1000));
+  saveMuted(next);
+}
+function saveMuted(next) {
   try { localStorage.setItem('echofog.muted', JSON.stringify([...next])); } catch (_) { /* private mode */ }
   muted.set(next);
+}
+// the node keeps the silence, and another device of the account may change it
+async function mutedFromNode(id, ref) {
+  try {
+    const until = (await App.ChatMutedUntil(ref)) || 0;
+    const next = mutedWith(get(muted), id, until, Math.floor(Date.now() / 1000));
+    if (next !== get(muted)) saveMuted(next);
+  } catch (_) { /* the node does not answer: the bell stays */ }
 }
 
 /** The open group's channels and voice rooms (ChatChannels), and the channel shown ('' the main one). */
@@ -234,6 +245,7 @@ export async function loadChats() {
   try {
     const rows = await App.ChatList();
     chats.set((Array.isArray(rows) ? rows : []).map(rowOf));
+    for (const c of get(chats)) mutedFromNode(c.id, c.ref);
   } catch (err) {
     chatError.set(errText(err, tr('chats.err.loadMessages')));
   }
@@ -283,6 +295,7 @@ async function changed(ev) {
     if (ev.rev < (revs.get(id) || 0) && !(ev.messages || []).length) return;
     revs.set(id, Math.max(ev.rev, revs.get(id) || 0));
   }
+  if (ev.prefs && !ev.ref.channel) await mutedFromNode(id, ev.ref);
   let row = get(chats).find((c) => c.id === id);
   const fresh = !row;
   if (fresh) {
