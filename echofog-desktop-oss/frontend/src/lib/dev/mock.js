@@ -2121,7 +2121,7 @@ if (BRIDGE) {
     'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatSendVoice', 'ChatVoiceClip', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatPollSend', 'ChatPollVote', 'ChatPollClose', 'ChatForward', 'ChatMarkRead',
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
-    'InviteToCall', 'CallTag', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
+    'InviteToCall', 'DeclineCall', 'CallTag', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
     'UpdateStreamQuality', 'StopScreenShare', 'WatchStream', 'UnwatchStream', 'SetUploadCapacity', 'SetVADState', 'SetMicMuted', 'SetCallBackdrop'];
   for (const name of BRIDGED) {
     impl[name] = async (...args) => {

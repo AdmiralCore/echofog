@@ -74,6 +74,7 @@ and takes it off the wire before the application sees the copy.
 | `mute` | `t`, `i`, `c`, `u` unix seconds (0: lifted) | silence of a chat | 24 h |
 | `rule` | `t`, `i`, `c`, `m` = `all`, `mentions`, `none`, `inherit` | notification rule | 24 h |
 | `call` | `call` call id | the call was answered or refused on the sending device: stop ringing; if the invitation has not arrived yet, do not ring when it does | 30 s |
+| `ring` | `i` caller node ID, `call` call id, `e` coordinator device ID, `u` unix seconds the invitation was stored | an invitation that rings on the sending device: for a caller with an old device list. The receiver applies its own checks of a caller, and passes it no further | 30 s |
 
 An applied word is not passed on. Rates: at most one `read` a second for a chat (the latest position follows after the pause);
 a receiver takes 10 words a second from a device, 40 at once. An unknown `k` is ignored.
@@ -99,5 +100,5 @@ it (they come by their ordinary sync), files are not sent (an event carries its 
 
 ## Not in this version
 
-The invitation of a call reaching every device and per-device mailbox queues belong to fan-out (MULTIDEVICE-SPEC-1 step 3); a
+Per-device mailbox queues belong to fan-out (MULTIDEVICE-SPEC-1 step 3); a
 second device only reads until `lane` exists (step 5); history of groups from the own device and files without being asked.

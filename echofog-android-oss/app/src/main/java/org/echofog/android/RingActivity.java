@@ -97,7 +97,7 @@ public final class RingActivity extends Activity {
         column.addView(what);
         column.addView(button(R.string.ring_accept, this::accept));
         column.addView(button(R.string.ring_decline, () -> {
-            CallHost.get().ringer().decline(callId);
+            CallHost.get().refuse(callId);
             finish();
         }));
         setContentView(column);

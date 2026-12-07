@@ -1465,7 +1465,8 @@ type CallSignal struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CallId        string                 `protobuf:"bytes,1,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
 	Kind          CallKind               `protobuf:"varint,2,opt,name=kind,proto3,enum=echofog.v2.chat.CallKind" json:"kind,omitempty"`
-	Coordinator   []byte                 `protobuf:"bytes,3,opt,name=coordinator,proto3" json:"coordinator,omitempty"` // device ID of the media coordinator (32 bytes)
+	Coordinator   []byte                 `protobuf:"bytes,3,opt,name=coordinator,proto3" json:"coordinator,omitempty"`                 // device ID of the media coordinator (32 bytes)
+	AnsweredBy    []byte                 `protobuf:"bytes,4,opt,name=answered_by,json=answeredBy,proto3" json:"answered_by,omitempty"` // CANCEL only: the device of the called account that answered or refused (32 bytes)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1517,6 +1518,13 @@ func (x *CallSignal) GetKind() CallKind {
 func (x *CallSignal) GetCoordinator() []byte {
 	if x != nil {
 		return x.Coordinator
+	}
+	return nil
+}
+
+func (x *CallSignal) GetAnsweredBy() []byte {
+	if x != nil {
+		return x.AnsweredBy
 	}
 	return nil
 }
@@ -1935,12 +1943,14 @@ const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"\aversion\x18\x01 \x01(\x04R\aversion\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06avatar\x18\x03 \x01(\fR\x06avatar\x12%\n" +
-	"\x0ehides_presence\x18\x04 \x01(\bR\rhidesPresence\"v\n" +
+	"\x0ehides_presence\x18\x04 \x01(\bR\rhidesPresence\"\x97\x01\n" +
 	"\n" +
 	"CallSignal\x12\x17\n" +
 	"\acall_id\x18\x01 \x01(\tR\x06callId\x12-\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x19.echofog.v2.chat.CallKindR\x04kind\x12 \n" +
-	"\vcoordinator\x18\x03 \x01(\fR\vcoordinator\"v\n" +
+	"\vcoordinator\x18\x03 \x01(\fR\vcoordinator\x12\x1f\n" +
+	"\vanswered_by\x18\x04 \x01(\fR\n" +
+	"answeredBy\"v\n" +
 	"\fMailboxQueue\x12\x14\n" +
 	"\x05relay\x18\x01 \x01(\fR\x05relay\x12\x14\n" +
 	"\x05queue\x18\x02 \x01(\fR\x05queue\x12\x1b\n" +

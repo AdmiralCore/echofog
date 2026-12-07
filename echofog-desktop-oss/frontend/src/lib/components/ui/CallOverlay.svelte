@@ -15,7 +15,7 @@
         stageExpanded,
         initCallEvents,
         acceptIncomingCall,
-        declineIncomingCall,
+        refuseIncomingCall,
         toggleMute,
         toggleDeafen,
         toggleScreenShare,
@@ -142,7 +142,7 @@
             <p class="ring-name">{$incomingCall.alias}</p>
             <p class="ring-sub">{$t('call.incomingDots')}</p>
             <div class="ring-btns">
-                <span class="rb"><button class="round decline" title={$t('call.decline')} aria-label={$t('call.decline')} on:click={declineIncomingCall}>
+                <span class="rb"><button class="round decline" title={$t('call.decline')} aria-label={$t('call.decline')} on:click={refuseIncomingCall}>
                     <Icon name="hangup" size={24} />
                 </button><span>{$t('call.decline')}</span></span>
                 <span class="rb"><button class="round neutral" title={$t('call.acceptVideo')} aria-label={$t('call.acceptVideo')} on:click={() => accept(true)}>

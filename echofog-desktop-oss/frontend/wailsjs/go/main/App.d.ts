@@ -134,6 +134,8 @@ export function ContactSafety(arg1:string):Promise<dto.SafetyDTO>;
 
 export function CreateGroup(arg1:string,arg2:string,arg3:string):Promise<node.GroupDTO>;
 
+export function DeclineCall(arg1:string):Promise<void>;
+
 export function DeclineFile(arg1:string):Promise<void>;
 
 export function DeleteContact(arg1:string):Promise<void>;

@@ -197,6 +197,7 @@ message CallSignal {
   string call_id = 1;
   CallKind kind = 2;
   bytes coordinator = 3; // device ID of the media coordinator (32 bytes)
+  bytes answered_by = 4; // CANCEL only: the device of the called account that answered or refused (32 bytes)
 }
 
 // MailboxQueue tells a contact where the sender receives mail while away: a private queue on a mailbox

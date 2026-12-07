@@ -29,6 +29,7 @@ func (a *App) newRing() *Ring {
 		ByLink:  func(n [32]byte) bool { return a.byLink(hex.EncodeToString(n[:])) },
 	}
 	cfg.Answered = a.sayAnswered
+	cfg.Rang = a.sayRinging
 	cfg.Coordinator = a.cfg.Self
 	if b, err := hex.DecodeString(a.callPeer().String()); err == nil && len(b) == 32 {
 		cfg.Coordinator = [32]byte(b)
@@ -45,8 +46,13 @@ func (a *App) Ring() *Ring { return a.ring }
 // OnCallSignal takes a call signal of an authenticated sender. stored is when the letter lay down on
 // the relay it came from, zero when that is not known.
 func (a *App) OnCallSignal(from [32]byte, s *chatpb.CallSignal, stored time.Time) {
+	a.OnCallSignalFrom(from, [32]byte{}, s, stored)
+}
+
+// OnCallSignalFrom is OnCallSignal with the device that sent it.
+func (a *App) OnCallSignalFrom(from, device [32]byte, s *chatpb.CallSignal, stored time.Time) {
 	if a.ring != nil {
-		a.ring.Handle(from, s, stored)
+		a.ring.HandleFrom(from, device, s, stored)
 	}
 }
 

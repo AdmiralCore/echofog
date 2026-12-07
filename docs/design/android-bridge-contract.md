@@ -53,7 +53,7 @@ in its own dialog first.
   `ChatChannelPlace`, `ChatCategoriesSetup`, `ChatMainChannel`, `ChatMainChannelSave`, `ChatGroupPhoto`,
   `ChatThreads`, `ChatThread`, `ChatThreadTitle`, `ChatFollow`, `ChatFollowing`, `ChatAttachments`.
   Not listed: `DeleteGroup` (it takes the app password), files and paths, calls of groups and voice rooms.
-- Calls of two: `InviteToCall`, `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
+- Calls of two: `InviteToCall`, `DeclineCall` (the host's "decline" buttons), `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
   `GetCallSlots`, `GetCallRoster`, `RequestCallKeyframe`, `RestartCallBridge`, `RebuildCallBridge`. The phone is
   a leaf of a call tree. No call starts without the user's yes on a button of the host: `InviteToCall` is held until
   the host's dialog is answered; the page's microphone and `JoinRoom` are covered by that yes, by "accept" of an

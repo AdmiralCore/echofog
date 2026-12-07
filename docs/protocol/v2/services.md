@@ -235,7 +235,7 @@ The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
 ```
 message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; bool hides_presence = 4; }
 enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
-message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
+message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; bytes answered_by = 4; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
 message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
 ```
@@ -264,6 +264,12 @@ message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 account turns the older ringing one into a missed call) and for 60 s at most: after that the call is missed
 and cannot be answered, whether or not a `CANCEL` arrived.
 
+**Several devices.** A call signal goes to every device of the account's device list, each with its own copy, under one
+`call_id`. The caller goes on with the device whose `ACCEPT` or `DECLINE` arrives first (the device that sent the
+envelope), and sends the account a `CANCEL` whose `answered_by` is that device's ID (32 bytes; allowed in a `CANCEL`
+only). The device named ignores it; any other stops ringing, or leaves the call if it answered too late, and does not
+count the call as missed. The devices also tell each other directly (sync.md, `call` and `ring`).
+
 ### 4.4 Rules
 
 - **Sender.** In this section a *sender* is an **authenticated** sender: either the authenticated
@@ -287,6 +293,15 @@ and cannot be answered, whether or not a `CANCEL` arrived.
   apply (every circuit comes from the relay); other relayed sessions are refused
   ([drafts/reach-card.md](drafts/reach-card.md) §2.1).
 - Delivery when the recipient is offline: mailbox/2 (§5).
+- A recipient reached through a mailbox does not say that an envelope did not open, and a ratchet keeps skipped keys
+  of four chains only. A sender therefore MAY seal a message that waits in a mailbox anew, under the same `id`, when
+  the same device has confirmed a message sent after it and 10 minutes have passed without a receipt for this one; or,
+  failing that, when the envelope is a day old and something from that device has opened since it was made. Limits: 8
+  times per message (shared with a refusal on a session), 32 per recipient account per hour. A session start,
+  controls, receipts and call signals are never sealed anew, nor is what goes to the sender's own account. A new
+  envelope does not renew the term of the message: it counts from the first deposit, and past it (7 days) nothing is
+  sealed anew, so that the recipient still remembers what it took. Nothing is added on the wire: the recipient shows a
+  message once by device and `id`.
 - Later: SPQR (`spqr`), encrypted ratchet headers (`sealed-header`), per-device fan-out, MLS groups
   (`mls`). Group logs keep travelling inside chat/2 plaintexts as in v1.
 

@@ -180,6 +180,21 @@ final class CallHost implements CallGate.Phone {
         });
     }
 
+    /** The user's "decline": the ring stops here, the caller is refused and the account's other devices are told. */
+    void refuse(String callId) {
+        if (callId == null) {
+            return;
+        }
+        ringer.decline(callId);
+        core.execute(() -> {
+            try {
+                Mobile.call("DeclineCall", new JSONArray().put(callId).toString());
+            } catch (Exception e) {
+                Log.w(TAG, "a call cannot be declined");
+            }
+        });
+    }
+
     /** Another device of the account answered or refused the call: stop ringing. Queued behind its invitation. */
     private void elsewhere(String json) {
         core.execute(() -> {

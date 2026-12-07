@@ -466,6 +466,9 @@ func (n *v1CallBackend) SubmitCallAnswer(sdpAnswer string) error {
 }
 
 // LeaveCall cleanly exits the call room and releases media resources.
+// DeclineCall: protocol 1 has no signal of a refusal, the window puts the ring down by itself.
+func (n *v1CallBackend) DeclineCall(string) error { return nil }
+
 func (n *v1CallBackend) LeaveCall() error {
 	if n.node == nil || n.node.CallManager == nil {
 		return nil

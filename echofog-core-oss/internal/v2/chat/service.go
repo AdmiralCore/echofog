@@ -263,6 +263,9 @@ type Service struct {
 	// fresh marks accounts whose peer asked for a new session inside a message that opened
 	// (control Reset): the next attempt with them starts a fresh PQXDH (services.md 4.4).
 	fresh map[[32]byte]bool
+	// lastWord is when a letter of a device last opened, resealRate what was made anew for an account (overtake.go)
+	lastWord   map[[32]byte]int64
+	resealRate map[[32]byte]overtakeRate
 	// boxedStart: accounts whose session start was left in a mailbox, until when (call.go)
 	boxedStart map[[32]byte]int64
 	// the other devices of this account, as last asked for (owndev.go)
@@ -306,7 +309,10 @@ type item struct {
 	Attempts  int      `json:"attempts"`
 	Next      int64    `json:"next"` // unix nanoseconds
 	ForceInit bool     `json:"force_init,omitempty"`
-	Resealed  int      `json:"resealed,omitempty"` // how often a refused envelope of it was sealed anew
+	Resealed  int      `json:"resealed,omitempty"` // how often an envelope of it was sealed anew: refused or overtaken
+	Sealed    int64    `json:"sealed,omitempty"`   // when its envelope was made, unix nanoseconds
+	SealSeq   uint64   `json:"seal_seq,omitempty"` // the last Seq when it was made anew (overtake.go)
+	Passed    int64    `json:"passed,omitempty"`   // when a later letter was confirmed, unix nanoseconds
 	Control   bool     `json:"control,omitempty"`
 	// Fan-out to the devices of an account (MULTIDEVICE-4): the item of the message goes to one device;
 	// for each other device a copy is made that carries the same message ID on the wire.
@@ -397,7 +403,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers), spaces: make(chan struct{}, spaceWorkers),
 		perPeer: map[[32]byte]int{}, bulkPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
-		unauth: map[[32]byte][]failure{}, desync: map[[32]byte]*desync{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
+		unauth: map[[32]byte][]failure{}, desync: map[[32]byte]*desync{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}, lastWord: map[[32]byte]int64{}, resealRate: map[[32]byte]overtakeRate{}}
 	var after []byte
 	for {
 		// a damaged record costs its message, not the start of the chat
@@ -656,6 +662,10 @@ func (s *Service) afterWayLocked(it *item, next int64) int64 {
 	if it.trying && it.tried != s.ways {
 		return s.cfg.Now().UnixNano()
 	}
+	// a letter that may have been overtaken is looked at when its receipt has had its time (overtake.go)
+	if due := it.Passed + int64(overtakeWait); it.Passed != 0 && due > s.cfg.Now().UnixNano() {
+		next = min(next, due)
+	}
 	return next
 }
 
@@ -715,6 +725,7 @@ func (s *Service) envelope(it *item, res *dht.Resolved) bool {
 			return false
 		}
 		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
+		it.Sealed = s.cfg.Now().UnixNano()
 		s.resizeLocked(it)
 		_ = s.persist(it)
 		if it.Init {
@@ -785,6 +796,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		s.retry(it, s.keepState(it))
 		return
 	}
+	s.overtaken(it)
 	if !s.envelope(it, res) {
 		return
 	}
@@ -1024,6 +1036,10 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				s.mu.Lock()
 				it, ok := s.items[mid]
 				confirmed := ok && it.To == node && it.State != StateFailed
+				var seq uint64
+				if confirmed && it.Device == device {
+					seq = it.Seq
+				}
 				s.mu.Unlock()
 				if confirmed {
 					s.dlOut(it, "receipt", "", "")
@@ -1033,6 +1049,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 						s.set(it, StateDelivered, time.Time{})
 					}
 				}
+				s.passed(node, device, seq)
 				s.deviceConfirmed(mid, node, device)
 			}
 			return nil

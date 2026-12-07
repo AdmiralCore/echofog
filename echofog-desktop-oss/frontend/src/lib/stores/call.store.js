@@ -234,6 +234,9 @@ export function initCallEvents() {
         EventsOn('call:elsewhere', (ev) => {
             if (!ev) return;
             elsewhere.add(ev.callId);
+            // answered here too late: the caller went on with the other device
+            const st = get(callState);
+            if (st.callId === ev.callId && (st.inCall || st.connecting)) endCall();
             if (get(incomingCall)?.callId !== ev.callId) return;
             stopRingtone();
             incomingCall.set(null);
@@ -638,6 +641,13 @@ export async function acceptIncomingCall(withVideo = false) {
         callState.update((s) => ({ ...s, error: errMessage(err) }));
         return false;
     }
+}
+
+/** The "decline" button: the ring goes away here, and the core refuses the caller and tells the other devices. */
+export function refuseIncomingCall() {
+    const callId = get(incomingCall)?.callId;
+    declineIncomingCall();
+    if (callId) App.DeclineCall(callId)?.catch?.(() => { /* the call is over */ });
 }
 
 export function declineIncomingCall() {
