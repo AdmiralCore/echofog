@@ -34,6 +34,12 @@ const (
 	// GreaseMaxPayload is the largest GREASE payload a sender uses (registries.md §1).
 	GreaseMaxPayload = 256
 
+	// Reserved for compatibility tests (registries.md §1, §2, §4): never assigned, so a test can
+	// play a later version with them and stay valid as the registry grows.
+	TypeCompatTest        uint64 = 0x3d
+	TypeCompatTestService uint64 = 0x3fff
+	DgramCompatTest       uint64 = 0x3d
+
 	// ServiceLocalMin is the first service-local type; ServiceLocalMax the last (registries.md §4).
 	ServiceLocalMin uint64 = 0x40
 	ServiceLocalMax uint64 = 0x3fff
