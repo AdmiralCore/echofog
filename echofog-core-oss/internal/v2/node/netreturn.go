@@ -76,4 +76,14 @@ func (r *Runtime) wakeWaiting() {
 	}
 	r.RetryChat(nil)
 	r.WakeMailbox()
+	if cl := r.DHT(); cl != nil {
+		cl.NetworkReturned()
+	}
+	if f := r.returnFn.Load(); f != nil {
+		(*f)()
+	}
 }
+
+// OnNetworkReturn sets what else is told when a change of the network wakes what waits: the parts
+// above the node that keep pauses of their own.
+func (r *Runtime) OnNetworkReturn(f func()) { r.returnFn.Store(&f) }

@@ -25,7 +25,7 @@ type AppLayer interface {
 	DeviceState() app.DeviceState
 	Devices() []app.DeviceView
 	LinkScan(text string) (string, error)
-	LinkConfirm(ctx context.Context, yes bool, password string) error
+	LinkConfirm(ctx context.Context, yes bool, code, password string) error
 	MakeDevicePrimary() error
 	Preview(text string) (app.LinkInfo, error)
 	AddByLink(ctx context.Context, text string) (app.Contact, error)
@@ -325,17 +325,18 @@ func (b *NetBackend) GetDevices() ([]DeviceDTO, error) {
 	return out, nil
 }
 
-// LinkDeviceScan takes the text a new device shows in and returns the six digits to compare with its screen.
+// LinkDeviceScan takes the text a new device shows in. The digits are not given to the window: the person reads them on
+// the new device and types them for LinkDeviceConfirm.
 func (b *NetBackend) LinkDeviceScan(text string) (string, error) {
-	code, err := b.app.LinkScan(text)
-	return code, Err(err)
+	_, err := b.app.LinkScan(text)
+	return "", Err(err)
 }
 
-// LinkDeviceConfirm is the person's answer to "do the digits match, is this your device?".
-func (b *NetBackend) LinkDeviceConfirm(yes bool, password string) error {
+// LinkDeviceConfirm is the person's answer to "link this device?"; a yes carries the digits typed from its screen.
+func (b *NetBackend) LinkDeviceConfirm(yes bool, code, password string) error {
 	ctx, cancel := Ctx()
 	defer cancel()
-	return Err(b.app.LinkConfirm(ctx, yes, password))
+	return Err(b.app.LinkConfirm(ctx, yes, code, password))
 }
 
 // MakeDevicePrimary makes this device the main one of the account: the others stay listed and only read.

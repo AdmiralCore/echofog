@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"encoding/hex"
 	"sort"
 
 	"google.golang.org/protobuf/proto"
@@ -24,7 +25,7 @@ func (t *txn) applyThread(e *Event, author string, rights Rights) error {
 	if v.Present && v.Author != author && !rights.Moderate && !rights.Manage {
 		return ErrForbidden
 	}
-	r := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: b.Title}
+	r := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Text: b.Title}
 	if v.ThreadTitle == nil || r.after(*v.ThreadTitle) {
 		v.ThreadTitle = &r
 	}

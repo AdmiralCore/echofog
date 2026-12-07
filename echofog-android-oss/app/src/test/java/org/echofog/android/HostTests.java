@@ -2626,24 +2626,25 @@ public final class HostTests {
                 }
             };
             Bridge bridge = new Bridge(core, NOW, url -> {}, host);
-            bridge.onMessage("1\nLinkDeviceConfirm\n[true,\"\"]", out);
+            bridge.onMessage("1\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out);
             same(core.calls, new ArrayList<String>(), "nothing before the answer");
             asked.get(0).no("no");
             same(core.calls, new ArrayList<String>(), "refused: nothing reaches the core");
             same(out.sent, Arrays.asList("err\n1\nno"), "the page is told");
-            bridge.onMessage("2\nLinkDeviceConfirm\n[true,\"\"]", out);
+            bridge.onMessage("2\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out);
             asked.get(1).yes();
-            same(core.calls, Arrays.asList("LinkDeviceConfirm [true,\"\"]"), "confirmed: it goes");
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [true,\"482 913\",\"\"]"), "confirmed: it goes");
         });
 
         test("a no needs nobody's proof, and a call that is not plain is refused", () -> {
             FakeCore core = new FakeCore();
             Out out = new Out();
             Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
-            bridge.onMessage("1\nLinkDeviceConfirm\n[false,\"\"]", out);
-            same(core.calls, Arrays.asList("LinkDeviceConfirm [false,\"\"]"), "a no goes");
+            bridge.onMessage("1\nLinkDeviceConfirm\n[false,\"\",\"\"]", out);
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [false,\"\",\"\"]"), "a no goes");
             bridge.onMessage("2\nLinkDeviceConfirm\n[true]", out);
-            bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"\"]", out); // a host that cannot ask refuses
+            bridge.onMessage("4\nLinkDeviceConfirm\n[false,\"\"]", out); // a call without the digits is not read
+            bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out); // a host that cannot ask refuses
             same(core.calls.size(), 1, "no yes without a host that asks");
         });
         current = "linkOwner";

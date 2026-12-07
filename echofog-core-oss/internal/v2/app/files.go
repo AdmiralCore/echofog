@@ -60,6 +60,7 @@ const (
 	FileErrSourceChanged = "source-changed" // it is not the file that was offered any more
 	FileErrShare         = "share-failed"   // it is there, but the node cannot serve it again
 	FileErrExpired       = "expired: nobody took the file"
+	FileErrDiskFull      = "disk-full" // a download that waits for room: what it has stays
 )
 
 // Transfer is a file sent to or received from a contact.
@@ -279,12 +280,11 @@ func (a *App) load() {
 	s.inbox = voice.NewInbox(maxVoiceClips)
 	var start []byte
 	for len(s.m) < 2*a.limits().MaxTransfers {
-		page, err := a.cfg.Store.ScanFrom([]byte(transferPrefix), start, store.MaxScanLimit)
-		if err != nil || len(page) == 0 {
+		page, next, err := store.ScanReadable(a.cfg.Store, []byte(transferPrefix), start, store.MaxScanLimit)
+		if err != nil {
 			break
 		}
 		for _, e := range page {
-			start = e.Key
 			var r xferRec
 			if json.Unmarshal(e.Value, &r) != nil {
 				continue
@@ -305,6 +305,10 @@ func (a *App) load() {
 			}
 			s.m[r.ID] = x
 		}
+		if next == nil {
+			break
+		}
+		start = next
 	}
 }
 
@@ -885,8 +889,12 @@ func (a *App) run(ctx context.Context, x *xfer, st *files.FileStore) {
 			return
 		case ctx.Err() != nil:
 			return
-		case files.Waiting(err):
-			a.stall(x, doneBytes(st.Count(), x.offer))
+		case files.Waiting(err), errors.Is(err, files.ErrDisk):
+			why := ""
+			if errors.Is(err, files.ErrDisk) {
+				why = FileErrDiskFull
+			}
+			a.stall(x, doneBytes(st.Count(), x.offer), why)
 			a.resumeQueued() // its slot is free while it waits
 			for {
 				if !a.waitRetry(ctx, wait) {
@@ -937,14 +945,14 @@ func (a *App) progress(x *xfer, done int64) {
 	a.emit(t)
 }
 
-func (a *App) stall(x *xfer, done int64) {
+func (a *App) stall(x *xfer, done int64, why string) {
 	s := &a.fx
 	s.mu.Lock()
 	if x.rec.State != FileActive {
 		s.mu.Unlock()
 		return
 	}
-	x.stalled, x.rec.Done = true, done
+	x.stalled, x.rec.Done, x.rec.Error = true, done, why
 	a.save(x)
 	t := snap(x)
 	s.mu.Unlock()
@@ -963,7 +971,7 @@ func (a *App) unstall(x *xfer) bool {
 		s.mu.Unlock()
 		return false
 	}
-	x.stalled = false
+	x.stalled, x.rec.Error = false, ""
 	t := snap(x)
 	s.mu.Unlock()
 	a.emit(t)

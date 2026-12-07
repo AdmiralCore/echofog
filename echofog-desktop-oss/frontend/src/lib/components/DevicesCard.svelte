@@ -1,15 +1,16 @@
 <script>
-  // The devices of the account and linking a new one (MULTIDEVICE-2B3): paste what the new device shows, compare six digits, say yes.
+  // The devices of the account and linking a new one (MULTIDEVICE-2B3): paste what the new device shows, type its six digits, say yes.
   import { onMount } from 'svelte';
   import { App, errText } from '../api.js';
   import { t } from '../i18n/index.js';
-  import { codeText, deviceRows, looksLikeInvitation } from '../devices.js';
+  import { deviceRows, looksLikeInvitation } from '../devices.js';
   import { onPhone } from '../platform.js';
   import Icon from './ui/Icon.svelte';
 
   let rows = [];
   let text = '';
-  let code = '';
+  let scanned = false;
+  let typed = ''; // the six digits read on the new device
   let password = '';
   let busy = false;
   let error = '';
@@ -24,7 +25,8 @@
     error = notice = '';
     busy = true;
     try {
-      code = codeText(await App.LinkDeviceScan(text.trim()));
+      await App.LinkDeviceScan(text.trim());
+      scanned = true;
     } catch (e) {
       error = $t('devices.failed', { text: errText(e) });
     } finally {
@@ -37,14 +39,17 @@
     busy = true;
     try {
       // the phone has no app password; the desktop asks it again for a yes
-      await App.LinkDeviceConfirm(yes, password);
+      await App.LinkDeviceConfirm(yes, typed, password);
       notice = yes ? $t('devices.done') : $t('devices.cancelled');
-      text = code = password = '';
+      text = typed = password = '';
+      scanned = false;
       await load();
     } catch (e) {
       // A failed send keeps the invitation: the same code can be confirmed again.
       error = /wrong app password|Неверный пароль приложения/i.test(errText(e))
         ? $t('remember.wrongPassword')
+        : /digits don.t match|Цифры не совпадают/i.test(errText(e))
+        ? $t('devices.wrongCode')
         : $t('devices.failed', { text: errText(e) });
     } finally {
       busy = false;
@@ -74,19 +79,19 @@
   {/if}
   <h3>{$t('devices.link')}</h3>
   {#if !onPhone()}<p class="small muted">{$t('devices.linkHint')}</p>{/if}
-  {#if !code}
+  {#if !scanned}
     <textarea rows="3" bind:value={text} placeholder={$t('devices.paste')} aria-label={$t('devices.paste')} disabled={busy}></textarea>
     <div class="row"><button class="primary" on:click={scan} disabled={busy || !looksLikeInvitation(text)}>{$t('devices.next')}</button></div>
   {:else}
-    <p>{$t('devices.compare')}</p>
-    <p class="code"><strong>{code}</strong></p>
-    <p class="small error">{$t('devices.warn')}</p>
+    <p class="warn error"><strong>{$t('devices.warn')}</strong></p>
+    <label class="small" for="link-code">{$t('devices.compare')}</label>
+    <input id="link-code" class="code" inputmode="numeric" autocomplete="off" maxlength="7" bind:value={typed} disabled={busy} />
     {#if !onPhone()}
       <label class="small" for="link-password">{$t('devices.password')}</label>
       <input id="link-password" type="password" autocomplete="current-password" bind:value={password} disabled={busy} />
     {/if}
     <div class="row">
-      <button class="primary" on:click={() => decide(true)} disabled={busy || (!onPhone() && !password)}>{$t('devices.yes')}</button>
+      <button class="primary" on:click={() => decide(true)} disabled={busy || typed.replace(/\D/g, '').length !== 6 || (!onPhone() && !password)}>{$t('devices.yes')}</button>
       <button on:click={() => decide(false)} disabled={busy}>{$t('devices.no')}</button>
     </div>
   {/if}
@@ -96,4 +101,5 @@
 
 <style>
   .code { font-size: 1.8rem; letter-spacing: 0.1em; }
+  .warn { font-size: 1.15rem; }
 </style>

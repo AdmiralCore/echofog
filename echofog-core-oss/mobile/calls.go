@@ -63,6 +63,7 @@ func (i *instance) startCalls() {
 	})
 	b.SetupTopologyCallback(func(uint64, string) { ev.emit(rosterEvent(b.GetCallRoster())) })
 	i.calls, i.callb = c, b
+	i.app.SetInCall(c.Manager().Busy) // the history sync between own devices waits during a call
 	i.callEnd = func() {
 		_ = c.Stop() // the members are told while the transport still carries it
 		cancel()

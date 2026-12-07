@@ -131,3 +131,23 @@ func TestAnOwnCopyOfALoneDeviceGoesNowhere(t *testing.T) {
 	}
 	_ = context.Background
 }
+
+// A copy for one device goes only to another device of the signed list.
+func TestACopyForOneDeviceGoesOnlyToAListedOne(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.newPeer(), w.newPeer()
+	a2 := w.newSibling(a)
+	if a.svc.SendOwnTo(b.self.Device, ownCopy("stranger"), time.Hour) || a.svc.SendOwnTo(a.self.Device, ownCopy("self"), time.Hour) {
+		t.Fatal("a copy was queued for a device that is not another one of the account")
+	}
+	if !a.svc.SendOwnTo(a2.self.Device, ownCopy("one"), time.Hour) {
+		t.Fatal("the other device was refused")
+	}
+	w.tick(a)
+	if got := a2.texts(); len(got) != 1 || got[0] != "one" {
+		t.Fatalf("the other device got %v", got)
+	}
+	if got := b.texts(); len(got) != 0 {
+		t.Fatalf("somebody else got %v", got)
+	}
+}

@@ -14,6 +14,7 @@ function cardOfToken(token) {
   if (!/^(https:\/\/[^\s#]+#\S+|echofog-group:\S+|echofog:\/\/\S+|fogcontact1:\S+|fogroup[12]:\S+)$/i.test(t)) return null;
   const link = classifyLink(fromWebLink(t));
   if (!link) return null;
+  if (link.kind === 'device') return { kind: 'device', link: link.text };
   if (link.kind === 'group') return { kind: 'group', link: link.text };
   if (link.kind === 'contact') return { kind: 'contact', link: link.text, name: link.name || '', id: shortId(link.key) };
   if (link.kind === 'join') {

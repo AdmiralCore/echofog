@@ -43,6 +43,11 @@ type BundleLink interface {
 	Bundle(ctx context.Context, device [32]byte) ([]byte, error)
 }
 
+// SessionBundleLink is a BundleLink that can also ask over a session there already is, and calls nobody.
+type SessionBundleLink interface {
+	BundleOpen(ctx context.Context, device [32]byte) ([]byte, error)
+}
+
 // ErrNotAsked is a BUNDLE_GET that was never sent: no stream to the device could be opened.
 var ErrNotAsked = errors.New("chat: the device was not asked")
 
@@ -94,6 +99,7 @@ const (
 	knownVersion = 1
 	knownRecord  = 'a'
 	introRecord  = 'i'
+	deviceRecord = 'v' // what one device of an account introduced itself with
 )
 
 type freshKey struct{}
@@ -111,8 +117,11 @@ type KnownDir struct {
 	mu     sync.Mutex
 	accs   map[[32]byte]*acct
 	intros map[[32]byte]*introduced
-	tick   uint64
-	bg     sync.WaitGroup // background refreshes
+	// byDevice is the introduction each device of an account gave of itself, by account and device. Only
+	// the newest of an account is stored; the others are heard again.
+	byDevice map[[32]byte]map[[32]byte]Introduction
+	tick     uint64
+	bg       sync.WaitGroup // background refreshes
 }
 
 // acct is what is kept for one account.
@@ -160,7 +169,7 @@ func NewKnownDir(cfg KnownDirConfig) (*KnownDir, error) {
 	if cfg.MaxAccounts <= 0 {
 		cfg.MaxAccounts = DefaultKnownAccounts
 	}
-	d := &KnownDir{cfg: cfg, accs: map[[32]byte]*acct{}, intros: map[[32]byte]*introduced{}}
+	d := &KnownDir{cfg: cfg, accs: map[[32]byte]*acct{}, intros: map[[32]byte]*introduced{}, byDevice: map[[32]byte]map[[32]byte]Introduction{}}
 	if err := d.loadIntroductions(); err != nil {
 		return nil, err
 	}
@@ -451,6 +460,16 @@ func (d *KnownDir) hashMismatch(dev [32]byte, kd *device) bool {
 
 func (d *KnownDir) resolved(dl *objects.DeviceList, pk *objects.Prekeys) *dht.Resolved {
 	res := &dht.Resolved{Devices: dl, Prekeys: []*objects.Prekeys{pk}}
+	// the other devices of the account that keys are held of, after the chosen one: each gets its copy
+	now := d.cfg.Now()
+	for _, dev := range d.candidates(dl) {
+		if dev == pk.DeviceID {
+			continue
+		}
+		if kd, _ := d.keptFor(dl.NodeID, dev, dl, now); kd != nil {
+			res.Prekeys = append(res.Prekeys, kd.pk)
+		}
+	}
 	for _, dv := range dl.Devices() {
 		if k, err := keys.Parse(dv.GetKey()); err == nil {
 			if c := d.cfg.Book.Latest(k.ID()); c != nil {
@@ -470,13 +489,20 @@ func (d *KnownDir) touch(account [32]byte) {
 	d.mu.Unlock()
 }
 
-// fetch is step 2: one BUNDLE_GET to the device, only where a direct connection may be opened, at most once per device
-// per bundlePause. The answer is verified and kept by the rules of §4; nil when there is none.
+// fetch is step 2: one BUNDLE_GET to the device, over a new connection only where a direct one may be opened, else
+// only over a session there is (it shows the device nothing new), at most once per device per bundlePause. The answer is verified and kept by the rules of §4; nil when there is none.
 func (d *KnownDir) fetch(ctx context.Context, account, dev [32]byte, dl *objects.DeviceList, now time.Time) *objects.Prekeys {
-	if d.cfg.Link == nil || d.cfg.Direct == nil || !d.cfg.Direct() {
+	if d.cfg.Link == nil {
 		return nil
 	}
-	if !(d.cfg.Live != nil && d.cfg.Live(dev)) && d.cfg.Book.Latest(dev) == nil {
+	ask, live := d.cfg.Link.Bundle, d.cfg.Live != nil && d.cfg.Live(dev)
+	if d.cfg.Direct == nil || !d.cfg.Direct() {
+		over, ok := d.cfg.Link.(SessionBundleLink)
+		if !ok || !live {
+			return nil
+		}
+		ask = over.BundleOpen
+	} else if !live && d.cfg.Book.Latest(dev) == nil {
 		return nil // nothing to reach the device by
 	}
 	d.mu.Lock()
@@ -495,7 +521,7 @@ func (d *KnownDir) fetch(ctx context.Context, account, dev [32]byte, dl *objects
 	a.asked[dev] = now
 	d.mu.Unlock()
 
-	raw, err := d.cfg.Link.Bundle(ctx, dev)
+	raw, err := ask(ctx, dev)
 	if err != nil {
 		if errors.Is(err, ErrNotAsked) {
 			// The request never reached the device: no pause. How often it is tried again is for
@@ -723,7 +749,19 @@ func (d *KnownDir) evictLocked(keep [32]byte) [][32]byte {
 
 // Bundle is one BUNDLE_GET to a device over a chat/2 stream: the answer is a prekeys/2 object (not verified here).
 func (l *StreamLink) Bundle(ctx context.Context, device [32]byte) ([]byte, error) {
-	st, err := l.Open(ctx, device)
+	return l.bundle(ctx, l.Open, device)
+}
+
+// BundleOpen is Bundle over a session there already is (SessionBundleLink).
+func (l *StreamLink) BundleOpen(ctx context.Context, device [32]byte) ([]byte, error) {
+	if l.OpenExisting == nil {
+		return nil, fmt.Errorf("%w: %w", ErrNotAsked, ErrNotConnected)
+	}
+	return l.bundle(ctx, l.OpenExisting, device)
+}
+
+func (l *StreamLink) bundle(ctx context.Context, open func(context.Context, [32]byte) (Stream, error), device [32]byte) ([]byte, error) {
+	st, err := open(ctx, device)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNotAsked, err)
 	}
@@ -851,8 +889,19 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 	if err != nil {
 		return err
 	}
+	// newest says that this is not older than what the device has said before: only that goes to disk
+	newest := addresses && d.noteDevice(account, pk.DeviceID, got)
 	old, ok := d.Introduced(account)
 	if ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) {
+		// an older introduction may be that of another device of the account, whose keys are not held yet
+		if kept := d.cfg.Book.DeviceList(account); kept != nil && pk.VouchedBy(kept) {
+			if kd, _ := d.keptFor(account, pk.DeviceID, kept, now); kd == nil {
+				d.keep(account, pk, in.GetPrekeys(), false)
+			}
+			if newest {
+				d.saveDevice(account, pk.DeviceID, in, now)
+			}
+		}
 		return nil // older, or a link where the account itself has spoken
 	}
 	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
@@ -861,6 +910,9 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 	}
 	if !d.keep(account, pk, in.GetPrekeys(), false) {
 		return fmt.Errorf("%w: prekeys older than the kept ones, or another identity key", ErrBadIntro)
+	}
+	if newest {
+		d.saveDevice(account, pk.DeviceID, in, now)
 	}
 	if !addresses {
 		if ok {
@@ -966,15 +1018,78 @@ func (d *KnownDir) trimIntroductions(keep [32]byte) {
 		slices.SortFunc(loose, func(a, b [32]byte) int { return all[a].Compare(all[b]) })
 		drop = append(drop, loose[:over]...)
 	}
+	var devices [][]byte
 	d.mu.Lock()
 	for _, id := range drop {
+		for dev := range d.byDevice[id] {
+			devices = append(devices, deviceRecordKey(id, dev))
+		}
 		delete(d.intros, id)
+		delete(d.byDevice, id)
 		delete(d.accs, id)
 	}
 	d.mu.Unlock()
 	for _, id := range drop {
 		_ = d.cfg.KV.Delete(introKey(id))
 		_ = d.cfg.KV.Delete(append([]byte{knownRecord}, id[:]...))
+	}
+	for _, key := range devices {
+		_ = d.cfg.KV.Delete(key)
+	}
+}
+
+func deviceRecordKey(account, device [32]byte) []byte {
+	return append(append([]byte{deviceRecord}, account[:]...), device[:]...)
+}
+
+// saveDevice keeps what a device introduced itself with, so that after a restart a letter for it does
+// not wait until it says so again.
+func (d *KnownDir) saveDevice(account, device [32]byte, in *chatpb.Intro, now time.Time) {
+	if in.GetPrivate() == nil {
+		return
+	}
+	raw, err := objects.Marshal(in)
+	if err != nil {
+		return
+	}
+	val, err := json.Marshal(introRec{At: now.UnixNano(), Intro: raw})
+	if err != nil {
+		return
+	}
+	_ = d.cfg.KV.Put(deviceRecordKey(account, device), append([]byte{knownVersion}, val...))
+}
+
+// loadDevices restores what the devices of the introduced accounts said; the rest is removed.
+func (d *KnownDir) loadDevices() error {
+	var last []byte
+	for {
+		page, err := d.cfg.KV.ScanFrom([]byte{deviceRecord}, last, 500)
+		if err != nil {
+			return err
+		}
+		for _, e := range page {
+			var r introRec
+			in := &chatpb.Intro{}
+			if len(e.Key) != 1+64 {
+				continue
+			}
+			account, device := [32]byte(e.Key[1:33]), [32]byte(e.Key[33:])
+			if d.intros[account] == nil || len(e.Value) < 2 || e.Value[0] != knownVersion ||
+				json.Unmarshal(e.Value[1:], &r) != nil || proto.Unmarshal(r.Intro, in) != nil {
+				_ = d.cfg.KV.Delete(e.Key)
+				continue
+			}
+			got, err := introduction(in, account, d.cfg.Now())
+			if err != nil {
+				_ = d.cfg.KV.Delete(e.Key)
+				continue
+			}
+			d.noteDevice(account, device, got)
+		}
+		if len(page) < 500 {
+			return nil
+		}
+		last = page[len(page)-1].Key
 	}
 }
 
@@ -1000,10 +1115,48 @@ func (d *KnownDir) loadIntroductions() error {
 				continue
 			}
 			d.intros[id] = &introduced{at: time.Unix(0, r.At), got: got}
+			if pk, err := objects.VerifyPrekeys(in.GetPrekeys(), d.cfg.Now()); err == nil {
+				d.noteDevice(id, pk.DeviceID, got)
+			}
 		}
 		if len(page) < 500 {
-			return nil
+			return d.loadDevices()
 		}
 		last = page[len(page)-1].Key
 	}
+}
+
+// IntroducedBy is the introduction a device of an account gave of itself (MULTIDEVICE-4).
+func (d *KnownDir) IntroducedBy(account, device [32]byte) (Introduction, bool) {
+	now := d.cfg.Now()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	got, ok := d.byDevice[account][device]
+	if !ok || got.Private == nil || !now.Before(got.until) {
+		return Introduction{}, false
+	}
+	return got, true
+}
+
+// noteDevice remembers what a device introduced itself with, unless something newer of it is held,
+// and says whether it did.
+func (d *KnownDir) noteDevice(account, device [32]byte, got Introduction) bool {
+	if got.Private == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	m := d.byDevice[account]
+	if m == nil {
+		if len(d.byDevice) >= maxUnverified+len(d.intros) {
+			return false
+		}
+		m = map[[32]byte]Introduction{}
+		d.byDevice[account] = m
+	}
+	if old, ok := m[device]; ok && got.Seq < old.Seq || !ok && len(m) >= MaxKnownDevices {
+		return false
+	}
+	m[device] = got
+	return true
 }

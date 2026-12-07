@@ -65,7 +65,7 @@ type netBackend interface {
 	GetDeviceState() (DeviceStateDTO, error)
 	GetDevices() ([]DeviceDTO, error)
 	LinkDeviceScan(text string) (string, error)
-	LinkDeviceConfirm(yes bool, password string) error
+	LinkDeviceConfirm(yes bool, code, password string) error
 	GetRelaySettings() (RelaySettingsDTO, error)
 	MakeDevicePrimary() error
 	GetRelayStatus() (RelayStatus, error)

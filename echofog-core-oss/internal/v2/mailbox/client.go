@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/retry"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -1025,6 +1026,11 @@ func (r *Receiver) poll(ctx context.Context, anchor [32]byte) {
 		case <-r.cfg.After(d):
 		case <-woke:
 			attempt = 0
+			// the first try after a wake is not made at the instant every other node makes it
+			select {
+			case <-ctx.Done():
+			case <-r.cfg.After(retry.Spread(retry.ReturnSpread)):
+			}
 		}
 	}
 	for ctx.Err() == nil {

@@ -92,7 +92,7 @@ export function fromWebLink(text) {
     }
     if (/^(echofog:\/\/|echofog-group:[23]:|fogroup[12]:|fogcontact1:)/i.test(frag)) t = frag;
     else if (/^(group|g)\//i.test(frag)) t = groupLink(frag.replace(/^(group|g)\//i, ''));
-    else if (/^(join\/?\?|relay\/|contact\/)/i.test(frag)) t = 'echofog://' + frag;
+    else if (/^(join\/?\?|relay\/|contact\/|link\/)/i.test(frag)) t = 'echofog://' + frag;
     else return text;
   }
   // a browser or the OS may hand the app echofog://join/?… (a "/" before the "?"): the same link
@@ -116,7 +116,10 @@ export function webLinkOf(link) {
 /** What a pasted text is: { kind: 'join' | 'node' | 'entry' | 'contact' | 'group', … } or null. */
 export function classifyLink(text) {
   text = fromWebLink((text || '').trim()).trim();
-  if (!text || text.length > MAX_LINK) return null;
+  if (!text) return null;
+  // an invitation to link a device is only warned about: it is taken in the devices card alone (LINK-PHISH-1)
+  if (/^echofog:\/\/link\b/i.test(text)) return { kind: 'device', text };
+  if (text.length > MAX_LINK) return null;
   if (/^echofog:\/\/join\?/i.test(text)) return { kind: 'join', text };
   const group = /^echofog-group:[23]:(.*)$/i.exec(text);
   if (group) return groupDataOK(group[1]) && text.length <= MAX_GROUP_LINK ? { kind: 'group', text } : null;
@@ -162,6 +165,7 @@ export function linkCard(link, invite, v2) {
 export function readContactBox(text, v2) {
   if (!v2) return parseContactInput(text) || { error: 'chats.err.notContact' };
   const link = classifyLink(text);
+  if (link?.kind === 'device') return { error: 'links.deviceWarn' };
   if (link?.kind === 'join') return { key: link.text, name: '' };
   // a v1 contact link in any of its shapes, or a bare key
   return { error: link?.kind === 'contact' ? 'chats.err.keyNeedsLink' : 'chats.err.needLink' };

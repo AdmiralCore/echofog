@@ -71,7 +71,7 @@ func Call(command, argsJSON string) (out string, err error) {
 	defer cancel()
 	if strings.HasPrefix(strings.TrimSpace(argsJSON), "[") {
 		b, err := inst.methods.Call(ctx, command, []byte(argsJSON))
-		return string(b), err
+		return string(b), coded(err) // the window's calls
 	}
 	fn, ok := commands[command]
 	if !ok {

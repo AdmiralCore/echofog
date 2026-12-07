@@ -319,5 +319,7 @@ func TestAPhoneWithNoEntryIsNoEntryEvenWhenItKnowsCards(t *testing.T) {
 
 	cfg := e.KeeperConfig(nil, nil, KeeperOptions{EntrySession: true})
 	require.NotNil(t, cfg.hasRoute)
+	require.NotNil(t, cfg.returnSpread, "a phone spreads its dials after a return")
+	require.NotNil(t, cfg.returned)
 	require.False(t, cfg.hasRoute(), "a phone with no entry has no way in, whatever cards it knows")
 }

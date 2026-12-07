@@ -32,7 +32,26 @@ Term: 24 hours.
 An applied word is not passed on. Rates: at most one `read` a second for a chat (the latest position follows after the pause);
 a receiver takes 10 words a second from a device, 40 at once. An unknown `k` is ignored.
 
+## History of the direct chats
+
+A device asks another one of the signed list for what it lacks of a direct chat, one batch at a time. Groups are not part of
+it (they come by their ordinary sync), files are not sent (an event carries its preview).
+
+- **Request** — a state word (`fogsync1:`, at most 16 384 bytes for this kind: every lane of both sides fits): `k` = `hist`, `i` = node ID of the contact, `a` = position
+  reached (`<lamport>-<hex event id>`, absent at first), `v` = `{hex author ID ‖ hex lane: highest number held without a gap}` (the lane is empty for lane 0).
+  Rate of its own: 10 a second, 40 at once. Term of the letter: 60 s.
+- **Batch** — `metadata = "foghist1:" ‖ hex(node ID of the contact) ‖ ":" ‖ position of the last event`, `conv_sync` =
+  `Sync{Events{conv, events, more}}`. At most 40 KiB of events (a letter holds 49 152 bytes). A device hands out at most
+  1 MiB a second to another, 256 KiB at once.
+- **What is handed out:** of the events of the last 90 days the newest 5000, oldest first, after the position, without those
+  the asker numbers as held, lane by lane.
+- **Taken** only if this device asked that device for that chat. Every event is checked as in any sync; none counts as news.
+- **Pace and resume:** the next request goes 110 ms after a batch; the position is kept, so a broken pull goes on from it.
+  With no answer in 30 s the next listed device is asked; the wait doubles with every request unanswered, up to 32 minutes.
+  A batch that could not be written down does not move the position. During a call neither side moves.
+- A device asks 10 s after its start when the list has another device.
+
 ## Not in this version
 
 The invitation of a call reaching every device and per-device mailbox queues belong to fan-out (MULTIDEVICE-SPEC-1 step 3); a
-second device only reads until `lane` exists (step 5); history of what a device missed for longer than the term (step 6).
+second device only reads until `lane` exists (step 5); history of groups from the own device and files without being asked.

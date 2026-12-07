@@ -142,6 +142,11 @@ func (a *App) onEvent(e node.Event) {
 	if !ok {
 		return
 	}
+	a.pushNotice(n)
+}
+
+// pushNotice keeps an update notice and hands the notice to the subscribers.
+func (a *App) pushNotice(n Notice) {
 	if n.Update != nil {
 		u := *n.Update
 		a.ntc.mu.Lock()

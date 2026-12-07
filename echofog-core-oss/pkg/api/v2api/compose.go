@@ -23,6 +23,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/retry"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -349,7 +350,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 			}
 			return nil
 		},
-		Waits: states.Awaits, Waited: states.Awaited,
+		Waits: states.Awaits, Waited: states.Awaited, Jitter: retry.Jitter,
 		TakeCard: func(envelope []byte, anchor [32]byte, hs []byte) bool {
 			r := ref.Get()
 			return r != nil && r.TakeAnchorCard(envelope, anchor, hs)
@@ -358,12 +359,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)
 	}
-	eng.Log().SetWriteGuard(func() error { // a second device of the account only reads (MULTIDEVICE-1)
-		if rt.DeviceRole().Writer {
-			return nil
-		}
-		return convlog.ErrReadOnlyDevice
-	})
+	rt.OnNetworkReturn(eng.NetworkReturned)
+	wireDevices(eng.Log(), st.Store(DeviceLaneNS), rt.DeviceRole)
 	acfg := cfg.App
 	acfg.Runtime, acfg.Links, acfg.Clock = rt, ln, rt.Clock()
 	acfg.Self = acct.NodeID()
