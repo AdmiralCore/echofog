@@ -81,7 +81,8 @@ type Log struct {
 	selfPub []byte
 	sign    func([]byte) ([]byte, error)
 	now     func() time.Time
-	guard   atomic.Pointer[func() error] // see SetWriteGuard
+	guard   atomic.Pointer[func() error]  // see SetWriteGuard
+	lane    atomic.Pointer[func() []byte] // see SetLane
 
 	mu sync.Mutex
 	// views is held for writing while a rebuild writes a conversation's views again. Readers
@@ -462,28 +463,43 @@ func (t *txn) stripEdits(v *View) {
 		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S))
 	}
 	for k, r := range v.Edits {
-		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S)) // every author's newest: the older ones are tombstones already
+		t.strip(eventKey(t.bc, t.l.ba(r.A+r.N), r.S)) // every author's newest: the older ones are tombstones already
 		r.Text = ""
 		v.Edits[k] = r
 	}
-}
-
-// supersede keeps one body per (author, subject): a register that replaces cur (the author's earlier one)
-// takes the body of that event away (a tombstone: header and body hash stay, so the chain and the signature still
-// check); one that loses to cur is stored as a tombstone itself. The verdict is not touched, only what is stored.
-func (t *txn) supersede(had bool, cur, r Reg, e *Event, store *[]byte) {
-	if !had {
-		return
-	}
-	if r.after(cur) {
-		t.strip(eventKey(t.bc, t.l.ba(cur.A), cur.S))
-		return
-	}
-	if !Stripped(e) {
-		if out, err := Encode(Strip(e)); err == nil {
-			*store = out
+	for k, r := range v.Aside { // and the newest of every other lane
+		if asideKind(k) == KindEdit {
+			t.strip(eventKey(t.bc, t.l.ba(r.A+r.N), r.S))
 		}
 	}
+}
+
+// supersede keeps one body per (writer, subject): a register that replaces the writer's earlier one takes the body of
+// that event away (a tombstone: header and body hash stay, so the chain and the signature still check); one that loses
+// to it is stored as a tombstone itself. Another lane of the same author replaces nothing here, whatever the view
+// shows: its register is set aside (View.Aside). The verdict is not touched, only what is stored.
+// slot is the author's register on the subject (had: there is one), r the new one, which the caller then applies.
+func (t *txn) supersede(v *View, kind uint32, emoji string, slot Reg, had bool, r Reg, e *Event, store *[]byte) {
+	writer := r.A + r.N
+	if cur, ok := v.newestOf(writer, kind, emoji, slot, had); ok {
+		if !r.after(cur) {
+			if !Stripped(e) {
+				if out, err := Encode(Strip(e)); err == nil {
+					*store = out
+				}
+			}
+			return
+		}
+		t.strip(eventKey(t.bc, t.l.ba(writer), cur.S))
+	}
+	if !had || r.after(slot) { // r takes the slot
+		delete(v.Aside, asideKey(writer, kind, emoji))
+		if had && slot.A+slot.N != writer {
+			v.setAside(kind, emoji, slot)
+		}
+		return
+	}
+	v.setAside(kind, emoji, r)
 }
 
 // applyMode says how an event reaches apply.
@@ -518,7 +534,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	store := raw
 
 	if t.c.Kind == KindGroup {
-		if cl := l.closeOf(t.bc); cl != nil && !(e.Kind == KindClose && cl.ID == idHex) && !cl.allows(e.Author, e.Seq) {
+		if cl := l.closeOf(t.bc); cl != nil && !(e.Kind == KindClose && cl.ID == idHex) && !cl.allows(e.Author, e.Lane, e.Seq) {
 			return ErrClosed // a closed group takes only what the owner had seen when closing it
 		}
 	}
@@ -542,7 +558,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			}
 		}
 		if t.c.Kind == KindGroup && timedOutKind(e.Kind) {
-			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).timedOut(rules, t.c, authorID, e.Seq, e.TsMs) {
+			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).timedOut(rules, t.c, authorID, e.Lane, e.Seq, e.TsMs) {
 				return ErrForbidden // written during their timeout
 			}
 		}
@@ -682,12 +698,18 @@ func (m *Meta) markChainFork(author string, seq uint64) {
 func (l *Log) ChainForked(c Conv, peer types.PeerID) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.loadMeta(l.bc(c.ID), c).ChainForks[peerHex(peer)] != 0
+	meta := l.loadMeta(l.bc(c.ID), c)
+	for _, w := range meta.writers(peer) {
+		if meta.ChainForks[w] != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // keep stores an event (new) or its rewritten form (replay) and advances the version vector.
 func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode applyMode) {
-	author := peerHex(AuthorID(e))
+	author := writerOf(e)
 	ba := l.ba(author)
 	ekey := eventKey(t.bc, ba, e.Seq)
 	l.noteTips(t, e, author)
@@ -700,17 +722,19 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 			warnFork(t.meta.Conv, author, e.Seq)
 		}
 	}
-	if author == l.selfHex && e.Seq > t.meta.OwnSeq {
-		// ours: written here, or handed back by a peer after a restore. A copy that has written
-		// since it was made goes on with its own chain: the older events the others hand back do not
-		// take its head (they would cut the new chain off the admission).
-		h := hashOf(e)
-		t.meta.OwnSeq = e.Seq
-		if t.writing || !t.meta.OwnLocal || hex.EncodeToString(e.Prev) == t.meta.OwnHead {
-			t.meta.OwnHead = hex.EncodeToString(h[:])
-		}
-		if t.writing {
-			t.meta.OwnLocal = true
+	if AuthorID(e) == l.self {
+		// ours: written here, on another device, or handed back by a peer after a restore. A copy that
+		// has written since it was made goes on with its own chain: the older events the others hand
+		// back do not take its head (they would cut the new chain off the admission).
+		if own := t.meta.own(hex.EncodeToString(e.Lane)); e.Seq > own.OwnSeq {
+			h := hashOf(e)
+			own.OwnSeq = e.Seq
+			if t.writing || !own.OwnLocal || hex.EncodeToString(e.Prev) == own.OwnHead {
+				own.OwnHead = hex.EncodeToString(h[:])
+			}
+			if t.writing {
+				own.OwnLocal = true
+			}
 		}
 	}
 	switch mode {
@@ -778,14 +802,17 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 		case MemberRemove, MemberBan, MemberRole:
 			// a removal or a demotion takes away what its actor had not seen, wherever it sits: if
 			// something of that is applied already, weigh it again
-			if t.meta.Max[peerHex(target)] > 0 && l.anyCutAway(t.c, t.bc, target) {
+			if t.meta.maxOf(target) > 0 && l.anyCutAway(t.c, t.bc, target) {
 				t.meta.Rebuild = true
 			}
 		case MemberTimeout:
 			// as does a timeout with what its target signed after the last event it names (none named: a member
-			// who had written nothing the actor saw)
-			if t.meta.Max[peerHex(target)] > b.UptoSeq {
-				t.meta.Rebuild = true
+			// who had written nothing the actor saw), lane by lane
+			for _, w := range t.meta.writers(target) {
+				_, lane := splitWriter(w)
+				if t.meta.Max[w] > uptoOf(b, lane) {
+					t.meta.Rebuild = true
+				}
 			}
 		}
 	}
@@ -839,6 +866,7 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 	v := t.view(idHex)
 	v.Present = true
 	v.Author, v.Seq, v.Lamport, v.TS = author, e.Seq, e.Lamport, e.TsMs
+	v.Lane = hex.EncodeToString(e.Lane)
 	v.Type, v.Text, v.Metadata = body.Type, body.Text, body.Metadata
 	v.Att, v.Poll = nil, nil
 	if !stripped {
@@ -967,10 +995,10 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 		return nil // it says nothing: an edit of a deleted message, or one whose full copy is to come
 	}
 	cur, had := v.Edits[author]
-	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}
-	t.supersede(had, cur, nr, e, store)
-	t.confirmBare(e, author)
-	v.applyEdit(nr, evRef{A: author, S: e.Seq})
+	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Text: body.Text}
+	t.supersede(v, KindEdit, "", cur, had, nr, e, store)
+	t.confirmBare(e)
+	v.applyEdit(nr, evRef{A: writerOf(e), S: e.Seq})
 	if del, _ := v.deleted(); del {
 		if !Stripped(e) {
 			if out, err := Encode(Strip(e)); err == nil {
@@ -1000,14 +1028,14 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	} else if rights.Moderate {
 		mod = true
 	}
-	v.applyDelete(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Mod: mod})
-	delete(t.meta.Bare, bareKey(author, KindEdit, target))
+	v.applyDelete(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Mod: mod})
+	t.dropBare(author, target)
 	if del, _ := v.deleted(); del {
 		t.confirmDeleted(target)
 	}
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
 		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
-		t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
+		t.strip(eventKey(t.bc, t.l.ba(v.Author+v.Lane), v.Seq))
 		v.Stripped, v.Withheld = true, false
 		v.Text, v.Metadata = "", ""
 		t.stripEdits(v)
@@ -1033,10 +1061,10 @@ func (t *txn) applyReact(e *Event, author string, store *[]byte) error {
 	if _, ok := v.Reacts[body.Emoji]; !ok && len(v.Reacts) >= maxEmojiPerMessage {
 		return ErrForbidden
 	}
-	nr := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: body.On}
+	nr := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, On: body.On}
 	cur, had := v.Reacts[body.Emoji][author]
-	t.supersede(had, cur, nr, e, store)
-	t.confirmBare(e, author)
+	t.supersede(v, KindReact, body.Emoji, cur, had, nr, e, store)
+	t.confirmBare(e)
 	v.applyReact(body.Emoji, nr)
 	t.touch(target)
 	return nil
@@ -1049,7 +1077,7 @@ func (t *txn) applyPin(e *Event, author string) error {
 	}
 	target := hexRef(e.Target)
 	v := t.view(target)
-	if v.applyPin(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, On: body.On}) {
+	if v.applyPin(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, On: body.On}) {
 		del, _ := v.deleted()
 		if v.Pin.On && v.Present && !del {
 			t.put(pinKey(t.bc, target), []byte(target))
@@ -1195,7 +1223,7 @@ func (l *Log) Accepted(c Conv, id EventID) bool {
 }
 
 func (l *Log) marker(e *Event, rejected bool) []byte {
-	raw, _ := json.Marshal(indexEntry{A: peerHex(AuthorID(e)), S: e.Seq, R: rejected})
+	raw, _ := json.Marshal(indexEntry{A: writerOf(e), S: e.Seq, R: rejected})
 	return raw
 }
 
@@ -1237,7 +1265,7 @@ func (l *Log) upgradeWithheld(c Conv, bc string, e *Event, id EventID, raw []byt
 // strippedAt is where the bodyless copy of the event id is stored: under its author's number, or
 // beside it as the second event under that number.
 func (l *Log) strippedAt(bc string, e *Event, id EventID) ([]byte, bool) {
-	for _, key := range [][]byte{eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq), forkKey(bc, id.String())} {
+	for _, key := range [][]byte{eventKey(bc, l.ba(writerOf(e)), e.Seq), forkKey(bc, id.String())} {
 		if !l.st.Exists(key) {
 			continue
 		}
@@ -1294,7 +1322,7 @@ func (l *Log) HasRoster(c Conv) bool {
 func (l *Log) AuthorSeq(c Conv, author types.PeerID) uint64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.loadMeta(l.bc(c.ID), c).Max[peerHex(author)]
+	return l.loadMeta(l.bc(c.ID), c).maxOf(author)
 }
 
 // Roles are the roles a group's log defines now: its custom ones and the built-in ones it changed.
@@ -1358,11 +1386,9 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	l.mu.Lock()
 	bc := l.bc(c.ID)
 	meta := l.loadMeta(bc, c)
-	seq := meta.OwnSeq + 1
-	if m := meta.Max[l.selfHex]; m >= seq {
-		seq = m + 1
-	}
-	e := &Event{Conv: c.ID[:], Author: l.selfPub, Seq: seq, Lamport: meta.MaxLamport + 1,
+	lane := l.writeLane()
+	seq := max(meta.own(hex.EncodeToString(lane)).OwnSeq, meta.Max[writerName(l.self, lane)]) + 1
+	e := &Event{Conv: c.ID[:], Author: l.selfPub, Lane: lane, Seq: seq, Lamport: meta.MaxLamport + 1,
 		TsMs: l.now().UnixMilli(), Kind: d.Kind, Body: d.Body, Ext: d.Ext}
 	if d.TsMs != 0 {
 		e.TsMs = d.TsMs
@@ -1373,9 +1399,9 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 			l.mu.Unlock()
 			return nil, EventID{}, err
 		}
-		e.Body = body
+		e.Body = l.withLanes(meta, body)
 	}
-	e.Prev = l.nextPrev(c, bc, meta)
+	e.Prev = l.nextPrev(c, bc, meta, lane)
 	if !d.Target.IsZero() {
 		e.Target = d.Target[:]
 	}
@@ -1796,17 +1822,31 @@ func (l *Log) Export(c Conv, maxBytes int) [][]byte {
 // ImportHistory takes events that came from outside a sync (a snapshot file) as history: each is
 // verified and weighed as one a member sends, none counts as news. It returns how many were new.
 func (l *Log) ImportHistory(c Conv, raws [][]byte) int {
-	n := 0
+	n, _ := l.importHistory(c, raws)
+	return n
+}
+
+// TakeHistory is ImportHistory for a sender that can be asked again: it reports an event that could not be written
+// (ErrStore). An event the log refuses is no error.
+func (l *Log) TakeHistory(c Conv, raws [][]byte) error {
+	_, err := l.importHistory(c, raws)
+	return err
+}
+
+func (l *Log) importHistory(c Conv, raws [][]byte) (n int, failed error) {
 	for _, raw := range raws {
 		if isReach(raw) {
 			continue // a record never comes from a file
 		}
-		if _, fresh, err := l.ingest(c, raw, false); err == nil && fresh {
+		switch _, fresh, err := l.ingest(c, raw, false); {
+		case errors.Is(err, ErrStore):
+			failed = err
+		case err == nil && fresh:
 			n++
 		}
 	}
 	l.RebuildIfNeeded(c)
-	return n
+	return n, failed
 }
 
 // Kept is how many events of a conversation this log holds, a second event under one number apart. The state

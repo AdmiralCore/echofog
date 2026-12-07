@@ -7,6 +7,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/devlink"
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
@@ -32,6 +33,7 @@ func errorCodes() []codedText {
 		of("unlock-profile", app.ErrLinkLocked),
 		of("link-unavailable", app.ErrLinkOff),
 		of("not-caught-up", node.ErrNotCaughtUp),
+		of("lanes-exhausted", identity.ErrLanesExhausted),
 		of("read-only-device", convlog.ErrReadOnlyDevice),
 		of("link-broken", app.ErrInviteBroken),
 		of("link-old-version", app.ErrInviteOld),

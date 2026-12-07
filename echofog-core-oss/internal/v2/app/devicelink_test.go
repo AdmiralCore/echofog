@@ -263,6 +263,25 @@ func TestACopyTooBigForTheChannelIsLeftOut(t *testing.T) {
 	}
 }
 
+// A listed device writes in its own lane, so it shows no read-only banner; one the list does not hold does.
+func TestAListedDeviceShowsNoReadOnlyBanner(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	role := func(r identity.Role) {
+		alice.rig.rt.mu.Lock()
+		alice.rig.rt.role = &r
+		alice.rig.rt.mu.Unlock()
+	}
+	role(identity.Role{Listed: true, Devices: 2, Lane: 2})
+	if st := alice.app.DeviceState(); st.ReadOnly || st.Banner != "" || st.Primary {
+		t.Fatalf("a listed second device: %+v", st)
+	}
+	role(identity.Role{Devices: 2})
+	if st := alice.app.DeviceState(); !st.ReadOnly || st.Banner == "" {
+		t.Fatalf("a device the list does not hold: %+v", st)
+	}
+}
+
 // GUEST-BOOTSTRAP: the role is asked again at the "yes". A device that handed the account over between the scan and the answer
 // gives no root, lists nothing and sends nothing.
 func TestADeviceThatStoppedBeingPrimaryDoesNotAnswer(t *testing.T) {

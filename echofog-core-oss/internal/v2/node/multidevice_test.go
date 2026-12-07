@@ -75,9 +75,16 @@ func TestTwoDevicesOfOnePhraseShareTheListAndOnlyOneWrites(t *testing.T) {
 	if r := a.rt.DeviceRole(); !r.Writer || !r.Primary || r.Devices != 2 {
 		t.Fatalf("the first device after the list grew: %+v", r)
 	}
-	if got := list(a).Env.Seq; got != both.Env.Seq {
-		t.Fatalf("the first device re-signed the list (seq %d, not %d)", got, both.Env.Seq)
+	// the primary device numbers the lanes, itself first; the second one takes its number from that list
+	numbered := list(a)
+	if m, s := identity.DeviceRole(numbered, a.device.Public()).Lane, identity.DeviceRole(numbered, b.device.Public()).Lane; m != 1 || s != 2 || numbered.Env.Seq <= both.Env.Seq {
+		t.Fatalf("lanes %d and %d, seq %d after %d", m, s, numbered.Env.Seq, both.Env.Seq)
 	}
+	hand(a, b)
+	if r := b.rt.DeviceRole(); r.Lane != 2 || r.Taken != 1<<1 {
+		t.Fatalf("the second device does not see its number: %+v", r)
+	}
+	both = numbered
 
 	// a device that has not caught up with the primary one cannot take its place
 	if err := b.rt.MakeDevicePrimary(); !errors.Is(err, node.ErrNotCaughtUp) {
@@ -139,13 +146,28 @@ func TestTheMainDeviceAddsALinkedDevice(t *testing.T) {
 	if r := identity.DeviceRole(dl, newDev.Public()); r.Primary || r.Writer {
 		t.Fatalf("the linked device is not to write: %+v", r)
 	}
-	if r := a.rt.DeviceRole(); !r.Primary {
-		t.Fatalf("the main device lost its role: %+v", r)
+	if r := a.rt.DeviceRole(); !r.Primary || r.Lane != 1 {
+		t.Fatalf("the main device lost its role or has no lane: %+v", r)
+	}
+	if r := identity.DeviceRole(dl, newDev.Public()); r.Lane != 2 {
+		t.Fatalf("the linked device has lane %d", r.Lane)
 	}
 	// linking the same device again changes nothing
 	again, err := a.rt.AddLinkedDevice(newDev.Public())
 	if err != nil || string(again) != string(raw) {
 		t.Fatalf("a second linking re-signed the list: %v", err)
+	}
+	// when every number has been given out, nothing more is linked
+	if err := a.rt.Store(node.PublishNamespace).Put([]byte("devices-last-lane"), []byte{identity.MaxLane}); err != nil {
+		t.Fatal(err)
+	}
+	extra, err := identity.NewDevice()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer extra.Destroy()
+	if _, err := a.rt.AddLinkedDevice(extra.Public()); !errors.Is(err, identity.ErrLanesExhausted) {
+		t.Fatalf("a linking past the last number: %v", err)
 	}
 	// the second device of the phrase cannot link
 	if err := b.rt.AddOwnDeviceListForTest(raw); err != nil {

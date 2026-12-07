@@ -42,6 +42,8 @@ type Event struct {
 	// the signature covers SHA-256(body), so a stripped event still verifies
 	Prev []byte `protobuf:"bytes,13,opt,name=prev,proto3" json:"prev,omitempty"` // signed, outside the body: the author's event before this one in this
 	// conversation (32 bytes, the full hash); empty for the first
+	Lane []byte `protobuf:"bytes,14,opt,name=lane,proto3" json:"lane,omitempty"` // signed: the device of the author that wrote it (8 bytes); empty: lane 0.
+	// seq, prev and the version vector are per (author, lane)
 	Sig           []byte `protobuf:"bytes,15,opt,name=sig,proto3" json:"sig,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -164,6 +166,13 @@ func (x *Event) GetBodyHash() []byte {
 func (x *Event) GetPrev() []byte {
 	if x != nil {
 		return x.Prev
+	}
+	return nil
+}
+
+func (x *Event) GetLane() []byte {
+	if x != nil {
+		return x.Lane
 	}
 	return nil
 }
@@ -524,6 +533,7 @@ type SeqEntry struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Author        []byte                 `protobuf:"bytes,1,opt,name=author,proto3" json:"author,omitempty"` // 32-byte identity public key
 	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	Lane          []byte                 `protobuf:"bytes,3,opt,name=lane,proto3" json:"lane,omitempty"` // the lane seq counts in; empty: lane 0
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -570,6 +580,13 @@ func (x *SeqEntry) GetSeq() uint64 {
 		return x.Seq
 	}
 	return 0
+}
+
+func (x *SeqEntry) GetLane() []byte {
+	if x != nil {
+		return x.Lane
+	}
+	return nil
 }
 
 type EditBody struct {
@@ -732,7 +749,9 @@ type MemberBody struct {
 	// upto_seq says their last event before it
 	Until int64 `protobuf:"varint,9,opt,name=until,proto3" json:"until,omitempty"`
 	// remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
-	Seen          [][]byte `protobuf:"bytes,10,rep,name=seen,proto3" json:"seen,omitempty"`
+	Seen [][]byte `protobuf:"bytes,10,rep,name=seen,proto3" json:"seen,omitempty"`
+	// timeout: upto_seq is lane 0's; the last number seen in each other lane of the member (author empty)
+	UptoLanes     []*SeqEntry `protobuf:"bytes,11,rep,name=upto_lanes,json=uptoLanes,proto3" json:"upto_lanes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -833,6 +852,13 @@ func (x *MemberBody) GetUntil() int64 {
 func (x *MemberBody) GetSeen() [][]byte {
 	if x != nil {
 		return x.Seen
+	}
+	return nil
+}
+
+func (x *MemberBody) GetUptoLanes() []*SeqEntry {
+	if x != nil {
+		return x.UptoLanes
 	}
 	return nil
 }
@@ -2185,6 +2211,7 @@ type Have struct {
 	// Want: the state of the author's tips (16 bytes), and the events named as prev that are not held
 	State         []byte   `protobuf:"bytes,3,opt,name=state,proto3" json:"state,omitempty"`
 	Missing       [][]byte `protobuf:"bytes,4,rep,name=missing,proto3" json:"missing,omitempty"` // full hashes, at most 32
+	Lane          []byte   `protobuf:"bytes,5,opt,name=lane,proto3" json:"lane,omitempty"`       // the author's lane the numbers are of; empty: lane 0
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2243,6 +2270,13 @@ func (x *Have) GetState() []byte {
 func (x *Have) GetMissing() [][]byte {
 	if x != nil {
 		return x.Missing
+	}
+	return nil
+}
+
+func (x *Have) GetLane() []byte {
+	if x != nil {
+		return x.Lane
 	}
 	return nil
 }
@@ -2918,7 +2952,7 @@ var File_internal_services_convlog_convlog_proto protoreflect.FileDescriptor
 
 const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\n" +
-	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xbc\x02\n" +
+	"'internal/services/convlog/convlog.proto\x12\aconvlog\"\xd0\x02\n" +
 	"\x05Event\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06author\x18\x02 \x01(\fR\x06author\x12\x10\n" +
@@ -2933,7 +2967,8 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	" \x01(\fR\x04body\x12\x10\n" +
 	"\x03ext\x18\v \x01(\fR\x03ext\x12\x1b\n" +
 	"\tbody_hash\x18\f \x01(\fR\bbodyHash\x12\x12\n" +
-	"\x04prev\x18\r \x01(\fR\x04prev\x12\x10\n" +
+	"\x04prev\x18\r \x01(\fR\x04prev\x12\x12\n" +
+	"\x04lane\x18\x0e \x01(\fR\x04lane\x12\x10\n" +
 	"\x03sig\x18\x0f \x01(\fR\x03sig\"\xe0\x01\n" +
 	"\aMsgBody\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\x12\n" +
@@ -2960,17 +2995,18 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x04name\x18\x04 \x01(\tR\x04name\x12\x12\n" +
 	"\x04mime\x18\x05 \x01(\tR\x04mime\"2\n" +
 	"\tCloseBody\x12%\n" +
-	"\x04last\x18\x01 \x03(\v2\x11.convlog.SeqEntryR\x04last\"4\n" +
+	"\x04last\x18\x01 \x03(\v2\x11.convlog.SeqEntryR\x04last\"H\n" +
 	"\bSeqEntry\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\fR\x06author\x12\x10\n" +
-	"\x03seq\x18\x02 \x01(\x04R\x03seq\"\x1e\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x12\n" +
+	"\x04lane\x18\x03 \x01(\fR\x04lane\"\x1e\n" +
 	"\bEditBody\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\"1\n" +
 	"\tReactBody\x12\x14\n" +
 	"\x05emoji\x18\x01 \x01(\tR\x05emoji\x12\x0e\n" +
 	"\x02on\x18\x02 \x01(\bR\x02on\"\x19\n" +
 	"\aPinBody\x12\x0e\n" +
-	"\x02on\x18\x01 \x01(\bR\x02on\"\xa5\x02\n" +
+	"\x02on\x18\x01 \x01(\bR\x02on\"\xd7\x02\n" +
 	"\n" +
 	"MemberBody\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\rR\x06action\x12\x16\n" +
@@ -2983,7 +3019,9 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x03via\x18\b \x01(\tR\x03via\x12\x14\n" +
 	"\x05until\x18\t \x01(\x03R\x05until\x12\x12\n" +
 	"\x04seen\x18\n" +
-	" \x03(\fR\x04seen\"\x9f\x01\n" +
+	" \x03(\fR\x04seen\x120\n" +
+	"\n" +
+	"upto_lanes\x18\v \x03(\v2\x11.convlog.SeqEntryR\tuptoLanes\"\x9f\x01\n" +
 	"\tInviteDef\x12\f\n" +
 	"\x01n\x18\x01 \x01(\tR\x01n\x12\x10\n" +
 	"\x03exp\x18\x02 \x01(\x03R\x03exp\x12\x12\n" +
@@ -3077,12 +3115,13 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12!\n" +
 	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\x12\x12\n" +
 	"\x04from\x18\x03 \x01(\fR\x04from\x12\x0e\n" +
-	"\x02to\x18\x04 \x01(\fR\x02to\"`\n" +
+	"\x02to\x18\x04 \x01(\fR\x02to\"t\n" +
 	"\x04Have\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\fR\x06author\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x14\n" +
 	"\x05state\x18\x03 \x01(\fR\x05state\x12\x18\n" +
-	"\amissing\x18\x04 \x03(\fR\amissing\"l\n" +
+	"\amissing\x18\x04 \x03(\fR\amissing\x12\x12\n" +
+	"\x04lane\x18\x05 \x01(\fR\x04lane\"l\n" +
 	"\x06Events\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06events\x18\x02 \x03(\fR\x06events\x12\x12\n" +
@@ -3193,27 +3232,28 @@ var file_internal_services_convlog_convlog_proto_depIdxs = []int32{
 	22, // 3: convlog.MemberBody.roster:type_name -> convlog.RosterEntry
 	12, // 4: convlog.MemberBody.def:type_name -> convlog.RoleDef
 	11, // 5: convlog.MemberBody.invite:type_name -> convlog.InviteDef
-	15, // 6: convlog.ChannelBody.overrides:type_name -> convlog.RoleOverride
-	20, // 7: convlog.MemberProfileBody.permit:type_name -> convlog.ContactPermit
-	27, // 8: convlog.Sync.hello:type_name -> convlog.Hello
-	29, // 9: convlog.Sync.want:type_name -> convlog.Want
-	31, // 10: convlog.Sync.events:type_name -> convlog.Events
-	26, // 11: convlog.Sync.ihave:type_name -> convlog.IHave
-	24, // 12: convlog.Sync.card_ask:type_name -> convlog.CardAsk
-	25, // 13: convlog.Sync.card_answer:type_name -> convlog.CardAnswer
-	30, // 14: convlog.IHave.have:type_name -> convlog.Have
-	28, // 15: convlog.Hello.items:type_name -> convlog.HelloItem
-	30, // 16: convlog.Want.have:type_name -> convlog.Have
-	33, // 17: convlog.PixelBody.set:type_name -> convlog.PixelSet
-	35, // 18: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
-	34, // 19: convlog.PixelBody.clear:type_name -> convlog.PixelClear
-	38, // 20: convlog.ReachBody.anchors:type_name -> convlog.ReachAnchor
-	39, // 21: convlog.ReachBody.space_queue:type_name -> convlog.ReachQueue
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	6,  // 6: convlog.MemberBody.upto_lanes:type_name -> convlog.SeqEntry
+	15, // 7: convlog.ChannelBody.overrides:type_name -> convlog.RoleOverride
+	20, // 8: convlog.MemberProfileBody.permit:type_name -> convlog.ContactPermit
+	27, // 9: convlog.Sync.hello:type_name -> convlog.Hello
+	29, // 10: convlog.Sync.want:type_name -> convlog.Want
+	31, // 11: convlog.Sync.events:type_name -> convlog.Events
+	26, // 12: convlog.Sync.ihave:type_name -> convlog.IHave
+	24, // 13: convlog.Sync.card_ask:type_name -> convlog.CardAsk
+	25, // 14: convlog.Sync.card_answer:type_name -> convlog.CardAnswer
+	30, // 15: convlog.IHave.have:type_name -> convlog.Have
+	28, // 16: convlog.Hello.items:type_name -> convlog.HelloItem
+	30, // 17: convlog.Want.have:type_name -> convlog.Have
+	33, // 18: convlog.PixelBody.set:type_name -> convlog.PixelSet
+	35, // 19: convlog.PixelBody.cfg:type_name -> convlog.PixelCfg
+	34, // 20: convlog.PixelBody.clear:type_name -> convlog.PixelClear
+	38, // 21: convlog.ReachBody.anchors:type_name -> convlog.ReachAnchor
+	39, // 22: convlog.ReachBody.space_queue:type_name -> convlog.ReachQueue
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_internal_services_convlog_convlog_proto_init() }

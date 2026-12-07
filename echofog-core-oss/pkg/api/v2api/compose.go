@@ -360,12 +360,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		return nil, fmt.Errorf("conversations: %w", err)
 	}
 	rt.OnNetworkReturn(eng.NetworkReturned)
-	eng.Log().SetWriteGuard(func() error { // a second device of the account only reads (MULTIDEVICE-1)
-		if rt.DeviceRole().Writer {
-			return nil
-		}
-		return convlog.ErrReadOnlyDevice
-	})
+	wireDevices(eng.Log(), st.Store(DeviceLaneNS), rt.DeviceRole)
 	acfg := cfg.App
 	acfg.Runtime, acfg.Links, acfg.Clock = rt, ln, rt.Clock()
 	acfg.Self = acct.NodeID()

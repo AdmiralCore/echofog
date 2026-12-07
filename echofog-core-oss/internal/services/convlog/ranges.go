@@ -33,7 +33,9 @@ func (r authorRange) has(author []byte) bool {
 	return bytes.Compare(author, r.from) >= 0 && (len(r.to) == 0 || bytes.Compare(author, r.to) < 0)
 }
 
-func (r authorRange) hasHex(author string) bool {
+// hasHex says whether the range holds a writer: its author, whatever the lane.
+func (r authorRange) hasHex(writer string) bool {
+	author, _ := splitWriter(writer)
 	b, err := hex.DecodeString(author)
 	return err == nil && r.has(b)
 }
@@ -49,16 +51,18 @@ func (r authorRange) size() int {
 	return n
 }
 
-// haveOf is what a Want says of one author; nil for one that cannot be named. floors (Meta.bareFloors) makes it ask
+// haveOf is what a Want says of one writer, an author in one lane; nil for one that cannot be named. floors (Meta.bareFloors) makes it ask
 // again from below a tombstone that nothing has confirmed.
-func haveOf(meta *Meta, tips map[string]*authorTips, floors map[string]uint64, author string) *Have {
+func haveOf(meta *Meta, tips map[string]*authorTips, floors map[string]uint64, writer string) *Have {
+	author, lane := splitWriter(writer)
 	b, err := hex.DecodeString(author)
-	if err != nil {
+	l, err2 := hex.DecodeString(lane)
+	if err != nil || err2 != nil {
 		return nil
 	}
-	have := &Have{Author: b, Seq: haveSeq(meta, floors, author), State: tips[author].state()}
+	have := &Have{Author: b, Lane: l, Seq: haveSeq(meta, floors, writer), State: tips[writer].state()}
 	var gaps []chainHash
-	if t := tips[author]; t != nil {
+	if t := tips[writer]; t != nil {
 		gaps = t.gaps
 	}
 	for _, h := range gaps {
@@ -85,7 +89,12 @@ func large(meta *Meta, tips map[string]*authorTips) bool {
 	return false
 }
 
-// wantParts asks for the authors of r, in as many Wants as it takes; together their ranges make r.
+// missingPerAuthor is what an author whose lanes together take more than a part keeps of the events asked for by hash,
+// over all its lanes: the others are asked for once these have come.
+const missingPerAuthor = 256
+
+// wantParts asks for the authors of r, in as many Wants as it takes; together their ranges make r. The lanes of an
+// author stay in one part: a range goes by authors, and a lane it covers and does not name is sent from its start.
 func wantParts(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64, r authorRange) []*Sync {
 	var out []*Sync
 	part := &Want{Conv: append([]byte(nil), c.ID[:]...), From: r.from}
@@ -96,18 +105,40 @@ func wantParts(c Conv, meta *Meta, tips map[string]*authorTips, floors map[strin
 		part = &Want{Conv: append([]byte(nil), c.ID[:]...), From: to}
 		size = 0
 	}
-	for _, author := range authorsOf(meta, tips) {
-		h := haveOf(meta, tips, floors, author)
+	var lanes []*Have // of one author
+	add := func() {
+		if len(lanes) == 0 {
+			return
+		}
+		n := 0
+		for _, h := range lanes {
+			n += haveSize(h)
+		}
+		if n > wantPart {
+			n = 0
+			for _, h := range lanes {
+				h.Missing = h.Missing[:min(len(h.Missing), missingPerAuthor/len(lanes))]
+				n += haveSize(h)
+			}
+		}
+		if size+n > wantPart && len(part.Have) > 0 {
+			flush(lanes[0].Author)
+		}
+		part.Have = append(part.Have, lanes...)
+		size += n
+		lanes = nil
+	}
+	for _, writer := range authorsOf(meta, tips) { // ascending, so the lanes of an author follow one another
+		h := haveOf(meta, tips, floors, writer)
 		if h == nil || !r.has(h.Author) {
 			continue
 		}
-		n := haveSize(h)
-		if size+n > wantPart && len(part.Have) > 0 {
-			flush(h.Author)
+		if len(lanes) > 0 && !bytes.Equal(lanes[0].Author, h.Author) {
+			add()
 		}
-		part.Have = append(part.Have, h)
-		size += n
+		lanes = append(lanes, h)
 	}
+	add()
 	flush(r.to)
 	return out
 }

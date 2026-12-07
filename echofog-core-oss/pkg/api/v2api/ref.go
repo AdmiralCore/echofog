@@ -72,6 +72,12 @@ func (l LazyChat) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) in
 	return 0
 }
 
+// SendOwnTo writes to one other device of this account; false when the chat is not running.
+func (l LazyChat) SendOwnTo(dev [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) bool {
+	rt := l.Ref.Get()
+	return rt != nil && rt.Chat() != nil && rt.Chat().SendOwnTo(dev, m, life)
+}
+
 // AskAddress asks an account for its current address through its recovery queue.
 func (l LazyChat) AskAddress(ctx context.Context, to [32]byte) {
 	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {

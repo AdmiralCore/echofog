@@ -211,30 +211,30 @@ func TestEveryHeadTheRemoverHoldsIsSeen(t *testing.T) {
 	}
 }
 
-// No more than sixteen heads are named, the highest numbers first; a body with more is refused.
-func TestSeenIsAtMostSixteenHeads(t *testing.T) {
+// No more than maxSeen (64) heads are named, the highest numbers first; a body with more is refused.
+func TestSeenIsBounded(t *testing.T) {
 	f, x, y := newAccount(t), newAccount(t), newAccount(t)
 	rules := testRules{founder: f.id}
 	c := Group("g-many-heads")
 	lf := groupReplica(t, f, rules)
 	member(t, lf, c, roster(f, "owner", x, "member", y, "member"))
 	var heads [][]byte
-	for i := 1; i <= 20; i++ {
+	for i := 1; i <= 70; i++ {
 		m := forgeOn(t, x, c, KindMsg, uint64(i), 3, nil, &MsgBody{Text: fmt.Sprint("head ", i)})
 		ingest(t, lf, c, m)
 		heads = append(heads, m)
 	}
 	seen := seenOf(t, member(t, lf, c, &MemberBody{Action: MemberRemove, Member: x.pub}))
-	if len(seen) != 16 || !bytes.Equal(seen[0], fullHash(t, heads[19])) || !bytes.Equal(seen[15], fullHash(t, heads[4])) {
+	if len(seen) != 64 || !bytes.Equal(seen[0], fullHash(t, heads[69])) || !bytes.Equal(seen[63], fullHash(t, heads[6])) {
 		t.Fatalf("%d heads named", len(seen))
 	}
 	long := &MemberBody{Action: MemberRemove, Member: y.pub}
-	for i := 0; i < 17; i++ {
+	for i := 0; i < 65; i++ {
 		long.Seen = append(long.Seen, fullHash(t, heads[i]))
 	}
 	ingest(t, lf, c, member(t, lf, c, long))
 	if !lf.Participant(c, y.id) {
-		t.Fatal("a removal naming seventeen heads took effect")
+		t.Fatal("a removal naming 65 heads took effect")
 	}
 }
 

@@ -32,6 +32,11 @@ func TestAProfileMadeFromALinkStartsAsTheDeviceTheMainOneListed(t *testing.T) {
 	require.NoError(t, err)
 	list, err := mainAcct.IssueDeviceListFor(known, newDev.Public(), now, false)
 	require.NoError(t, err)
+	// as the main device hands it over: the lanes are numbered
+	both, err := objects.VerifyDeviceList(list, now)
+	require.NoError(t, err)
+	list, err = mainAcct.NumberDeviceList(both, mainDev.Public(), 0, now)
+	require.NoError(t, err)
 	var secrets []byte
 	require.NoError(t, newDev.WithSeed(func(b []byte) error { secrets = append(secrets, b...); return nil }))
 	require.NoError(t, newDev.Handshake().WithPrivate(func(b []byte) error { secrets = append(secrets, b...); return nil }))
@@ -64,8 +69,8 @@ func TestAProfileMadeFromALinkStartsAsTheDeviceTheMainOneListed(t *testing.T) {
 
 	st, err := p.api.GetDeviceState()
 	require.NoError(t, err)
-	require.False(t, st.Primary, "a linked device does not write")
-	require.True(t, st.ReadOnly)
+	require.False(t, st.Primary)
+	require.False(t, st.ReadOnly, "a linked device writes, in its own lane")
 	require.Equal(t, 2, st.Devices)
 	require.Equal(t, newDev.ID(), p.api.v2s.device.ID(), "the device is the one of the invitation")
 	require.Equal(t, hex.EncodeToString(func() []byte { id := mainAcct.NodeID(); return id[:] }()), p.api.GetMyID())
