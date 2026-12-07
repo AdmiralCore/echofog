@@ -60,6 +60,8 @@ type Status struct {
 	SocketBuffers sockbuf.Stats
 	// DirectSkipped is why no direct path was tried lately, and for how many peers.
 	DirectSkipped []DirectSkip
+	// AnchorsNotDiverse: two of the anchors the node receives mail on share a network or a provider.
+	AnchorsNotDiverse bool
 }
 
 // BirthdayStatus is the birthday punch counters of the connection report: counts only.

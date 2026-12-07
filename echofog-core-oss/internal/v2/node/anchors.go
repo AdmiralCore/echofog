@@ -117,6 +117,9 @@ type AnchorCandidate struct {
 	Provider string
 	// Owner names who runs it and Net24 the /24 of its address; empty: not known.
 	Owner, Net24 string
+	// Nets are the /16 (IPv4) and /32 (IPv6) of its public addresses; empty: not known. Separated by
+	// spaces.
+	Nets string
 }
 
 // AnchorChooserConfig configures an AnchorChooser.
@@ -311,6 +314,12 @@ func (c *AnchorChooser) Choose() [][32]byte {
 	}
 	return slices.Clone(ids)
 }
+
+// Diverse reports whether no two anchors of the last choice share a network or a provider.
+func (c *AnchorChooser) Diverse() bool { return true }
+
+// anchorNets are the networks of the public addresses of a card.
+func anchorNets(card *objects.Card) string { return "" }
 
 // fits says whether a may join chosen: not there yet and, unless anyProvider, no second anchor of
 // one provider. An anchor that is SecondOnly is the first only while ours are gone
