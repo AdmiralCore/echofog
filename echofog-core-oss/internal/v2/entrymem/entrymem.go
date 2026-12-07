@@ -39,11 +39,12 @@ type KV interface {
 }
 
 type node struct {
-	Device []byte   `json:"d"`
-	Role   string   `json:"r"`
-	Lines  []string `json:"l"`
-	LastOK int64    `json:"ok"`
-	Fails  int      `json:"f,omitempty"`
+	Device  []byte   `json:"d"`
+	Account []byte   `json:"a,omitempty"`
+	Role    string   `json:"r"`
+	Lines   []string `json:"l"`
+	LastOK  int64    `json:"ok"`
+	Fails   int      `json:"f,omitempty"`
 }
 
 // Remembered is one node as the window shows it.
@@ -164,7 +165,7 @@ func (m *Memory) Note(c *objects.Card, role string) {
 	if m.forgotten[c.DeviceID] {
 		return
 	}
-	n := node{Device: append([]byte(nil), c.DeviceID[:]...), Role: role, Lines: lines, LastOK: now.Unix()}
+	n := node{Device: append([]byte(nil), c.DeviceID[:]...), Account: append([]byte(nil), c.NodeID[:]...), Role: role, Lines: lines, LastOK: now.Unix()}
 	if i := m.find(c.DeviceID); i >= 0 {
 		old := m.nodes[i]
 		if old.Role == RoleEntry {
@@ -221,8 +222,10 @@ func (m *Memory) Lines() (out []Line) {
 	defer m.mu.Unlock()
 	m.order()
 	for _, n := range m.nodes {
+		var account [32]byte
+		copy(account[:], n.Account)
 		for _, l := range n.Lines {
-			out = append(out, Line{Device: [32]byte(n.Device), Text: l})
+			out = append(out, Line{Device: [32]byte(n.Device), Account: account, Text: l})
 		}
 	}
 	return out

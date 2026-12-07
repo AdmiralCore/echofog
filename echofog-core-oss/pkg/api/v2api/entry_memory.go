@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -15,7 +16,8 @@ import (
 
 // The nodes reached before (ENTRY-MEMORY): a way back into the network when no entry node answers.
 // Only a node of a trusted source is noted: what the user or the build named, the own mailbox relays,
-// the public servers this node has dialed for itself, and what is remembered already. An address a contact gave is none of these.
+// the public servers this node has dialed for itself, and what is remembered already. An address a contact gave is none of these,
+// and the nodes of contacts are left out.
 
 const (
 	entryMemoryNamespace = "v2/entrymem"
@@ -67,7 +69,7 @@ func (h runtimeMemory) card(ctx context.Context, device [32]byte) (*objects.Card
 	return peer.Card, true
 }
 
-func (h runtimeMemory) isContact([32]byte) bool { return false }
+func (h runtimeMemory) isContact(account [32]byte) bool { return h.rt.IsContact(account) }
 
 func (h runtimeMemory) dial(ctx context.Context, entries []bootstrap.Entry) int {
 	joined, _ := dialBootstrapEntries(ctx, &keeperHost{rt: h.rt}, entries, h.log)
@@ -167,7 +169,7 @@ func (e *Entry) Remember(ctx context.Context) {
 		if linked[device] {
 			continue
 		}
-		if card, ok := e.kept.card(ctx, device); ok {
+		if card, ok := e.kept.card(ctx, device); ok && !e.kept.isContact(card.NodeID) {
 			e.mem.Note(card, role)
 		}
 	}
@@ -179,7 +181,8 @@ func (e *Entry) DialRemembered(ctx context.Context) int {
 	if e.mem == nil || e.kept == nil {
 		return 0
 	}
-	lines := e.mem.Lines()
+	// A contact may have been added since the record was written, and a dial of a line knows no card.
+	lines := slices.DeleteFunc(e.mem.Lines(), func(l entrymem.Line) bool { return e.kept.isContact(l.Account) })
 	if len(lines) > rememberedDials {
 		lines = lines[:rememberedDials]
 	}
