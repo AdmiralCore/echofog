@@ -86,8 +86,10 @@
   }
   $: loadSafety($isV2 && !conv.request ? conv.peerId : '');
   const mark = (on) => run(async () => {
-    await App.SetContactVerified(conv.peerId, on);
-    safety = { ...safety, verified: on };
+    const peer = safetyOf;
+    await App.SetContactVerified(peer, on);
+    // the card may show another contact by now
+    if (safetyOf === peer && safety) safety = { ...safety, verified: on };
   });
 
   // ---- what the chat holds -----------------------------------------------------------------------
