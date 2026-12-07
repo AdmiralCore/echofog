@@ -53,6 +53,9 @@ type RatchetHeader struct {
 	DH RatchetPublicKey // The sender's current public key
 	PN uint32           // Number of messages in the previous thread
 	N  uint32           // Message number in the current thread
+	// PQ and PQVersion are reserved for a post-quantum step of chat/2; empty in every message sent.
+	PQ        []byte
+	PQVersion uint32
 }
 
 type X3DHInit struct {

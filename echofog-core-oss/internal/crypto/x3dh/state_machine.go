@@ -198,6 +198,11 @@ func (x *X3DHSession) headerAD(h types.RatchetHeader) []byte {
 }
 
 func (x *X3DHSession) RatchetEncrypt(plaintext []byte) (types.EncryptedMessage, error) {
+	return x.RatchetEncryptPQ(plaintext, 0, nil)
+}
+
+// RatchetEncryptPQ is RatchetEncrypt with the reserved post-quantum field in the header.
+func (x *X3DHSession) RatchetEncryptPQ(plaintext []byte, version uint32, pq []byte) (types.EncryptedMessage, error) {
 	if len(x.AD) == 0 {
 		return types.EncryptedMessage{}, ErrNoAssociatedData
 	}
@@ -210,6 +215,9 @@ func (x *X3DHSession) RatchetEncrypt(plaintext []byte) (types.EncryptedMessage, 
 		DH: x.LocalRatchetPub,
 		PN: x.PrevSendCount,
 		N:  x.SendChain.Index,
+
+		PQ:        pq,
+		PQVersion: version,
 	}
 
 	lockedMsgKey, err := messageKeyEnc.Open()
