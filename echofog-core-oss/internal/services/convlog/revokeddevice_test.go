@@ -13,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // multi is an account on several devices.
@@ -257,5 +258,62 @@ func TestTheListsOfTheAccountMakeRecords(t *testing.T) {
 		if again, _, err := d.log.NoteDevices(c, tc.list.Env.Raw); err != nil || again != nil {
 			t.Fatalf("%s: recorded twice: %v", name, err)
 		}
+	}
+}
+
+// From the first record of an account in a group on, an event without the signature of a device does not count:
+// whether the account has one device left, or the record is a takeover that names nobody to remove.
+func TestAfterARecordTheDeviceSignatureIsRequired(t *testing.T) {
+	for name, takeover := range map[string]bool{"one device left": false, "a takeover removing nobody": true} {
+		t.Run(name, func(t *testing.T) {
+			owner, x := newAccount(t), newMulti(t)
+			rules := testRules{founder: owner.id}
+			c := Group("signature-required")
+			lo := groupReplica(t, owner, rules)
+			start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+			p, s := x.device(t, rules, 1), x.device(t, rules, 2)
+			ingest(t, p.log, c, start)
+			list := x.list(t, 2, 0, []dev{s}, p)
+			if takeover {
+				list = x.list(t, 2, 2, nil, p)
+			}
+			rec := record(t, p, c, list)
+			l := groupReplica(t, newAccount(t), rules)
+			ingest(t, l, c, start, rec)
+			for _, lane := range [][]byte{nil, {1}} { // a copy that signs with the account key alone
+				bare := New(memStore(t), x.pub, x.acc.Sign)
+				bare.SetGroupRules(rules)
+				bare.SetLane(func() []byte { return lane })
+				ingest(t, bare, c, start)
+				raw, id := say(t, bare, c, "unsigned by a device")
+				_, _, _ = l.Ingest(c, raw)
+				if _, ok := l.Message(c, id); ok {
+					t.Errorf("lane %v: an event without a device signature counts", lane)
+				}
+			}
+			raw, id := say(t, p.log, c, "signed")
+			ingest(t, l, c, raw)
+			if _, ok := l.Message(c, id); !ok {
+				t.Fatal("the device that stays cannot write")
+			}
+		})
+	}
+}
+
+// The record carries the keys and the lanes of the devices, not a hash of the list: a copy that never saw the list
+// checks the signatures by the record alone.
+func TestTheRecordCarriesTheKeysOfTheDevices(t *testing.T) {
+	w := newRevokedWorld(t)
+	e, _, err := Decode(w.record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body DevicesBody
+	if err := proto.Unmarshal(e.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	dl, err := objects.VerifyKeptDeviceList(body.List)
+	if err != nil || len(dl.Devices()) == 0 || len(dl.Devices()[0].GetKey()) == 0 || dl.Devices()[0].GetLane() == 0 || len(dl.Revoked()) != 1 {
+		t.Fatalf("the record: %v", err)
 	}
 }
