@@ -14,6 +14,9 @@ import (
 // peer cannot open an unbounded number of goroutines either.
 const maxInFlight = 32
 
+// streamIdle is how long a stream may carry no request.
+var streamIdle = mux.DefaultStreamIdle
+
 // Handle serves one mailbox/2 stream. It owns the stream and closes it when the peer stops
 // reading or the handler stops.
 func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
@@ -24,7 +27,7 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 	)
 	sem := make(chan struct{}, maxInFlight)
 	// a stream with no request, and none being answered, is not held for the peer
-	touch, stop := st.CloseWhenIdle(mux.DefaultStreamIdle, func() bool { return len(sem) > 0 })
+	touch, stop := st.CloseWhenIdle(streamIdle, func() bool { return len(sem) > 0 })
 	defer stop()
 
 loop:
