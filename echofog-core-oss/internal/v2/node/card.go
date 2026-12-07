@@ -354,6 +354,8 @@ func (r *Runtime) doneWanting(node [32]byte) {
 
 func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
 	if r.namedAddressBarred() {
+		// the card from the DHT needs no dial of an address somebody named
+		r.wantAnchorDHT(a.Node, a.HS[:])
 		return false
 	}
 	for _, addr := range a.Addrs {
