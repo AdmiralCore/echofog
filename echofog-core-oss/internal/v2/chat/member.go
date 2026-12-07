@@ -204,7 +204,7 @@ type MemberInbox struct {
 	Wake func()
 
 	mu        sync.Mutex // one letter at a time: two copies of a box must not both be taken
-	waits     map[string]*listWait
+	waits     map[[32]byte]*listWait
 	replies   map[[32]byte]*ListMail
 	answered  map[[32]byte]time.Time
 	confirmed map[[32]byte]sentConfirm
@@ -262,7 +262,7 @@ func (b *MemberInbox) takeLocked(ctx context.Context, envelope []byte) (mine, ac
 		return b.Handler.Member(pub)
 	})
 	if missing := (*chatpb.MissingList)(nil); errors.As(err, &missing) {
-		return true, b.await(ctx, envelope, sum, missing)
+		return true, b.await(ctx, envelope, missing)
 	}
 	if err != nil {
 		return true, true

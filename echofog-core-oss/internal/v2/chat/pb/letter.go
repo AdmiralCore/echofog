@@ -36,6 +36,7 @@ type Letter struct {
 // proved yet.
 type MissingList struct {
 	Account keys.AKey
+	Device  keys.AKey // the key the letter is signed with
 	Hash    []byte
 }
 
@@ -113,7 +114,7 @@ func OpenMemberLetter(b []byte, to, eph [32]byte, kem []byte, now time.Time, hel
 			list = held(account, m.GetDevicesHash())
 		}
 		if list == nil {
-			return nil, &MissingList{Account: account, Hash: m.GetDevicesHash()}
+			return nil, &MissingList{Account: account, Device: device, Hash: m.GetDevicesHash()}
 		}
 	}
 	if sum := sha256.Sum256(list); !bytes.Equal(sum[:], m.GetDevicesHash()) {

@@ -236,9 +236,14 @@ letter of its own, `control.devices { has: <seq> }`, at most once in 10 minutes 
 for 7 days. A receiver that is named a list it does not hold checks the signature and the membership first (a letter that
 fails them is refused), then leaves the letter unacknowledged with its anchor
 and asks: `control.devices { want: <hash> }`. The sender then forgets the confirmation of that member and
-answers with `control.devices {}`. The request and the answer carry their sender's list whole. At most 8 letters of one
-sender and 32 in all are left so; a further one is acknowledged and dropped (`need-devices-list`), what it
-carried coming again by the comparisons. A sender is
+answers with `control.devices {}`. The request and the answer carry their sender's list whole. Such a letter is never
+acknowledged. The receiver holds some of them to take them as soon as the list comes: at most 2 by one signing
+device key, 8 under one account and 32 in all; one past these is only left with its anchor (`need-devices-list`
+in the journal). Being held proves nothing about the sender: anybody who can deposit may name a member's account
+and sign with a key of their own. Forged letters push real ones out of the held places (which only delays them),
+and lie on the anchor for their lifetime, counting in the queue's limits; what a full queue then refuses, the
+comparisons bring back for the space log, but not for announcements of voice rooms. A list that was held already
+does not start the count of requests anew. A sender is
 asked at most 3 times in 24 hours, whatever hashes its letters name: at once, again when a letter of the sender lies down on the anchor after
 the last request (not sooner than 10 minutes), and after 8 hours in any case. A member answers one member at
 most once in 20 s. The letter is held for 2 minutes and then left with the anchor (`need-devices-list` in the

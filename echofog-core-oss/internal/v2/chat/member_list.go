@@ -38,16 +38,12 @@ const (
 	listAskEvery = 8 * time.Hour
 	// listAnswerEvery is the least time between two answers to one account.
 	listAnswerEvery = 20 * time.Second
-	// What is left unacknowledged with the anchors for want of a list is bounded, per sender and in all: past
-	// that a letter is acknowledged and dropped, and the request for the list tells its sender.
-	memberHeldKey    = "mlheld"
-	maxHeldPerSender = 8
-	maxHeld          = 32
-	heldFor          = 7 * 24 * time.Hour // an item lives no longer on its anchor
-	heldEntry        = 32 + 32 + 8        // the sender, the box, when
-	// What waits is bounded; a letter over it stays with its anchor and comes again.
-	maxListWaits   = 64
-	maxListLetters = 16
+	// A letter whose list is unknown is never acknowledged: nothing proves its sender yet, and a forged one
+	// must not cost a real one its life. These bound what is held here to be taken as soon as the list comes.
+	maxHeldPerDevice  = 2 // by the key that signed the letter
+	maxHeldPerAccount = 8
+	maxHeld           = 32
+	maxListWaits      = 64 // accounts waited for
 )
 
 // ListMail is a letter about device lists that is due: a request for the list with the hash Want, or the
@@ -70,16 +66,18 @@ type MemberAddresser interface {
 }
 
 type waitingLetter struct {
-	envelope []byte
-	ctx      context.Context
+	envelope     []byte
+	device, hash string
+	ctx          context.Context
 }
 
 type listWait struct {
 	pub     [32]byte
-	hash    []byte
+	hash    []byte // of the first of the letters
 	since   time.Time
 	wrote   time.Time // when the newest of the letters lay down on the anchor
 	asked   bool
+	refused bool // a letter found no place, and the journal says so
 	letters []waitingLetter
 }
 
@@ -96,66 +94,43 @@ func (b *MemberInbox) heldList(account keys.AKey, hash []byte) []byte {
 	return raw
 }
 
-// heldBoxes are the entries of the letters left unacknowledged that have not died, without those of drop.
-func (b *MemberInbox) heldBoxes(drop *[32]byte) (out []byte) {
-	v, err := b.Seen.Get([]byte(memberHeldKey))
-	if err != nil {
-		return nil
-	}
-	for ; len(v) >= heldEntry; v = v[heldEntry:] {
-		at := time.Unix(int64(binary.BigEndian.Uint64(v[64:])), 0)
-		if b.Now().Sub(at) < heldFor && (drop == nil || [32]byte(v) != *drop) {
-			out = append(out, v[:heldEntry]...)
+// mayHold says whether there is a place for one more letter of the device in what w holds.
+func (b *MemberInbox) mayHold(w *listWait, device string) bool {
+	all, own := 0, 0
+	for _, o := range b.waits {
+		all += len(o.letters)
+		for _, l := range o.letters {
+			if l.device == device {
+				own++
+			}
 		}
 	}
-	return out
+	return own < maxHeldPerDevice && len(w.letters) < maxHeldPerAccount && all < maxHeld
 }
 
-// mayHold says whether the box of a sender may be left on its anchor, and counts it.
-func (b *MemberInbox) mayHold(sender, box [32]byte) bool {
-	held, own := b.heldBoxes(nil), 0
-	for e := held; len(e) > 0; e = e[heldEntry:] {
-		if [32]byte(e[32:]) == box {
-			return true
-		}
-		if [32]byte(e) == sender {
-			own++
-		}
-	}
-	if own >= maxHeldPerSender || len(held)/heldEntry >= maxHeld {
-		return false
-	}
-	held = append(append(held, sender[:]...), box[:]...)
-	held = binary.BigEndian.AppendUint64(held, uint64(b.Now().Unix()))
-	return b.Seen.PutTTL([]byte(memberHeldKey), held, heldFor) == nil
-}
-
-// await keeps a letter whose list is unknown. true: it is not kept, and its anchor may drop it.
-func (b *MemberInbox) await(ctx context.Context, envelope []byte, box [32]byte, missing *chatpb.MissingList) (ack bool) {
+// await notes a letter whose list is unknown. true: it is of nobody known, and its anchor may drop it. A
+// letter of a member stays with its anchor, held here too while there is a place.
+func (b *MemberInbox) await(ctx context.Context, envelope []byte, missing *chatpb.MissingList) (ack bool) {
 	var pub [32]byte
 	copy(pub[:], missing.Account.Key())
 	if !b.Handler.Member(pub) {
 		return true
 	}
-	keep := b.mayHold(missing.Account.ID(), box)
-	key := listID(missing.Account.ID(), missing.Hash)
-	w := b.waits[key]
+	// by the account, whatever hash is named: a forged letter takes no place among the waits of others
+	node := missing.Account.ID()
+	w := b.waits[node]
 	if w == nil {
 		if len(b.waits) >= maxListWaits {
-			return !keep
+			return false
 		}
 		if b.waits == nil {
-			b.waits = map[string]*listWait{}
+			b.waits = map[[32]byte]*listWait{}
 		}
 		w = &listWait{pub: pub, hash: missing.Hash, since: b.Now()}
-		b.waits[key] = w
+		b.waits[node] = w
 		if b.Wake != nil {
 			b.Wake()
 		}
-	}
-	if !keep {
-		slog.Warn("delivery: a letter of a member refused", "reason", "need-devices-list", "member", hex.EncodeToString(pub[:4]))
-		return true
 	}
 	if at, ok := mailbox.StoredAt(ctx, envelope); ok && at.After(w.wrote) {
 		w.wrote = at
@@ -165,28 +140,40 @@ func (b *MemberInbox) await(ctx context.Context, envelope []byte, box [32]byte, 
 			return false
 		}
 	}
-	if len(w.letters) < maxListLetters {
-		w.letters = append(w.letters, waitingLetter{append([]byte(nil), envelope...), context.WithoutCancel(ctx)})
+	device := string(missing.Device)
+	if !b.mayHold(w, device) {
+		if !w.refused {
+			w.refused = true
+			slog.Warn("delivery: a letter of a member left with its anchor", "reason", "need-devices-list", "member", hex.EncodeToString(pub[:4]))
+		}
+		return false
 	}
+	w.letters = append(w.letters, waitingLetter{append([]byte(nil), envelope...), device, string(missing.Hash), context.WithoutCancel(ctx)})
 	return false
 }
 
 // gotList keeps the list a letter carried whole and takes the letters that waited for it.
 func (b *MemberInbox) gotList(node [32]byte, list []byte) {
 	sum := sha256.Sum256(list)
-	key := listID(node, sum[:])
-	if err := b.Seen.PutTTL([]byte(memberListKey+key), list, memberListFor); err != nil {
+	key := []byte(memberListKey + listID(node, sum[:]))
+	had, _ := b.Seen.Has(key)
+	if err := b.Seen.PutTTL(key, list, memberListFor); err != nil {
 		return
 	}
-	_ = b.Seen.Delete(askKey(node))
-	_ = b.Seen.PutTTL([]byte(memberHeldKey), b.heldBoxes(&node), heldFor)
-	w := b.waits[key]
+	// a list that is new here starts the count of requests anew; one held already does not, or a forged
+	// letter that lies on the anchor would have the sender asked without end
+	if !had {
+		_ = b.Seen.Delete(askKey(node))
+	}
+	w := b.waits[node]
 	if w == nil {
 		return
 	}
-	delete(b.waits, key)
+	delete(b.waits, node)
 	for _, l := range w.letters {
-		b.takeLocked(l.ctx, l.envelope) // one that cannot be taken now stays with its anchor and comes again
+		if l.hash == string(sum[:]) {
+			b.takeLocked(l.ctx, l.envelope) // one that cannot be taken now stays with its anchor and comes again
+		}
 	}
 }
 
@@ -296,7 +283,7 @@ func (b *MemberInbox) Due(now time.Time) []ListMail {
 	for key, w := range b.waits {
 		if now.Sub(w.since) >= listHold {
 			delete(b.waits, key)
-			if w.asked {
+			if w.asked && len(w.letters) > 0 {
 				slog.Warn("delivery: letters of a member not taken", "reason", "need-devices-list", "member", hex.EncodeToString(w.pub[:4]), "letters", len(w.letters))
 			}
 			continue

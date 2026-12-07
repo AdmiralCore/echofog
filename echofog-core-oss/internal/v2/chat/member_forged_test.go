@@ -2,6 +2,8 @@ package chat
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
 	"testing"
 	"time"
 
@@ -26,43 +28,121 @@ func (p *memberPair) otherList(t *testing.T, tw *identity.Throwaway, seq uint64)
 	copy(p.pub[:], tw.Account.Public().Key())
 }
 
-func (p *memberPair) flood(t *testing.T, tw *identity.Throwaway, from, n int) (kept, asked int) {
+func (p *memberPair) flood(t *testing.T, tw *identity.Throwaway, from, n int) (acked, asked int) {
 	t.Helper()
 	for i := from; i < from+n; i++ {
 		p.otherList(t, tw, uint64(i+2))
-		if _, ack := p.inbox.Take(context.Background(), p.letter(t, page())); !ack {
-			kept++
+		if _, ack := p.inbox.Take(context.Background(), p.letter(t, page())); ack {
+			acked++
 		}
 		asked += len(p.inbox.Due(p.now))
 		p.now = p.now.Add(time.Second)
 	}
-	return kept, asked
+	return acked, asked
 }
 
-func TestLettersOfUnknownListsAreHeldAndAskedForWithinLimits(t *testing.T) {
-	p := newMemberPair(t)
-	all := 0
-	for sender := range 6 {
-		tw, err := identity.NewThrowaway()
+func (p *memberPair) held() (n int) {
+	for _, w := range p.inbox.waits {
+		n += len(w.letters)
+	}
+	return n
+}
+
+// forged is a letter that names account and a list nobody holds, signed by a key of its maker.
+func (p *memberPair) forged(t *testing.T, account keys.AKey, maker *identity.Throwaway) []byte {
+	t.Helper()
+	env, err := sealMemberBox(p.to, func(eph [32]byte, kem []byte) ([]byte, error) {
+		l := &chatpb.MemberLetter{Account: account, Content: memberContent(t, page()), DevicesHash: make([]byte, 32), DevicesSeq: 1}
+		_, _ = rand.Read(l.DevicesHash)
+		err := maker.Device.WithSigner(func(k *keys.Signer) error {
+			l.Device = k.Public()
+			sum := sha256.Sum256(kem)
+			b := append([]byte(chatpb.MemberLetterLabel), account...)
+			b = append(append(append(b, l.Device...), p.to.Node[:]...), eph[:]...)
+			l.Sig = k.Sign(append(append(b, sum[:]...), l.Content...))
+			return nil
+		})
 		if err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
-		t.Cleanup(tw.Destroy)
-		kept, asked := p.flood(t, tw, 100*sender, 20)
-		want := 8
-		if sender >= 4 {
-			want = 0 // 32 in all
-		}
-		if kept != want {
-			t.Errorf("sender %d: %d letters left on the anchor, want %d", sender, kept, want)
+		return objects.Marshal(l)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+func throwaway(t *testing.T) *identity.Throwaway {
+	t.Helper()
+	tw, err := identity.NewThrowaway()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tw.Destroy)
+	return tw
+}
+
+func TestLettersOfUnknownListsAreNeverAcknowledgedAndHeldWithinLimits(t *testing.T) {
+	p := newMemberPair(t)
+	for sender := range 18 {
+		acked, asked := p.flood(t, throwaway(t), 100*sender, 5)
+		if acked != 0 {
+			t.Errorf("sender %d: %d letters acknowledged", sender, acked)
 		}
 		if asked > 3 {
 			t.Errorf("sender %d: asked %d times", sender, asked)
 		}
-		all += kept
+		if want := min(2*(sender+1), 32); p.held() != want {
+			t.Errorf("sender %d: %d letters held, want %d", sender, p.held(), want)
+		}
 	}
-	if all != 32 {
-		t.Errorf("%d letters left in all", all)
+}
+
+// Forged letters under a member's name take the places; the member's own letter is not lost for that.
+func TestForgedLettersDoNotCostARealOne(t *testing.T) {
+	p := newStrangePair(t)
+	account := keys.New(keys.Ed25519, p.pub[:])
+	var forged [][]byte
+	makers := make([]*identity.Throwaway, 6)
+	for i := range makers {
+		makers[i] = throwaway(t)
+	}
+	for i := range 50 {
+		forged = append(forged, p.forged(t, account, makers[i%len(makers)]))
+		if _, ack := p.inbox.Take(context.Background(), forged[i]); ack {
+			t.Fatalf("forged letter %d acknowledged", i)
+		}
+	}
+	if p.held() != 8 {
+		t.Fatalf("%d letters held under one account, want 8", p.held())
+	}
+	env := p.letter(t, page())
+	if _, ack := p.inbox.Take(context.Background(), env); ack || len(p.sink.got) != 0 {
+		t.Fatalf("the real letter: ack %v, handed over %d", ack, len(p.sink.got))
+	}
+	if len(p.inbox.Due(p.now)) != 1 {
+		t.Fatal("the list was not asked for")
+	}
+	answer := p.listLetter(t, nil)
+	p.inbox.Take(context.Background(), answer)
+	if _, ack := p.inbox.Take(context.Background(), env); !ack || len(p.sink.got) != 1 {
+		t.Fatalf("the real letter with the list: ack %v, handed over %d", ack, len(p.sink.got))
+	}
+	// the forged ones lie on the anchor and come again, and so does an answer: the requests stay few
+	asked := 0
+	for i := range 60 {
+		p.now = p.now.Add(time.Minute)
+		p.inbox.Take(context.Background(), forged[i%50])
+		for _, d := range p.inbox.Due(p.now) {
+			if len(d.Want) > 0 {
+				asked++
+			}
+		}
+		p.inbox.Take(context.Background(), p.listLetter(t, nil))
+	}
+	if asked > 3 {
+		t.Errorf("asked %d times in an hour", asked)
 	}
 }
 
