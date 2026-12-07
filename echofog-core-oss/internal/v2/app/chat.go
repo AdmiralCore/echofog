@@ -362,8 +362,8 @@ func (s *ChatStates) ReasonOf(event string) string {
 	}
 	if saved != nil {
 		for _, msg := range msgs {
-			held, why, ok := saved(msg) // asks the chat service: outside our lock
-			if ok && why != "" && held != chat.StateMailbox && held != chat.StateDelivered {
+			_, why, ok := saved(msg) // asks the chat service: outside our lock
+			if ok && why != "" {
 				return why
 			}
 		}
