@@ -17,7 +17,6 @@ func TestBuiltinProfilesMatchWireTable(t *testing.T) {
 		InitLen:   &Range{700, 1000},
 		Pad:       &Range{0, 48},
 		Junk:      &Junk{Count: Range{0, 2}, Len: Range{32, 256}, Gap: Range{5, 30}},
-		Decoys:    []Decoy{{Kind: DecoyQUICInitial}},
 		Keepalive: Range{12, 24},
 		IdlePad:   &Range{500, 4000},
 	}
