@@ -55,7 +55,7 @@
             </ul>
         {/if}
         {#if problem}
-            <p class="problem" role="alert">{$t('call.phone.cam' + (problem === 'denied' ? 'Denied' : problem === 'busy' ? 'Busy' : problem === 'none' ? 'None' : 'Failed'))}</p>
+            <p class="problem" role="alert">{$t('call.phone.cam' + (problem === 'denied' ? 'Denied' : problem === 'busy' ? 'Busy' : problem === 'none' ? 'None' : problem === 'nosend' ? 'NoSend' : 'Failed'))}</p>
             {#if problem === 'denied'}<button class="settings" on:click={() => callService.openCameraSettings()}>{$t('call.phone.camSettings')}</button>{/if}
         {/if}
     </div>

@@ -133,3 +133,24 @@ test('what the camera sender sends is read from the video outbound-rtp of the co
   const none = await videoSent({ getStats: async () => ({ forEach: (f) => rows.slice(0, 2).forEach(f) }) }, {});
   assert.equal(none.packets, 0);
 });
+
+// 1011c: the sender is looked at several times before anything is said
+import { watchSending } from '../src/lib/phonecamera.js';
+
+test('a slow start is not a failure; a picture that does not leave and no picture are told apart', async () => {
+  const live = { readyState: 'live', muted: false };
+  const looks = (packets) => { let n = 0; const read = async () => ({ packets: packets[n++] ?? 0 }); return { read, count: () => n }; };
+  const slow = looks([0, 0, 7]);
+  assert.equal((await watchSending({ read: slow.read, track: live, alive: () => true, every: 1 })).problem, '');
+  assert.equal(slow.count(), 3, 'stops at the first packets');
+  const never = looks([]);
+  assert.equal((await watchSending({ read: never.read, track: live, alive: () => true, every: 1 })).problem, 'nosend');
+  assert.equal(never.count(), 5, 'ten seconds of looks, two apart');
+  for (const track of [{ readyState: 'live', muted: true }, { readyState: 'ended', muted: false }]) {
+    assert.equal((await watchSending({ read: looks([]).read, track, alive: () => true, every: 1 })).problem, 'failed');
+  }
+  let on = 2;
+  assert.equal((await watchSending({ read: looks([]).read, track: live, alive: () => on-- > 0, every: 1 })).problem, null);
+  assert.match(read('components/call/PhoneCall.svelte'), /'nosend' \? 'NoSend'/);
+  assert.equal(read('i18n/ns/android.js').match(/'call\.phone\.camNoSend'/g).length, 2);
+});

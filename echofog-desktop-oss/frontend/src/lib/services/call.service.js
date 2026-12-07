@@ -7,7 +7,7 @@ import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callTag } from '../calltag.js';
 import { onPhone } from '../platform.js';
-import { cameraConstraints, cameraQualityId, cameraProblem, nextFacing, openCamera, putCameraTrack, videoSent } from '../phonecamera.js';
+import { cameraConstraints, cameraQualityId, cameraProblem, nextFacing, openCamera, putCameraTrack, videoSent, watchSending } from '../phonecamera.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
@@ -1276,26 +1276,28 @@ class CallService {
     this.refreshDevices();
   }
 
-  // Two seconds after the camera went on, say what really leaves: a camera that sends nothing (no frames from the
-  // device, no H264 encoder in the webview, a line that is not sending) must be in the log, not only "camera on".
-  watchCameraSend(streamId, track) {
+  // After the camera went on, say what really leaves: a camera that sends nothing (no frames from the device, no
+  // H264 encoder in the webview, a line that is not sending) must be in the log, not only "camera on".
+  async watchCameraSend(streamId, track) {
     const pc = this.pc;
     const tx = this.tx?.camera;
-    setTimeout(async () => {
-      if (this.pc !== pc || this.camera?.getVideoTracks()[0] !== track) return;
-      try {
-        const sent = await videoSent(pc, tx.sender);
-        const info = { streamId, packets: sent.packets, codec: sent.codec, encoder: sent.encoder, limit: sent.limit,
-          direction: tx.direction, current: tx.currentDirection, muted: track.muted, state: track.readyState };
-        if (sent.packets > 0) log.info('camera', 'camera is sending', info);
-        else {
-          log.error('camera', 'camera is on but nothing is sent', info);
-          callState.update((c) => ({ ...c, cameraProblem: 'nosend' }));
-        }
-      } catch (e) {
-        log.warn('camera', 'could not read what the camera sends', errAttrs(e, { streamId }));
+    try {
+      const { problem, sent } = await watchSending({
+        read: () => videoSent(pc, tx.sender),
+        track,
+        alive: () => this.pc === pc && this.camera?.getVideoTracks()[0] === track,
+      });
+      if (problem === null) return;
+      const info = { streamId, packets: sent.packets, codec: sent.codec, encoder: sent.encoder, limit: sent.limit,
+        direction: tx.direction, current: tx.currentDirection, muted: track.muted, state: track.readyState };
+      if (!problem) log.info('camera', 'camera is sending', info);
+      else {
+        log.error('camera', 'camera is on but nothing is sent', info);
+        callState.update((c) => ({ ...c, cameraProblem: problem }));
       }
-    }, 2000);
+    } catch (e) {
+      log.warn('camera', 'could not read what the camera sends', errAttrs(e, { streamId }));
+    }
   }
 
   /** A phone: the other side of the camera (front, rear), at once when it is on. */
@@ -1331,7 +1333,7 @@ class CallService {
       await safeCall('StopScreenShare', id);
     }
     videoStreams.update((v) => { const n = { ...v }; delete n['local:camera']; return n; });
-    callState.update((c) => ({ ...c, isCameraOn: false, cameraStreamId: null, cameraProblem: c.cameraProblem === 'nosend' ? '' : c.cameraProblem }));
+    callState.update((c) => ({ ...c, isCameraOn: false, cameraStreamId: null, cameraProblem: c.isCameraOn ? '' : c.cameraProblem }));
   }
 
   // --- watching ----------------------------------------------------------------------------

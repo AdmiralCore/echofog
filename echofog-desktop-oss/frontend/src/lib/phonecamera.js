@@ -67,6 +67,27 @@ export async function videoSent(pc, sender) {
   return out;
 }
 
+/** Whether my own picture has anything to show: a camera that gives no frames is muted. */
+export const previewShows = (track) => track?.readyState === 'live' && !track.muted;
+
+/**
+ * Looks several times whether the camera is sent: a camera or an encoder may start slowly, so one look says too
+ * much. `read` gives videoSent, `alive` says the same camera is still on. Returns { problem, sent }: problem is ''
+ * as soon as packets leave; after the last look 'nosend' when my picture shows and nothing leaves, 'failed' when
+ * there is no picture either; null when the camera changed meanwhile.
+ */
+export async function watchSending({ read, track, alive, every = 2000, times = 5 }) {
+  let sent = null;
+  for (let i = 0; i < times; i++) {
+    await wait(every);
+    if (!alive()) return { problem: null, sent };
+    sent = await read();
+    if (!alive()) return { problem: null, sent };
+    if (sent.packets > 0) return { problem: '', sent };
+  }
+  return { problem: previewShows(track) ? 'nosend' : 'failed', sent };
+}
+
 /** The other side: front becomes rear and back. */
 export const nextFacing = (facing) => (facing === 'environment' ? 'user' : 'environment');
 
