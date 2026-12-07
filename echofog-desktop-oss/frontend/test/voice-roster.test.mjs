@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { writable, get } from './svelte-store-stub.mjs';
+import * as labels from '../src/lib/labels.js';
 
 // VOICE-UI-1: a voice room of the open group shows who is in it. The roster comes from the core (ChatVoiceRoster,
 // GroupVoice) and is read with the channels, again on a join or a leave of mine, and on the 20-second tick.
@@ -33,7 +34,8 @@ const stubs = {
   '../sounds.js': { play() {} },
   '../services/call.service.js': { callState: writable({ inCall: false }) },
   './call.store.js': { ringIncoming() {}, incomingCall: writable(null), declineIncomingCall() {}, convergeGroupCall() {}, peerInfo: writable({}) },
-  '../i18n/index.js': { tr: (k) => k },
+  '../i18n/index.js': { tr: (k) => k, lang: writable('ru') },
+  '../labels.js': labels,
   './files.js': { clearTransfers() {}, onGroupPost() {} },
   './saved.js': { saved: writable(new Set()) },
   './feed.js': { reactionGate: () => true },

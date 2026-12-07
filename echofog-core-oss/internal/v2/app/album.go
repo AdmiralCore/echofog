@@ -236,6 +236,18 @@ func (a *App) SendAlbum(ctx context.Context, peerHex string, paths []string, cap
 	return m, err
 }
 
+// CaptionlessAlbum is how many files an album message without a caption names, 0 for any other message. Its stored
+// text is the core's own line: a screen says it in its own language until an edit writes a caption.
+func CaptionlessAlbum(metadata string) int {
+	var m struct {
+		Album dmAlbumTag `json:"album"`
+	}
+	if json.Unmarshal([]byte(metadata), &m) != nil || !m.Album.NoCap {
+		return 0
+	}
+	return len(m.Album.Fids)
+}
+
 // albumOpen reports whether the album id may take one more file past slow mode: msgs is the channel's history, newest
 // first, as the log pages it. The sender's latest messages are files of that album, fewer than MaxAlbum, the first of
 // them at most albumWindow old.

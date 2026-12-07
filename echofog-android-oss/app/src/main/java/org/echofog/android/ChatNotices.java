@@ -59,6 +59,20 @@ final class ChatNotices {
         return FIRST_ID + (key.hashCode() & 0x3fffffff);
     }
 
+    /** Says the labels the core wrote itself (an unnamed contact, an album without a caption) in the phone's words. */
+    static void say(Map<String, String> event, String unnamed, String album) {
+        word(event, "name", "contact", unnamed);
+        word(event, "author", "authorContact", unnamed);
+        word(event, "text", "album", album);
+    }
+
+    private static void word(Map<String, String> event, String shown, String code, String words) {
+        String number = event.get(code);
+        if (number != null && event.containsKey(shown)) {
+            event.put(shown, String.format(words, number));
+        }
+    }
+
     /** The chat of an event of a new message after it; null when the event names no chat. */
     synchronized Chat add(Map<String, String> event) {
         String id = event.get("chat");

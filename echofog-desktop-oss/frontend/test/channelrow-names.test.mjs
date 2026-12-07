@@ -2,6 +2,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { installDom, fakeClock, mount, unmountAll, byClass, all, flush, spyComponent } from './ui-harness.mjs';
 import { SvelteComponent, init, safe_not_equal, element, insert, detach, attr } from 'svelte/internal';
+import * as labels from '../src/lib/labels.js';
 
 // CALL-NAMES-1 (return 1): the list of who is in the room, beside the channels, names the people of the call
 // I am in the way the roster does: my alias of a contact, else the published name, else a short ID. The real
@@ -34,6 +35,7 @@ let nodes, peers;
 const stubs = {
   '@wailsjs/go/main/App': { GetContacts: async () => [{ peer_id: BOB, alias: 'Сосед' }], GetMyID: async () => ME },
   '../i18n/index.js': { lang: writable('ru'), tr: (k) => k },
+  '../labels.js': labels,
   '../../i18n/index.js': { t: writable((k) => k) },
   '../../platform.js': { offers: () => true },
   '../../notifychoices.js': { badgeLabels: () => ({ n: '', at: '' }) },

@@ -5,6 +5,7 @@
   import { slideXOpen, slideXClose } from '../../motion.js';
   import { App, errText, copy, openURL } from '../../api.js';
   import { loadChats, deleteContact, blockPeer, blockRequest, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
+  import { storedName } from '../../labels.js';
   import { isCallActive } from '../../stores/call.store.js';
   import { bytes, short, when } from '../../format.js';
   import { linkHost } from '../../linkify.js';
@@ -63,7 +64,7 @@
     e.target.value = '';
     if (!file) return;
     try {
-      await saveProfile(conv.name, await squarePicture(file));
+      await saveProfile(storedName(conv), await squarePicture(file));
     } catch (_) {
       error = $t('chats.err.picture');
     }
@@ -137,7 +138,7 @@
       </button>
     {/if}
     <p class="small muted">{short(conv.peerId, 4)}{#if around}{' · '}{$t(around.key, around.params)}{/if}</p>
-    {#if conv.avatar && !conv.request}<button class="link-btn small" on:click={() => saveProfile(conv.name, '')}>{$t('chats.removePicture')}</button>{/if}
+    {#if conv.avatar && !conv.request}<button class="link-btn small" on:click={() => saveProfile(storedName(conv), '')}>{$t('chats.removePicture')}</button>{/if}
   </div>
 
   <div class="quick">
