@@ -145,6 +145,8 @@ type Link struct {
 	// anchor; empty when URL is the long one.
 	Full    string
 	FullWeb string
+	// ShortPending: the link is the long one because the short one is not to be had yet.
+	ShortPending bool
 }
 
 // Invitation is a freshly minted invitation link. Its URL is a bearer secret (security.md §13): it

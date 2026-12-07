@@ -48,6 +48,8 @@ type ContactLinkView struct {
 	// fetch it; "" when Link is the long one.
 	FullLink    string `json:"fullLink"`
 	FullWebLink string `json:"fullWebLink"`
+	// ShortPending says that Link is the long one because the short one is not to be had yet.
+	ShortPending bool `json:"shortPending"`
 }
 
 // InviteInfo is what an invitation link says, for the app to show before connecting.

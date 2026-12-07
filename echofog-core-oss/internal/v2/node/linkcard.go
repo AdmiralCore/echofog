@@ -15,7 +15,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/frame"
+	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -234,7 +237,8 @@ func fetchLinkCard(ctx context.Context, conn mailbox.Conn, queue []byte, signer 
 }
 
 // GetLinkCard fetches from the anchor of node ID anchor what a short link points at. The anchor is
-// reached through a relay where there is one; directly only when the user does not insist on relays.
+// asked through a relay only and under an identity made for this one fetch: it learns nothing of who
+// opened the link. The queue is opened by the key of the token.
 func (r *Runtime) GetLinkCard(ctx context.Context, anchor [32]byte, token [16]byte, sum [8]byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*linkCardTimeout)
 	defer cancel()
@@ -270,28 +274,58 @@ func (r *Runtime) GetLinkCard(ctx context.Context, anchor [32]byte, token [16]by
 	return nil, ErrNoLinkCard
 }
 
-func (r *Runtime) linkCardConn(ctx context.Context, card *objects.Card) (mailbox.Conn, error) {
-	var errs []error
-	for _, viaRelay := range []bool{true, false} {
-		if !viaRelay && (r.RelayOnlyChosen() || r.hidesAddress()) {
-			break
-		}
-		tctx, cancel := context.WithTimeout(ctx, linkCardTimeout)
-		opt := r.clientDialOpt(card.DeviceID)
-		opt.Card, opt.ViaRelay = card, viaRelay
-		p, st, err := r.Open(tctx, DeviceID(card.DeviceID), service.Mailbox, opt)
-		cancel()
-		if err == nil {
-			return mailbox.NewStreamConn(st, p.SID, nil), nil
-		}
-		errs = append(errs, err)
-	}
-	return nil, errors.Join(errs...)
+// throwawayConn is a mailbox stream of a session made for it: both end with it.
+type throwawayConn struct {
+	mailbox.Conn
+	end func()
 }
 
-// anchorByNode is the public card of the anchor of a node ID: one held, else one the DHT has. The
-// link was written by the owner of the card behind it; a node that keeps no mail answers nothing.
+func (c throwawayConn) Close() error {
+	err := c.Conn.Close()
+	c.end()
+	return err
+}
+
+func (r *Runtime) linkCardConn(ctx context.Context, card *objects.Card) (mailbox.Conn, error) {
+	tw, err := identity.NewThrowaway()
+	if err != nil {
+		return nil, fmt.Errorf("node: throwaway identity: %w", err)
+	}
+	local, err := r.throwawayLocal(ctx, tw)
+	if err != nil {
+		tw.Destroy()
+		return nil, err
+	}
+	// the card of the anchor is known: the handshake is keyed by it, so the anchor is authenticated and
+	// this node is not
+	local.Suites = []uint16{handshake.SuiteXK}
+	local.Services = slices.DeleteFunc(local.Services, func(o handshake.ServiceOffer) bool { return uint64(o.ID) != service.Mailbox })
+	opt := r.clientDialOpt(card.DeviceID)
+	opt.Card, opt.Local, opt.ViaRelay, opt.hidden = card, &local, true, true
+	ctx, cancel := context.WithTimeout(ctx, linkCardTimeout)
+	defer cancel()
+	p, st, err := r.Open(ctx, DeviceID(card.DeviceID), service.Mailbox, opt)
+	if err != nil {
+		tw.Destroy()
+		if r.CallRoute() == route.Relay {
+			err = fmt.Errorf("%w: %w", ErrRelayRequired, err)
+		}
+		return nil, err
+	}
+	return throwawayConn{mailbox.NewStreamConn(st, p.SID, nil), func() {
+		if est := r.sessionBySID(p.SID); est != nil && est.Session != nil {
+			_ = est.Session.Close()
+		}
+		tw.Destroy()
+	}}, nil
+}
+
+// anchorByNode is the public card of the anchor of a node ID that the signed anchor list names: one held,
+// else one the DHT has. A link that points anywhere else is not followed.
 func (r *Runtime) anchorByNode(ctx context.Context, node [32]byte) (*objects.Card, error) {
+	if !r.listedAnchor(node) {
+		return nil, unknownAnchor(node)
+	}
 	held := func() *objects.Card {
 		for _, c := range r.cardBook.LatestCards(0) {
 			if c.NodeID == node && c.Scope == objects.ScopePublic {

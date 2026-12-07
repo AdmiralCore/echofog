@@ -31,6 +31,10 @@ func TestTheCardOfAShortLinkIsFetchedFromTheAnchorUntilItIsDropped(t *testing.T)
 	if _, err := a.rt.ApplyAnchorList(1, []node.SignedAnchor{{Node: relay.NodeID, HS: [32]byte(relay.HsKey.Key())}}); err != nil {
 		t.Fatal(err)
 	}
+	// the reader holds the same signed list
+	if _, err := b.rt.ApplyAnchorList(1, []node.SignedAnchor{{Node: relay.NodeID, HS: [32]byte(relay.HsKey.Key())}}); err != nil {
+		t.Fatal(err)
+	}
 	anchor, token, err := a.rt.PutLinkCard(ctx, "contact", first)
 	if err != nil {
 		t.Fatal(err)

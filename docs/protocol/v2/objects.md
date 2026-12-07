@@ -597,7 +597,9 @@ carries no `card`. A reader of the long form only refuses it.
 
 **Where `full` lies.** In a *kept* queue ([services.md](services.md) §5.2) on a mail anchor of the
 owner that is in the signed anchor list (handshake.md), whose card readers of that list hold; with no
-such anchor the long link is handed out. One item per version of the link:
+such anchor the long link is handed out. The owner does not wait for the anchor: while the card is not there
+it hands out the long link and says so. A client that takes a link into its list of entry nodes fetches `full`
+of a short one first. One item per version of the link:
 
 ```
 queue = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-queue", L = 16)
@@ -610,9 +612,12 @@ out opens for at least 7 days, and puts a new version of `full` into the same qu
 acknowledges every item; an anchor that does not answer then is emptied later, and what the link led
 to (the link queue, the pass) is closed at once without it.
 
-**Reading.** The reader finds the public card of the anchor by its node ID (held, or from the DHT),
-reaches it through a relay where it has one (directly only when its route does not insist on relays
-and it does not hide its address), fetches the queue and takes the item whose sum is `h`. It MUST
+**Reading.** `n` is used first (bootstrap-list.md §5), with its consent rules: it may be the reader's only
+way into the network. The anchor `p` names MUST be one of the signed anchor list; the reader finds its public
+card by its node ID (held, or from the DHT). It reaches the anchor through a relay that is not the anchor,
+never directly, with no address asked or punched, under an identity made for this one fetch (the queue is
+opened by the key of the token, so the anchor needs to know nobody). It fetches the queue and takes the item
+whose sum is `h`. It MUST
 refuse the link unless the sum fits and `full` parses and carries a card of the account `k`;
 everything of §10.1 is then checked as for a link received whole. No item: the link is revoked or has
 ended. An anchor that cannot be reached: the long link is the way, and a client offers it beside the

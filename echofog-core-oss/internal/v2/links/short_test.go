@@ -5,9 +5,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/links"
+	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
@@ -16,9 +19,17 @@ import (
 type shelf struct {
 	blobs map[[16]byte][]byte
 	down  bool
+	fail  error         // what a fetch fails with
+	gate  chan struct{} // a put waits until it is closed
+	mu    sync.Mutex
 }
 
 func (s *shelf) PutLinkCard(_ context.Context, name string, blob []byte) (anchor [32]byte, token [16]byte, err error) {
+	if s.gate != nil {
+		<-s.gate
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.down {
 		return anchor, token, errors.New("no anchor")
 	}
@@ -32,6 +43,9 @@ func (s *shelf) PutLinkCard(_ context.Context, name string, blob []byte) (anchor
 }
 
 func (s *shelf) GetLinkCard(_ context.Context, anchor [32]byte, token [16]byte, _ [8]byte) ([]byte, error) {
+	if s.fail != nil {
+		return nil, s.fail
+	}
 	if s.down || anchor != [32]byte{9} {
 		return nil, errors.New("no answer")
 	}
@@ -71,8 +85,8 @@ func TestAContactLinkIsShortAndExpandsToTheFullOne(t *testing.T) {
 	}
 	// without a network the link still says whose it is
 	p, ok := links.PreviewShort(l.URL)
-	node, _ := r.ids()
-	if !ok || p.Node != node || p.Kind != links.KindContact {
+	want, _ := r.ids()
+	if !ok || p.Node != want || p.Kind != links.KindContact {
 		t.Fatalf("offline: %v %+v", ok, p)
 	}
 }
@@ -116,5 +130,60 @@ func TestAShortLinkSaysWhyItDoesNotOpen(t *testing.T) {
 	// and with no anchor to put the card on, the link is the long one
 	if long := mustContact(t, svc); long.Full != "" || !strings.Contains(long.URL, "card=") {
 		t.Fatalf("fallback: %+v", long)
+	}
+}
+
+// The entry node of a short link is used before its card is asked for, and the user is asked about it when
+// there is no other way.
+func TestTheEntryNodeOfAShortLinkComesBeforeItsCard(t *testing.T) {
+	r := newRig(t, cards.Visible)
+	s := &shelf{}
+	l := mustContact(t, withShelf(t, r, s))
+	short, err := objects.ParseShortLink(l.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	short.Node = "noise3://192.0.2.1:443"
+	text := objects.EncodeShortLink(*short)
+	var used []string
+	consent := true
+	svc, err := links.New(links.Config{Cards: r.builder, Clock: &fakeClock{now: testNow}, LinkCards: s,
+		UseEntry:          func(_ context.Context, line string) { used = append(used, line) },
+		EntryNeedsConsent: func(string) bool { return consent }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.fail = node.ErrRelayRequired
+	if _, err := svc.Expand(context.Background(), text); !errors.Is(err, links.ErrEntryNeedsConsent) {
+		t.Fatalf("no way but the entry node: %v", err)
+	}
+	if len(used) != 1 || used[0] != short.Node {
+		t.Fatalf("the entry node was not used: %q", used)
+	}
+	consent = false
+	if _, err := svc.Expand(context.Background(), text); !errors.Is(err, links.ErrNoCardReach) {
+		t.Fatalf("agreed already: %v", err)
+	}
+	s.fail = nil
+	if long, err := svc.Expand(context.Background(), text); err != nil || !strings.Contains(long, "&n=") {
+		t.Fatalf("with a way: %v", err)
+	}
+}
+
+// An anchor that takes its time does not hold the link up: the long one is shown, and the next call has the
+// short one.
+func TestASlowAnchorDoesNotHoldTheLinkUp(t *testing.T) {
+	r := newRig(t, cards.Visible)
+	gate := make(chan struct{})
+	s := &shelf{gate: gate}
+	svc := withShelf(t, r, s)
+	start := time.Now()
+	l := mustContact(t, svc)
+	if !l.ShortPending || l.Full != "" || !strings.Contains(l.URL, "card=") || time.Since(start) > 5*time.Second {
+		t.Fatalf("pending %v after %v: %d characters", l.ShortPending, time.Since(start), len(l.URL))
+	}
+	close(gate)
+	if l = mustContact(t, svc); l.ShortPending || l.Full == "" {
+		t.Fatalf("with the card there: %+v", l)
 	}
 }

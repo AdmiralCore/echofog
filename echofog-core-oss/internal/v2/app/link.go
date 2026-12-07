@@ -130,6 +130,11 @@ func (a *App) expand(ctx context.Context, text string) (string, error) {
 	return s.Expand(ctx, link)
 }
 
+// ExpandLink is text with a short link in it fetched to its full form; any other text comes back as it is.
+func (a *App) ExpandLink(ctx context.Context, text string) (string, error) {
+	return a.expand(ctx, text)
+}
+
 // Preview reads a link offline: nothing is dialed. A short link says only whose it is.
 func (a *App) Preview(text string) (LinkInfo, error) {
 	if link, ok := ExtractLink(text); ok {

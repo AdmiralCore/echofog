@@ -491,3 +491,8 @@ func LANRemember(r *Runtime, d DeviceID, addr netip.Addr) {
 	r.lanFeature.Load().note(lan.Event{Kind: lan.EventDial, Device: lan.DeviceID(d), Addr: addr,
 		Ports: []lan.PortSuite{{Suite: uint16(objects.SuiteNoise3), Port: 4101}}})
 }
+
+// LinkCardConn is the way the card of a short link is asked for.
+func (r *Runtime) LinkCardConn(ctx context.Context, card *objects.Card) (mailbox.Conn, error) {
+	return r.linkCardConn(ctx, card)
+}

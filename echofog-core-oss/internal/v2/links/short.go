@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -16,6 +17,13 @@ import (
 
 // ReachCard names the card of the standing link of a node without a listener.
 const ReachCard = "reach"
+
+const (
+	// shortenGrace is how long a link waits for its card to be put: past it the long one is shown at once.
+	shortenGrace = time.Second
+	// putTerm bounds the putting that goes on behind.
+	putTerm = 30 * time.Second
+)
 
 var (
 	// ErrNoLinkCard is an anchor that answers and has no card for the link.
@@ -32,8 +40,9 @@ type LinkCards interface {
 	GetLinkCard(ctx context.Context, anchor [32]byte, token [16]byte, sum [8]byte) ([]byte, error)
 }
 
-// Shorten makes l the short form of itself, the long one kept in Full. A link that cannot be put on
-// an anchor stays long.
+// Shorten makes l the short form of itself, the long one kept in Full. It does not wait for an anchor: a
+// link whose card is not there yet, or cannot be put, stays long and says ShortPending; the putting goes
+// on, and a later call finds the card there.
 func (s *Service) Shorten(ctx context.Context, name string, l *Link) {
 	if s.cfg.LinkCards == nil {
 		return
@@ -52,9 +61,33 @@ func (s *Service) Shorten(ctx context.Context, name string, l *Link) {
 		return
 	}
 	short := objects.ShortLink{Account: [32]byte(card.Account.Key()), Secret: pl.Secret, Node: pl.Node}
-	if short.Anchor, short.Token, err = s.cfg.LinkCards.PutLinkCard(ctx, name, []byte(blob)); err != nil {
+	type put struct {
+		anchor [32]byte
+		token  [16]byte
+		err    error
+	}
+	done := make(chan put, 1)
+	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), putTerm)
+	go func() {
+		defer cancel()
+		anchor, token, err := s.cfg.LinkCards.PutLinkCard(pctx, name, []byte(blob))
+		done <- put{anchor, token, err}
+	}()
+	grace := time.NewTimer(shortenGrace)
+	defer grace.Stop()
+	l.ShortPending = true
+	select {
+	case p := <-done:
+		if p.err != nil {
+			return
+		}
+		short.Anchor, short.Token = p.anchor, p.token
+	case <-grace.C:
+		return
+	case <-ctx.Done():
 		return
 	}
+	l.ShortPending = false
 	sum := sha256.Sum256([]byte(blob))
 	copy(short.Sum[:], sum[:])
 	l.Full, l.FullWeb = l.URL, l.Web
@@ -84,8 +117,14 @@ func (s *Service) Expand(ctx context.Context, text string) (string, error) {
 	case s.cfg.LinkCards == nil:
 		return "", ErrNoCardReach
 	}
+	// before the fetch: the entry node of the link may be the only way into the network
+	if short.Node != "" && s.cfg.UseEntry != nil {
+		s.cfg.UseEntry(ctx, short.Node)
+	}
 	blob, err := s.cfg.LinkCards.GetLinkCard(ctx, short.Anchor, short.Token, short.Sum)
 	switch {
+	case errors.Is(err, node.ErrRelayRequired) && short.Node != "" && s.cfg.EntryNeedsConsent != nil && s.cfg.EntryNeedsConsent(short.Node):
+		return "", ErrEntryNeedsConsent
 	case errors.Is(err, ErrNoLinkCard):
 		return "", ErrRevoked
 	case err != nil:
