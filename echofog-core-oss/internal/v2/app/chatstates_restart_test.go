@@ -3,6 +3,8 @@ package app_test
 import (
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
+
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 )
@@ -70,6 +72,38 @@ func TestTheLettersOfOneMessageAreRestoredAsOneState(t *testing.T) {
 	for _, read := range []int{1, 2} {
 		if st, _ := s.StateOf(eventName(2)); st != app.StateStale || len(told) != 1 {
 			t.Fatalf("read %d: %q, told %v", read, st, told)
+		}
+	}
+}
+
+// The list of messages says why a letter waits, after a restart too; a letter that arrived has no reason.
+func TestTheListSaysWhyALetterWaits(t *testing.T) {
+	kv := newKV()
+	s := app.NewChatStatesKV(kv)
+	held := map[[16]byte]struct {
+		st   chat.State
+		why  string
+		want string
+	}{
+		msgID(1): {chat.StateWaiting, "chat: no forwarding relay", "chat: no forwarding relay"},
+		msgID(2): {chat.StateStale, "the mailbox of the recipient is unavailable", "the mailbox of the recipient is unavailable"},
+		msgID(3): {chat.StateMailbox, "chat: relay unreachable", ""},
+		msgID(4): {chat.StateDelivered, "chat: relay unreachable", ""},
+	}
+	var list []convlog.Message
+	for i := 1; i <= len(held); i++ {
+		s.SentStateForTest(msgID(i), eventName(i))
+		list = append(list, convlog.Message{ID: eventName(i), Mine: true})
+	}
+
+	again := app.NewChatStatesKV(kv)
+	again.Saved = func(id [16]byte) (chat.State, string, bool) {
+		h, ok := held[id]
+		return h.st, h.why, ok
+	}
+	for i, m := range app.DressForTest(again, list) {
+		if want := held[msgID(i+1)].want; m.Reason != want {
+			t.Fatalf("message %d (%s): reason %q, want %q", i+1, m.State, m.Reason, want)
 		}
 	}
 }

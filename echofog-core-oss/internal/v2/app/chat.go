@@ -349,6 +349,36 @@ func (s *ChatStates) StateOf(eventID string) (string, bool) {
 	return st, ok
 }
 
+// ReasonOf is why an event of ours still waits or was given up; empty for one that is on its way.
+func (s *ChatStates) ReasonOf(event string) string {
+	s.mu.Lock()
+	st, kept, saved := s.state[event], s.why[event], s.Saved
+	msgs := slices.Clone(s.msgs[event])
+	s.mu.Unlock()
+	if st != StateOffline && st != StateStale && st != StateExpired {
+		return ""
+	}
+	if saved != nil {
+		// of the letters of the event, one that is held as the event is shown
+		want := map[string]chat.State{StateOffline: chat.StateWaiting, StateStale: chat.StateStale, StateExpired: chat.StateFailed}[st]
+		for _, msg := range msgs {
+			held, why, ok := saved(msg) // asks the chat service: outside our lock
+			if ok && held == want && why != "" {
+				return why
+			}
+		}
+	}
+	return kept
+}
+
+// reasonIn asks states that can tell a reason.
+func reasonIn(states any, event string) string {
+	if r, ok := states.(interface{ ReasonOf(string) string }); ok {
+		return r.ReasonOf(event)
+	}
+	return ""
+}
+
 // restoreRank orders what the letters of one event are held as: the first of it is the state of the
 // event. A delivered one marks it, as when it happens; else one that waits leaves it queued.
 var restoreRank = map[chat.State]int{
@@ -548,6 +578,7 @@ func (a *App) dress(msgs []convlog.Message) []convlog.Message {
 					s = StateDelivered // with the setting off, what others read is not shown either
 				}
 				msgs[i].State = s
+				msgs[i].Reason = reasonIn(a.cfg.States, msgs[i].ID)
 				continue
 			}
 		}

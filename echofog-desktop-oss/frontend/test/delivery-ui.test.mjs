@@ -89,3 +89,37 @@ test('a mailbox that takes nothing is told as such, not as an old address', () =
   assert.equal(ns.ru[full.key], 'Не доставлено: ящик получателя недоступен. Отправка повторится сама');
   assert.equal(ns.en[full.key], "Not delivered: the recipient's mailbox is unavailable. It will be sent again by itself");
 });
+
+test('a letter that waits says why, in our words', () => {
+  const cases = {
+    'chat: no forwarding relay': 'Нет релея — ждём подключения',
+    'node: relay-required': 'Нужен релей — ждём подключения',
+    'chat: relay unreachable': 'Релей не отвечает — повторим сами',
+    'the recipient was not found': 'Получатель пока не найден — ждём его адрес',
+    'no mailbox address of the recipient': 'Адрес ящика получателя ещё не известен',
+    'chat: the key of the mailbox relay is not known': 'Адрес ящика получателя ещё не известен',
+    'no-own-device-card': 'Ждём данные другого своего устройства',
+    'session: peer device is removed from its account': 'Устройство отключено от аккаунта',
+    'single-hop-mail': 'Письмо идёт через один сервер: второго пока нет',
+    'mailbox-paused': 'Ящик получателя просит подождать — повторим позже',
+    'entry-needs-consent': 'Нужно согласие на узел входа',
+  };
+  for (const [why, ru] of Object.entries(cases)) {
+    const v = deliveryView('offline', why);
+    assert.equal(ns.ru[v.note], ru, why);
+    assert.ok(ns.en[v.note], why);
+    assert.equal(ns.ru[v.key], 'В очереди', why);
+    assert.equal(v.action, why === 'entry-needs-consent' ? 'entry' : undefined, why);
+  }
+  assert.equal(deliveryView('offline', 'something new').note, 'chats.dlv.queued');
+  assert.equal(deliveryView('relayed', 'chat: no forwarding relay').note, 'chats.dlv.server');
+});
+
+test('the window shows the reason of the list and offers the entry node', () => {
+  const read = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
+  assert.match(read('stores/chats.js'), /reason: reasons\.get\(m\.id\) \|\| m\.reason \|\| ''/);
+  const bubble = read('features/chat/MessageBubble.svelte');
+  assert.match(bubble, /dlv\.action === 'entry'/);
+  assert.match(bubble, /focus\.set\('bootstrap'\)/);
+  assert.ok(ns.ru['chats.wait.entryButton'] && ns.en['chats.wait.entryButton']);
+});
