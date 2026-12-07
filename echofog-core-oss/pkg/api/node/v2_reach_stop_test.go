@@ -7,13 +7,34 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// stopBound is how long a stop of a node may take, whoever is away and whatever waits for them.
-const stopBound = 6 * time.Second
+// A stop closes the store last, which writes out what it holds in memory: on a loaded disk that takes seconds, and
+// the store gives itself 10 s. Both bounds watch for a hang and are no goal of speed. stopBound is for the whole stop,
+// nodeStopBound for everything before the store is
+// closed, whoever is away and whatever waits for them: there a wait for those who have left would show.
+const (
+	stopBound     = 16 * time.Second
+	nodeStopBound = 6 * time.Second
+)
 
-// stacksOfASlowStop writes down, when the stop under way has taken two thirds of its bound, who is stopping and who
+// stopWithinBounds stops the node of p, checks both bounds and says how long the whole stop took.
+func stopWithinBounds(t *testing.T, p *v2Peer) time.Duration {
+	t.Helper()
+	over := stacksOfASlowStop(t)
+	began := time.Now()
+	p.api.StopNode()
+	took := time.Since(began)
+	over()
+	before := took - p.api.v2storeClose
+	assert.LessOrEqual(t, took, stopBound, "the whole stop")
+	assert.LessOrEqualf(t, before, nodeStopBound, "the stop before the store is closed (%s in all, %s of it the store) waits for somebody", took, p.api.v2storeClose)
+	return took
+}
+
+// stacksOfASlowStop writes down, when the stop under way has taken longer than nodeStopBound, who is stopping and who
 // is at the chat keys or the store: a stop that runs long is rare and comes only on a loaded machine. The caller
 // calls the returned function when the stop is over.
 func stacksOfASlowStop(t *testing.T) (over func()) {
@@ -23,7 +44,7 @@ func stacksOfASlowStop(t *testing.T) (over func()) {
 		select {
 		case <-done:
 			return
-		case <-time.After(stopBound * 2 / 3):
+		case <-time.After(nodeStopBound):
 		}
 		buf := make([]byte, 32<<20)
 		var keep []string
@@ -76,9 +97,7 @@ func TestV2ReachStopWithMembersAway(t *testing.T) {
 	}
 	time.Sleep(3 * time.Second) // the outbox goes every two seconds: a pass is under way
 
-	started := time.Now()
-	owner.api.StopNode()
-	took := time.Since(started)
-	t.Logf("StopNode of the author took %s", took.Round(time.Millisecond))
-	require.LessOrEqual(t, took, stopBound, "the stop does not wait for a pass that calls those who are away")
+	// the stop does not wait for a pass that calls those who are away
+	took := stopWithinBounds(t, owner)
+	t.Logf("StopNode of the author took %s, %s of it the store", took.Round(time.Millisecond), owner.api.v2storeClose.Round(time.Millisecond))
 }

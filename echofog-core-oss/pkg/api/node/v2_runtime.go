@@ -319,6 +319,7 @@ func (n *NodeApi) stopV2Locked() {
 		return
 	}
 	n.v2s = nil
+	steps := node.NewStopSteps()
 	// A call is part of the node, not a thing that outlives it: the calls of groups and rooms are
 	// closed and the room is left while the transport still carries the word (CALLS-STOP-1). The
 	// exit has a short budget of its own: a stop does not wait on a slow network.
@@ -332,22 +333,30 @@ func (n *NodeApi) stopV2Locked() {
 			s.rt.Chat().Flush(exitCtx, told)
 		}
 	}
+	steps.Done("leave_words")
 	if s.calls != nil {
 		_ = s.calls.Stop()
 	}
 	exitCancel()
+	steps.Done("calls")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	s.cancel()
 	if s.lan != nil {
 		s.lan.Stop()
 	}
+	steps.Done("lan")
 	if s.keep != nil {
 		s.keep.Stop()
 	}
+	steps.Done("entry_memory")
 	_ = s.ap.Stop(ctx)
+	steps.Done("app_and_runtime")
 	s.wg.Wait()
-	s.close()
+	steps.Done("tasks")
+	n.v2storeClose = s.close()
+	steps.Done("store_and_keys")
+	steps.Log(n.Logger, "v2 runtime: stopped")
 }
 
 // restartV2 rebuilds the runtime from the saved settings (a new access mode applies this way).
@@ -371,7 +380,8 @@ func (n *NodeApi) restartV2() error {
 	return err
 }
 
-func (s *v2Stack) close() {
+// close releases what the stack holds and says how long the store took to close.
+func (s *v2Stack) close() (storeClose time.Duration) {
 	if s.ap != nil {
 		s.ap.SetWindowOpen(false) // the checks of active groups stop with the stack
 	}
@@ -380,7 +390,9 @@ func (s *v2Stack) close() {
 		s.ids = nil
 	}
 	if s.st != nil {
+		began := time.Now()
 		_ = s.st.Close()
+		storeClose = time.Since(began)
 		s.st = nil
 	}
 	if s.device != nil {
@@ -391,6 +403,7 @@ func (s *v2Stack) close() {
 		s.account.Destroy()
 		s.account = nil
 	}
+	return storeClose
 }
 
 // v2App is the application layer of the running v2 runtime, nil when none runs.
