@@ -130,6 +130,12 @@ it is as before. A link longer than 4096 bytes loses the second entry first, the
 takes its introduction as of a link it opens, and sends the join message of §2 to `k` as to the maker.
 An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) of a link without approval counts from the maker only; of a link with approval from `k` too.
 
+**What the anchor sees.** An anchor of `q` never learns the newcomer's node ID. The newcomer reads the
+pointer and deposits the join message under a one-time identity, as a hidden node: it reaches the
+anchor through a relay and takes part in no hole punching. It uses an anchor only when the signed
+anchor list (handshake.md) names it; an entry with another anchor is passed over. The account of the
+newcomer is inside the sealed letter, for the admitter alone: `p` of §2 is checked against it.
+
 **Admitter.** A join message that came through the admission queue is read as any other (§2), from a
 stranger too; the answer and the history go to the sender by the introduction its letter carried.
 
