@@ -280,3 +280,89 @@ func reachThroughRelay(t *testing.T, relayLate bool) {
 		}
 	}
 }
+
+// claimOver sends a claim of a new account for name in a session of its own and returns the status.
+func claimOver(t *testing.T, card *objects.Card, name string) uint32 {
+	t.Helper()
+	client := newClient(t)
+	client.Register(names.Spec(), func(_ context.Context, _ node.Peer, st *mux.Stream) { st.Reset(frame.CodeServiceUnsupported) })
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, st, err := client.Open(ctx, node.DeviceID(card.DeviceID), service.Names, node.DialOpt{Card: card})
+	if err != nil {
+		t.Fatalf("open names/1: %v", err)
+	}
+	st.SetLimiter(names.Spec().Versions[names.Version].Limiter())
+	ask := func(typ uint64, m, answer proto.Message) {
+		t.Helper()
+		b, err := objects.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteFrame(typ, 0, b); err != nil {
+			t.Fatal(err)
+		}
+		_ = st.SetReadDeadline(time.Now().Add(20 * time.Second))
+		f, err := st.ReadFrame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := proto.Unmarshal(f.Payload, answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	puzzle := &namespb.Puzzle{}
+	ask(names.TypeHello, &namespb.Hello{Req: 1, Purpose: names.PurposeClaim}, puzzle)
+	account, err := identity.NewThrowaway()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer account.Destroy()
+	var claim []byte
+	if err := account.Account.WithSigner(func(s *keys.Signer) error {
+		claim, err = names.SealClaim(s, &objpb.NameClaim{Kind: names.KindOfficial, Name: name, Issued: uint64(time.Now().Unix()), Server: card.DeviceID[:]})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := &namespb.Result{}
+	ask(names.TypeClaim, &namespb.Claim{Req: 2, Claim: claim, Solution: names.Solve(puzzle.GetChallenge(), claim, puzzle.GetBits())}, res)
+	return res.GetStatus()
+}
+
+func TestTheOperatorRemovesAndReservesNames(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "node")
+	if _, err := servernode.Init(dir, namesConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := startServer(t, dir)
+	raw, err := srv.PeerCard(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := objects.VerifyCard(raw, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := func(wantCode int, sub, name string) {
+		t.Helper()
+		var out, errOut bytes.Buffer
+		if code := servernode.Main([]string{"names", sub, "--data", dir, name}, nil, &out, &errOut); code != wantCode {
+			t.Fatalf("names %s %s: exit %d, want %d: %s%s", sub, name, code, wantCode, out.String(), errOut.String())
+		}
+	}
+	command(0, "reserve", "alice")
+	if got := claimOver(t, card, "alice"); got != names.StatusReserved {
+		t.Fatalf("a reserved name: status %d", got)
+	}
+	command(0, "unreserve", "alice")
+	if got := claimOver(t, card, "alice"); got != names.StatusOK {
+		t.Fatalf("after unreserve: status %d", got)
+	}
+	command(0, "remove", "alice")
+	if got := claimOver(t, card, "alice"); got != names.StatusTaken {
+		t.Fatalf("a removed name: status %d", got)
+	}
+	command(1, "remove", "alice")
+	command(1, "unreserve", "alice")
+}
