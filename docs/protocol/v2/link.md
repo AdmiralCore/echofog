@@ -17,7 +17,7 @@ the channel carries only names derived from the nonce and sealed blobs.
   Without a yes on the main device nothing is sent; a no on the new device means it never opens a package. An answer made by
   somebody who saw the invitation gives another code, so a person who compares sees it.
 - **Package** (on `H("echofog/link/1/pkg" ‖ n)`): XChaCha20-Poly1305, AAD = `"echofog/link/1/pkg" ‖ ctx`, of
-  `{v:1, root, copy?, list}`: `root` is the root of the account's key tree, 64 bytes, key then chain code (`identity.FromMaster`;
+  `{v:1, root, copy?, list, card?}`: `card` is the card of the main device (below); `root` is the root of the account's key tree, 64 bytes, key then chain code (`identity.FromMaster`;
   a desktop keeps exactly this, a phone derives it from its phrase as the BIP-39 seed): the new device makes an ordinary
   profile from it, as a restore does, and the person sets its password; a profile made so has no phrase to show, `copy` is the copy of the account of ACCOUNT-EXPORT-1 as bytes (no password: the seal is the channel's), `list` is
   the new device list that already holds the new device, signed by the account key with `seq` above the known one
@@ -40,18 +40,44 @@ the channel carries only names derived from the nonce and sealed blobs.
   host says that it is kept on the main device, and no new phrase is ever made for it. The person sets the password of the new
   profile. An existing profile is never replaced. The copy of the account of the package is applied once the node runs (contacts,
   profile, notification choices, spaces by their invitations); a package without a copy leaves that for the main device later.
+- **Cards.** After its real node is up the new device answers with its own card (below).
 - **Not in this version:** the screens (2B-3).
+
+## Cards: how the devices of one account reach each other
+
+The devices share the node ID, and one that only reads is in no directory under a name of its own. So each says itself where
+its letters go, in a **device card** of at most 4096 bytes:
+
+`"EFDC" ‖ 0x01 ‖ key length (1) ‖ device key ‖ seq (8, big endian) ‖ intro length (2) ‖ intro ‖ signature`
+
+The signature is the device key's over `"echofog/device-card/1" ‖ 0x00` and everything before it. `intro` is a chat/2
+`LinkIntro`: the device list, the prekeys of the device, the anchors, and a queue of the device's own on its anchors that
+only the other devices are told (renewed while the device runs).
+
+A card is kept only when the signature holds, the key is in the signed list `devices/2` the receiver knows (and is not its
+own), the anchors are signed by the account, the prekeys are of that key, and `seq` is higher than that of the card kept.
+
+- The main device puts its card into the package of the link. The new device, once its real node is up, writes its card to
+  the queue named there; the main device keeps it and sends its own again if it has changed since the package.
+- A device whose queue, anchors or prekeys change makes a card with a higher `seq` and writes it to every device it has a
+  card of.
+- The wire of a card is `metadata = "fogd1|" ‖ base64(card)` of a chat/2 letter ([sync.md](sync.md)). A device sends its
+  own card only: one that arrives from another device key is dropped.
+- A linked device has the card of the main one and the main one has the cards of all. Two linked devices do not yet get
+  each other's cards.
 
 ## Removing a device (a lost phone)
 
-No new object and no new field. The main device signs `devices/2` without the lost key (number above the newest it knows)
-and publishes it.
+The main device signs `devices/2` without the lost key (number above the newest it knows), publishes it, and writes it to
+every other device **and to the removed one**, into the queue of its card: `metadata = "fogd1list|" ‖ base64(list)`. A list
+is taken by its signature.
 
 - The device that removed keeps the removed keys and signs over any later list that names one again.
 - A device keeps the keys of the last list that held it. A newer list without it that still names one of those devices has
   removed it: it signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. A list that
   shares no device (a profile restored on an empty directory) removes nobody; a full list (16) drops its oldest for room and
   removes nobody either.
-- A removed device learns of it when the newer list reaches it (DHT, if the account is listed there, or a session).
+- A removed device learns of it when the newer list reaches it: from its queue (at once while it is online), or from the
+  DHT or a session. One that never gave a card is told by the latter two only.
 - Limit: every device holds the account key (variant A). Removal cuts the lost device off for honest software; whoever
   extracted the key can still sign lists of their own.

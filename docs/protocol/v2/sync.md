@@ -4,12 +4,21 @@ One account key is on every device (variant A, [link.md](link.md)). The devices 
 chat/2: a letter from the account to itself, **sealed for one device** (its own ratchet session), one letter per other device
 of the signed list `devices/2` ([objects.md](objects.md) §6), at most 3 of them.
 
-- **Way.** Over a session with that device only. Never the account's mailbox: the first device that fetched it would take what
-  another one is meant to open. A device that is away is retried until the term of the letter ends. No delivery receipt is sent
-  for it: the answer of the session is the confirmation.
+- **Way: the channel of the own devices.** Over an open session with that device, otherwise into the queue its card names
+  ([link.md](link.md), "Cards"). Never the account's mailbox: the first device that fetched it would take what another one is
+  meant to open. Never the directory: the letter is sealed with the prekeys of the card. A letter the queue took is done: no
+  delivery receipt is sent between own devices. A device that gave no card is not looked for (the sender notes
+  `no-own-device-card`); the letter rests until a card comes or its term ends.
+- **First letter.** It carries the sender's introduction as any first letter does; of it only the prekeys are used, against
+  the receiver's own list. It does not become an address of the account.
 - **Heard** only from a device of the account's own list, other than this one. A letter of this kind from anybody else, or from
   the own account without a listed device, is dropped. It is a wire (it has `metadata`): never shown as a message, never counted
   as a talk with anybody.
+
+## Cards and lists
+
+`metadata = "fogd1|" ‖ base64(device card)` and `metadata = "fogd1list|" ‖ base64(devices/2)`; term 30 days. See
+[link.md](link.md). They are taken by the node and never reach the application.
 
 ## Copy of an outgoing message
 

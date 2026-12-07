@@ -1,6 +1,7 @@
 package node_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -131,6 +132,9 @@ func TestACardOfAStrangeDeviceOrAnOldOneIsRefused(t *testing.T) {
 		first, err = b.rt.OwnCardFor(a.device.Public())
 		return err == nil
 	})
+	if again, err := b.rt.OwnCardFor(a.device.Public()); err != nil || !bytes.Equal(again, first) {
+		t.Fatalf("a card that says the same is a new one (%v)", err)
+	}
 	if err := a.rt.TakeOwnCard(first); err != nil {
 		t.Fatalf("a card of a listed device: %v", err)
 	}
