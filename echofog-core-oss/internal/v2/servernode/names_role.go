@@ -136,3 +136,24 @@ func (s *Server) rejoin(ctx context.Context, entries []bootstrap.Entry, join fun
 		}
 	}
 }
+
+var namesVerbs = []string{"remove", "reserve", "unreserve"}
+
+var errNotNameServer = errors.New("servernode: not a name server")
+
+// NamesCommand is the operator's hand on the directory (names.md §2, §7).
+func (s *Server) NamesCommand(verb, name string) error {
+	dir := s.rt.NameServer()
+	if dir == nil {
+		return errNotNameServer
+	}
+	switch verb {
+	case "remove":
+		return dir.Remove(name)
+	case "reserve":
+		return dir.Reserve(name)
+	case "unreserve":
+		return dir.Unreserve(name)
+	}
+	return errors.New("servernode: unknown names command")
+}

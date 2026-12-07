@@ -117,7 +117,8 @@ name to an account that never claimed it. It can still bind a name to an account
 6 rate, 7 stale, 8 invalid, 9 queued (§7). RECORD and FOUND use 0, 5 and 6. Timeout 10 s per request.
 
 An answer that is not status 0 says **nothing about the name**: the app says that the server is busy and when to try again,
-never "not found", and changes nothing of what it keeps about a contact.
+never "not found", and changes nothing of what it keeps about a contact. A server that cannot read or write its store
+answers `rate`: a record it cannot read is never taken for a free name, and a change it cannot keep whole is not made.
 
 **LOOKUP** answers a record only for a name whose holder is findable: with the switch off a person is not found by the
 exact name either. A name that is not held, one held by somebody not
@@ -158,7 +159,9 @@ The server sees no client address (§6), so limits by address do not exist. What
 - **Lookups and searches** have a global bound per second; over it, `rate` with `retry_at`.
 - **Per relay:** the relay's own limits on circuits to one target apply.
 - Reserved names, look-alikes, one name per account and the 30 and 90 days (§2, §3). Accounts are free, so none of this stops a
-  determined squatter; the operator can remove a record by hand, and the answer is then the empty one.
+  determined squatter, so the operator has commands on the server: `echofog-node v2 names remove NAME` takes a name away
+  (the lookup answer is then the empty one, nobody gets the name for 90 days, the former holder included, and the server keeps a
+  signed removal record), and `names reserve NAME` / `names unreserve NAME` add to the reserved list and take from it.
 - **What stays open.** 26 bits are seconds of one computer, so a determined person can still keep registrations dear and the
   queue busy. Names already held, lookups and renewals are not touched by that.
 
@@ -224,4 +227,6 @@ names included if they are checked; releasing removes the record but cannot take
 By skeleton: the newest claim, `since`, and for a released or expired name the former account and the date it becomes free.
 By account: the highest `issued` taken, kept for good, also after a release or a removal by the operator. A claim is readable
 inside every record, so without this anybody could bring a released name back within the 10 minutes of §3.
+For a name the operator removed: `name-removal/1`, `{ string name = 1; uint64 removed = 2; }` signed with the names key, 90
+days; it is not sent to clients (it is for the log of the copy, §1). Also the names the operator reserved.
 No addresses, no request log with names or prefixes. A claim that replaces one with a `reach` removes it with the old claim.

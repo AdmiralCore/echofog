@@ -21,6 +21,9 @@ type NamesRole struct {
 	Reserved []string
 }
 
+// NameServer is the directory of a name server, for its operator; nil on every other node.
+func (r *Runtime) NameServer() *names.Server { return r.nameServer }
+
 // registerNames registers names/1 on a name server. Other nodes do not offer it.
 func (r *Runtime) registerNames() {
 	role := r.cfg.Names
@@ -35,6 +38,7 @@ func (r *Runtime) registerNames() {
 		r.log.Warn("node: name server", "err", err)
 		return
 	}
+	r.nameServer = srv
 	r.Register(names.Spec(), func(ctx context.Context, p Peer, st *mux.Stream) {
 		srv.Handle(ctx, p.SID, st)
 	})

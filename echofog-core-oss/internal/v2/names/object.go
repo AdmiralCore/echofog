@@ -104,6 +104,31 @@ func OpenRecord(raw []byte, trusted []keys.AKey, now time.Time) (*Record, error)
 	return &Record{Claim: c, Since: body.GetSince(), Checked: body.GetChecked()}, nil
 }
 
+// SealRemoval signs that the operator took name away at now.
+func SealRemoval(key *keys.Signer, name string, now time.Time) ([]byte, error) {
+	b, err := objects.Marshal(&objpb.NameRemoval{Name: name, Removed: uint64(now.Unix())})
+	if err != nil {
+		return nil, err
+	}
+	return objects.Seal(objects.LabelNameRemoval, key, uint64(now.Unix()), uint64(now.Add(quarantine).Unix()), b)
+}
+
+// OpenRemoval verifies a removal record signed by one of the trusted names keys.
+func OpenRemoval(raw []byte, trusted []keys.AKey, now time.Time) (name string, removed uint64, err error) {
+	e, err := objects.Verify(raw, now)
+	if err != nil {
+		return "", 0, err
+	}
+	if e.Label != objects.LabelNameRemoval || !slices.ContainsFunc(trusted, e.Signer.Equal) {
+		return "", 0, errBadObject
+	}
+	body := &objpb.NameRemoval{}
+	if err := proto.Unmarshal(e.Body, body); err != nil {
+		return "", 0, errBadObject
+	}
+	return body.GetName(), body.GetRemoved(), nil
+}
+
 const puzzleLabel = "echofog/names1/puzzle"
 
 // maxNonce bounds a puzzle solution.

@@ -227,3 +227,9 @@ message NameRecord {
   uint64 since = 2;                     // when this account first got this name
   uint64 checked = 3;                   // when this record was signed
 }
+
+// NameRemoval is the body of name-removal/1: the operator took a name away.
+message NameRemoval {
+  string name = 1;
+  uint64 removed = 2;                   // when; the name goes to nobody for 90 days after it
+}

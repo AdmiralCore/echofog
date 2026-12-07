@@ -9,8 +9,6 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/keys"
 )
 
-const day = 24 * time.Hour
-
 // A name the operator removes goes to nobody for 90 days, its former holder included.
 func TestAnOperatorRemovesAName(t *testing.T) {
 	w := newWorld(t)
