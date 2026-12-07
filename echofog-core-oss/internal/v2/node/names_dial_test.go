@@ -2,7 +2,6 @@ package node_test
 
 import (
 	"context"
-	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/names"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // A name server is asked through a relay only, under an identity made for that one request
@@ -22,13 +22,16 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 	var dials atomic.Int32
 	relay := newReachRelay(t, nil)
 	// a server of its own, with an address in its card: there is something to dial directly
-	// whatever arrives at that address is a direct dial: the dialer's own counter does not see them
-	port, touched := sentinel(t)
-	server := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, func(cc *cards.Config) {
-		cc.Listeners[0].Port = uint32(port)
-	}, nil)}
+	server := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, nil, nil)}
 	server.start(t)
 	guest := closedClient(t, &dials, func(string) {})
+	// counted at the attempt: a dial that is filtered or fails on the way to a relay shows too
+	var direct atomic.Int32
+	guest.rt.OnDirectDialForTest(func(c *objects.Card) {
+		if c.DeviceID == [32]byte(server.id.DeviceID) {
+			direct.Add(1)
+		}
+	})
 	asked := make(chan node.Peer, 4)
 	server.rt.Register(names.Spec(), func(_ context.Context, p node.Peer, st *mux.Stream) {
 		if f, err := st.ReadFrame(); err == nil && f.Type == names.TypeHello {
@@ -70,7 +73,7 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 		}
 	}
 	time.Sleep(time.Second)
-	if n := dials.Load() + touched.Load(); n != 0 {
+	if n := dials.Load() + direct.Load(); n != 0 {
 		t.Fatalf("%d direct dials", n)
 	}
 	for _, p := range seen {
@@ -81,40 +84,4 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 	if seen[0].Node == guest.id.NodeID || seen[0].Node == seen[1].Node || seen[0].Device == seen[1].Device {
 		t.Fatalf("the requests are tied to the asker or to each other: %x %x", seen[0].Node[:4], seen[1].Node[:4])
 	}
-}
-
-// sentinel listens on one port by UDP and TCP and counts what comes.
-func sentinel(t *testing.T) (int, *atomic.Int32) {
-	t.Helper()
-	n := &atomic.Int32{}
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	port := tcp.Addr().(*net.TCPAddr).Port
-	udp, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tcp.Close(); _ = udp.Close() })
-	go func() {
-		for {
-			c, err := tcp.Accept()
-			if err != nil {
-				return
-			}
-			n.Add(1)
-			_ = c.Close()
-		}
-	}()
-	go func() {
-		buf := make([]byte, 2048)
-		for {
-			if _, _, err := udp.ReadFromUDP(buf); err != nil {
-				return
-			}
-			n.Add(1)
-		}
-	}()
-	return port, n
 }

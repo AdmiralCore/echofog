@@ -211,33 +211,95 @@ func (c *Client) ask(ctx context.Context, device [32]byte, purpose uint32, work 
 	return read(want, answer)
 }
 
-// Send signs the wish and gives it to the primary server. The answer's status is the server's word;
-// the error is that there was none.
+// pending is the claim the server has not given its last word about.
+type pending struct {
+	Name              string
+	Findable, Release bool
+	At                int64
+	Claim             []byte
+}
+
+var pendingKey = []byte("pending")
+
+// pendingLife is as long as the server keeps a claim waiting (names.md §7).
+const pendingLife = 24 * time.Hour
+
+// Send gives the wish to the primary server. The answer's status is the server's word; the error is
+// that there was none. While the server has not said its last word (queued, busy, no answer) the
+// same wish is sent as the same bytes, so that a place in the queue is kept (names.md §7).
 func (c *Client) Send(ctx context.Context, account *keys.Signer, w Wish) (Answer, error) {
 	_, primary, err := c.servers()
 	if err != nil {
 		return Answer{}, err
 	}
-	body := &objpb.NameClaim{Kind: KindOfficial, Name: strings.ToLower(w.Name), Release: w.Release,
-		Findable: w.Findable && !w.Release, Server: primary.Device[:]}
+	w.Name, w.Findable = strings.ToLower(w.Name), w.Findable && !w.Release
+	raw, again := c.waiting(account, primary, w)
+	for {
+		if raw == nil {
+			if raw, err = c.sign(account, primary, w); err != nil {
+				return Answer{}, err
+			}
+		}
+		res := &pb.Result{}
+		if err := c.ask(ctx, primary.Device, PurposeClaim, raw, TypeClaim, func(s []byte) proto.Message {
+			return &pb.Claim{Req: 2, Claim: raw, Solution: s}
+		}, TypeResult, res); err != nil {
+			return Answer{}, err
+		}
+		switch res.GetStatus() {
+		case StatusQueued, StatusRate, StatusPuzzle:
+		case StatusStale:
+			if err := c.cfg.KV.Delete(pendingKey); err != nil {
+				return Answer{}, err
+			}
+			if again { // it never arrived or its wait ran out: signed anew, once
+				raw, again = nil, false
+				continue
+			}
+		default:
+			if err := c.cfg.KV.Delete(pendingKey); err != nil {
+				return Answer{}, err
+			}
+		}
+		return Answer{Status: res.GetStatus(), RetryAt: res.GetRetryAt(), Record: res.GetRecord()}, nil
+	}
+}
+
+// waiting is the claim already made for this wish by this account for this server.
+func (c *Client) waiting(account *keys.Signer, primary ServerLine, w Wish) ([]byte, bool) {
+	b, err := c.cfg.KV.Get(pendingKey)
+	var p pending
+	if err != nil || json.Unmarshal(b, &p) != nil || p.Name != w.Name || p.Findable != w.Findable || p.Release != w.Release ||
+		c.cfg.Now().Sub(time.Unix(p.At, 0)) > pendingLife {
+		return nil, false
+	}
+	claim, err := OpenClaim(p.Claim)
+	if err != nil || !claim.Account.Equal(account.Public()) || !bytes.Equal(claim.Body.GetServer(), primary.Device[:]) {
+		return nil, false
+	}
+	return p.Claim, true
+}
+
+// sign makes the claim of a wish and keeps it before it leaves.
+func (c *Client) sign(account *keys.Signer, primary ServerLine, w Wish) ([]byte, error) {
+	body := &objpb.NameClaim{Kind: KindOfficial, Name: w.Name, Release: w.Release, Findable: w.Findable, Server: primary.Device[:]}
 	// with the switch off nothing that leads to the user leaves the node
 	if body.Findable {
 		body.Reach = w.Reach
 	}
+	var err error
 	if body.Issued, err = c.nextIssued(); err != nil {
-		return Answer{}, err
+		return nil, err
 	}
 	raw, err := SealClaim(account, body)
 	if err != nil {
-		return Answer{}, err
+		return nil, err
 	}
-	res := &pb.Result{}
-	if err := c.ask(ctx, primary.Device, PurposeClaim, raw, TypeClaim, func(s []byte) proto.Message {
-		return &pb.Claim{Req: 2, Claim: raw, Solution: s}
-	}, TypeResult, res); err != nil {
-		return Answer{}, err
+	p, err := json.Marshal(pending{Name: w.Name, Findable: w.Findable, Release: w.Release, At: c.cfg.Now().Unix(), Claim: raw})
+	if err != nil {
+		return nil, err
 	}
-	return Answer{Status: res.GetStatus(), RetryAt: res.GetRetryAt(), Record: res.GetRecord()}, nil
+	return raw, c.cfg.KV.Put(pendingKey, p)
 }
 
 // nextIssued rises with every claim, also when the clock did not move or went back.
@@ -282,7 +344,9 @@ func (c *Client) remember(name string, issued uint64) error {
 	return c.cfg.KV.Put(seenKey(name), binary.BigEndian.AppendUint64(nil, issued))
 }
 
-func clean(name string) string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "@")) }
+func clean(name string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "@"))
+}
 
 // Lookup asks for the record of an exact name and checks it (names.md §8). A copy is asked when the
 // primary does not answer.
