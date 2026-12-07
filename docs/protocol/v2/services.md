@@ -1524,8 +1524,8 @@ changes nothing: it neither empties nor replaces the text.
 
 **When a copy erases a body.** The author's own deletion erases the body at once. Another's deletion
 (a moderator's) hides the message at once, and a copy that holds the body erases it 7 days after the
-date of the deletion (`ts_ms`; one dated ahead counts from when the copy took it), if the deletion
-still counts then. While a message is deleted a copy MUST hand its events on without the body (sync,
+date of the deletion (`ts_ms`; one dated ahead counts from when the copy took it) and never sooner
+than 24 hours after the copy took it, if the deletion still counts then. While a message is deleted a copy MUST hand its events on without the body (sync,
 passing on, history for a newcomer, a group file), also while it still holds it. A removal that
 arrives later and takes the deleter's right away (after a split of the network) shows the message
 again where the body is held, and it is handed on in full again.

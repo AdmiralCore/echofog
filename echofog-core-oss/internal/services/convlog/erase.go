@@ -9,10 +9,14 @@ import (
 )
 
 // A deletion by the author erases the body at once. A deletion of another's message (by a moderator) hides it at
-// once and erases it eraseAfter after the date of the deletion (one dated ahead counts from when this copy took it):
+// once and erases it eraseAfter after the date of the deletion (one dated ahead counts from when this copy took it),
+// but not sooner than eraseNotBefore after this copy took it (a long split, a date set back):
 // if it turns out that the one who deleted had no right to (a removal that came late, after a split of the
 // network), the rebuild shows the message again. A hidden body is handed to nobody (shareable).
-const eraseAfter = 7 * 24 * time.Hour
+const (
+	eraseAfter     = 7 * 24 * time.Hour
+	eraseNotBefore = 24 * time.Hour
+)
 
 // holdKey keeps, per deleted message and moderator, until when the body stays (unix ms). It outlives rebuilds.
 func holdKey(bc, id, by string) []byte { return bs(pfxHold + bc + "/" + id + "/" + by) }
@@ -30,7 +34,7 @@ func (t *txn) erasable(target string, v *View) bool {
 			continue
 		}
 		k := holdKey(t.bc, target, by)
-		until := min(r.TS, now) + eraseAfter.Milliseconds()
+		until := max(min(r.TS, now)+eraseAfter.Milliseconds(), now+eraseNotBefore.Milliseconds())
 		if raw, err := t.l.st.Get(k); err == nil && len(raw) == 8 {
 			until = int64(binary.BigEndian.Uint64(raw))
 		} else {
