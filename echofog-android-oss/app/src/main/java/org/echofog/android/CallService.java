@@ -17,6 +17,8 @@ import android.util.Log;
  * nobody.
  */
 public final class CallService extends Service {
+    /** The extra of an intent that changes the kind of the running service: true, a camera service too. */
+    static final String CAMERA = "camera";
     private static final String CHANNEL = "call";
     private static final int NOTIFICATION = 20;
 
@@ -51,11 +53,21 @@ public final class CallService extends Service {
                 .build();
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(NOTIFICATION, shown, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+                if (intent != null && intent.getBooleanExtra(CAMERA, false)) {
+                    type |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+                }
+                startForeground(NOTIFICATION, shown, type);
             } else {
                 startForeground(NOTIFICATION, shown);
             }
         } catch (IllegalStateException | SecurityException e) {
+            if (intent != null && intent.getBooleanExtra(CAMERA, false)) {
+                // the camera could not be kept: the call stays as it was, a voice call
+                Log.w("EchoFog", "the camera service was refused: " + e.getClass().getSimpleName());
+                CallHost.get().gate().cameraServiceFailed();
+                return START_NOT_STICKY;
+            }
             // Android refuses a microphone service the user does not see being started
             Log.w("EchoFog", "the service of the call was refused: " + e.getClass().getSimpleName());
             CallHost.get().gate().serviceFailed();

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"sort"
+	"strings"
 
 	"github.com/echofog/echofog-core/internal/storage"
 )
@@ -16,6 +17,10 @@ import (
 
 // rebuildBatch bounds the writes of one storage transaction during a rebuild.
 const rebuildBatch = 2000
+
+// entryOverhead is what an entry costs a transaction beyond its key and value: a storage's key prefix, sealing and
+// bookkeeping.
+const entryOverhead = 128
 
 type storedEvent struct {
 	e    *Event
@@ -40,16 +45,39 @@ func (l *Log) RebuildIfNeeded(c Conv) {
 	l.notify(ch)
 }
 
+// writeChunked writes a lot in several transactions, each below rebuildBatch entries and below what the storage
+// takes in one. It is for what can be run again from the start after a stop: only the writer's last record says
+// the work is done.
 func (l *Log) writeChunked(sets []storage.Entry, dels [][]byte) error {
+	maxBytes, maxEntries := 0, rebuildBatch
+	if lim, ok := l.st.(storage.BatchLimiter); ok {
+		b, n := lim.BatchLimit()
+		maxBytes = b
+		if n > 0 {
+			maxEntries = min(maxEntries, n)
+		}
+	}
+	// cut says how many of n items, of the given sizes, one transaction takes: at least one
+	cut := func(n int, size func(i int) int) int {
+		k, total := 0, 0
+		for k < n && k < maxEntries {
+			total += size(k) + entryOverhead
+			if k > 0 && maxBytes > 0 && total > maxBytes {
+				break
+			}
+			k++
+		}
+		return k
+	}
 	for len(dels) > 0 {
-		n := min(len(dels), rebuildBatch)
+		n := cut(len(dels), func(i int) int { return len(dels[i]) })
 		if err := storage.WriteBatch(l.st, nil, dels[:n]); err != nil {
 			return err
 		}
 		dels = dels[n:]
 	}
 	for len(sets) > 0 {
-		n := min(len(sets), rebuildBatch)
+		n := cut(len(sets), func(i int) int { return len(sets[i].Key) + len(sets[i].Value) })
 		if err := storage.WriteBatch(l.st, sets[:n], nil); err != nil {
 			return err
 		}
@@ -119,6 +147,9 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 			return nil, err
 		}
 		for _, en := range entries {
+			if v, ok := legacy[strings.TrimPrefix(string(en.Key), string(bs(pfxView+bc+"/")))]; ok && v != nil && hasPrefix(en.Key, bs(pfxView+bc+"/")) {
+				continue // it has no events to come back from: rewritten below, never deleted first
+			}
 			dels = append(dels, en.Key)
 		}
 	}

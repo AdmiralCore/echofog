@@ -25,8 +25,12 @@ var ErrSpoof = errors.New("sigbridge: signal in another sender's name")
 
 const (
 	wrapperTTL = 30 * time.Second
-	maxCache   = 4096
-	maxJoined  = 4096
+	// signedWindow is how far from the local clock the time of a forwarded (signed) signal may be: such a
+	// signal may be passed on by anybody and kept to be played back later, and the replay window of the
+	// service holds 30 s only. As wide as that of a join (call.JoinGuardConfig.Window).
+	signedWindow = 10 * time.Minute
+	maxCache     = 4096
+	maxJoined    = 4096
 	// maxWrapperBytes bounds what the remembered wrappers may hold: a SIGNAL frame is at most
 	// 64 KiB, and a count-only limit would let a peer hold hundreds of megabytes.
 	maxWrapperBytes = 8 << 20
@@ -191,6 +195,10 @@ func (b *Bridge) OnSignal(ctx context.Context, p call.Peer, m *pb.CallSignal, ra
 		return // an unmappable signal is dropped; the service already counted it as verified
 	}
 	if call.IsForwarded(m.Action) {
+		// a join has the guard, with the same window, and its refusal is its own
+		if age := b.cfg.Now().Sub(time.UnixMilli(m.Timestamp)); m.Action != pb.Action_ACTION_JOIN && (age > signedWindow || age < -signedWindow) {
+			return
+		}
 		var k wkey
 		copy(k.sender[:], m.Sender)
 		k.msgID = m.MsgId

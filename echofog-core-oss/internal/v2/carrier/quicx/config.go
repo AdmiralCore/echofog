@@ -159,7 +159,9 @@ func Noise3QUICConfig(maxPadding int) (*quic.Config, error) {
 			maxPadding, inner, minQUICPayload)
 	}
 	return &quic.Config{
-		MaxIdleTimeout:          60 * time.Second,
+		// Longer than the silence of a phone in standby (wire.md 7.4: 2.5 gaps of 120 s). A dead path is
+		// found by the session (PathDead), not here.
+		MaxIdleTimeout:          5 * time.Minute,
 		HandshakeIdleTimeout:    20 * time.Second, // the carrier's limit (carrier.HandshakeLimit) ends a dial; this is only the ceiling
 		KeepAlivePeriod:         0,
 		MaxIncomingStreams:      256,

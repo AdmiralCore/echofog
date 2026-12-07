@@ -796,10 +796,11 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 				t.meta.Rebuild = true
 			}
 		case MemberTimeout:
-			// as does a timeout with what its target signed after the last event it names
+			// as does a timeout with what its target signed after the last event it names (none named: a member
+			// who had written nothing the actor saw)
 			for _, w := range t.meta.writers(target) {
 				_, lane := splitWriter(w)
-				if (lane != "" || b.UptoSeq > 0) && t.meta.Max[w] > uptoOf(b, lane) {
+				if t.meta.Max[w] > uptoOf(b, lane) {
 					t.meta.Rebuild = true
 				}
 			}

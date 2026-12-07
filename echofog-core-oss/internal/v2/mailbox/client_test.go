@@ -643,3 +643,17 @@ func TestFiftyMessagesFromThreeSendersAfterTwoHoursOffline(t *testing.T) {
 		t.Fatalf("M holds %d items after the acknowledgement", tot.Items)
 	}
 }
+
+// A reader in standby waits as long as an anchor holds a poll, so that it asks rarely.
+func TestReceiverInStandbyWaitsLonger(t *testing.T) {
+	w := newWorld(t)
+	r, _ := w.receiver(t, nil, nil)
+	r.cfg.Wait = 0
+	if got := r.wait(); got != MaxManyWait {
+		t.Fatalf("foreground wait %v", got)
+	}
+	r.cfg.Standby = func() bool { return true }
+	if got := r.wait(); got < 100*time.Second || got >= MaxStandbyWait {
+		t.Fatalf("standby wait %v", got)
+	}
+}

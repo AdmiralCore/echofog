@@ -260,6 +260,10 @@ At most one of `control`, `profile` and `call` is set. A plaintext that breaks a
 queue when the contact's private queue answers "no such queue". The contact answers with an ordinary
 message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 
+**Ringing.** A called device rings for one call of an account at a time (a newer invitation of the same
+account turns the older ringing one into a missed call) and for 60 s at most: after that the call is missed
+and cannot be answered, whether or not a `CANCEL` arrived.
+
 ### 4.4 Rules
 
 - **Sender.** In this section a *sender* is an **authenticated** sender: either the authenticated
@@ -314,7 +318,8 @@ Timeouts: QUEUE_CREATE 10 s, DEPOSIT 10 s, FORWARD 20 s, FETCH and FETCH_MANY `w
 **30** s; a waiting request wakes on an item in any of its queues. `auth` of each queue is the FETCH
 signature of that queue (§5.2, op 1) with the request number of the frame. A frame is malformed with 0
 or more than 64 queues, the same queue twice, a queue ID that is not 16 bytes, no proof or one above
-128 bytes, a cursor above 16 bytes, or `wait` above 30.
+128 bytes, a cursor above 16 bytes, or `wait` above 120. A `wait` above 30 is for a reader in standby (wire.md 7.4):
+the server holds it for up to 120 s.
 
 **Unknown queues.** `repeated bytes unknown = 4` of ITEMS names every queue of the request that the
 relay does not serve: it does not exist, has ended, or its proof does not verify (one answer for all
@@ -880,6 +885,9 @@ outside the call see neither (P8).
   never read either.
 - `msg_id = 0` is invalid: a signal that carries it is dropped, not deduplicated. The receiver drops it before
   the signature check.
+- A signed (forwarded) signal whose `timestamp` is more than 10 minutes from the receiver's corrected clock is
+  dropped. Anybody on its way could keep it and send it again later, and the window of `msg_id` is 30 s. A join
+  is checked by the same width by its own rules.
 - A claim of the lead (`room_sync`, coordinator election, tree manifest, coordinator heartbeat) is taken only from
   a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
   room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move

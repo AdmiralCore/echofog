@@ -53,6 +53,7 @@ var screenNames = map[string]int{
 	"ChatCategoriesSetup": 3, "ChatMainChannel": 1, "ChatMainChannelSave": 2, "ChatGroupPhoto": 2,
 	// what a chat tells the user about (PHONE-NOTIFY-2)
 	"AccountCopyOpen": 2, "AccountInvites": 0, "AccountInvitesRevoke": 0,
+	"NoticeShowText": 0, "SetNoticeShowText": 1,
 	"ChatNotify": 1, "SetChatNotify": 2, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
 	// settings, storage, logs and the connection report (PHONE-SETTINGS-1)
 	"GetSettings": 0, "SetSettings": 1, "GetStorageUsage": 0, "ClearMediaCache": 0, "SetAutoDownload": 1,
@@ -71,6 +72,8 @@ var screenNames = map[string]int{
 	// calls of groups and voice rooms (PHONE-GROUP-CALL-1)
 	"StartGroupCall": 1, "StartRoomCall": 2, "ActiveGroupCall": 1, "KeepGroupCallAlive": 3, "KeepRoomCallAlive": 4,
 	"EndGroupCall": 2, "EndRoomCall": 3, "LeaveRoomCall": 3, "ChatVoiceRoster": 2,
+	// the camera of a call of two (PHONE-VIDEO-CALL-1)
+	"GetStreamQualities": 0, "StartStream": 3, "StopScreenShare": 1, "WatchStream": 1, "UnwatchStream": 1,
 	// the own profile in the spaces and who may add this account from them
 	"SetOwnProfile": 2, "AllowContactFromSpaces": 0, "SetAllowContactFromSpaces": 1, "AddContactFromSpace": 2,
 }
