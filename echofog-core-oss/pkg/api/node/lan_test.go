@@ -141,8 +141,12 @@ func TestLANNetworkMark(t *testing.T) {
 	assert.Equal(t, "other", st.Network)
 	assert.False(t, api.lanOwn("cafe"), "nothing is marked by default")
 
+	opts := api.lanOptions(nil)
+	require.NotNil(t, opts.Own, "without it the auto mode opens nothing anywhere")
+
 	require.NoError(t, api.SetLANNetwork(true))
 	assert.True(t, api.lanOwn("cafe"))
+	assert.True(t, opts.Own("cafe"), "the feature is asked about the networks the user marked")
 	st, _ = api.GetLANDiscovery()
 	assert.Equal(t, "own", st.Network)
 	assert.Equal(t, []string{"cafe"}, api.lanMarked())

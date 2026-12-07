@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
-	"slices"
 	"reflect"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 )
