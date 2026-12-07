@@ -185,9 +185,9 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	told := false
 	switch {
 	case stored < 0:
-		was := it.Full
 		it.Full = full && !it.Call && !it.Stale && it.State != StateMailbox
-		told = it.Full && !was && it.active()
+		told = it.Full && !it.toldFull && it.active()
+		it.toldFull = it.Full
 		it.Why = why
 		if it.Full {
 			it.Why = whyFull
