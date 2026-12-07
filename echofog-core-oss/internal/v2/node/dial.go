@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -318,6 +319,10 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 	req.SplitHello = routepolicy.SplitHello(r.cfg.HelloSplit, r.frozen())
 	if probeBudget > 0 {
 		req.DialContext = r.probeDialContext(probeBudget)
+		req.DialMSS = nil
+	}
+	if opt.lanLink && probeBudget == 0 && r.cfg.Profile.BindLAN != nil {
+		req.DialContext = (&net.Dialer{Control: r.lanControl()}).DialContext
 		req.DialMSS = nil
 	}
 	dialCfg := carrier.DialConfig{Registry: r.registry, Clock: r.carrierClock, Narrow: r.narrow, NetworkID: r.NetworkID, UDP: r.udpBlock,

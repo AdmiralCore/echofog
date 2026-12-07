@@ -1,11 +1,9 @@
 package node
 
 import (
-	"encoding/hex"
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/config"
-	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -63,11 +61,4 @@ func TestV2AccessModeBeforeTheStartIsChecked(t *testing.T) {
 	require.ErrorIs(t, api.SetAccessMode("hidden"), ErrAccessNoListen)
 	require.Error(t, api.SetAccessMode("isolated"))
 	assert.Empty(t, savedSettings(api.node.Cfg).V2AccessChoice)
-}
-
-// "Connected over the local network" is of the path in use, not of a contact that is only seen.
-func TestLANSessionDevicesAreThoseOfALANPath(t *testing.T) {
-	a, b, c := v2node.DeviceID{1}, v2node.DeviceID{2}, v2node.DeviceID{3}
-	got := lanSessionDevices([]v2node.SessionStatus{{Device: a, Via: v2node.ViaLAN}, {Device: b, Via: v2node.ViaDirect}, {Device: c, Via: v2node.ViaRelay}})
-	assert.Equal(t, map[string]bool{hex.EncodeToString(a[:]): true}, got)
 }

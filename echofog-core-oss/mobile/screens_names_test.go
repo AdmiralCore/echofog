@@ -61,6 +61,8 @@ var screenNames = map[string]int{
 	"SetMediaLimit": 1, "ConnectionReport": 0, "GetLogs": 1, "GetLogsText": 0, "LogUI": 4,
 	"ChatThreads": 1, "ChatThread": 4, "ChatThreadTitle": 3, "ChatFollow": 3, "ChatFollowing": 1,
 	"ChatAttachments": 1, "RevokeContactLink": 0,
+	// nearby contacts (ANDROID-LAN-A)
+	"GetLANDiscovery": 0, "SetLANDiscovery": 1, "SetLANNetwork": 1,
 	// files (E19-PHONE-FILES-1a); choosing, opening and saving are the host's, not the page's
 	"AcceptFile": 1, "DeclineFile": 1, "CancelFile": 1, "ListFileTransfers": 1, "IsRiskyFile": 1,
 	// saved messages (PHONE-SAVED-ALBUM-1)

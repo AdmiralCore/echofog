@@ -345,6 +345,7 @@ func (n *NodeApi) stopV2Locked() {
 	if s.lan != nil {
 		s.lan.Stop()
 	}
+	n.lan.stack.CompareAndSwap(s, nil)
 	steps.Done("lan")
 	if s.keep != nil {
 		s.keep.Stop()

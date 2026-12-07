@@ -190,8 +190,6 @@ func (b *v2DesktopNet) SetAnonymity(mode string, walletDirect bool) error {
 		return err
 	}
 	b.api.nextAnon, b.api.nextAnonWallet = &mode, &walletDirect
-	b.api.lan.mu.Lock()
-	b.api.lan.at = time.Time{} // the nearby-contacts switch reads the new mode on its next datagram
-	b.api.lan.mu.Unlock()
+	b.api.nearby().Invalidate() // the nearby-contacts switch reads the new mode on its next datagram
 	return nil
 }
