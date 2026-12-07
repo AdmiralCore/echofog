@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -65,8 +66,9 @@ type peer struct {
 	// delivered counts the Delivered events of each message
 	delivered map[[16]byte]int
 	ctrl      []*chatpb.Control
-	evMu      sync.Mutex // the event callbacks run on the goroutines of other peers
-	sibs      []*peer    // other devices of the same account (owndev_test.go)
+	evMu      sync.Mutex  // the event callbacks run on the goroutines of other peers
+	sibs      []*peer     // other devices of the same account (owndev_test.go)
+	full      atomic.Bool // no room on its disk
 }
 
 func newWorld(t *testing.T) *world {
@@ -104,7 +106,13 @@ func (w *world) newPeer() *peer {
 
 func (p *peer) open() {
 	t := p.w.t
-	st, err := store.Open(store.Options{Dir: filepath.Join(p.dir, "v2"), Key: p.key})
+	st, err := store.Open(store.Options{Dir: filepath.Join(p.dir, "v2"), Key: p.key, SpaceEvery: -1,
+		FreeSpace: func(string) (uint64, error) {
+			if p.full.Load() {
+				return 0, nil
+			}
+			return 1 << 40, nil
+		}})
 	if err != nil {
 		t.Fatal(err)
 	}

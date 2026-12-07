@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import shell from '../src/lib/i18n/ns/shell.js';
 import * as rights from '../src/lib/rights.js';
+import * as coreerr from '../src/lib/coreerr.js';
 
 // V2-STUBS-REST-1: whatever still reaches the core's "not built" answer on protocol 2 is shown to the
 // person in plain neutral words, and the log keeps the method. The real api.js runs here; the language
@@ -14,6 +15,7 @@ const stubs = {
   './i18n/index.js': { tr: (k) => shell[lang][k] || k },
   './uilog.js': { log: { warn: (component, msg, attrs) => logged.push({ component, msg, attrs }), debug: () => {} } },
   './rights.js': rights,
+  './coreerr.js': coreerr,
 };
 globalThis.__stub = (spec) => stubs[spec] || {};
 

@@ -4,7 +4,7 @@ import { writable } from 'svelte/store';
 // (internal/v2/app/notice.go). The core also sends a Russian text; the screens and notices here
 // pick their own words by code, so English users get English.
 export const SCREEN_CODES = ['other-version', 'no-cover', 'free-quota-used'];
-export const NOTICE_KINDS = ['update', 'no-domestic-entry', 'release-unavailable', 'no-cover', 'clock-skew'];
+export const NOTICE_KINDS = ['update', 'no-domestic-entry', 'release-unavailable', 'no-cover', 'clock-skew', 'disk-low', 'disk-full'];
 
 /** The error screen being shown: null or { code, title, text } (title and text are the core's Russian). */
 export const errorScreen = writable(null);

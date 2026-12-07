@@ -77,6 +77,7 @@ func (s *Store) shutdown(at func(string)) error {
 	if err := s.db.Close(); err != nil {
 		return err
 	}
+	s.markClean()
 	if syncErr != nil {
 		return fmt.Errorf("store: syncing before close: %w", syncErr)
 	}

@@ -227,7 +227,7 @@
         const send = pts.slice(0, 24);
         const last = send[send.length - 1];
         lastFlush = now;
-        sendScrawl(penWidth, send).then((note) => { if (note && !/Слишком часто/.test(note)) callService.notify(note); });
+        sendScrawl(penWidth, send).then((note) => { if (note && !/Слишком часто|^Too often/.test(note)) callService.notify(note); });
         pts = end ? [] : [{ t: 0, x: last.x, y: last.y }];
         segStart = now;
     }

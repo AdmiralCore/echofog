@@ -13,6 +13,8 @@ export default {
     'notice.release-unavailable': 'The update data is damaged, so update checks are off. Everything else works.',
     'notice.no-cover': 'This node has no cover: it has no public card and can be reached only by invitation.',
     'notice.clock-skew': 'The device clock differs from the network’s by more than 10 minutes, so no connection was made. Fix the date and time in the system settings.',
+    'notice.disk-low': 'The disk is almost full. If it fills up, new messages will wait on the server.',
+    'notice.disk-full': 'Low disk space: new messages are waiting on the server.',
   },
   ru: {
     'errscreen.close': 'Закрыть',
@@ -27,5 +29,7 @@ export default {
     'notice.release-unavailable': 'Данные об обновлениях повреждены, поэтому проверка обновлений отключена. Остальные функции работают.',
     'notice.no-cover': 'У этого узла нет обложки: публичной карточки нет, и подключиться к нему можно только по приглашению.',
     'notice.clock-skew': 'Часы устройства отличаются от часов сети больше чем на 10 минут, поэтому соединение не установлено. Нужно исправить дату и время в настройках системы.',
+    'notice.disk-low': 'Мало места на диске. Если оно закончится, новые сообщения будут ждать на сервере.',
+    'notice.disk-full': 'Мало места: новые сообщения ждут на сервере.',
   },
 };

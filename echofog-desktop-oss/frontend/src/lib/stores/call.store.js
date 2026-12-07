@@ -487,7 +487,7 @@ export async function setRoomSwitch(name, allowed) {
 // the core's own words (Russian, from the node) are shown as they are; others give the generic line
 function overlayProblem(err) {
     const raw = (err && (err.message || String(err))) || '';
-    return /[а-яё]/i.test(raw) ? raw : tr('call.err.failed');
+    return err?.code || /[а-яё]/i.test(raw) ? raw : tr('call.err.failed');
 }
 
 /** Turns the room's throws on or off (the room's moderator only; the core refuses others). Returns

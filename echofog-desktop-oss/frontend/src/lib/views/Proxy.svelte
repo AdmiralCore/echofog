@@ -1,6 +1,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { App, on, errText, copy } from '../api.js';
+  import { wordedText } from '../coreerr.js';
   import { EXIT_PROBLEMS, isSiteFailure, refusalKey, historyKey } from '../vpnreason.js';
   import { bytes, price, usdPerGb, microPerMb, when, short, amount, duration, countryName } from '../format.js';
   import Icon from '../components/ui/Icon.svelte';
@@ -444,7 +445,7 @@
           {#if vpn.wholeComputer}
             <p class="small notice warn"><Icon name="shield" size={14} /> {$t(vpn.killSwitch ? 'proxy.killSwitchLimits' : 'proxy.wholeLeakWarning')}</p>
           {/if}
-          {#if vpn.wholeComputerError}<p class="small error">{vpn.wholeComputerError}</p>{/if}
+          {#if vpn.wholeComputerError}<p class="small error">{wordedText(vpn.wholeComputerError, $t)}</p>{/if}
         {/if}
         {#if !v2}
           <Toggle label={$t('proxy.autoSwitch')} hint={$t('proxy.autoSwitchHint')} checked={vpn.autoSwitch} disabled={busy === 'autoswitch'} on:change={(e) => setAutoSwitch(e.detail)} />

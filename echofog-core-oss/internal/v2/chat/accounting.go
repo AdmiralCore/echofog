@@ -128,6 +128,7 @@ func (s *Service) resizeLocked(it *item) {
 func (s *Service) removeLocked(it *item) {
 	s.dropLocked(it)
 	delete(s.items, it.ID)
+	s.journal.forget(it.ID)
 	_ = s.cfg.Store.Delete(outKey(it.ID))
 }
 

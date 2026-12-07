@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/network"
+	"github.com/echofog/echofog-core/internal/services/filexfer"
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -291,8 +292,12 @@ func (n *NodeApi) startV2Locked() error {
 	// The keeper owns every retry: the bootstrap above only offers the signed update file.
 	s.startKeeper(ctx, n.Logger, n.emitLinkState)
 	n.startSiteList(s)
+	s.st.Arm() // started: from here a full disk refuses writes
 	return nil
 }
+
+// v2FreeSpace is how much room a disk has left; a test replaces it.
+var v2FreeSpace = filexfer.FreeSpace
 
 // exitBudget is how long a stop gives the words of leaving; the rest of the stop takes about a second.
 const exitBudget = 4 * time.Second
@@ -546,7 +551,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if v2PublishVolunteers && set.Volunteer != nil && set.Volunteer.On {
 		cardFlags |= objects.FlagMailbox
 	}
-	s.st, err = store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger})
+	s.st, err = store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger, FreeSpace: v2FreeSpace, ArmLater: true})
 	if err != nil {
 		return nil, fmt.Errorf("open the v2 store: %w", err)
 	}
@@ -725,7 +730,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		Log:       n.Logger,
 		App: app.Config{
 			Store: appKV, Mode: s.mode, Version: v2Version, CallPeer: types.PeerID(s.device.ID()),
-			FileDir: downloads,
+			FileDir: downloads, DiskDir: s.st.Dir(), FileFree: v2FreeSpace,
 			// the Storage screen: the conversation log lives inside the database folder
 			StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
 			HistoryKV:   s.st.Store("v2/app/convs"),

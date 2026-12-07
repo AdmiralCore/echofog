@@ -1,6 +1,6 @@
 // Rights the window reads from the core's answers (UI-POLISH-2).
 
-const NO_RIGHT = /не хватает прав|в тайм-ауте|no right|permission denied/i;
+const NO_RIGHT = /не хватает прав|в тайм-ауте|in a time-out|no right|permission denied/i;
 
 /** Whether an error from the core says the person may not do it: an expected refusal, not a fault. */
 export function isNoRightError(err) {
