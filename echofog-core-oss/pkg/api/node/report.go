@@ -243,3 +243,6 @@ func yesNo(b bool) string {
 	}
 	return "no"
 }
+
+// publicReportText is the report for publication made of the full one.
+func publicReportText(full, provider string) string { return v2api.PublicReport(full, nil) }
