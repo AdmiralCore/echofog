@@ -458,3 +458,28 @@ func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDevi
 
 // MarkLinkedForTest marks the profile of r as a copy made by a device link.
 func MarkLinkedForTest(r *Runtime) { _ = r.publishKV().Put([]byte(LinkedKey), []byte{1}) }
+
+// DeliverOwnWireForTest hands r a wire that chat/2 would deliver as written by the device of this account named by its ID.
+func DeliverOwnWireForTest(r *Runtime, device [32]byte, metadata string) error {
+	return r.ownWires(nil)(chat.Incoming{From: [32]byte(r.identity.NodeID), Device: device,
+		Message: &chatpb.PersonalMessageProto{Metadata: metadata}})
+}
+
+// KeepDeviceListForTest puts raw in the place of the kept device list, as a profile finds it at its start.
+func KeepDeviceListForTest(t interface{ Fatal(...any) }, r *Runtime, raw []byte) {
+	r.devList.mu.Lock()
+	defer r.devList.mu.Unlock()
+	if err := r.publishKV().Put([]byte(devicesKey), raw); err != nil {
+		t.Fatal(err)
+	}
+	r.devList.raw = raw
+}
+
+// OwnCardSeqForTest is the number of the kept card of the device; 0: none.
+func OwnCardSeqForTest(r *Runtime, device [32]byte) uint64 {
+	_, c, ok := r.keptCardOf(device)
+	if !ok {
+		return 0
+	}
+	return c.Seq
+}
