@@ -2417,6 +2417,13 @@ public final class HostTests {
     /** MULTIDEVICE-2B-5: the steps of the first-run screen "Sign in from another device". */
     private static void linkStepTests() {
         current = "linkSteps";
+        // GUEST-BOOTSTRAP: no invitation within the limit is an error, not an endless "Starting"
+        check(!LinkSteps.startTimedOut("", 1_000, 1_000 + LinkSteps.START_LIMIT_MS - 1), "still within the limit");
+        check(LinkSteps.startTimedOut("", 1_000, 1_000 + LinkSteps.START_LIMIT_MS), "the limit passed: an error");
+        check(LinkSteps.startTimedOut(null, 1_000, 1_000 + LinkSteps.START_LIMIT_MS), "null is no invitation");
+        check(!LinkSteps.startTimedOut("echofog://link/1?x", 1_000, 1_000_000), "an invitation never times out");
+        check(LinkSteps.entryLines(" a \r\n\n b ").equals(java.util.Arrays.asList("a", "b")), "one line a server, blanks dropped");
+        check(LinkSteps.entryLines("  ").isEmpty() && LinkSteps.entryLines(null).isEmpty(), "no lines");
         check(LinkSteps.of("", "", false, "") == LinkSteps.Step.STARTING, "no invitation yet: starting");
         check(LinkSteps.of(null, null, false, null) == LinkSteps.Step.STARTING, "nulls are no answer");
         check(LinkSteps.of("echofog://link/1?x", "", false, "") == LinkSteps.Step.INVITATION, "an invitation, nobody answered");

@@ -99,8 +99,8 @@ func (n *NodeApi) LinkDeviceScan(text string) (string, error) {
 	return n.netDomain().LinkDeviceScan(text)
 }
 
-func (n *NodeApi) LinkDeviceConfirm(yes bool) error {
-	return n.netDomain().LinkDeviceConfirm(yes)
+func (n *NodeApi) LinkDeviceConfirm(yes bool, password string) error {
+	return n.netDomain().LinkDeviceConfirm(yes, password)
 }
 
 func (n *NodeApi) MakeDevicePrimary() error {

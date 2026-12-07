@@ -731,6 +731,10 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			HistoryKV:   s.st.Store("v2/app/convs"),
 			// the https form of space invitations: the page the contact links use too
 			JoinHost: objects.JoinPageOf(set.JoinPage),
+			// the desktop as the main device of a link: the new device gets the root of this account
+			LinkRoot: n.v2LinkRoot,
+			// and only to the one who knows the app password, asked again at the yes
+			LinkAuth: n.v2LinkAuth,
 		},
 		FetchFiles: true,
 		OnIngest:   func() { s.ingested.Add(1) },

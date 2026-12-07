@@ -89,7 +89,7 @@ var errLinkV2 = errors.New("linking a device is made by protocol 2")
 
 func (n *v1NetBackend) LinkDeviceScan(text string) (string, error) { return "", errLinkV2 }
 
-func (n *v1NetBackend) LinkDeviceConfirm(yes bool) error { return errLinkV2 }
+func (n *v1NetBackend) LinkDeviceConfirm(yes bool, password string) error { return errLinkV2 }
 
 // RevokeDevice: protocol 1 has no other device.
 func (n *v1NetBackend) RevokeDevice(id string) error { return errLinkV2 }

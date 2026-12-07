@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -33,6 +34,8 @@ type linkSeed struct {
 	Device []byte `json:"device"`
 	List   []byte `json:"list"`
 	Copy   []byte `json:"copy,omitempty"`
+	// Entries is the entry-node list of the guest as it is stored: the profile starts with the nodes the person gave it
+	Entries []byte `json:"entries,omitempty"`
 }
 
 func guestApp() (*app.App, error) {
@@ -69,6 +72,33 @@ func LinkGuestStart(guestDir string, cb Callbacks) error {
 		return err
 	}
 	return nil
+}
+
+// LinkGuestAddEntry gives the running guest an entry node: a build carries no official list, so a new device has no server
+// until the person names one (the same line as in Settings).
+func LinkGuestAddEntry(line string) error {
+	mu.Lock()
+	i := cur
+	mu.Unlock()
+	if i == nil || i.app == nil || i.boot == nil {
+		return ErrNoGuest
+	}
+	return i.addBootstrapNode(strings.TrimSpace(line))
+}
+
+// guestEntries is the stored entry list of the running guest, nil when it has none.
+func guestEntries() []byte {
+	mu.Lock()
+	i := cur
+	mu.Unlock()
+	if i == nil || i.store == nil {
+		return nil
+	}
+	raw, err := i.store.Store(mobileNS).Get([]byte(entriesKey))
+	if err != nil {
+		return nil
+	}
+	return append([]byte(nil), raw...)
 }
 
 // LinkGuestInvitation returns the text of the invitation, or "" while the guest has no queue at a server yet (ask again in a
@@ -127,12 +157,13 @@ func LinkGuestReceive(dataDir, guestDir string, ss SecretStore) (string, error) 
 		return "", err
 	}
 	defer wipePackage(pk)
+	entries := guestEntries()
 	_ = Stop()
 	mu.Lock()
 	guestText = ""
 	mu.Unlock()
 	_ = os.RemoveAll(guestDir)
-	if err := makeLinkedProfile(dataDir, pk, ss); err != nil {
+	if err := makeLinkedProfile(dataDir, pk, entries, ss); err != nil {
 		return "", err
 	}
 	if len(pk.Copy) == 0 {
@@ -161,14 +192,14 @@ func wipePackage(pk *app.LinkPackage) {
 }
 
 // makeLinkedProfile seals the root as the account of dataDir and keeps the rest of the package for the first start.
-func makeLinkedProfile(dataDir string, pk *app.LinkPackage, ss SecretStore) error {
+func makeLinkedProfile(dataDir string, pk *app.LinkPackage, entries []byte, ss SecretStore) error {
 	if len(pk.Device) != 96 || len(pk.List) == 0 {
 		return errors.New("mobile: the package of the link is incomplete")
 	}
 	if err := CreateLinkedAccount(dataDir, append([]byte(nil), pk.Root...), ss); err != nil {
 		return err
 	}
-	plain, err := json.Marshal(linkSeed{Device: pk.Device, List: pk.List, Copy: pk.Copy})
+	plain, err := json.Marshal(linkSeed{Device: pk.Device, List: pk.List, Copy: pk.Copy, Entries: entries})
 	if err != nil {
 		return err
 	}
@@ -219,6 +250,14 @@ func applyLinkSeed(dataDir string, ss SecretStore, st *store.Store) error {
 	}
 	if err := st.Store(node.PublishNamespace).Put([]byte(node.LinkedKey), []byte{1}); err != nil {
 		return err
+	}
+	if len(seed.Entries) > 0 {
+		kv := st.Store(mobileNS)
+		if _, err := kv.Get([]byte(entriesKey)); err != nil { // entries that are there stay
+			if err := kv.Put([]byte(entriesKey), seed.Entries); err != nil {
+				return err
+			}
+		}
 	}
 	if len(seed.Copy) > 0 {
 		if err := dev.Put([]byte(linkCopyKey), seed.Copy); err != nil {

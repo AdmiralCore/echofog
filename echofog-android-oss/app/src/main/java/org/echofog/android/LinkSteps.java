@@ -6,6 +6,8 @@ package org.echofog.android;
  */
 final class LinkSteps {
     static final long POLL_MS = 1500;
+    /** How long the guest may look for a server before the screen says so. */
+    static final long START_LIMIT_MS = 30_000;
 
     enum Step {
         /** The guest starts and has no server yet: no invitation to show. */
@@ -34,6 +36,22 @@ final class LinkSteps {
             return Step.INVITATION;
         }
         return matched ? Step.CONFIRMED : Step.CODE;
+    }
+
+    /** Whether a guest that began at startedMs and has no invitation at nowMs has looked long enough. */
+    static boolean startTimedOut(String invitation, long startedMs, long nowMs) {
+        return (invitation == null || invitation.isEmpty()) && nowMs - startedMs >= START_LIMIT_MS;
+    }
+
+    /** The entry lines the person pasted: one per line, blank lines and the spaces around dropped. */
+    static java.util.List<String> entryLines(String text) {
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (String line : (text == null ? "" : text).split("\\R")) {
+            if (!line.trim().isEmpty()) {
+                lines.add(line.trim());
+            }
+        }
+        return lines;
     }
 
     /** The six digits as they are read aloud: "482 913". */
