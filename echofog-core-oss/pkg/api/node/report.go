@@ -137,7 +137,7 @@ func (n *NodeApi) ConnectionReport(appVersion string) (ConnectionReport, error) 
 		}
 	}
 	r.Full = b.String()
-	r.Text = v2api.PublicReport(r.Full, nil)
+	r.Text = publicReportText(r.Full, r.Provider)
 	return r, nil
 }
 
@@ -245,4 +245,7 @@ func yesNo(b bool) string {
 }
 
 // publicReportText is the report for publication made of the full one.
-func publicReportText(full, provider string) string { return v2api.PublicReport(full, nil) }
+func publicReportText(full, provider string) string {
+	full = strings.Replace(full, "  provider: "+orUnknown(provider), "", 1)
+	return v2api.PublicReport(full, nil)
+}

@@ -611,7 +611,7 @@ const impl = {
     full: 'EchoFog connection report — full, NOT for publication (mock)',
     text: `EchoFog connection report — no addresses, IDs, links or contacts
 app: v0.1.0  protocol: 102  os: windows/amd64
-country: UA  provider: Kyivstar
+country: UA
 nat: cone  port mapped: no  reachable from outside: no (nomap)
 transport: auto  QUIC (UDP) gets through here: yes
 links: 6 (quic-reality 2, quic 3, tcp 1)
