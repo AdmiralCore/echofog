@@ -17,7 +17,7 @@ export function meLinkOf({ known, v2, pubKey, name, v2Link }) {
  *  "not built" text of a build without protocol 2 never reaches the person. */
 export function linkErrorKey(msg) {
   const s = String(msg || '');
-  if (/появится после подключения/.test(s)) return 'chats.linkWaiting';
+  if (/появится после подключения|will appear after connecting/.test(s)) return 'chats.linkWaiting';
   if (/ещё не собран/.test(s)) return 'chats.linkFailed';
   return '';
 }
