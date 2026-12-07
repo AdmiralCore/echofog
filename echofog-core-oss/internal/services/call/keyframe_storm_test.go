@@ -20,6 +20,7 @@ type stormRig struct {
 	clk    *rwClock
 	enc    *rwEncoder
 	served []time.Time // when the encoder was asked
+	asks   []time.Time // when the viewers asked
 	asked  int
 }
 
@@ -56,7 +57,7 @@ func newStormRig(t *testing.T) *stormRig {
 	time.Sleep(300 * time.Millisecond) // the requests of the subscribes themselves have come
 	r := &stormRig{t: t, b: b.cm, from: []types.PeerID{w1.id, w2.id}, clk: clk, enc: enc}
 	r.run(90*time.Second, 0) // and are served and long past
-	r.served = nil
+	r.served, r.asks = nil, nil
 	return r
 }
 
@@ -69,6 +70,7 @@ func (r *stormRig) run(d, every time.Duration) {
 		if every > 0 && at%every == 0 {
 			r.b.handleKeyframeRequestLocked(r.b.activeRoom, r.from[r.asked%len(r.from)], "s", r.clk.now())
 			r.asked++
+			r.asks = append(r.asks, r.clk.now())
 		}
 		r.b.keyframeTickLocked(r.b.activeRoom, r.clk.now())
 		r.b.unlockAndFlush()
@@ -97,23 +99,42 @@ func TestKeyframeStorm_ALoneRequestIsServedSoon(t *testing.T) {
 	assert.LessOrEqual(t, r.served[0].Sub(start), 500*time.Millisecond)
 }
 
-// Viewers who keep coming and asking do not get more than seven key pictures out of any minute.
-func TestKeyframeStorm_AMinuteHoldsAtMostSevenKeyPictures(t *testing.T) {
-	r := newStormRig(t)
-	start := r.clk.now()
-	r.run(3*time.Minute, 200*time.Millisecond)
-	require.NotEmpty(t, r.served)
-	assert.LessOrEqual(t, r.served[0].Sub(start), 2*time.Second)
-	for i, from := range r.served {
-		n := 0
-		for _, at := range r.served[i:] {
-			if at.Sub(from) < time.Minute {
-				n++
-			}
+// maxWait is the longest a request waited for a key picture; every one must have got one.
+func (r *stormRig) maxWait() (longest time.Duration) {
+	r.t.Helper()
+	next := 0
+	for _, at := range r.asks {
+		for next < len(r.served) && r.served[next].Before(at) {
+			next++
 		}
-		assert.LessOrEqual(t, n, 7, "the minute from %v", from.Sub(start))
+		require.Less(r.t, next, len(r.served), "a request was never answered")
+		longest = max(longest, r.served[next].Sub(at))
 	}
+	return longest
+}
+
+// the tick is 100 ms in a room and 20 ms here: the two seconds are kept to one step
+const stormWait = 2*time.Second + 100*time.Millisecond
+
+// Losses asked about every half second: no key picture sooner than two seconds after the last, and
+// nobody waits longer than that.
+func TestKeyframeStorm_SteadyLossesAreAnsweredWithinTwoSeconds(t *testing.T) {
+	r := newStormRig(t)
+	r.run(time.Minute, 500*time.Millisecond)
+	r.run(5*time.Second, 0)
+	assert.LessOrEqual(t, r.maxWait(), stormWait)
 	for i := 1; i < len(r.served); i++ {
-		assert.LessOrEqual(t, r.served[i].Sub(r.served[i-1]), 45*time.Second, "requests are never left unanswered")
+		assert.GreaterOrEqual(t, r.served[i].Sub(r.served[i-1]), 2*time.Second)
 	}
+}
+
+// The periodic key pictures of the rewind buffers do not make a viewer wait.
+func TestKeyframeStorm_WithRewindARequestStillWaitsTwoSecondsAtMost(t *testing.T) {
+	r := newStormRig(t)
+	r.b.SetRewindEnabled("s", true)
+	r.run(30*time.Second, 0)
+	r.served, r.asks = nil, nil
+	r.run(2*time.Minute, 4*time.Second)
+	r.run(5*time.Second, 0)
+	assert.LessOrEqual(t, r.maxWait(), stormWait)
 }
