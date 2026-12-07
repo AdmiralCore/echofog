@@ -68,3 +68,35 @@ func restartWithTwoDevices(t *testing.T, seq [2]uint64) {
 		t.Fatalf("within a minute: %d envelopes for the first device, %d for the second", len(m.at(1)), len(m.at(2)))
 	}
 }
+
+// An older introduction that arrives late does not replace the newer one of the device, neither now
+// nor after a restart.
+func TestAnOlderIntroductionIsNotWhatARestartBringsBack(t *testing.T) {
+	w := newWorld(t)
+	e := &kenv{w: w, bundleN: map[[32]byte]int{}, live: map[[32]byte]bool{}, books: map[[32]byte]*objects.CardBook{},
+		kvs: map[[32]byte]*memKV{}, dirs: map[[32]byte]*KnownDir{}, dhtDown: true}
+	w.tune = func(sc *ServiceConfig) { sc.Dir = e.dirFor(sc.Self.Node) }
+	a := w.newPeer()
+	w.tune = nil
+	b1 := w.newPeer()
+	b2 := w.secondDevice(b1)
+	offer := func(p *peer, seq uint64, q byte) {
+		in := introOf(t, p, seq)
+		in.Private.Queue = bytes.Repeat([]byte{q}, 16)
+		if err := e.dirFor(a.self.Node).Offer(b1.self.Node, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offer(b2, 10, 9) // the newest of the account is another device's
+	offer(b1, 6, 2)
+	offer(b1, 5, 1) // late and older
+	held := func(when string) {
+		got, ok := e.dirFor(a.self.Node).IntroducedBy(b1.self.Node, b1.self.Device)
+		if !ok || got.Private.GetQueue()[0] != 2 {
+			t.Fatalf("%s: queue %v (held %v), want the newer one", when, got.Private.GetQueue(), ok)
+		}
+	}
+	held("before the restart")
+	e.restart(a.self.Node)
+	held("after the restart")
+}
