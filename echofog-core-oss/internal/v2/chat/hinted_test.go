@@ -295,3 +295,43 @@ func TestLettersToASlowSecondAnchorAreNotBounded(t *testing.T) {
 		t.Errorf("%d of 8 on the second anchor", len(m.at(2)))
 	}
 }
+
+// perAccount is an address book with queues of its own for every account.
+type perAccount struct {
+	*anchors
+	of map[[32]byte][]MailTarget
+}
+
+func (p *perAccount) Addresses(to [32]byte) PeerAddresses {
+	return PeerAddresses{Private: p.of[to]}
+}
+
+// The pause is of one account on one anchor: a queue of x that is full holds up nothing of y on the same relay.
+func TestAFullQueueOfOneAccountPausesNoOther(t *testing.T) {
+	w := newWorld(t)
+	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{1: errors.New("queue full")}, put: map[byte][][]byte{}}
+	book := &perAccount{anchors: m, of: map[[32]byte][]MailTarget{}}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.Addresses, sc.Reach = m, book, m }
+	a := w.newPeer()
+	w.tune = nil
+	x, y := w.newPeer(), w.newPeer()
+	w.down[x.self.Device], w.down[y.self.Device] = true, true
+	on := func(relay, q byte) MailTarget {
+		t := queue(q)
+		t.Relay = [32]byte{relay}
+		return t
+	}
+	book.of[x.self.Node] = []MailTarget{on(1, 1), on(2, 2)}
+	book.of[y.self.Node] = []MailTarget{on(2, 3), on(1, 4)}
+	w.send(a, x, "x")
+	w.later(a, 0)
+	for range 4 { // the pause of x's queue grows to minutes
+		w.later(a, hintCap)
+	}
+	w.send(a, y, "y")
+	w.later(a, 0)
+	w.later(a, SecondAnchorAfter+time.Second)
+	if len(m.at(4)) != 1 {
+		t.Errorf("%d letters of y on its second anchor, on the relay where x's queue is full", len(m.at(4)))
+	}
+}
