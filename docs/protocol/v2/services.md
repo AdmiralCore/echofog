@@ -1601,8 +1601,8 @@ empty `seen` (an older build's) or one that only adds cuts nothing.
 
 **Operations ahead of their message.** A deletion, an edit, a pin, a reaction, a vote, the closing of a
 poll or a thread name whose message is not held has no effect yet (a thread name in a direct chat too); when
-the message comes, the conversation is computed again and the operation is weighed with the rights of the
-message's channel. It waits as long as it is stored. A copy keeps at most 1000 waiting operations of one
+the message comes, the operations that waited for it are applied, each weighed with the rights of the
+message's channel, without computing the conversation again. It waits as long as it is stored. A copy keeps at most 1000 waiting operations of one
 author in a conversation; one past that is not stored and is asked for again.
 
 **A moderator's deletion** hides the message at once and the hidden body is handed to nobody. It stays stored for
