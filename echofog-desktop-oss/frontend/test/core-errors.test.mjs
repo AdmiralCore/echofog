@@ -78,3 +78,10 @@ test('the screens that recognise a refusal do so in English too', () => {
   assert.equal(streamErrorMessage(said('camera-only'), (k) => k), words.en['coreerr.camera-only']);
   assert.match(words.en['coreerr.too-often'], /^Too often/);
 });
+
+// the stores of the room and the stage keep their own filters: a coded failure passes them in any language
+test('the room and the stage show a coded failure instead of their common line', () => {
+  for (const f of ['stores/call.store.js', 'stores/stage.store.js']) {
+    assert.match(readFileSync(new URL('../src/lib/' + f, import.meta.url), 'utf8'), /return err\?\.code \|\| /, f);
+  }
+});
