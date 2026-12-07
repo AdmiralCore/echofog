@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"log/slog"
+	"os"
 
 	api "github.com/echofog/echofog-core/pkg/api/node"
 )
@@ -104,4 +106,51 @@ func (a *App) ParseInvite(link string) (api.InviteInfo, error) {
 		return api.InviteInfo{}, errNodeNotStarted
 	}
 	return nodeAPI.ParseInvite(link)
+}
+
+// RevokeDevice removes a lost device from the account.
+func (a *App) RevokeDevice(id string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	return nodeAPI.RevokeDevice(id)
+}
+
+// WipeRevokedDevice erases the open profile once the core says it is a linked copy that was removed from its account
+// (DEVICE-REVOKE-1). It needs no password: the page cannot make the core say so.
+func (a *App) WipeRevokedDevice() error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	st, err := nodeAPI.GetDeviceState()
+	if err != nil {
+		return err
+	}
+	if !st.Erase {
+		return errors.New("this profile was not removed from its account")
+	}
+	a.mu.Lock()
+	svc, name := a.profileService, a.activeProfile
+	if a.api != nil {
+		a.api.StopNode()
+		a.api = nil
+	}
+	a.activeProfile = ""
+	a.mu.Unlock()
+	if err := nodeAPI.TriggerPanicButton(); err != nil {
+		slog.Warn("The keys of the profile could not be wiped from memory", "error", err)
+	}
+	if svc == nil {
+		return errors.New("profile service unavailable")
+	}
+	if err := svc.ValidateProfileName(name); err != nil {
+		return err
+	}
+	dir, err := svc.GetProfileDir(name)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
 }

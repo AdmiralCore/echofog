@@ -41,3 +41,17 @@ the channel carries only names derived from the nonce and sealed blobs.
   profile. An existing profile is never replaced. The copy of the account of the package is applied once the node runs (contacts,
   profile, notification choices, spaces by their invitations); a package without a copy leaves that for the main device later.
 - **Not in this version:** the screens (2B-3).
+
+## Removing a device (a lost phone)
+
+No new object and no new field. The main device signs `devices/2` without the lost key (number above the newest it knows)
+and publishes it.
+
+- The device that removed keeps the removed keys and signs over any later list that names one again.
+- A device keeps the keys of the last list that held it. A newer list without it that still names one of those devices has
+  removed it: it signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. A list that
+  shares no device (a profile restored on an empty directory) removes nobody; a full list (16) drops its oldest for room and
+  removes nobody either.
+- A removed device learns of it when the newer list reaches it (DHT, if the account is listed there, or a session).
+- Limit: every device holds the account key (variant A). Removal cuts the lost device off for honest software; whoever
+  extracted the key can still sign lists of their own.

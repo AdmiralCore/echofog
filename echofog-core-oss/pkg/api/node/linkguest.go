@@ -176,6 +176,9 @@ func (n *NodeApi) SeedLinked(pk *app.LinkPackage) error {
 	if err := st.Store(v2node.PublishNamespace).Put([]byte(v2node.DeviceListKey), pk.List); err != nil {
 		return err
 	}
+	if err := st.Store(v2node.PublishNamespace).Put([]byte(v2node.LinkedKey), []byte{1}); err != nil {
+		return err
+	}
 	if len(pk.Copy) > 0 {
 		return dev.Put([]byte(linkCopyKey), pk.Copy)
 	}

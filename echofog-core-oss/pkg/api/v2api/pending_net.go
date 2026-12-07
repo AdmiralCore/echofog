@@ -189,3 +189,7 @@ func (PendingNet) StopLocalDiscovery() {
 func (PendingNet) UnpinGuard(entry string) error {
 	return ErrNotBuilt
 }
+
+func (PendingNet) RevokeDevice(id string) error {
+	return ErrNotBuilt
+}

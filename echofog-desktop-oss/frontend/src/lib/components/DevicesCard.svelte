@@ -13,6 +13,23 @@
   let busy = false;
   let error = '';
   let notice = '';
+  let revoking = ''; // the id of the device whose removal waits for a yes
+  $: mayRevoke = rows.some((d) => d.this && d.primary);
+
+  async function revoke(id) {
+    error = notice = '';
+    busy = true;
+    try {
+      await App.RevokeDevice(id);
+      notice = $t('devices.revoked');
+      revoking = '';
+      await load();
+    } catch (e) {
+      error = $t('devices.failed', { text: errText(e) });
+    } finally {
+      busy = false;
+    }
+  }
 
   const load = async () => {
     try { rows = deviceRows(await App.GetDevices()); } catch (e) { error = $t('devices.failed', { text: errText(e) }); }
@@ -64,7 +81,19 @@
         <li class="row">
           <span class="grow">{d.label || $t('devices.unnamed')} <span class="small muted">· {d.this ? $t('devices.this') : $t('devices.other')}</span></span>
           <span class="small faint">{d.primary ? $t('devices.primary') : $t('devices.readonly')}</span>
+          {#if mayRevoke && !d.this && d.id}
+            <button on:click={() => (revoking = d.id)} disabled={busy}>{$t('devices.revoke')}</button>
+          {/if}
         </li>
+        {#if revoking && revoking === d.id}
+          <li class="stack">
+            <p class="small error">{$t('devices.revokeAsk')}</p>
+            <div class="row">
+              <button class="primary" on:click={() => revoke(d.id)} disabled={busy}>{$t('devices.revokeYes')}</button>
+              <button on:click={() => (revoking = '')} disabled={busy}>{$t('devices.revokeNo')}</button>
+            </div>
+          </li>
+        {/if}
       {/each}
     </ul>
   {/if}

@@ -112,7 +112,31 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 			}
 		}
 	}
-	raw, err := chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver)
+	me := r.cfg.Device.Public()
+	m, err := readMembership(kv)
+	if err != nil {
+		return nil, err
+	}
+	changed := false
+	if d.raw != nil { // what a profile from before the record was listed with
+		if dl, err := objects.VerifyDeviceList(d.raw, now); err == nil && dl.NodeID == self && dl.Contains(me) && m.Seq == 0 {
+			changed = m.note(dl, me)
+		}
+	}
+	changed = m.note(known, me) || changed
+	var raw []byte
+	switch {
+	case m.Gone && takeOver:
+		return nil, ErrRevoked
+	case m.Gone && known != nil:
+		raw = known.Env.Raw // never signed back in
+	case m.Gone && d.raw != nil:
+		raw = d.raw
+	case m.brings(known):
+		raw, err = r.cfg.Account.IssueDeviceListWithout(known, m.Removed, me, now)
+	default:
+		raw, err = chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +151,14 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 			if dl, err := objects.VerifyDeviceList(raw, now); err == nil {
 				_ = r.cardBook.AddDeviceList(dl)
 			}
+		}
+	}
+	if dl, err := objects.VerifyDeviceList(raw, now); err == nil {
+		changed = m.note(dl, me) || changed
+	}
+	if changed {
+		if err := writeMembership(kv, m); err != nil {
+			return nil, err
 		}
 	}
 	return raw, nil
@@ -144,7 +176,11 @@ func (r *Runtime) DeviceRole() identity.Role {
 	if err != nil {
 		return identity.Role{Primary: true, Writer: true, Listed: true, Devices: 1}
 	}
-	return identity.DeviceRole(dl, r.cfg.Device.Public())
+	role := identity.DeviceRole(dl, r.cfg.Device.Public())
+	if m, err := readMembership(r.publishKV()); err == nil && m.Gone {
+		role.Listed, role.Primary, role.Writer = false, false, false
+	}
+	return role
 }
 
 // MakeDevicePrimary signs the device list anew with this device as the only primary one; the others stay listed.
@@ -154,6 +190,9 @@ func (r *Runtime) DeviceRole() identity.Role {
 // (author, seq). Nothing tells the head of another device before the sync of MULTIDEVICE-SPEC-1 steps 4–5, so until a check is
 // set (SetCaughtUpCheck) the switch is refused whenever the list names another primary device.
 func (r *Runtime) MakeDevicePrimary() error {
+	if r.Revoked() {
+		return ErrRevoked
+	}
 	if role := r.DeviceRole(); role.Devices > 1 && !role.Primary {
 		if f := r.caughtUp.Load(); f == nil || !(*f)() {
 			return ErrNotCaughtUp
@@ -245,6 +284,13 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
+	}
+	m, err := readMembership(kv)
+	if err != nil {
+		return nil, err
+	}
+	if m.Gone && kept != nil {
+		return kept, nil // a removed device does not sign itself back in at its start
 	}
 	raw, err := chooseDeviceList(known, account, device, now, false)
 	if err != nil {
