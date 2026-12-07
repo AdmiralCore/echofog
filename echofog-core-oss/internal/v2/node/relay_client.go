@@ -1029,7 +1029,7 @@ func (c *relayClient) registerLoop(ctx context.Context) {
 		all, failed := c.registerOnce(ctx, done)
 		switch {
 		case failed:
-			poll = registerBackoff(fails)
+			poll = jittered(registerBackoff(fails))
 			fails++
 		case !all:
 			poll, fails = registerRetry, 0
