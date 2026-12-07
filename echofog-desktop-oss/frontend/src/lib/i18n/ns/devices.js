@@ -14,7 +14,7 @@ export default {
     'devices.paste': 'The text from the new device',
     'devices.next': 'Continue',
     'devices.compare': 'Type the six digits shown on the new device:',
-    'devices.wrongCode': "The digits don't match — check the code on the other device.",
+    'devices.wrongCode': "The digits don’t match — check the code on the other device.",
     'devices.warn': 'The new device gets your ENTIRE account: the messages, the contacts and the power to write in your name.',
     'devices.yes': 'Yes, this is my device',
     'devices.password': 'App password: it is asked again before the account is handed over',
