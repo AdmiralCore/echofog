@@ -489,10 +489,6 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 			return slices.ContainsFunc(opt.Anchors, func(a objects.Anchor) bool { return a.Node == h.Node })
 		})
 	}
-	if opt.hidden {
-		theirs := func(h relay.Hop) bool { return h.Node == card.NodeID }
-		anchors, hops = slices.DeleteFunc(anchors, theirs), slices.DeleteFunc(hops, theirs)
-	}
 	if opt.oneRelay {
 		anchors = anchors[:min(len(anchors), 1)]
 		hops = hops[:min(len(hops), 1-len(anchors))]

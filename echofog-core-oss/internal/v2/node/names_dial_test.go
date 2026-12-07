@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -73,7 +74,11 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 		}
 	}
 	// a node with a listener of its own would ask for the address exchange on any other circuit
-	open := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, nil, nil)}
+	open := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, nil, func(c *node.Config) {
+		c.PunchNet = punchStub{}
+		c.Country = func(netip.Addr) (string, bool) { return "ZZ", true }
+		c.Profile.LocalAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("203.0.113.9")} }
+	})}
 	open.start(t)
 	var circuits, asking atomic.Int32
 	open.rt.OnCircuitForTest(func(wantAddr bool) {
