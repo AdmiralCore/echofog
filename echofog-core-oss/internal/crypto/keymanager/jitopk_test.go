@@ -276,13 +276,15 @@ func TestAHeldPrekeyIsGoneAfterADay(t *testing.T) {
 // usedWhileHeld runs a function in the middle of the move of a prekey to the held ones.
 type usedWhileHeld struct {
 	*mockStorage
-	during func()
+	during func(pub [32]byte) // the prekey being moved
 }
 
 func (s *usedWhileHeld) Set(k, v []byte) error {
 	if f := s.during; f != nil && strings.HasPrefix(string(k), jitHeldPrefix) {
 		s.during = nil
-		f()
+		var pub [32]byte
+		copy(pub[:], k[len(jitHeldPrefix):])
+		f(pub)
 	}
 	return s.mockStorage.Set(k, v)
 }
@@ -292,14 +294,15 @@ func TestAPrekeyUsedUpDuringASweepOpensNoMore(t *testing.T) {
 	acc, st := testAccount(t)
 	acc.StoredJITOPKs()
 	start := time.Now().Add(-2 * time.Hour)
-	first := storeAgedJIT(t, acc, start)
-	for i := 1; i < MaxJITOPKs*8/10; i++ {
-		storeAgedJIT(t, acc, start.Add(time.Duration(i)*time.Millisecond))
+	for i := 0; i < MaxJITOPKs*8/10; i++ {
+		storeAgedJIT(t, acc, start)
 	}
 	acc.jitCount = MaxJITOPKs * 8 / 10
+	var moved [32]byte
 	used := make(chan error, 1)
-	acc.storage = &usedWhileHeld{mockStorage: st, during: func() {
-		go func() { used <- acc.DeleteOPK(first) }()
+	acc.storage = &usedWhileHeld{mockStorage: st, during: func(pub [32]byte) {
+		moved = pub
+		go func() { used <- acc.DeleteOPK(pub) }()
 		time.Sleep(200 * time.Millisecond) // the use-up is under way, the move is not over
 	}}
 	if _, err := acc.CreateJITBundle(); err != nil {
@@ -311,9 +314,9 @@ func TestAPrekeyUsedUpDuringASweepOpensNoMore(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("the prekey was not moved, or the use-up hangs")
+		t.Fatal("no prekey was moved, or the use-up hangs")
 	}
-	if _, err := acc.OpenOPK(first); err == nil {
+	if _, err := acc.OpenOPK(moved); err == nil {
 		t.Fatal("a used one-time prekey opens again")
 	}
 }
