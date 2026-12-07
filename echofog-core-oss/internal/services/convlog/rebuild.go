@@ -107,6 +107,12 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 		for _, en := range entries {
 			e, id, err := Decode(en.Value)
 			if err != nil {
+				// left under its key, the copy a peer hands over would look like a second event under its number
+				if _, ok := l.st.(storage.Salvager); ok {
+					if err := l.quarantine(bc, en); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			evs = append(evs, storedEvent{e: e, id: id, raw: en.Value, fork: fork})
@@ -132,7 +138,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 			var v View
 			if json.Unmarshal(en.Value, &v) == nil && v.Legacy && v.Present {
 				v.Edits, v.EditRefs, v.Deletes, v.Reacts, v.Pin, v.ThreadTitle = nil, nil, nil, nil, nil, nil
-				v.Votes, v.Closes = nil, nil
+				v.Votes, v.Closes, v.Aside = nil, nil, nil
 				v.Replies, v.LastReplyTS = 0, 0
 				legacy[v.ID] = &v
 			}
@@ -168,7 +174,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 
 	meta := newMeta(c)
 	meta.ReadLamport, meta.Clean = old.ReadLamport, old.Clean
-	meta.OwnSeq, meta.OwnHead, meta.OwnLocal = old.OwnSeq, old.OwnHead, old.OwnLocal
+	meta.ownChain, meta.OwnLanes = old.ownChain, old.OwnLanes
 	for id, st := range old.Chans {
 		meta.chan_(id).ReadLamport = st.ReadLamport
 	}

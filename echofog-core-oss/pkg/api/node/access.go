@@ -89,7 +89,7 @@ var errLinkV2 = errors.New("linking a device is made by protocol 2")
 
 func (n *v1NetBackend) LinkDeviceScan(text string) (string, error) { return "", errLinkV2 }
 
-func (n *v1NetBackend) LinkDeviceConfirm(yes bool, password string) error { return errLinkV2 }
+func (n *v1NetBackend) LinkDeviceConfirm(yes bool, code, password string) error { return errLinkV2 }
 
 // MakeDevicePrimary: nothing to do on a lone device.
 func (n *v1NetBackend) MakeDevicePrimary() error { return nil }

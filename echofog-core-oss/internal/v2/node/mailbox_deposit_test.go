@@ -32,6 +32,12 @@ func serverAnchor(t *testing.T, q *carrierQueue) *testNode {
 // deposits and keeps its queues with are those it holds a session with, as the app composes them.
 func entryClient(t *testing.T, w *mailboxWorld) *mailNode {
 	t.Helper()
+	return entryClientWith(t, w, nil)
+}
+
+// entryClientWith is entryClient with a change of the configuration.
+func entryClientWith(t *testing.T, w *mailboxWorld, mutate func(*node.Config)) *mailNode {
+	t.Helper()
 	n := &mailNode{}
 	var rt *node.Runtime
 	var mu sync.Mutex
@@ -50,6 +56,9 @@ func entryClient(t *testing.T, w *mailboxWorld) *mailNode {
 			n.texts = append(n.texts, in.Message.GetText())
 			return nil
 		}}
+		if mutate != nil {
+			mutate(c)
+		}
 	})
 	mu.Lock()
 	rt = n.testNode.rt

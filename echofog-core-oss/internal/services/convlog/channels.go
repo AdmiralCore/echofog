@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 
@@ -176,7 +177,7 @@ func (t *txn) applyChannel(e *Event, author string, rights Rights, actor *Role, 
 			return ErrForbidden
 		}
 	}
-	reg := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}
+	reg := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}
 	created := e.Lamport
 	if known && cur.Created < created {
 		created = cur.Created
@@ -308,10 +309,7 @@ func (l *Log) HistoryIn(c Conv, channel, cursor string, limit int) ([]Message, s
 	if channel == "" {
 		return l.History(c, cursor, limit)
 	}
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), chanOrderPrefix(bc, channel), cursor, limit)
+	return l.pageOf(c, chanOrderPrefix(l.bc(c.ID), channel), cursor, limit)
 }
 
 // MarkReadIn is MarkRead for one channel ("" for the main one).

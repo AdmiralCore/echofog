@@ -102,6 +102,8 @@ type Config struct {
 	// Store keeps the app's own records (contacts, the saved mode). Required.
 	Store store.KV
 	Clock Clock
+	// InCall says whether a call is going on here: the history sync between own devices waits then. Nil: never.
+	InCall func() bool
 	// MemberFresh says whether, by this node's own copy of the group log, a member joined the group less than 10
 	// minutes ago, in a group that was older than that when it joined (dice.md section 7.6); nil: nobody is fresh.
 	MemberFresh func(group string, node [32]byte) bool // nil: the node's own record (diceguard.go)
@@ -163,7 +165,9 @@ type Config struct {
 	FileNet FileNet
 	// FileDir is where received files go. FileLimits bound sizes and numbers; FileFree reports free
 	// disk space (nil: the system's); FileWait waits between retries of a fetch (nil: a timer).
-	FileDir    string
+	FileDir string
+	// DiskDir is the folder whose disk is watched for room (disk.go); "" watches that of FileDir.
+	DiskDir    string
 	FileLimits FileLimits
 	FileFree   func(dir string) (uint64, error)
 	FileWait   func(ctx context.Context, d time.Duration) bool
@@ -202,6 +206,7 @@ type Config struct {
 type App struct {
 	ring *Ring   // the one-to-one calls (callring.go)
 	own  ownSync // what the devices of the account tell each other (owndev.go)
+	hist histState
 
 	gate gate // who may write, and the bounds of message requests (gate.go)
 
@@ -214,6 +219,7 @@ type App struct {
 	knocked   map[[32]byte]time.Time
 	asked     map[[32]byte]time.Time // knocks sent and not yet answered, by contact
 	ntc       notices                // notices for the UI (notice.go)
+	disk      diskWatch              // the room on the disk (disk.go)
 	chats     chatState
 	rr        readReceipts // read receipts of the direct chats (readrcpt.go)
 	hmu       sync.Mutex   // history handed to newcomers: when, per group and key
@@ -308,6 +314,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.startJoinCompare()
 	a.startSpaces()
 	a.startSpaceRounds()
+	a.startHistory()
 	return nil
 }
 
@@ -329,6 +336,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.stopSpaces()
 	a.stopSpaceRounds()
 	a.stopReads()
+	a.stopHistory()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }

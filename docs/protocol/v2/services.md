@@ -888,6 +888,8 @@ outside the call see neither (P8).
 - A signed (forwarded) signal whose `timestamp` is more than 10 minutes from the receiver's corrected clock is
   dropped. Anybody on its way could keep it and send it again later, and the window of `msg_id` is 30 s. A join
   is checked by the same width by its own rules.
+- Within that width a forwarded signal is taken once: the receiver keeps a hash of the signed body for as long as the
+  signal would be taken, in a bounded memory that gives up the oldest. A join played back is refused by the join rules.
 - A claim of the lead (`room_sync`, coordinator election, tree manifest, coordinator heartbeat) is taken only from
   a peer the call knows as a participant, and in a call with a door from an account the group log lets speak in the
   room (the coordinator the receiver follows is exempt); from a coordinator other than the receiver's own it may move
@@ -1560,8 +1562,8 @@ node writes the first kind to its journal. While nothing cuts the author, both c
 
 **What a removal saw.** A removal, a ban and a role change carry `MemberBody.seen`: the **heads of the
 target's chains** the actor holds as full hashes (events of the target no held event of theirs names as `prev`), at
-most 16, the highest numbers first when there are more. An empty `seen` means the actor held nothing
-of the target. A body with more than 16 is refused. (`upto_seq` is no longer used by removals and
+most 64 (one for each lane, §10.1), the highest numbers first when there are more. An empty `seen` means the actor held nothing
+of the target. A body with more than 64 is refused. (`upto_seq` is no longer used by removals and
 bans; a timeout still uses it.)
 
 **The causal past** of `seen` is every event reached from its hashes by following `prev` through events of
@@ -1586,8 +1588,8 @@ not count. It cannot be placed back where the lost right was still held.
 saw. The same holds for a removal by somebody who holds nothing of the target (everything of theirs
 falls, on every copy) and for a leaving signed by a device that lost its older chains. While a copy lacks
 a link, it does not count what lies behind it, so copies agree once they hold the same events.
-A member let in again more than 16 times has more chains than `seen` holds, and a later removal
-keeps the newest 16. A role definition that takes rights from a role carries no `seen`. Events signed
+A member with more than 64 chains (lanes, and times let in again) has more than `seen` holds, and a later removal
+keeps the newest 64. A role definition that takes rights from a role carries no `seen`. Events signed
 by a build without `prev` are in no chain: after a cut of their author they do not count.
 
 **Ownership does not move.** In a group with a start, an event that gives the role `owner` (a role
@@ -1616,6 +1618,46 @@ the fingerprint while a gap is left.
 **Not covered by these rules.** A build that does not keep to them still takes such events, so copies of
 old and new builds can differ until the old ones are updated. A kind a build does not know is refused
 without its body: a later kind that is to travel stripped needs a build that knows it.
+
+### 10.1 Device lanes
+
+The devices of one account sign with one account key. So that two of them can write at once, an
+event may carry `lane` (field 14): one byte, the number 1..63 that the account's device list gives
+the writing device (objects.md §6). It is signed: a non-empty `lane` is appended to the signed bytes
+after `prev` as the ASCII bytes "lane" and then the lane, length-prefixed; an empty one adds nothing.
+An event whose `lane` is of another length or outside the range is refused, so an author has at most
+63 lanes besides lane 0 on every copy, whatever order events come in. An event without it is in
+**lane 0**.
+
+**Which lane a device writes in.** The account's only device writes in lane 0. Once it has a number
+it writes under it and never goes back to lane 0. A number the current list gives the device counts;
+without one it goes on with the number it had, unless the list has given that to another device. A
+device that is one of several and has no number does not write (a linked one from its first start),
+nor does one the list does not hold.
+
+**Per (author, lane):** `seq`, the chain `prev` continues, the numbers of the version vector, the
+tips and the fingerprint, and what makes a fork (two events of one writer under one number or with
+one `prev`). `Have` carries `lane` (field 5); the fingerprint of §10 goes over writers in ascending
+order of the peer id in hex followed by the lane in hex. **Per author, whatever the lane:** who may
+do what, the registers of edits, reactions and the like (equal clocks and authors: the higher lane
+wins), `MemberBody.seen` (the heads over all the target's lanes), and the causal past, which follows
+`prev` from one lane into another.
+
+**The first event of a lane** names the author's newest event held (the highest clock), or the join
+that let the author in where this lane has not named it yet. Two lanes may name one event: that is
+not a fork.
+
+**Closing and timeouts.** `CloseBody.last` has one entry per author and lane (`SeqEntry.lane`,
+field 3), in ascending order of key then lane. A timeout says in `upto_seq` the last number seen in
+lane 0 and in `MemberBody.upto_lanes` (field 11, `lane` and `seq`, at most 63) those of the other
+lanes; a lane it does not name had nothing before it.
+
+**Replaced votes, reactions and edits.** A copy drops the body only of an earlier one of the same
+(author, lane) on the same subject, and takes a bodyless one at its word only when a later one of that
+writer is held (for an edit, also the deletion of the message). What another lane of the author wrote,
+whatever its number, replaces and confirms nothing.
+
+**Older builds** do not know `lane`: the signature of such an event does not verify for them.
 
 ## 11. Conversation sync (`conv_sync`)
 
@@ -1700,3 +1742,30 @@ card envelope as its owner signed it, at most 1536 bytes}`.
 
 **What this shows.** The question tells up to three members of the space that the sender is trying to
 reach someone whose anchor it is. They already hold the records that name the anchor.
+
+### 11.4 A log with many authors: ranges and buckets
+
+A `Want` names every author the asker holds, some 56 bytes each. A log whose authors take more than
+15 KiB of a `Want` (about 270) is **large** and is not asked for in one.
+
+- Fields: `HelloItem.buckets` (3) and `reply` (4); `Want.from` (3) and `to` (4); `Events.from` (4)
+  and `to` (5).
+- **Ranges.** `from <= author < to` by the bytes of the author id; an empty bound is none. A `Want`
+  with a range names, and is answered with, events of authors in it only; the pages of the answer
+  carry the same range, and the rest (`More`) is asked for within it. A `Want` is cut so that each
+  part is under 16 KiB, and the ranges of the parts together make the range asked.
+- **Buckets.** An author belongs to bucket `first byte >> 2` (64 buckets). `buckets` is 64 digests of
+  16 bytes in order: SHA-256 over the same fields as the digest of §10, for the authors of the bucket,
+  cut to 16 bytes; a bucket with no author is zeros. A large log puts `buckets` into its `Hello`.
+- **Unconfirmed tombstones** count as in a small log: the bucket of their author differs, and a ranged
+  `Want` asks that author from below the oldest of them. The rest of a paged answer is asked for from
+  what is held.
+- **Asking.** To learn what it lacks, a node with a large log sends its `Hello` with `reply` set
+  instead of a `Want`. The other side answers with its own `Hello` with `buckets` and without `reply`,
+  and, since the digests differ, with `Want`s for the buckets that differ. The asker does the same
+  with the buckets it got. A `Hello` sent in return never asks for another.
+- A `Hello` without `buckets` that differs: a node with a small log answers with its whole `Want`; a
+  node with a large one answers with its `Hello` with `reply` set.
+- An empty page in answer to a request that came by mail (nothing new) is not sent for a ranged
+  `Want`: the `Hello` before it has already answered.
+- Version 2 is not released: no build of it without these fields is in use.

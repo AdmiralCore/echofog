@@ -36,6 +36,8 @@ type Meta struct {
 	Kind  string `json:"kind"`
 	Peer  string `json:"peer,omitempty"`  // KindDM: the other peer id hex
 	Group string `json:"group,omitempty"` // KindGroup
+	// Restoring: the record of the counters was damaged and they are not computed again yet.
+	Restoring bool `json:"restoring,omitempty"`
 
 	// VV is the version vector: per author (peer id hex), the highest seq held with no gap below.
 	VV map[string]uint64 `json:"vv,omitempty"`
@@ -47,14 +49,10 @@ type Meta struct {
 	// Forks: authors seen publishing two different events with one seq, and that seq.
 	Forks map[string]uint64 `json:"forks,omitempty"`
 
-	OwnSeq uint64 `json:"own_seq,omitempty"`
-	// OwnHead is the full hash (hex) of the event OwnSeq numbers: what my next one names.
-	OwnHead string `json:"own_head,omitempty"`
-	// OwnLocal: this copy has written an event of mine since it was made. From then on only what it
-	// writes, or what continues the head, moves OwnHead: older events of mine that come from the
-	// others afterwards belong to a chain this copy does not go on with.
-	OwnLocal   bool   `json:"own_local,omitempty"`
-	MaxLamport uint64 `json:"max_lamport,omitempty"`
+	ownChain
+	// OwnLanes: the same for the lanes of this account, by lane in hex (ownChain is lane 0's).
+	OwnLanes   map[string]*ownChain `json:"own_lanes,omitempty"`
+	MaxLamport uint64               `json:"max_lamport,omitempty"`
 
 	LastID      string `json:"last_id,omitempty"` // the newest top-level message
 	LastLamport uint64 `json:"last_lamport,omitempty"`

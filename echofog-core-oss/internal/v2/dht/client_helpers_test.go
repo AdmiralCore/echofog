@@ -74,13 +74,21 @@ func (n *fakeNet) setClock(t time.Time) {
 // hands out); liarPct percent of the nodes are liars of the given kinds, picked from rnd.
 func newFakeNet(t *testing.T, size, knows int, pairs bool, rnd *rand.Rand) *fakeNet {
 	t.Helper()
-	n := &fakeNet{t: t, clock: srvNow, byID: map[DeviceID]*fakeNode{}, stores: map[DeviceID]int{}}
-	for i := 0; i < size; i++ {
+	return newFakeNetAt(t, size, knows, rnd, func(i int) string {
 		unit := i
 		if pairs {
 			unit = i / 2
 		}
-		host := fmt.Sprintf("%d.%d.1.%d", 20+unit/250, unit%250, 1+i%2) // every unit in its own /16
+		return fmt.Sprintf("%d.%d.1.%d", 20+unit/250, unit%250, 1+i%2) // every unit in its own /16
+	})
+}
+
+// newFakeNetAt is newFakeNet with the address of node i chosen by the caller.
+func newFakeNetAt(t *testing.T, size, knows int, rnd *rand.Rand, hostOf func(i int) string) *fakeNet {
+	t.Helper()
+	n := &fakeNet{t: t, clock: srvNow, byID: map[DeviceID]*fakeNode{}, stores: map[DeviceID]int{}}
+	for i := 0; i < size; i++ {
+		host := hostOf(i)
 		card := buildCard(t, uint64(1000+i), 1, srvNow, objects.ScopePublic, 0, testAddr(host, 4430))
 		fn := &fakeNode{card: card}
 		n.nodes = append(n.nodes, fn)

@@ -85,3 +85,14 @@ test('the room and the stage show a coded failure instead of their common line',
     assert.match(readFileSync(new URL('../src/lib/' + f, import.meta.url), 'utf8'), /return err\?\.code \|\| /, f);
   }
 });
+
+// 1079b: "full" inside other English sentences is not a full set of sounds.
+test('only a full set of sounds is said to be full', () => {
+  const k = (key) => key;
+  for (const code of ['read-only-device', 'link-broken', 'whole-stop-failed']) {
+    assert.equal(saveRefusal(words.en['coreerr.' + code], k), 'soundreact.err.other', code);
+    assert.equal(saveRefusal(words.ru['coreerr.' + code], k), 'soundreact.err.other', code);
+  }
+  assert.equal(saveRefusal('the sound set is full', k), 'soundreact.err.full');
+  assert.equal(saveRefusal('В группе уже 24 звука', k), 'soundreact.err.full');
+});

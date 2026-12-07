@@ -98,6 +98,6 @@ export function saveRefusal(message, t) {
   const m = String(message || '').toLowerCase();
   if (m.includes('bad request') || m.includes('некоррект')) return t('soundreact.err.format');
   if (m.includes('forbidden') || m.includes('нет прав') || m.includes('no right') || m.includes('не разреш')) return t('soundreact.err.rights');
-  if (m.includes('24') || m.includes('full')) return t('soundreact.err.full');
+  if (/набор полон|уже 24|already has 24|(set|pack) is full/.test(m)) return t('soundreact.err.full');
   return t('soundreact.err.other');
 }

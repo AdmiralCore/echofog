@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 
 	"google.golang.org/protobuf/proto"
@@ -141,7 +142,7 @@ func (l *Log) applyMemberKeys(t *txn, e *Event, author string, own bool, mode ap
 	if e.Body == nil && len(e.BodyHash) != 0 {
 		return nil // an older record: its body went when a newer one came
 	}
-	next := memberKeysRecord{Pub: e.Author, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	next := memberKeysRecord{Pub: e.Author, Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}}
 	if len(e.Body) != 0 {
 		b, err := checkMemberKeysBody(e.Body)
 		if err != nil {
@@ -153,8 +154,7 @@ func (l *Log) applyMemberKeys(t *txn, e *Event, author string, own bool, mode ap
 	if err != nil {
 		return err
 	}
-	ba := l.ba(author)
-	l.keepLatest(t, e, memberKeysKey(t.bc, ba), ba, next.Reg, raw, &t.meta.MemberKeys, author, own, mode, store)
+	l.keepLatest(t, e, memberKeysKey(t.bc, l.ba(author)), next.Reg, raw, &t.meta.MemberKeys, author, own, mode, store)
 	return nil
 }
 

@@ -660,7 +660,7 @@ export function GetDevices():Promise<Array<node.DeviceDTO>>;
 
 export function LinkDeviceScan(arg1:string):Promise<string>;
 
-export function LinkDeviceConfirm(arg1:boolean,arg2:string):Promise<void>;
+export function LinkDeviceConfirm(arg1:boolean,arg2:string,arg3:string):Promise<void>;
 
 export function LinkGuestStart(arg1:string):Promise<string>;
 

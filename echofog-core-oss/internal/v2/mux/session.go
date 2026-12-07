@@ -130,6 +130,12 @@ type Config struct {
 	LowPower   bool
 	Timers     Timers
 	OnAbuse    func(Abuse)
+	// WriteStall closes a stream that takes nothing of a write for this long (0 =
+	// DefaultSlowReader); OpenTimeout one the peer opened and says nothing on (0 =
+	// DefaultOpenTimeout). OnStall is told why such a stream was closed.
+	WriteStall  time.Duration
+	OpenTimeout time.Duration
+	OnStall     func(reason string)
 	// OnControl receives control-stream frames for other layers: OBSERVED_ADDR, CARD_UPDATE,
 	// PUNCH_OFFER, PUNCH_SYNC (each only when its feature was negotiated).
 	OnControl func(pathID uint64, f frame.Frame)
@@ -292,6 +298,7 @@ type Session struct {
 	noPathSince  time.Time
 	onFailing    atomic.Pointer[func(PathFailure)]
 	onNote       atomic.Pointer[func(PathNote)]
+	onStall      atomic.Pointer[func(reason string)]
 	// observeSend is a test observer of frame writes (rhythm tests); nil in production.
 	observeSend atomic.Pointer[func(pathID, typ uint64, at time.Time)]
 	// idle padding of the active path (wire.md §6.4, §9): the gap drawn from the shape policy
@@ -339,6 +346,12 @@ func NewSession(cfg Config, g *Guard, control RawStream, kind PathKind) (*Sessio
 	}
 	if cfg.DatagramQueueBytes == 0 {
 		cfg.DatagramQueueBytes = DefaultDatagramQueueBytes
+	}
+	if cfg.WriteStall == 0 {
+		cfg.WriteStall = DefaultSlowReader
+	}
+	if cfg.OpenTimeout == 0 {
+		cfg.OpenTimeout = DefaultOpenTimeout
 	}
 	if cfg.IdlePadQuietAfter == 0 {
 		cfg.IdlePadQuietAfter = defaultIdlePadQuietAfter
@@ -686,6 +699,8 @@ func (s *Session) handleIncoming(p *path, raw RawStream) {
 		raw.Reset(frame.CodePathFailed)
 		return
 	}
+	// until its first frame after OPEN; stopped by spoke
+	st.silence.Store(time.AfterFunc(s.cfg.OpenTimeout, func() { st.drop("silent", ErrSilent) }))
 	f, err := st.rd.ReadFrame()
 	for err == nil && f.Type == frame.TypePadding {
 		f, err = st.rd.ReadFrame()
@@ -1829,6 +1844,10 @@ func (s *Session) healthyPathLocked() bool {
 	}
 	return false
 }
+
+// SetOnStall sets what is told why a stream of the session was given up: "slow-reader", "silent"
+// or "idle". It must not block.
+func (s *Session) SetOnStall(f func(reason string)) { s.onStall.Store(&f) }
 
 // SetOnPathFailing registers f, called (without session locks, and it must not block) when the
 // active path is declared failing and no healthy path can take over: the session is about to be

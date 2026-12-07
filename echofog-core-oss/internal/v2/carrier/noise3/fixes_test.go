@@ -474,10 +474,11 @@ func TestSweepFlushesReplayCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	l.replay.seen(selFor("sweep-flush"), clock.Now())
+	filter := l.liveKeys()[0].replay
+	filter.seen(selFor("sweep-flush"), clock.Now())
 	clock.Advance(13 * time.Second)
 	l.sweep(clock.Now())
-	if ok, _ := kv.Has([]byte(bloomKey)); !ok {
+	if ok, _ := kv.Has(filter.name([]byte(bloomKey))); !ok {
 		t.Fatal("the sweep timer did not flush the replay cache")
 	}
 }

@@ -22,10 +22,10 @@
     <string name="account_restore">Восстановить по фразе</string>
     <string name="account_link">Войти с другого устройства</string>
     <string name="link_title">Войти с другого устройства</string>
-    <string name="link_hint">На устройстве, где вы уже пользуетесь EchoFog, откройте «Настройки → Устройства → Привязать новое» и вставьте показанный здесь текст.</string>
+    <string name="link_hint">На устройстве, где вы уже пользуетесь EchoFog, откройте «Настройки → Устройства → Привязать новое устройство» и вставьте показанный здесь текст.</string>
     <string name="link_warn">Это устройство получит полный доступ к аккаунту.</string>
     <string name="link_start">Показать приглашение</string>
-    <string name="link_entry">Узел входа (строка из «Настройки → Сеть»), если в приложении их нет:</string>
+    <string name="link_entry">Узел входа (строка из «Настройки → Сеть»), если в приложении узлов нет:</string>
     <string name="link_entry_hint">Адрес узла входа можно взять в Настройках на компьютере</string>
     <string name="link_no_server">За 30 секунд ни один узел входа не ответил. Проверьте строку и подключение.</string>
     <string name="link_starting">Запускаю…</string>
@@ -33,9 +33,9 @@
     <string name="link_copy">Скопировать текст</string>
     <string name="link_share">Отправить текст</string>
     <string name="link_waiting">Жду другое устройство…</string>
-    <string name="link_compare">На другом устройстве показаны те же шесть цифр. Они совпадают?</string>
-    <string name="link_match">Совпадают</string>
-    <string name="link_nomatch">Не совпадают</string>
+    <string name="link_compare">Введите эти шесть цифр на основном устройстве.</string>
+    <string name="link_match">Дальше</string>
+    <string name="link_nomatch">Отмена</string>
     <string name="link_after_match">Теперь подтвердите на другом устройстве. Аккаунт придёт, когда вы там ответите «да».</string>
     <string name="link_done">Этот телефон привязан к аккаунту.</string>
     <string name="link_no_copy">Контакты и пространства подтянутся позже, или перенесите их файлом с другого устройства.</string>

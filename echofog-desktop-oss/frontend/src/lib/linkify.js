@@ -4,6 +4,7 @@
 
 // a run of characters that can belong to a URL, starting at a scheme or at "www."
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'`]+/gi;
+const DEVICE_RE = /^#(echofog(:|%3a)(\/\/|%2f%2f))?link(\/|%2f|\?)/i;
 const TRAIL_CHAR = /[.,;:!?'")\]}>»…]$/;
 
 /** The address a piece of text links to, or '' when it must not be a link. */
@@ -19,6 +20,7 @@ export function safeHref(raw) {
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
   if (!u.hostname || u.username || u.password) return ''; // "https://bank.com@evil.example" hides where it goes
+  if (DEVICE_RE.test(u.hash)) return ''; // the web form of an invitation to link a device: nothing to press
   return u.href;
 }
 

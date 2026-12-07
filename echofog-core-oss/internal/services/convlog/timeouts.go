@@ -1,6 +1,8 @@
 package convlog
 
 import (
+	"encoding/hex"
+
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"google.golang.org/protobuf/proto"
 )
@@ -22,8 +24,22 @@ const MemberTimeout uint32 = 9
 const maxTimeout = 28 * 24 * 60 * 60
 
 type timeout struct {
-	until int64  // unix seconds
-	upto  uint64 // the member's last event before it
+	until int64             // unix seconds
+	upto  uint64            // the member's last event before it, in lane 0
+	lanes map[string]uint64 // and in their other lanes (hex); a lane not named had none
+}
+
+// uptoOf is the last event a timeout saw of its target in lane (hex).
+func uptoOf(b *MemberBody, lane string) uint64 {
+	if lane == "" {
+		return b.UptoSeq
+	}
+	for _, e := range b.UptoLanes {
+		if hex.EncodeToString(e.Lane) == lane {
+			return e.Seq
+		}
+	}
+	return 0
 }
 
 // timeoutStep takes a timeout: from who may remove members, on a member of lower rank.
@@ -40,18 +56,26 @@ func (s *memberState) timeoutStep(author types.PeerID, b *MemberBody) bool {
 	if s.timeouts == nil {
 		s.timeouts = map[types.PeerID]timeout{}
 	}
-	s.timeouts[target] = timeout{until: b.Until, upto: b.UptoSeq}
+	lanes := map[string]uint64{}
+	for _, e := range b.UptoLanes {
+		lanes[hex.EncodeToString(e.Lane)] = e.Seq
+	}
+	s.timeouts[target] = timeout{until: b.Until, upto: b.UptoSeq, lanes: lanes}
 	return true
 }
 
 // timedOut reports whether an event numbered seq by author, stamped tsMs, falls in their timeout.
-func (m *members) timedOut(rules GroupRules, c Conv, author types.PeerID, seq uint64, tsMs int64) bool {
+func (m *members) timedOut(rules GroupRules, c Conv, author types.PeerID, lane []byte, seq uint64, tsMs int64) bool {
 	final, _, ok := m.walk(rules, c, nil)
 	if !ok {
 		return false
 	}
 	t, ok := final.timeouts[author]
-	return ok && seq > t.upto && tsMs < t.until*1000
+	upto := t.upto
+	if len(lane) != 0 {
+		upto = t.lanes[hex.EncodeToString(lane)]
+	}
+	return ok && seq > upto && tsMs < t.until*1000
 }
 
 // TimeoutOf is until when peer may not write in c (unix seconds; 0: no timeout running now).

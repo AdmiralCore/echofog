@@ -165,7 +165,7 @@ export function norm(m) {
 export const shown = withoutLookFiles;
 
 const voiceLine = (v) => tr('chats.voice.preview', { t: clockText(v.dur) });
-const linkLabel = (c) => (c.kind === 'group' ? tr('chats.invCard.group') : c.kind === 'contact' ? (c.name ? tr('chats.linkCard.contactNamed', { name: c.name }) : tr('chats.linkCard.contact')) : tr('chats.linkCard.join'));
+const linkLabel = (c) => (c.kind === 'device' ? tr('links.deviceLabel') : c.kind === 'group' ? tr('chats.invCard.group') : c.kind === 'contact' ? (c.name ? tr('chats.linkCard.contactNamed', { name: c.name }) : tr('chats.linkCard.contact')) : tr('chats.linkCard.join'));
 export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : parseVoice(m) ? voiceLine(parseVoice(m)) : m.file ? tr('files.lastFile', { name: m.file.name }) : albumLabel(m, tr) || labelCardLinks(m.text, linkLabel));
 
 // The core's order, oldest first: by Lamport clock; history from before the log (clock 0) by time;
@@ -220,7 +220,7 @@ function rowOf(d) {
     avatar: avatarSrc(d.avatar),
     description: group ? d.description || '' : '',
     can, readOnly: !can.send,
-    last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: (d.unread || 0) + (group ? 0 : unseen(get(missedBook), d.ref.id)),
+    last: d.restoring ? tr('chats.restoring') : d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: (d.unread || 0) + (group ? 0 : unseen(get(missedBook), d.ref.id)),
     upgraded: !!d.upgraded,
     pending: d.pending || '', pendingExpired: !!d.pendingExpired, requests: d.requests || 0, ended: d.ended || '',
     closed: !!d.closed,
