@@ -40,6 +40,7 @@
   import ProxyCard from '../components/ProxyCard.svelte';
   import AnonymityCard from '../components/AnonymityCard.svelte';
   import LanCard from '../components/LanCard.svelte';
+  import { names, refreshNames } from '../stores/names.js';
   import NamesCard from '../components/NamesCard.svelte';
   import AdvancedCard from '../components/AdvancedCard.svelte';
   import { openLinkDialog } from '../links.js';
@@ -144,6 +145,8 @@
     { id: 'storage', g: 'app', kw: ['storage.title', 'storage.hint', 'storage.cache', 'storage.clear', 'storage.limit', 'storage.auto'] },
   ];
 
+  refreshNames(); // the search must not offer a section a build without names has nothing in
+
   const onAndroid = typeof window !== 'undefined' && !!window.__efandroid;
 
   // the offline banner sends people to the node-address card: open its group
@@ -152,7 +155,7 @@
   $: q = query.trim().toLowerCase();
   $: searching = q.length > 0;
   const there = (id) => { const x = SECTIONS.find((s) => s.id === id); return !x.lacks || offers(x.lacks); };
-  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && there(x.id) && !(x.android && !onAndroid) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
+  $: hits = new Set(SECTIONS.filter((x) => !($isV2 && x.v1) && there(x.id) && !(x.android && !onAndroid) && !(x.id === 'names' && !$names?.available) && x.kw.some((k) => $t(k).toLowerCase().includes(q))).map((x) => x.id));
   $: shown = (id) => there(id) && (searching ? hits.has(id) : SECTIONS.find((x) => x.id === id).g === active);
   $: anyShown = hits.size > 0;
   function pick(id) { query = ''; active = id; }

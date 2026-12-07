@@ -4,7 +4,7 @@
   import { App, errText } from '../api.js';
   import { t, lang, intlLocale } from '../i18n/index.js';
   import { names, refreshNames } from '../stores/names.js';
-  import { markLine, retryLater } from '../names.js';
+  import { markLine } from '../names.js';
 
   export let peerId;
 
@@ -35,8 +35,8 @@
     try {
       const got = await App.NamesCheckContact(peerId);
       // a check that could not be made changes nothing of what is shown
-      if (retryLater(got.status) || got.status === 'no-relay') note = $t('names.card.noAnswer');
-      else c = got;
+      if (got.status === 'ok') c = got;
+      else note = $t('names.card.noAnswer');
     } catch (err) {
       note = errText(err);
     } finally {
@@ -45,8 +45,12 @@
   }
 
   async function weekly(e) {
-    await App.NamesSetWeekly(e.currentTarget.checked);
-    await refreshNames();
+    try {
+      await App.NamesSetWeekly(e.currentTarget.checked);
+    } catch (err) {
+      note = errText(err);
+    }
+    await refreshNames(); // the box shows what the core holds
   }
 </script>
 

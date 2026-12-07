@@ -5,7 +5,8 @@ import api "github.com/echofog/echofog-core/pkg/api/node"
 // User names (echofog-core-oss/docs/protocol/v2/names.md). Stubs: the signatures the window calls, until the core
 // has its own. NamesState says that names are not available, so the window shows nothing of them. Times are unix
 // seconds. A status is "ok", the name of a refusal of the specification, "unavailable", "no-relay" or "too-hard";
-// adding a contact also says "not-found".
+// adding a contact also says "not-found". The core solves a new puzzle and sends again by itself: "puzzle" is said
+// only while it does so.
 
 // NamesStateDTO is the user's own name.
 type NamesStateDTO struct {

@@ -18,8 +18,9 @@
 
   onMount(refreshNames);
 
-  const when = (s) => (s ? new Date(s * 1000).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' }) : $t('names.search.later'));
-  const noteFor = (a) => ({ key: searchNote(a.status), params: { time: when(a.retryAt), date: when(a.retryAt) } });
+  const clock = (s) => new Date(s * 1000).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' });
+  const when = (s) => (s ? $t('names.search.after', { time: clock(s) }) : $t('names.search.later'));
+  const noteFor = (a) => ({ key: searchNote(a.status), params: { time: when(a.retryAt) } });
 
   async function find() {
     const q = searchQuery(input);

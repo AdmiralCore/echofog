@@ -58,6 +58,16 @@
     await act(() => App.NamesSetFindable(want));
   }
 
+  async function weekly(e) {
+    error = '';
+    try {
+      await App.NamesSetWeekly(e.currentTarget.checked);
+    } catch (err) {
+      error = errText(err);
+    }
+    await refreshNames(); // the box shows what the core holds
+  }
+
   function startRename() {
     findable = !!n.findable;
     renaming = true;
@@ -120,7 +130,7 @@
     {#if done && !outcome}<p class="small" role="status">{$t('names.done', { name: done })}</p>{/if}
     {#if error}<p class="small error">{error}</p>{/if}
 
-    <label class="row"><input type="checkbox" checked={n.weekly} disabled={busy} on:change={async (e) => { await App.NamesSetWeekly(e.currentTarget.checked); await refreshNames(); }} /> <span>{$t('names.card.weekly')}</span></label>
+    <label class="row"><input type="checkbox" checked={n.weekly} disabled={busy} on:change={weekly} /> <span>{$t('names.card.weekly')}</span></label>
     <p class="small faint">{$t('names.weeklyHint')}</p>
   </section>
 {/if}

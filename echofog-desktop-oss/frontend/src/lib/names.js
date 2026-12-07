@@ -59,10 +59,23 @@ export function claimOutcome(answer) {
 /** Whether an answer to a search says nothing about the name: the server is busy or silent. */
 export const retryLater = (status) => ['rate', 'puzzle', 'unavailable', 'too-hard'].includes(status);
 
+// a search is not sent again by itself, so none of these promises that it will be
+const SEARCH_NOTES = {
+  'not-found': 'names.search.none',
+  rate: 'names.search.busy',
+  unavailable: 'names.search.unavailable',
+  'no-relay': 'names.err.no-relay',
+  'too-hard': 'names.err.too-hard',
+  stale: 'names.err.stale',
+  invalid: 'names.err.invalid',
+  reserved: 'names.err.reserved',
+  'bad-name': 'names.err.bad-name',
+};
+
 /** The line for an answer to a search or an addition: only 'not-found' says that nobody was found. */
 export function searchNote(status) {
   if (status === 'ok') return '';
-  return status === 'not-found' ? 'names.search.none' : claimOutcome({ status }).key;
+  return SEARCH_NOTES[status] || 'names.search.failed';
 }
 
 /** Registration needs a good name and a choice made: findable is null until the person chooses. */
