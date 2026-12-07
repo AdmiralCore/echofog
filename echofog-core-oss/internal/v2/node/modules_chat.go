@@ -440,6 +440,7 @@ func (r *Runtime) clientDialOpt(device [32]byte) DialOpt {
 		opt = f(device)
 	}
 	opt.Timers = anchorTimers
+	opt.Infra = true
 	return opt
 }
 

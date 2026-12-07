@@ -173,6 +173,7 @@ func jittered(d time.Duration) time.Duration {
 // exemption on its redials while D21 still applies (draft join-policy.md §1.3).
 func (r *Runtime) repairOptFor(sid [16]byte) DialOpt {
 	opt := r.repairOpt
+	opt.Infra = true // a server's session is brought back; a contact is gated whatever this says
 	r.pathsMu.Lock()
 	if r.sessionExplicit[sid] {
 		opt.Explicit = true

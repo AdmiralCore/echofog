@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -141,6 +142,9 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 			extra = append(extra, session.WithTimers(opt.Timers))
 		}
 		if r.onlyByRelay(card, opt) {
+			if opt.relayHop {
+				return nil, ErrRelayRequired
+			}
 			est, err := r.dialViaRelay(ctx, card, local, opt, extra)
 			if err != nil && ctx.Err() == nil {
 				err = fmt.Errorf("%w: %w", ErrRelayRequired, err)
@@ -186,14 +190,20 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 }
 
 // onlyByRelay says that a new connection of this dial may only go through a relay: the route is relay-only and the
-// other end is a contact. Every new session of the node passes here. The nodes it works through are dialed as
-// before: a server, a relay to go through, an entry node, a bootstrap address, a dial under a throwaway identity.
-// Behind a proxy (where calls are relayed anyway) a dial goes out through it and shows no address, as before.
+// dial is not one of a node this one works through. Every new session passes here. What a dial is for decides it,
+// never what the card says of its owner: a contact is a contact whatever its role. Behind a proxy (where calls are
+// relayed anyway) a dial goes out through it and shows no address, as before.
 func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
 	if r.CallRoute() != route.Relay || r.egress != nil || opt.Carrier != nil || opt.CarrierFunc != nil || opt.CarrierCard != nil {
 		return false
 	}
-	return !opt.relayHop && !opt.EntryNode && !opt.ListEntry && opt.Local == nil && card.Role() != objects.RoleServer
+	if r.cfg.ChatContacts != nil && slices.Contains(r.cfg.ChatContacts(), card.NodeID) {
+		return true
+	}
+	// a relay to go through, an entry node, a dial under a throwaway identity (an exit), a server dialed on the
+	// node's own account
+	return !opt.relayHop && !opt.EntryNode && !opt.ListEntry && opt.Local == nil &&
+		!(opt.Infra && card.Role() == objects.RoleServer)
 }
 
 // dialIdentity returns the local identity of the handshake: the main one, or the one supplied by

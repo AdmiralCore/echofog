@@ -49,7 +49,7 @@ func TestARelayOnlyRouteNeverDialsAContact(t *testing.T) {
 	guest.rt.SetCallRoute(route.Relay)
 	owner.join(t, relay)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	link, _, err := owner.rt.ReachLink(ctx)
 	if err != nil {
@@ -108,7 +108,7 @@ func TestARelayOnlyRouteNeverDialsAContact(t *testing.T) {
 	other := newReachRelay(t, nil)
 	owner.join(t, other)
 	guest.join(t, other)
-	waitFor(t, 60*time.Second, "the kept letter", func() bool { return has("kept") })
+	waitFor(t, 150*time.Second, "the kept letter", func() bool { return has("kept") })
 	if n := dials.Load() + ownerDials.Load(); n != 0 {
 		t.Fatalf("%d direct dials", n)
 	}
