@@ -10,6 +10,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -191,6 +192,14 @@ func (r *Runtime) registerChat() {
 		Store:  r.cfg.Store.Store(ChatNamespace),
 		Now:    r.clock.Now,
 		Events: r.cfg.ChatEvents,
+		OwnDevices: func() (out [][32]byte) {
+			for _, d := range r.AccountDevices() {
+				if k, err := keys.Parse(d.Key); err == nil && !d.This {
+					out = append(out, k.ID())
+				}
+			}
+			return out
+		},
 	}
 	if r.cfg.ChatMail != nil {
 		cfg.Mail = r.cfg.ChatMail
@@ -407,10 +416,12 @@ func (r *Runtime) namedRelay(node [32]byte, hs, offered []byte) ([32]byte, []byt
 	c := cardOfListed(r.cardBook.LatestCards(0), named)
 	if c == nil {
 		if len(offered) == 0 || len(offered) > convlog.MaxAnchorCard {
+			r.wantAnchorDHT(node, hs) // no card in the record either: the DHT is asked, the letter waits
 			return [32]byte{}, nil, false
 		}
-		got, err := objects.VerifyCard(offered, r.clock.Now()) // the signature and the term
-		if err != nil || !anchorCard(got) || cardOfListed([]*objects.Card{got}, named) == nil || !r.keepMailboxCard(got) {
+		got := r.takeAnchorCard(offered, named)
+		if got == nil {
+			r.wantAnchorDHT(node, hs)
 			return [32]byte{}, nil, false
 		}
 		c = got

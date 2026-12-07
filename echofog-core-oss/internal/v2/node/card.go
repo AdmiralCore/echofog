@@ -55,12 +55,15 @@ var (
 
 // cardState is what the account card of a node needs between calls.
 type cardState struct {
-	mu      sync.Mutex
-	wanted  map[[32]byte]bool    // anchors of others being asked for
-	vain    time.Time            // when the queue of a link was last waited for in vain
-	onLink  func([32]byte, bool) // told of letters by links
-	fetched map[[32]byte]string  // the link queue of a letter fetched, by its hash
-	order   [][32]byte           // the hashes of fetched, the oldest first
+	mu     sync.Mutex
+	wanted map[[32]byte]bool // anchors of others being asked for
+	// dhtAsked and dhtBusy: the anchors whose card the DHT was asked for, and when; those being asked now (anchorcard.go)
+	dhtAsked map[[32]byte]time.Time
+	dhtBusy  map[[32]byte]bool
+	vain     time.Time            // when the queue of a link was last waited for in vain
+	onLink   func([32]byte, bool) // told of letters by links
+	fetched  map[[32]byte]string  // the link queue of a letter fetched, by its hash
+	order    [][32]byte           // the hashes of fetched, the oldest first
 }
 
 // keptAnchors is the signed anchors of this account as the store keeps them.

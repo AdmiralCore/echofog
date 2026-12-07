@@ -16,6 +16,15 @@ const maxMute = 365 * 24 * time.Hour
 
 // ChatMuteUntil silences a chat's channel until the unix time until (0 or a past time clears it).
 func (a *App) ChatMuteUntil(ref ChatRef, until int64) error {
+	if err := a.muteUntil(ref, until); err != nil {
+		return err
+	}
+	a.sayChat("mute", ref, syncMsg{Until: until})
+	return nil
+}
+
+// muteUntil is ChatMuteUntil on this device only.
+func (a *App) muteUntil(ref ChatRef, until int64) error {
 	p, err := a.prefs()
 	if err != nil {
 		return err

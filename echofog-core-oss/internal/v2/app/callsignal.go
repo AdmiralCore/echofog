@@ -20,12 +20,13 @@ import (
 type CallState string
 
 const (
-	CallIncoming   CallState = "incoming"   // somebody calls: ring
-	CallMissed     CallState = "missed"     // a call that did not or does not ring any more
-	CallRinging    CallState = "ringing"    // the called side rings
-	CallAccepted   CallState = "accepted"   // it answered
-	CallDeclined   CallState = "declined"   // it refused
-	CallUnanswered CallState = "unanswered" // it did not answer in callTries
+	CallIncoming   CallState = "incoming"           // somebody calls: ring
+	CallMissed     CallState = "missed"             // a call that did not or does not ring any more
+	CallRinging    CallState = "ringing"            // the called side rings
+	CallAccepted   CallState = "accepted"           // it answered
+	CallDeclined   CallState = "declined"           // it refused
+	CallUnanswered CallState = "unanswered"         // it did not answer in callTries
+	CallElsewhere  CallState = "answered-elsewhere" // another device of the account answered or refused it: stop ringing
 )
 
 // CallEvent is one change of a call.
@@ -86,6 +87,8 @@ type RingConfig struct {
 	// Chain, when set, builds the way to the account while the invitations go (a relayed path
 	// through its anchor).
 	Chain func(ctx context.Context, to [32]byte)
+	// Answered, when set, is told that a ringing call was answered or refused on this device.
+	Answered func(callID string)
 }
 
 type ringCall struct {
@@ -116,8 +119,10 @@ type Ring struct {
 	strangers uint64
 	subs      map[int]func(CallEvent)
 	next      int
-	wg        sync.WaitGroup
-	done      bool
+	// gone are calls another device answered before they got here, with when it was said
+	gone map[string]time.Time
+	wg   sync.WaitGroup
+	done bool
 }
 
 // NewRing returns a Ring.
@@ -279,7 +284,7 @@ func (r *Ring) invite(ctx context.Context, id string, c *ringCall) {
 func (r *Ring) finish(id string, c *ringCall, state CallState) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if c.state == CallAccepted || c.state == CallDeclined || c.state == CallUnanswered || c.state == CallMissed {
+	if c.state == CallAccepted || c.state == CallDeclined || c.state == CallUnanswered || c.state == CallMissed || c.state == CallElsewhere {
 		return false
 	}
 	if state == "" {
@@ -337,7 +342,44 @@ func (r *Ring) answer(id string, state CallState, kind chatpb.CallKind) (string,
 	}
 	c.state = state
 	r.mu.Unlock()
+	if r.cfg.Answered != nil {
+		r.cfg.Answered(id)
+	}
 	return c.coordinator, r.send(c.peer, id, kind)
+}
+
+// How long a call answered elsewhere is remembered before it got here, and how many.
+const (
+	goneFor = 2 * time.Minute
+	maxGone = 64
+)
+
+// Elsewhere is told that another device of this account answered or refused the call: it stops ringing here, and one
+// that is still on its way does not start.
+func (r *Ring) Elsewhere(id string) {
+	r.mu.Lock()
+	c := r.calls[id]
+	if c == nil {
+		now := r.cfg.Now()
+		for k, at := range r.gone {
+			if now.Sub(at) >= goneFor || len(r.gone) >= maxGone {
+				delete(r.gone, k)
+			}
+		}
+		if r.gone == nil {
+			r.gone = map[string]time.Time{}
+		}
+		r.gone[id] = now
+		r.mu.Unlock()
+		return
+	}
+	if c.out || c.state != CallIncoming && !(c.state == CallMissed && c.stale) {
+		r.mu.Unlock()
+		return
+	}
+	c.state, c.stale = CallElsewhere, false
+	r.mu.Unlock()
+	r.emit(id, c, CallElsewhere)
 }
 
 // Handle takes a call signal of an authenticated sender. stored is when it lay down on the relay it
@@ -375,6 +417,12 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 
 	r.mu.Lock()
 	c := r.calls[id]
+	if at, answered := r.gone[id]; answered && c == nil && r.cfg.Now().Sub(at) < goneFor {
+		r.addLocked(id, &ringCall{peer: from, coordinator: coordinator, place: contactCalls, state: CallElsewhere})
+		delete(r.gone, id)
+		r.mu.Unlock()
+		return
+	}
 	switch {
 	case c == nil:
 		c = &ringCall{peer: from, coordinator: coordinator, place: contactCalls}

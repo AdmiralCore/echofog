@@ -26,6 +26,7 @@ final class CallHost implements CallGate.Phone {
     static final int REQUEST_PERMISSIONS = 2;
     private static final String TAG = "EchoFog";
     private static final String INCOMING = "\"event\":\"call:incoming\"";
+    private static final String ELSEWHERE = "\"event\":\"call:elsewhere\"";
     private static final String ACCEPTED = "{\"event\":\"call:accept\"}";
 
     private static final CallHost INSTANCE = new CallHost();
@@ -152,6 +153,8 @@ final class CallHost implements CallGate.Phone {
     void event(String json) {
         if (json.contains(INCOMING)) {
             incoming(json);
+        } else if (json.contains(ELSEWHERE)) {
+            elsewhere(json);
         }
         if (gate.inCall()) {
             main.post(() -> gate.event(json));
@@ -172,6 +175,18 @@ final class CallHost implements CallGate.Phone {
                 });
             } catch (JSONException e) {
                 Log.w(TAG, "an invitation cannot be read");
+            }
+        });
+    }
+
+    /** Another device of the account answered or refused the call: stop ringing. Queued behind its invitation. */
+    private void elsewhere(String json) {
+        core.execute(() -> {
+            try {
+                String callId = new JSONObject(json).getJSONObject("data").optString("callId");
+                main.post(() -> ringer.decline(callId));
+            } catch (JSONException e) {
+                Log.w(TAG, "an event of a call cannot be read");
             }
         });
     }

@@ -3,6 +3,7 @@ import { writable, derived, get } from 'svelte/store';
 import { callService, callState } from '../services/call.service.js';
 import { InviteToCall, GetContacts, EndGroupCall, GetCallRoster } from '@wailsjs/go/main/App';
 import { EventsOn } from '@wailsjs/runtime/runtime';
+import { answeredElsewhere } from '../callelsewhere.js';
 import { loadPeerDirectory } from './peers.store.js';
 import { followCallPeople } from './callnodes.js';
 import { tr } from '../i18n/index.js';
@@ -186,6 +187,8 @@ function stopRingtone() {
     ring = null;
 }
 
+const elsewhere = answeredElsewhere();
+
 export function initCallEvents() {
     if (eventsReady) return;
     eventsReady = true;
@@ -215,6 +218,7 @@ export function initCallEvents() {
                 const contacts = (await GetContacts()) || [];
                 alias = contacts.find((c) => c.peer_id === ev.from)?.alias || '';
             } catch (_) { /* contacts unavailable */ }
+            if (elsewhere.has(ev.callId)) return;
             incomingCall.set({
                 callId: ev.callId,
                 coordinator: ev.coordinator,
@@ -224,6 +228,14 @@ export function initCallEvents() {
             });
             startRingtone();
             ringUntilAnswered(ev.callId);
+        });
+        // another device of the account answered or refused it: stop ringing, say nothing to the caller
+        EventsOn('call:elsewhere', (ev) => {
+            if (!ev) return;
+            elsewhere.add(ev.callId);
+            if (get(incomingCall)?.callId !== ev.callId) return;
+            stopRingtone();
+            incomingCall.set(null);
         });
         // on the phone the host rings and the user answers there: the page takes the call up
         if (hostRings(globalThis.window)) {

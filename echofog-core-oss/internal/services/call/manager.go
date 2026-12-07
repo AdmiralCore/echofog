@@ -93,6 +93,8 @@ type floodKey struct {
 
 // ActiveRoomState tracks the state of the connected room.
 type ActiveRoomState struct {
+	cut map[types.PeerID]bool // out of the group by this node's log: nothing of theirs is taken
+
 	CallID        string
 	Coordinator   types.PeerID
 	IsCoordinator bool
@@ -289,6 +291,9 @@ type RoomSnapshot struct {
 
 // CallManager orchestrates Voice Backbone Trees and On-Demand Multi-Stream Video Trees.
 type CallManager struct {
+	memberGate func(roomID string, peer types.PeerID) bool // see SetMemberGate
+	memberGone func(roomID string, peer types.PeerID) bool
+
 	usage usageMeter // what the process takes, for the stream statistics
 
 	// whispering is the whisper gate (SetWhispering): the room hears silence while it is on.

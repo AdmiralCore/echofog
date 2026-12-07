@@ -62,6 +62,7 @@ type peer struct {
 	status map[[16]byte]State
 	ctrl   []*chatpb.Control
 	evMu   sync.Mutex // the event callbacks run on the goroutines of other peers
+	sibs   []*peer    // other devices of the same account (owndev_test.go)
 }
 
 func newWorld(t *testing.T) *world {
@@ -175,7 +176,11 @@ func (d *dirFake) Resolve(ctx context.Context, node [32]byte) (*dht.Resolved, er
 	if p == nil {
 		return nil, errors.New("not found")
 	}
-	return &dht.Resolved{Devices: p.dl, Prekeys: []*objects.Prekeys{p.prekeys()}}, nil
+	res := &dht.Resolved{Devices: p.dl, Prekeys: []*objects.Prekeys{p.prekeys()}}
+	for _, sb := range p.sibs {
+		res.Prekeys = append(res.Prekeys, sb.prekeys())
+	}
+	return res, nil
 }
 
 type linkFake struct {
