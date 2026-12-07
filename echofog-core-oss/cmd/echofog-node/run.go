@@ -317,6 +317,35 @@ func listenPort(addr string) string {
 	return strings.TrimPrefix(addr, ":")
 }
 
+// openIdentity logs in to the identity of the data directory, or restores or creates one on the first start.
+func openIdentity(h *api.NodeApi, echoNode *node.Node, o options, pass string) {
+	switch {
+	case echoNode.IsRegistered():
+		fmt.Println("Existing identity found, logging in")
+		if err := echoNode.Login([]byte(pass)); err != nil {
+			fatal("login failed: %v (a wrong --password, or the data directory belongs to another password)", err)
+		}
+	case o.mnemonic != "" || o.mnemonicFile != "":
+		phrase, err := readMnemonic(o.mnemonic, o.mnemonicFile)
+		if err != nil {
+			fatal("%v", err)
+		}
+		fmt.Println("Restoring the identity from the recovery phrase")
+		if err := echoNode.Recover(phrase, nil, []byte(pass)); err != nil {
+			fatal("cannot restore the identity: %v", err)
+		}
+	case o.noCreate:
+		fatal("no identity in %s: create one with \"echofog-node init\" or restore it with \"echofog-node restore\"", o.keys.dataDir)
+	default:
+		fmt.Println("No identity yet, creating a new one")
+		phrase, err := echoNode.Register([]byte(pass), nil)
+		if err != nil {
+			fatal("cannot create the identity: %v", err)
+		}
+		printPhrase(phrase)
+	}
+}
+
 func runCmd(args []string) int {
 	o := parseRunFlags(args)
 	fmt.Println("EchoFog node", version)
@@ -351,38 +380,14 @@ func runCmd(args []string) int {
 	defer cancel()
 	echoNode := node.NewNode(ctx, o.config(), "echofog-node")
 
-	switch {
-	case echoNode.IsRegistered():
-		fmt.Println("Existing identity found, logging in")
-		if err := echoNode.Login([]byte(pass)); err != nil {
-			fatal("login failed: %v (a wrong --password, or the data directory belongs to another password)", err)
-		}
-	case o.mnemonic != "" || o.mnemonicFile != "":
-		phrase, err := readMnemonic(o.mnemonic, o.mnemonicFile)
-		if err != nil {
-			fatal("%v", err)
-		}
-		fmt.Println("Restoring the identity from the recovery phrase")
-		if err := echoNode.Recover(phrase, nil, []byte(pass)); err != nil {
-			fatal("cannot restore the identity: %v", err)
-		}
-	case o.noCreate:
-		fatal("no identity in %s: create one with \"echofog-node init\" or restore it with \"echofog-node restore\"", o.keys.dataDir)
-	default:
-		fmt.Println("No identity yet, creating a new one")
-		phrase, err := echoNode.Register([]byte(pass), nil)
-		if err != nil {
-			fatal("cannot create the identity: %v", err)
-		}
-		printPhrase(phrase)
-	}
+	h := api.NewNodeApi(echoNode)
+	openIdentity(h, echoNode, o, pass)
 
 	if err := echoNode.Start(); err != nil {
 		fatal("cannot start the node: %v", err)
 	}
 	started := time.Now()
 
-	h := api.NewNodeApi(echoNode)
 	if free := splitCSV(o.exitFree); len(free) > 0 {
 		if err := h.SetExitFreePeers(free); err != nil {
 			fatal("--exit-free-peers: %v", err)
