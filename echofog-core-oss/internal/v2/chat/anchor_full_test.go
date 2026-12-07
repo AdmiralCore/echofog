@@ -1,0 +1,83 @@
+package chat
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+)
+
+// A mailbox with no room is no loss: the letter goes to another one, and when none takes it the sender
+// is told so and keeps it.
+
+func TestAFullAnchorSendsTheLetterToTheNextOne(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1] = ErrQueueFull })
+	id := w.send(a, b, "next door")
+	w.later(a, 0)
+	if status(a, id) != StateMailbox || len(m.at(2)) != 1 {
+		t.Fatalf("%v, %d on the second", status(a, id), len(m.at(2)))
+	}
+}
+
+func TestWithEveryAnchorFullTheLetterIsToldAsNotDeliveredAndGoesLaterOnce(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1], m.refuse[2] = ErrQueueFull, ErrQueueFull })
+	id := w.send(a, b, "no room")
+	w.later(a, 0)
+	told := func(when string) {
+		t.Helper()
+		if st, why, _ := a.svc.Detail(id); st != StateStale || why != "the mailbox of the recipient is full" {
+			t.Fatalf("%s: %v %q", when, st, why)
+		}
+		if got := a.status[id]; got != StateStale {
+			t.Fatalf("%s: the window was told %v", when, got)
+		}
+	}
+	told("at once")
+	w.later(a, 2*time.Minute)
+	told("on the next try")
+	a.restart0(w, m)
+	if st, _, _ := a.svc.Detail(id); st != StateStale {
+		t.Fatalf("after a restart: %v", st)
+	}
+	if m.reached != 0 || len(m.at(9)) != 0 {
+		t.Fatal("a full mailbox was taken for a lost address")
+	}
+	m.set(func() { delete(m.refuse, 1) })
+	w.later(a, 10*time.Minute)
+	if status(a, id) != StateMailbox || len(m.at(1)) != 1 || a.status[id] != StateMailbox {
+		t.Fatalf("with room again: %v, told %v, %d deposits", status(a, id), a.status[id], len(m.at(1)))
+	}
+	if b.svc.Receive(context.Background(), m.at(1)[0]) != chatpb.StatusOK {
+		t.Fatal("the letter does not open")
+	}
+	if got := b.texts(); len(got) != 1 {
+		t.Fatalf("b got %v", got)
+	}
+}
+
+// One full and one silent anchor do not make the mailbox full: it is not known.
+func TestOneFullAnchorBesideASilentOneIsNotToldAsFull(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1], m.refuse[2] = ErrQueueFull, ErrNotConnected })
+	id := w.send(a, b, "unknown")
+	w.later(a, 0)
+	if st := status(a, id); st != StateWaiting {
+		t.Fatalf("%v", st)
+	}
+}
+
+// A letter that already lies in a mailbox is not undelivered because the daily repeat finds it full.
+func TestALetterInAMailboxStaysSoWhenTheRepeatFindsItFull(t *testing.T) {
+	w, a, b, m := away(t)
+	id := w.send(a, b, "lies there")
+	w.later(a, 0)
+	m.set(func() { m.refuse[1], m.refuse[2] = ErrQueueFull, ErrQueueFull })
+	w.later(a, 25*time.Hour)
+	w.later(a, time.Minute)
+	if st := status(a, id); st != StateMailbox {
+		t.Fatalf("%v", st)
+	}
+}
