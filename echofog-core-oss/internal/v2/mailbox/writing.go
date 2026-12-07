@@ -21,7 +21,7 @@ func (s *Server) dropUnkept(q []byte, w *writtenItem) {
 		return
 	}
 	key := itemKey(q, w.id)
-	_ = s.cfg.Store.Delete(key)
+	s.drop("an uncounted blob stays", key)
 	delete(s.writing, string(key))
 }
 
