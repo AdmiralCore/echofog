@@ -8,6 +8,12 @@ import (
 	"github.com/echofog/echofog-core/pkg/logging"
 )
 
+// The first lines of the two forms of a report.
+const (
+	PublicReportTitle = "EchoFog connection report — for publication: no addresses, IDs, keys, names or links\n"
+	FullReportTitle   = "EchoFog connection report — full, NOT for publication\n"
+)
+
 // reportProblems is how many of the latest warnings and errors a report carries.
 const reportProblems = 15
 
@@ -31,8 +37,8 @@ func NewConnectionReport(a interface{ Report() string }, version string) Connect
 		}
 	}
 	return ConnectionReport{
-		Text:    "EchoFog connection report — for publication: no addresses, IDs, keys, names or links\n" + PublicReport(body, names),
-		Full:    "EchoFog connection report — full, NOT for publication\n" + body,
+		Text:    PublicReportTitle + PublicReport(body, names),
+		Full:    FullReportTitle + body,
 		Version: version,
 	}
 }

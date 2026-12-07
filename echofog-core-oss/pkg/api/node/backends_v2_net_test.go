@@ -3,12 +3,14 @@ package node
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/links"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/stretchr/testify/require"
 )
@@ -185,6 +187,8 @@ func TestV2NetworkStatusHasNoAddresses(t *testing.T) {
 	require.Equal(t, "censored", g.Mode)
 	rep, err := api.ConnectionReport("0.3.0")
 	require.NoError(t, err)
-	require.Equal(t, "EchoFog connection report — stub", rep.Text)
+	// the title of the report of the app is replaced by that of the form
+	require.True(t, strings.HasPrefix(rep.Text, v2api.PublicReportTitle), rep.Text)
+	require.True(t, strings.HasPrefix(rep.Full, v2api.FullReportTitle), rep.Full)
 	require.Equal(t, "0.3.0", rep.Version)
 }
