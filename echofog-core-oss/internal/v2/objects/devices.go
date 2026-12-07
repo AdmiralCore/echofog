@@ -90,8 +90,15 @@ func verifyDeviceListAt(b []byte, now *time.Time) (*DeviceList, error) {
 			dl.usable = append(dl.usable, k)
 		}
 	}
+	if err := verifySigned(dl); err != nil {
+		return nil, err
+	}
 	return dl, nil
 }
+
+// VerifyKeptDeviceList verifies the signatures of a list and not its time: the list a reader accepted still says which
+// devices the account had when its term has run out.
+func VerifyKeptDeviceList(b []byte) (*DeviceList, error) { return verifyDeviceListAt(b, nil) }
 
 // Devices returns the processed device entries (at most 16) that are not removed.
 func (dl *DeviceList) Devices() []*pb.Device {
