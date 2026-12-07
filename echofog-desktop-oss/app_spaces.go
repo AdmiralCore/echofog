@@ -2,6 +2,7 @@ package main
 
 import (
 	api "github.com/echofog/echofog-core/pkg/api/node"
+	"github.com/echofog/echofog-core/pkg/dto"
 )
 
 // A group is a space: its main chat, text channels (a ChatRef with Channel set) and voice rooms
@@ -87,6 +88,24 @@ func (a *App) SetContactProfile(peerID, alias, avatarBase64 string) error {
 		return errNodeNotStarted
 	}
 	return n.SetContactProfile(peerID, alias, avatarBase64)
+}
+
+// ContactSafety is the safety code of me and a contact, and whether it was marked as compared.
+func (a *App) ContactSafety(peerID string) (dto.SafetyDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return dto.SafetyDTO{}, errNodeNotStarted
+	}
+	return n.ContactSafety(peerID)
+}
+
+// SetContactVerified marks (or unmarks) a contact's safety code as compared, on this device only.
+func (a *App) SetContactVerified(peerID string, verified bool) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetContactVerified(peerID, verified)
 }
 
 // LeaveRoomCall says we left a voice room whose call others stay in.

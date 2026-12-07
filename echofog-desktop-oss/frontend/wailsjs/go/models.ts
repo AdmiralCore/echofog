@@ -313,6 +313,20 @@ export namespace dto {
 	        this.last_seen = source["last_seen"];
 	    }
 	}
+	export class SafetyDTO {
+	    code: string;
+	    verified: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SafetyDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.verified = source["verified"];
+	    }
+	}
 	export class DraftDTO {
 	    key: string;
 	    text: string;

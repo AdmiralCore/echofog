@@ -238,6 +238,10 @@ export function ConnectionReport() {
   return window['go']['main']['App']['ConnectionReport']();
 }
 
+export function ContactSafety(arg1) {
+  return window['go']['main']['App']['ContactSafety'](arg1);
+}
+
 export function CreateGroup(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreateGroup'](arg1, arg2, arg3);
 }
@@ -948,6 +952,10 @@ export function SetCallBackdrop(arg1) {
 
 export function SetContactProfile(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetContactProfile'](arg1, arg2, arg3);
+}
+
+export function SetContactVerified(arg1, arg2) {
+  return window['go']['main']['App']['SetContactVerified'](arg1, arg2);
 }
 
 export function SetCountry(arg1) {
