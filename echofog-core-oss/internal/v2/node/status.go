@@ -11,12 +11,14 @@ import (
 
 // SessionStatus is the diagnostic view of one live session (T0.3 `efv2 status`).
 type SessionStatus struct {
-	Node        NodeID
-	Device      DeviceID
-	SID         [16]byte
-	Suite       uint16
-	Path        mux.PathKind
-	Remote      netip.AddrPort
+	Node   NodeID
+	Device DeviceID
+	SID    [16]byte
+	Suite  uint16
+	Path   mux.PathKind
+	Remote netip.AddrPort
+	// Via is over what the session sends now: ViaLAN, ViaDirect or ViaRelay. Path and Remote are of the start.
+	Via         string
 	LocalDevice DeviceID
 	// Paths are every path of the session; ActivePath is the one this side sends on and
 	// Standby is the number of other paths kept alive (wire.md §8.3).
@@ -145,6 +147,7 @@ func (r *Runtime) Status() Status {
 				ss.GoingAway = est.Session.GoingAway()
 				ss.Stats = est.Session.Stats()
 			}
+			ss.Via = r.viaNow(ss.Device, est)
 			st.Sessions = append(st.Sessions, ss)
 		}
 		sort.Slice(st.Sessions, func(i, j int) bool {
