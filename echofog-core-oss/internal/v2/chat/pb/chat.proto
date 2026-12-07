@@ -69,6 +69,7 @@ message MemberLetter {
   bytes device = 2;  // akey of the sending device key, listed there
   bytes content = 3; // not parsed before the signature and the membership are checked
   bytes sig = 4;     // by the device key
+  bytes pad = 15;    // fills the letter to its length class, not under sig
 }
 
 // Inner is what the box holds.
@@ -83,6 +84,7 @@ message Inner {
   bytes ratchet = 5;    // a SecureMessage
   bytes device = 6;  // akey of the sending device key
   Intro intro = 7;   // who the sender is and where to answer; in the first message of a conversation
+  bytes pad = 15;    // fills the Inner to its length class
 }
 
 // QueueRole says what a mailbox queue is for (services.md 5).

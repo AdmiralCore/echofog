@@ -238,8 +238,7 @@ func TestRestartRedrawsSilenceInterval(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
-	k := c.sets[0]
-	c.adopted = &k
+	c.adopted = &packet.DataKeys{}
 	c.lastAuth = clock.Now()
 	c.lastSend = clock.Now().Add(time.Millisecond)
 	c.mu.Unlock()
@@ -273,12 +272,12 @@ func TestNewInitOnEstablishedTupleStartsNewFlow(t *testing.T) {
 	defer conn.Close()
 	src := conn.LocalAddr().(*net.UDPAddr).AddrPort()
 	now := uint32(time.Now().Unix())
-	first, keys := craftInit(t, pub, now, 1300)
+	first, _ := craftInit(t, pub, now, 1300)
 	if _, err := conn.Write(first); err != nil {
 		t.Fatal(err)
 	}
 	f1 := waitFlow(t, l, src)
-	if _, err := conn.Write(mustSeal(t, keys, 0, 40)); err != nil {
+	if _, err := conn.Write(mustSeal(t, f1.data, 0, 40)); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(2 * time.Second)
@@ -294,8 +293,14 @@ func TestNewInitOnEstablishedTupleStartsNewFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A-2: the new flow takes over on its first authentic data packet, not on the Init.
-	time.Sleep(100 * time.Millisecond)
-	if _, err := conn.Write(mustSeal(t, nextKeys, 0, 40)); err != nil {
+	var succ *flow
+	waitFor(t, "successor made", func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		succ = f1.successor
+		return succ != nil
+	})
+	if _, err := conn.Write(mustSeal(t, succ.data, 0, 40)); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(2 * time.Second)
@@ -316,7 +321,7 @@ func TestNewInitOnEstablishedTupleStartsNewFlow(t *testing.T) {
 		t.Fatal("the new flow reused the old virtual address")
 	}
 	f2.mu.Lock()
-	sel := f2.keys[0].Sel
+	sel := f2.keys.Sel
 	f2.mu.Unlock()
 	if !bytes.Equal(sel[:], nextKeys.Sel[:]) {
 		t.Fatal("the responder did not adopt the new Init keys for the new flow")
@@ -338,14 +343,17 @@ func TestLateSiblingInitKeepsFlow(t *testing.T) {
 	defer conn.Close()
 	src := conn.LocalAddr().(*net.UDPAddr).AddrPort()
 	now := uint32(time.Now().Unix())
-	first, keys := craftInit(t, pub, now, 1300)
+	first, _ := craftInit(t, pub, now, 1300)
 	_, _ = conn.Write(first)
 	f := waitFlow(t, l, src)
-	_, _ = conn.Write(mustSeal(t, keys, 0, 40))
+	_, _ = conn.Write(mustSeal(t, f.data, 0, 40))
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) && !f.isEstablished() {
 		time.Sleep(10 * time.Millisecond)
 	}
+	f.mu.Lock()
+	before := f.inBytes
+	f.mu.Unlock()
 	sibling, _ := craftInit(t, pub, now, 1300)
 	_, _ = conn.Write(sibling)
 	time.Sleep(150 * time.Millisecond)
@@ -356,10 +364,10 @@ func TestLateSiblingInitKeepsFlow(t *testing.T) {
 		t.Fatal("a late sibling Init reset an established flow")
 	}
 	f.mu.Lock()
-	n := len(f.keys)
+	after := f.inBytes
 	f.mu.Unlock()
-	if n < 2 {
-		t.Fatalf("sibling keys were not kept (%d sets)", n)
+	if after != before+int64(len(sibling)) {
+		t.Fatalf("the sibling Init was not taken by the flow: %d bytes, then %d", before, after)
 	}
 }
 
@@ -386,7 +394,7 @@ func TestWriteDoesNotBlockHandleWhileDialing(t *testing.T) {
 	})
 	c.mu.Lock()
 	c.conn = pc
-	key := packet.Keys{}
+	key := packet.DataKeys{}
 	c.adopted = &key
 	c.sentPrelude = true
 	c.restartAfter = time.Second

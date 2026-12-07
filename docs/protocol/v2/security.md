@@ -82,6 +82,9 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) �
    UDP FET is a monitoring trigger. Flow timing, sizes beyond the profile, connection counts and
    data-centre destinations remain visible; a censor that blocks all unknown UDP is not defeated by
    masking, and the volume freeze of TCP flows is a separate residual risk (§4.22).
+   A replayed Init cannot repeat a data key (the responder nonce of `wire` §2.3); what remains of a replay
+   is a node that answers it, which takes a replay cache lost in a crash and an initiator clock ahead of
+   the responder's.
 5. **noise3 has no L0 forward secrecy** (Decision D11): a stolen `mask_sk` exposes recorded flows' inner
    QUIC packets (still TLS-protected) and makes them recognisable after the fact.
 6. **Signatures are classical.** Ed25519 identities are forgeable by a future real-time quantum

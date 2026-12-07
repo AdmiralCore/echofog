@@ -101,15 +101,18 @@ type Self struct {
 
 // ServiceConfig configures a Service.
 type ServiceConfig struct {
-	Self   Self
-	Crypto Crypto
-	Dir    Directory
-	Link   Link
-	Mail   Mail
-	Store  store.KV
-	Now    func() time.Time
-	Events Events
-	Log    *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
+	// ReceiptDelay draws how long a delivery receipt waits for others to the same account (services.md
+	// 4.4); nil: 1-3 s at random. A zero delay sends it at once.
+	ReceiptDelay func() time.Duration
+	Self         Self
+	Crypto       Crypto
+	Dir          Directory
+	Link         Link
+	Mail         Mail
+	Store        store.KV
+	Now          func() time.Time
+	Events       Events
+	Log          *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
 	// Intro is this account's own introduction, carried by the letter that starts a session; nil or
 	// a nil result: none.
 	Intro func() *chatpb.Intro
@@ -178,6 +181,7 @@ type Stats struct {
 	PerPeer map[[32]byte]int
 	Bytes   int
 	Seen    int
+	Held    int // delivery receipts that still wait before they enter the outbox (receipts.go)
 }
 
 // Service is the delivery side of chat/2: outbox, receiving, deduplication and recovery.
@@ -214,6 +218,7 @@ type Service struct {
 	woke   map[[32]byte]time.Time // when a new address of an account last woke its letters
 	ways   uint64                 // how many times a way to an account came (RetryNow); an attempt that began before one is stale
 	items  map[[16]byte]*item
+	held   map[[32]byte]*heldReceipt  // delivery receipts waiting to go together (receipts.go)
 	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
 	// incoming holds the letters being taken in now; closed when the copy at work is done

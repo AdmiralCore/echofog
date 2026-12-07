@@ -411,14 +411,6 @@ func (s *Service) taken(l *letter) {
 	_ = s.cfg.Store.Delete(pendingKey(l.hash))
 }
 
-// receipt tells the sender its letter arrived: the only confirmation for one that went through a
-// mailbox.
-func (s *Service) receipt(node [32]byte, id [16]byte) {
-	s.dlConfirm(node, id)
-	m := &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{id[:]}}}}}
-	_, _ = s.enqueue(node, m, false)
-}
-
 // receiptAgain answers a copy of a letter that was taken: the sender sends it again because the
 // first receipt did not reach it.
 func (s *Service) receiptAgain(h [32]byte, id [16]byte) {

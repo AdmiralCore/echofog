@@ -94,6 +94,19 @@ func (s *Session) newStream(p *path, raw RawStream, local, control bool) *Stream
 	return st
 }
 
+// The services whose streams carry letters (service.Chat, service.Mailbox): their sealed records are padded.
+const serviceChat, serviceMailbox = 3, 4
+
+// markLetters tells the pipe under the stream that it carries letters, if its service does.
+func (st *Stream) markLetters() {
+	if st.open.Service != serviceChat && st.open.Service != serviceMailbox {
+		return
+	}
+	if l, ok := st.w.(interface{ carriesLetters() }); ok {
+		l.carriesLetters()
+	}
+}
+
 // Detached is the byte pipe of a stream after Detach.
 type Detached struct{ st *Stream }
 

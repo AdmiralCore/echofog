@@ -2,6 +2,8 @@ package chatpb
 
 import (
 	"crypto/sha256"
+	"errors"
+	"slices"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -51,7 +53,13 @@ func SignMemberLetter(device *keys.Signer, devices []byte, to, eph [32]byte, kem
 		return nil, invalid("the device list does not name the signing device")
 	}
 	sig := device.Sign(letterSigned(dl.Account, device.Public(), to, eph, kem, content))
-	return objects.Marshal(&MemberLetter{Devices: devices, Device: device.Public(), Content: content, Sig: sig})
+	letter := &MemberLetter{Devices: devices, Device: device.Public(), Content: content, Sig: sig}
+	steps := InnerClasses[slices.Index(InnerClasses, MemberLetterFloor):]
+	out, err := padTo(letter, func(p []byte) { letter.Pad = p }, steps)
+	if errors.Is(err, ErrTooLarge) {
+		return objects.Marshal(letter)
+	}
+	return out, err
 }
 
 // OpenMemberLetter checks a letter taken from the box that was sealed to the node to with eph and

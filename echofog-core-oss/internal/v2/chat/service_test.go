@@ -21,6 +21,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/secret"
 	"github.com/echofog/echofog-core/internal/v2/store"
+	"google.golang.org/protobuf/encoding/protowire"
 )
 
 // ---- a small world: users, a directory, direct links and a mailbox --------------------------
@@ -129,8 +130,9 @@ func (p *peer) open() {
 	sc := ServiceConfig{
 		Self: p.self, Crypto: cr, Dir: (*dirFake)(p.w), Link: &linkFake{w: p.w, from: p}, Mail: &mailFake{w: p.w},
 		Store: st.Store("v2/chat/outbox"), Now: p.w.clock.Now, NoJitter: true,
-		Renews:    func(n [32]byte) bool { return p.w.renews == nil || p.w.renews(n) },
-		IsContact: func([32]byte) bool { return true },
+		Renews:       func(n [32]byte) bool { return p.w.renews == nil || p.w.renews(n) },
+		IsContact:    func([32]byte) bool { return true },
+		ReceiptDelay: func() time.Duration { return 0 },
 		Events: Events{
 			Message: func(in Incoming) error {
 				p.evMu.Lock()
@@ -567,8 +569,8 @@ func mustEnc(t *testing.T, from, to *peer, s string) []byte {
 
 func randID() []byte { b := make([]byte, 16); _, _ = rand.Read(b); return b }
 
-// Every envelope is its bucket plus fixed overheads: two messages in different buckets differ by
-// exactly the bucket difference, and two in one bucket have the same size (services.md 4.3). At most
+// Every envelope is the class of its Inner plus fixed overheads: messages of different classes differ by
+// exactly the class difference, and two in one class have the same size (services.md 4.2.3). At most
 // four devices per test: memguard locks pages and a Windows process has little quota.
 func TestEnvelopeSizesAreBucketPlusOverhead(t *testing.T) {
 	w := newWorld(t)
@@ -588,13 +590,15 @@ func TestEnvelopeSizesAreBucketPlusOverhead(t *testing.T) {
 	if r10 != r100 {
 		t.Fatalf("two messages of one bucket differ: %d and %d", r10, r100)
 	}
-	if r600-r10 != 1024-256 || r3000-r10 != 4096-256 {
-		t.Fatalf("ratchet sizes %d %d %d: bucket differences not kept", r10, r600, r3000)
+	classes := chatpb.InnerClasses
+	if r600-r10 != classes[1]-classes[0] || r3000-r10 != classes[2]-classes[0] {
+		t.Fatalf("ratchet sizes %d %d %d: class differences not kept", r10, r600, r3000)
 	}
 	// init messages to fresh recipients
 	i3000 := one(c, 3000)
-	if i3000-i10 != 4096-256 {
-		t.Fatalf("init sizes %d and %d: bucket difference not kept", i10, i3000)
+	// the box is the Inner with its AEAD tag; above 16383 bytes its length takes one byte more
+	if i3000-i10 != protowire.SizeBytes(classes[3]+16)-protowire.SizeBytes(classes[2]+16) {
+		t.Fatalf("init sizes %d and %d: class difference not kept", i10, i3000)
 	}
 	if i10 <= r10 {
 		t.Fatalf("an init (%d) is not larger than a ratchet message (%d)", i10, r10)
