@@ -14,6 +14,7 @@
   let busy = false;
   let error = '';
   let outcome = null; // { key, retryAt }
+  let done = ''; // the name just registered
 
   onMount(refreshNames);
 
@@ -21,11 +22,13 @@
   $: check = checkName(input);
   $: form = n.available && (renaming || (!n.name && !n.pending));
   $: date = $lang && ((s) => (s ? new Date(s * 1000).toLocaleDateString(intlLocale()) : ''));
+  $: time = $lang && ((s) => (s ? new Date(s * 1000).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' }) : $t('names.search.later')));
 
   async function act(call) {
     busy = true;
     error = '';
     outcome = null;
+    done = '';
     try {
       const answer = await call();
       const o = claimOutcome(answer);
@@ -42,7 +45,9 @@
 
   async function register() {
     if (!canRegister(input, findable)) return;
-    if (await act(() => App.NamesClaim(check.name, findable))) {
+    const name = check.name;
+    if (await act(() => App.NamesClaim(name, findable))) {
+      if (!outcome) done = name;
       input = '';
       renaming = false;
     }
@@ -60,7 +65,7 @@
   }
 
   async function release() {
-    if (!(await ask({ title: $t('names.release'), message: $t('names.releaseAsk', { name: n.name }), confirm: $t('names.release'), danger: true }))) return;
+    if (!(await ask({ title: $t('names.release'), message: $t('names.releaseAsk', { name: n.name }), confirm: $t('names.releaseYes'), danger: true }))) return;
     await act(() => App.NamesRelease());
   }
 </script>
@@ -79,6 +84,7 @@
       <p><b>{$t('names.mine', { name: n.name })}</b></p>
       {#if n.renewed}<p class="small faint">{$t('names.renewed', { date: date(n.renewed) })}</p>{/if}
       <label class="row"><input type="checkbox" checked={n.findable} disabled={busy} on:change={flip} /> <span>{$t('names.findable')}</span></label>
+      <p class="small faint">{$t('names.findableHint')}</p>
       <p class="small faint">{$t('names.told')}</p>
       {#if n.renameFrom * 1000 > Date.now()}<p class="small faint">{$t('names.renameFrom', { date: date(n.renameFrom) })}</p>{/if}
       <div class="row">
@@ -88,8 +94,8 @@
     {/if}
 
     {#if n.pending}
-      <p class="small">{$t('names.pending', { name: n.pending.name })}</p>
-      <p class="small muted">{$t(claimOutcome(n.pending).key || 'names.err.unavailable', { date: date(n.pending.retryAt) })}</p>
+      <p class="small">@{n.pending.name}: {$t('names.pending')}</p>
+      <p class="small muted">{$t(claimOutcome(n.pending).key || 'names.err.unavailable', { date: date(n.pending.retryAt), time: time(n.pending.retryAt) })}</p>
     {/if}
 
     {#if form}
@@ -97,8 +103,8 @@
         <div class="row"><span class="faint">@</span><input class="grow" bind:value={input} placeholder={$t('names.input')} maxlength="33" autocomplete="off" spellcheck="false" aria-label={$t('names.input')} /></div>
         <p class="small" class:faint={!input || !check.error} class:error={input && check.error}>{input && check.error ? $t('names.check.' + check.error) : $t('names.rules')}</p>
         <fieldset class="stack tight">
-          <legend class="small">{$t('names.choose')}</legend>
-          <label class="row"><input type="radio" bind:group={findable} value={true} /> <span>{$t('names.findable')}</span></label>
+          <legend class="small">{$t('names.findable')}</legend>
+          <label class="row"><input type="radio" bind:group={findable} value={true} /> <span>{$t('names.choiceYes')}</span></label>
           <label class="row"><input type="radio" bind:group={findable} value={false} /> <span>{$t('names.hidden')}</span></label>
         </fieldset>
         <p class="small faint">{$t('names.told')}</p>
@@ -110,7 +116,8 @@
     {/if}
 
     {#if busy}<div class="stack tight" role="status"><progress></progress><p class="small muted">{$t('names.working')}</p></div>{/if}
-    {#if outcome && !n.pending}<p class="small" class:error={!outcome.waits} role="status">{$t(outcome.key, { date: date(outcome.retryAt) })}</p>{/if}
+    {#if outcome && !n.pending}<p class="small" class:error={!outcome.waits} role="status">{$t(outcome.key, { date: date(outcome.retryAt), time: time(outcome.retryAt) })}</p>{/if}
+    {#if done && !outcome}<p class="small" role="status">{$t('names.done', { name: done })}</p>{/if}
     {#if error}<p class="small error">{error}</p>{/if}
 
     <label class="row"><input type="checkbox" checked={n.weekly} disabled={busy} on:change={async (e) => { await App.NamesSetWeekly(e.currentTarget.checked); await refreshNames(); }} /> <span>{$t('names.card.weekly')}</span></label>
@@ -120,5 +127,6 @@
 
 <style>
   fieldset { border: 0; padding: 0; margin: 0; }
+  input[type='radio'] { width: auto; flex: none; margin: 0; }
   progress { width: 100%; }
 </style>

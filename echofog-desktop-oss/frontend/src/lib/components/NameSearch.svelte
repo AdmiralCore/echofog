@@ -5,7 +5,7 @@
   import { t, intlLocale } from '../i18n/index.js';
   import { ask } from '../stores/dialog.js';
   import { names, refreshNames } from '../stores/names.js';
-  import { searchQuery, retryLater, MAX_FOUND } from '../names.js';
+  import { searchQuery, searchNote, MAX_FOUND } from '../names.js';
 
   const dispatch = createEventDispatcher();
 
@@ -19,7 +19,7 @@
   onMount(refreshNames);
 
   const when = (s) => (s ? new Date(s * 1000).toLocaleTimeString(intlLocale(), { hour: '2-digit', minute: '2-digit' }) : $t('names.search.later'));
-  const busyNote = (a) => ({ key: a.status === 'no-relay' ? 'names.err.no-relay' : 'names.search.busy', params: { date: when(a.retryAt) } });
+  const noteFor = (a) => ({ key: searchNote(a.status), params: { time: when(a.retryAt), date: when(a.retryAt) } });
 
   async function find() {
     const q = searchQuery(input);
@@ -28,11 +28,11 @@
     warning = null;
     note = q.kind === 'short' || q.kind === 'bad' ? { key: 'names.search.' + q.kind } : null;
     if (note) return;
-    if (q.kind === 'exact') return add(q.text, false);
+    if (q.kind === 'exact') return add(q.text, false, false);
     busy = true;
     try {
       const a = await App.NamesSearch(q.text);
-      if (retryLater(a.status) || a.status === 'no-relay') note = busyNote(a);
+      if (a.status !== 'ok') note = noteFor(a);
       else {
         found = (a.names || []).slice(0, MAX_FOUND);
         more = !!a.more;
@@ -45,23 +45,31 @@
     }
   }
 
-  async function add(name, consent) {
+  // consent: the person allowed a node named in the link; newKey: they chose to add a key that is not the one the
+  // name led to before. Each is asked for on its own, and nothing is added before the answer.
+  async function add(name, consent, newKey) {
     busy = true;
     note = null;
     try {
-      const a = await App.NamesAdd(name, consent);
-      if (a.status === 'entry-needs-consent') {
+      const a = await App.NamesAdd(name, consent, newKey);
+      if (a.status === 'key-changed') {
+        warning = { name, verified: !!a.movedVerified };
         busy = false;
-        const yes = await ask({ title: $t('names.consent.title'), message: $t('names.consent.body', { name }), confirm: $t('names.consent.yes') });
-        if (yes && !consent) await add(name, true);
+        const message = [$t('names.search.moved', { name }) + '.', $t('names.movedKept'), a.movedVerified ? $t('names.movedVerified') : ''].filter(Boolean).join(' ');
+        const yes = await ask({ title: $t('names.movedTitle'), message, confirm: $t('names.movedAdd'), danger: true });
+        if (yes && !newKey) await add(name, consent, true);
         return;
       }
-      if (a.moved) warning = { name, verified: !!a.movedVerified };
+      if (a.status === 'entry-needs-consent') {
+        busy = false;
+        const yes = await ask({ title: $t('names.consent.title'), message: $t('names.consent.body'), confirm: $t('names.consent.yes') });
+        if (yes && !consent) await add(name, true, newKey);
+        return;
+      }
       if (a.status === 'ok') {
         note = { key: 'names.search.added', params: { name } };
         dispatch('added', a.peerId);
-      } else if (retryLater(a.status) || a.status === 'no-relay') note = busyNote(a);
-      else note = { key: 'names.search.none' };
+      } else note = noteFor(a);
     } catch (err) {
       note = { key: '', text: errText(err) };
     } finally {
@@ -78,12 +86,22 @@
       <button type="submit" disabled={busy || !input.trim()}>{$t('names.search.find')}</button>
     </div>
     {#if warning}
-      <p class="small error" role="alert">{$t('names.search.moved', { name: warning.name })}{#if warning.verified}. {$t('names.search.movedVerified')}{/if}</p>
+      <p class="small error" role="alert"><b>{$t('names.movedTitle')}.</b> {$t('names.search.moved', { name: warning.name })}. {$t('names.movedKept')}{#if warning.verified}{' '}{$t('names.movedVerified')}{/if}</p>
     {/if}
-    {#each found as name (name)}
-      <div class="row"><span class="grow">@{name}</span><button type="button" class="ghost small" disabled={busy} on:click={() => add(name, false)}>{$t('names.search.add')}</button></div>
-    {/each}
+    {#if found.length}
+      <div class="stack tight found">
+        {#each found as name (name)}
+          <div class="row"><span class="grow">@{name}</span><button type="button" class="ghost small" disabled={busy} on:click={() => add(name, false, false)}>{$t('names.search.add')}</button></div>
+        {/each}
+      </div>
+    {/if}
     {#if more}<p class="small faint">{$t('names.search.more')}</p>{/if}
+    {#if busy}<p class="small muted" role="status">{$t('names.search.searching')}</p>{/if}
     {#if note}<p class="small muted" role="status">{note.key ? $t(note.key, note.params) : note.text}</p>{/if}
   </form>
 {/if}
+
+<style>
+  /* 20 names must not push the list of chats off the screen */
+  .found { max-height: 30vh; overflow-y: auto; flex-shrink: 0; }
+</style>

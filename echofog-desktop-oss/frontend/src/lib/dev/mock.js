@@ -898,10 +898,11 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   NamesSetFindable: (on) => { namesMock.own.findable = !!on; return { status: 'ok' }; },
   NamesRelease: () => { namesMock.own = {}; return { status: 'ok' }; },
   NamesSearch: (prefix) => ({ status: 'ok', names: ['alice', 'alicia', 'ali_baba'].filter((n) => n.startsWith(prefix)), more: prefix === 'ali' }),
-  NamesAdd: (name, consent) => {
+  NamesAdd: (name, consent, newKey) => {
+    if (name === 'ali_baba' && !newKey) return { status: 'key-changed', movedVerified: true };
     if (name === 'alicia' && !consent) return { status: 'entry-needs-consent' };
     if (!['alice', 'alicia', 'ali_baba'].includes(name)) return { status: 'not-found' };
-    return { status: 'ok', peerId: ALICE, moved: name === 'ali_baba', movedVerified: name === 'ali_baba' };
+    return { status: 'ok', peerId: ALICE };
   },
   NamesOfContact: (id) => (id === ALICE ? { name: 'alice', checked: sec(Date.now()) - 86400, moved: false } : id === BOB ? { name: 'bob', checked: sec(Date.now()), moved: true } : {}),
   NamesCheckContact: (id) => ({ status: 'ok', ...(id === BOB ? { name: 'bob', moved: true } : { name: 'alice', moved: false }), checked: sec(Date.now()) }),

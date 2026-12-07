@@ -45,7 +45,7 @@ export function searchQuery(input) {
   return { kind: raw.startsWith('@') ? 'exact' : 'prefix', text };
 }
 
-const OUTCOMES = ['taken', 'reserved', 'bad-name', 'too-soon', 'puzzle', 'rate', 'stale', 'invalid', 'queued', 'unavailable', 'no-relay'];
+const OUTCOMES = ['taken', 'reserved', 'bad-name', 'too-soon', 'puzzle', 'rate', 'stale', 'invalid', 'queued', 'unavailable', 'no-relay', 'too-hard'];
 // the change is kept and sent again by itself
 const WAITS = ['queued', 'unavailable', 'rate'];
 
@@ -57,7 +57,13 @@ export function claimOutcome(answer) {
 }
 
 /** Whether an answer to a search says nothing about the name: the server is busy or silent. */
-export const retryLater = (status) => ['rate', 'puzzle', 'unavailable'].includes(status);
+export const retryLater = (status) => ['rate', 'puzzle', 'unavailable', 'too-hard'].includes(status);
+
+/** The line for an answer to a search or an addition: only 'not-found' says that nobody was found. */
+export function searchNote(status) {
+  if (status === 'ok') return '';
+  return status === 'not-found' ? 'names.search.none' : claimOutcome({ status }).key;
+}
 
 /** Registration needs a good name and a choice made: findable is null until the person chooses. */
 export const canRegister = (input, findable) => !checkName(input).error && typeof findable === 'boolean';

@@ -54,7 +54,8 @@
   <div class="stack tight contact-name">
     <p class="small"><b>@{c.name}</b></p>
     {#if line}
-      <p class="small" class:error={c.moved} class:muted={!c.moved} role={c.moved ? 'alert' : undefined}>{$t(line.key, { name: line.name, date: line.at ? date(line.at) : '' })}</p>
+      <p class="small" class:error={c.moved} class:muted={!c.moved} role={c.moved ? 'alert' : undefined}>{#if c.moved}<b>{$t('names.movedTitle')}.</b> {/if}{$t(line.key, { name: line.name, date: line.at ? date(line.at) : '' })}</p>
+      <p class="small faint">{$t(c.moved ? 'names.movedKept' : 'names.card.confirmedHint')}</p>
     {/if}
     <button class="small" disabled={busy} on:click={check}>{$t('names.card.check')}</button>
     {#if note}<p class="small faint" role="status">{note}</p>{/if}

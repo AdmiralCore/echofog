@@ -4,7 +4,8 @@ import api "github.com/echofog/echofog-core/pkg/api/node"
 
 // User names (echofog-core-oss/docs/protocol/v2/names.md). Stubs: the signatures the window calls, until the core
 // has its own. NamesState says that names are not available, so the window shows nothing of them. Times are unix
-// seconds. A status is "ok", the name of a refusal of the specification, "unavailable" or "no-relay".
+// seconds. A status is "ok", the name of a refusal of the specification, "unavailable", "no-relay" or "too-hard";
+// adding a contact also says "not-found".
 
 // NamesStateDTO is the user's own name.
 type NamesStateDTO struct {
@@ -38,12 +39,13 @@ type NamesFoundDTO struct {
 	RetryAt int64    `json:"retryAt"`
 }
 
-// NamesAddedDTO answers adding a contact by an exact name. Status "entry-needs-consent" asks the user first.
+// NamesAddedDTO answers adding a contact by an exact name. Nothing is added with status "key-changed" (the name leads
+// to another key than the one pinned: the user is asked, and the call is made again with newKey) or
+// "entry-needs-consent" (the call is made again with consent).
 type NamesAddedDTO struct {
 	Status        string `json:"status"`
 	PeerID        string `json:"peerId"`
-	Moved         bool   `json:"moved"`         // the name leads to another key than the one pinned
-	MovedVerified bool   `json:"movedVerified"` // and the pinned contact's safety code had been compared
+	MovedVerified bool   `json:"movedVerified"` // "key-changed": the pinned contact's safety code had been compared
 	RetryAt       int64  `json:"retryAt"`
 }
 
@@ -71,7 +73,7 @@ func (a *App) NamesSearch(prefix string) (NamesFoundDTO, error) {
 	return NamesFoundDTO{}, api.ErrV2NotBuilt
 }
 
-func (a *App) NamesAdd(name string, consent bool) (NamesAddedDTO, error) {
+func (a *App) NamesAdd(name string, consent, newKey bool) (NamesAddedDTO, error) {
 	return NamesAddedDTO{}, api.ErrV2NotBuilt
 }
 
