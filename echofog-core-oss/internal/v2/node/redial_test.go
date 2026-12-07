@@ -15,6 +15,7 @@ import (
 // TestRedialCandidatesFromCardBookAndDHT: the keeper must see the peers it reached (the card book)
 // and the peers the routing table learned from other sources, not only the pex table.
 func TestRedialCandidatesFromCardBookAndDHT(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)

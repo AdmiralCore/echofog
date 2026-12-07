@@ -167,6 +167,7 @@ func newBirthdayRelayWorld(t *testing.T, vis cards.Visibility, proxy, allow bool
 // notice a silent wiring mistake; in anonymous mode and behind a proxy nothing is punched at all,
 // birthday or not.
 func TestBirthdayOffInAnonymousModeAndProxy(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		vis   cards.Visibility

@@ -322,6 +322,7 @@ func TestTheMailPartOfASpaceFitsARecordWithTheCardOfItsPass(t *testing.T) {
 
 // A used personal link also ends its pass; the queue of a contact link stays.
 func TestAUsedPersonalLinkEndsItsPass(t *testing.T) {
+	t.Parallel()
 	var m *access.Manager
 	n := newTestNodeFull(t, cards.Hidden, false, nil, nil,
 		func(cc *cards.Config) { cc.Listeners = nil },
@@ -408,6 +409,7 @@ func TestAnIntroductionWithoutQueuesLeavesTheAnnouncedOne(t *testing.T) {
 // A personal link is told of once however many letters of one answer came into its queue; of the
 // letters of link queues that wait to be opened the oldest go first when there are too many.
 func TestTheLettersOfLinkQueuesThatWait(t *testing.T) {
+	t.Parallel()
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.Chat = true })
 	var told []byte
 	n.rt.OnLinkLetter(func(account [32]byte, _ bool) { told = append(told, account[0]) })

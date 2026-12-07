@@ -125,3 +125,29 @@ func TestLANDiscoveryOutsideSessions(t *testing.T) {
 	st, _ = api.GetLANDiscovery()
 	assert.Equal(t, 1, st.Outside, "a session with a device that is not nearby is a way out")
 }
+
+// Marking the network applies at once, is saved, and can be taken back; a network that cannot be told apart from
+// others cannot be marked.
+func TestLANNetworkMark(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV2)
+	api.AttachV2(&egressApp{})
+	require.Error(t, api.SetLANNetwork(true), "no identified network here")
+	st, err := api.GetLANDiscovery()
+	require.NoError(t, err)
+	assert.Empty(t, st.Network)
+
+	api.lan.here = func() []string { return []string{"cafe"} }
+	st, _ = api.GetLANDiscovery()
+	assert.Equal(t, "other", st.Network)
+	assert.False(t, api.lanOwn("cafe"), "nothing is marked by default")
+
+	require.NoError(t, api.SetLANNetwork(true))
+	assert.True(t, api.lanOwn("cafe"))
+	st, _ = api.GetLANDiscovery()
+	assert.Equal(t, "own", st.Network)
+	assert.Equal(t, []string{"cafe"}, api.lanMarked())
+
+	require.NoError(t, api.SetLANNetwork(false))
+	assert.False(t, api.lanOwn("cafe"))
+	assert.Empty(t, api.lanMarked())
+}

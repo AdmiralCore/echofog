@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +31,9 @@ type LANStatus struct {
 	Locked string `json:"locked,omitempty"`
 	// Nearby lists the contacts (hex node IDs) whose device answered on this network now.
 	Nearby []string `json:"nearby"`
+	// Network says whether the network this computer is on is marked as the user's own: "own", "other", or ""
+	// when it cannot be told apart from other networks and so cannot be marked.
+	Network string `json:"network,omitempty"`
 	// Outside counts the live sessions to devices that are not on this network: 0 means no way out.
 	Outside int `json:"outside"`
 }
@@ -42,6 +46,9 @@ type lanState struct {
 	near   map[string]bool // hex device IDs seen nearby now
 	cached lan.Settings
 	at     time.Time
+	own    map[string]bool // the marked networks, read with cached
+	// here lists the networks of this computer in place of the running feature (tests).
+	here func() []string
 	// net and vpn are the v2 backends the feature reads from its own goroutine; the facade's backends field is
 	// written by AttachV2 and AttachV2VPN without a lock, so they are published here.
 	net atomic.Pointer[v2NetBackend]
@@ -103,10 +110,90 @@ func (n *NodeApi) lanSettings() lan.Settings {
 		return n.lan.cached
 	}
 	mode, anon, proxy := n.lanSaved()
+	n.lan.own = map[string]bool{}
+	for _, id := range n.lanMarked() {
+		n.lan.own[id] = true
+	}
 	n.lan.cached = lan.Settings{Mode: lan.ParseMode(mode, true), Anonymous: anon || n.torRunning(), Proxy: proxy,
 		Strict: n.wholeRunning(), FullTunnel: n.wholeRunning()}
 	n.lan.at = time.Now()
 	return n.lan.cached
+}
+
+// maxLANNetworks bounds the marked networks kept; the oldest mark goes first.
+const maxLANNetworks = 32
+
+// lanMarked reads the saved marks.
+func (n *NodeApi) lanMarked() []string {
+	if n.node == nil || n.node.Cfg == nil {
+		return nil
+	}
+	settingsMu.Lock()
+	raw, err := os.ReadFile(settingsPath(n.node.Cfg))
+	settingsMu.Unlock()
+	var p persistedSettings
+	if err != nil || json.Unmarshal(raw, &p) != nil {
+		return nil
+	}
+	return p.LANNetworks
+}
+
+// lanOwn says whether the feature may run on the network with this identifier.
+func (n *NodeApi) lanOwn(id string) bool {
+	n.lanSettings() // reads the marks anew when they are stale
+	n.lan.mu.Lock()
+	defer n.lan.mu.Unlock()
+	return n.lan.own[id]
+}
+
+// lanHere lists the identifiers of the networks this computer is on now.
+func (n *NodeApi) lanHere() []string {
+	if n.lan.here != nil {
+		return n.lan.here()
+	}
+	if s := n.currentV2(); s != nil && s.lan != nil {
+		return s.lan.Networks()
+	}
+	return nil
+}
+
+// lanNetworkState is LANStatus.Network.
+func (n *NodeApi) lanNetworkState() string {
+	state := ""
+	for _, id := range n.lanHere() {
+		if n.lanOwn(id) {
+			return "own"
+		}
+		state = "other"
+	}
+	return state
+}
+
+// SetLANNetwork marks the network this computer is on as the user's own, or takes the mark back. It applies at once.
+func (n *NodeApi) SetLANNetwork(own bool) error {
+	if n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
+		return &v2UserError{Msg: "Поиск друзей в локальной сети есть только в протоколе 2"}
+	}
+	here := n.lanHere()
+	if len(here) == 0 {
+		return &v2UserError{Msg: "Эту сеть не удаётся отличить от других, поэтому отметить её нельзя"}
+	}
+	settingsMu.Lock()
+	err := saveSettingsLocked(n.node.Cfg, func(p *persistedSettings) {
+		p.LANNetworks = slices.DeleteFunc(p.LANNetworks, func(id string) bool { return slices.Contains(here, id) })
+		if own {
+			p.LANNetworks = append(p.LANNetworks, here...)
+			if over := len(p.LANNetworks) - maxLANNetworks; over > 0 {
+				p.LANNetworks = p.LANNetworks[over:]
+			}
+		}
+	})
+	settingsMu.Unlock()
+	if err != nil {
+		return err
+	}
+	n.lanRefresh()
+	return nil
 }
 
 // lanRefresh drops the cached switch: the next read goes to the saved settings.
@@ -138,6 +225,7 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 		st.Nearby = n.lanNearbyNodes(s)
 	}
 	st.Outside = n.lanOutside()
+	st.Network = n.lanNetworkState()
 	switch {
 	case anon || n.torRunning():
 		st.State, st.Locked = "locked", "anonymous"
@@ -225,6 +313,7 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 	}
 	l, err := s.rt.StartLAN(v2rt.LANOptions{
 		Settings: n.lanSettings,
+		Own:      n.lanOwn,
 		Sink:     n.lanSink,
 		Contacts: func() []v2rt.LANContact {
 			cs, err := s.ap.Contacts()

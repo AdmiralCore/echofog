@@ -195,6 +195,7 @@ func agree(n *testNode, ip string) {
 }
 
 func TestPortMappingOffSendsNothing(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	n := mappedNode(t, cards.Visible, false, g, nil)
 	n.start(t)
@@ -215,6 +216,7 @@ func TestPortMappingOffSendsNothing(t *testing.T) {
 }
 
 func TestMobileProfileDoesNotMapPorts(t *testing.T) {
+	t.Parallel()
 	for _, p := range []node.Platform{node.PlatformAndroid, node.PlatformIOS} {
 		if node.DefaultProfile(p).PortMapping {
 			t.Errorf("%v profile enables port mapping", p)
@@ -223,6 +225,7 @@ func TestMobileProfileDoesNotMapPorts(t *testing.T) {
 }
 
 func TestHiddenNodeDoesNotMapPorts(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	n := mappedNode(t, cards.Hidden, true, g, nil)
 	n.start(t)
@@ -233,6 +236,7 @@ func TestHiddenNodeDoesNotMapPorts(t *testing.T) {
 }
 
 func TestListenerPortIsMappedAndPublishedAfterPeersConfirm(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	ev := &captureEvents{}
 	n := mappedNode(t, cards.Visible, true, g, ev)
@@ -255,6 +259,7 @@ func TestListenerPortIsMappedAndPublishedAfterPeersConfirm(t *testing.T) {
 }
 
 func TestMappingOfAnotherAddressIsNotPublished(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	n := mappedNode(t, cards.Visible, true, g, nil)
 	n.start(t)
@@ -269,6 +274,7 @@ func TestMappingOfAnotherAddressIsNotPublished(t *testing.T) {
 }
 
 func TestNetworkChangeDropsTheMappedPortAndAsksTheRouterAgain(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	n := mappedNode(t, cards.Visible, true, g, nil)
 	n.start(t)
@@ -284,6 +290,7 @@ func TestNetworkChangeDropsTheMappedPortAndAsksTheRouterAgain(t *testing.T) {
 }
 
 func TestStopRemovesTheMapping(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	n := mappedNode(t, cards.Visible, true, g, nil)
 	n.start(t)

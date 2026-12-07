@@ -32,6 +32,7 @@ func ownCard(t *testing.T, n *testNode, s objects.Scope) []byte {
 
 // R1: two nodes with exchanged cards and a session, no DHT answer anywhere: the message arrives.
 func TestChatReachesAContactWithoutTheDHT(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	var mu sync.Mutex
 	var got []string
@@ -77,6 +78,7 @@ func TestChatReachesAContactWithoutTheDHT(t *testing.T) {
 
 // R14: files/2 finds the devices of a known contact without the DHT.
 func TestFilesOpenForAKnownContactWithoutTheDHT(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNodeWith(t, cards.Hidden, true, nil, nil, func(c *node.Config) { c.Chat, c.Files = true, true })
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, func(c *node.Config) { c.Chat, c.Files = true, true })
@@ -101,6 +103,7 @@ func TestFilesOpenForAKnownContactWithoutTheDHT(t *testing.T) {
 
 // R2: an expired card is not dialled, not a redial candidate, not a LAN contact; before the expiry it is.
 func TestExpiredCardIsNotUsedByTheNode(t *testing.T) {
+	t.Parallel()
 	raw := &fakeRaw{now: time.Now()}
 	clk, err := clock.New(clock.Config{Now: raw.Now})
 	if err != nil {
@@ -142,6 +145,7 @@ func TestExpiredCardIsNotUsedByTheNode(t *testing.T) {
 
 // Z4: no direct connection for a send behind a proxy or in anonymous mode, with a relay-only route, or in the background.
 func TestChatDirectIsNotAllowedWhereDialsAreNot(t *testing.T) {
+	t.Parallel()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	a.start(t)
 	a.rt.SetCallRoute(route.Auto)
@@ -163,6 +167,7 @@ func TestChatDirectIsNotAllowedWhereDialsAreNot(t *testing.T) {
 
 // K5: behind a proxy (Tor or SOCKS5) and for an anonymous node no direct connection is opened for a send, whatever the call route.
 func TestChatDirectIsNotAllowedBehindAProxyOrForAnAnonymousNode(t *testing.T) {
+	t.Parallel()
 	px := newFakeSocks(t)
 	for _, tor := range []bool{false, true} {
 		a := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.Egress = egressTo(px, tor) })
@@ -180,6 +185,7 @@ func TestChatDirectIsNotAllowedBehindAProxyOrForAnAnonymousNode(t *testing.T) {
 
 // K6: only a device that is not the one asked for counts as a key mismatch; an invalid or expired card of the peer does not.
 func TestOpenErrorsMapToAKeyMismatchOnlyForAnotherDevice(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		err  error
 		want bool
@@ -199,6 +205,7 @@ func TestOpenErrorsMapToAKeyMismatchOnlyForAnotherDevice(t *testing.T) {
 // A letter over a session there is arrives within a fraction of a second: it does not wait for the
 // next tick of the outbox, which comes every two seconds.
 func TestALetterOverALiveSessionDoesNotWaitForTheTick(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	var mu sync.Mutex
 	arrived := map[string]time.Time{}

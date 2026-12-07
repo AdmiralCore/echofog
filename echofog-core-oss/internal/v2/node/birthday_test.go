@@ -7,6 +7,7 @@ import (
 )
 
 func TestBirthdayGatesEachCondition(t *testing.T) {
+	t.Parallel()
 	on := node.Profile{Birthday: true}
 	if g := node.BirthdayGates(on, false, false, true, true); !g.Open() {
 		t.Fatalf("all conditions met but %+v is closed", g)
@@ -32,6 +33,7 @@ func TestBirthdayGatesEachCondition(t *testing.T) {
 }
 
 func TestDefaultProfileBirthday(t *testing.T) {
+	t.Parallel()
 	for p, want := range map[node.Platform]bool{node.PlatformDesktop: false, node.PlatformServer: false, node.PlatformAndroid: false, node.PlatformIOS: false} {
 		if got := node.DefaultProfile(p).Birthday; got != want {
 			t.Errorf("platform %v: Birthday = %v, want %v", p, got, want)

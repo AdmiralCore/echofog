@@ -1,12 +1,14 @@
 package convlog
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A group split in two for a while and joined again: whatever each half did, every copy must show the same
@@ -365,7 +367,6 @@ func TestPartitionBanAndRoleChange(t *testing.T) {
 // 6. An admin the owner removes in one half deletes another's message and removes a channel in the other:
 // neither counts, and the message is there for every copy, also for one that got the deletion first.
 func TestPartitionRemovedAdminDeletes(t *testing.T) {
-	t.Skip("open: a deletion erases the body at once, so a copy that got the deletion before the removal of its author cannot take it back")
 	for _, ahead := range []byte{'A', 'B'} {
 		t.Run("ahead="+string(ahead), func(t *testing.T) {
 			s := newSplit(t, "bob", "dora")
@@ -398,4 +399,208 @@ func TestPartitionTimeoutAndLeaving(t *testing.T) {
 	}, func(t *testing.T, _ byte, got string) {
 		wantIn(t, got, "members=", false, "bob=")
 	})
+}
+
+// textHeld reports whether the copy still keeps the body of the message id.
+func textHeld(t *testing.T, l *Log, c Conv, id EventID) bool {
+	t.Helper()
+	entries, err := l.st.FindValues(bs(pfxEvent+l.bc(c.ID)+"/"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, en := range entries {
+		e, got, err := Decode(en.Value)
+		if err == nil && got == id {
+			return !Stripped(e)
+		}
+	}
+	t.Fatal("the event is not held")
+	return false
+}
+
+// What a moderator deletes is hidden at once and erased seven days after the copy took the deletion; what the
+// author deletes is erased at once.
+func TestAModeratorsDeletionErasesAfterSevenDays(t *testing.T) {
+	s := newSplit(t)
+	theirs := s.say("dora", "dora's words")
+	edited := s.do("dora", func(l *Log) ([]byte, EventID, error) { return l.AppendEdit(s.c, theirs, "dora's new words") })
+	own := s.say("carl", "carl's words")
+	l := s.logs["mod"]
+	now := time.Now()
+	l.SetClock(func() time.Time { return now })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, theirs) })
+	s.do("carl", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, own) })
+
+	hidden := func(when string) {
+		t.Helper()
+		for text := range texts(t, l, s.c) {
+			if strings.Contains(text, "words") {
+				t.Fatalf("%s: %q is shown", when, text)
+			}
+		}
+	}
+	hidden("at once")
+	if textHeld(t, l, s.c, own) {
+		t.Fatal("the author's own deletion did not erase at once")
+	}
+	if !textHeld(t, l, s.c, theirs) || !textHeld(t, l, s.c, edited) {
+		t.Fatal("a moderator's deletion erased at once")
+	}
+	now = now.Add(7*24*time.Hour - time.Minute)
+	hidden("before the term")
+	l.RebuildIfNeeded(s.c)
+	if !textHeld(t, l, s.c, theirs) {
+		t.Fatal("erased before seven days")
+	}
+	now = now.Add(2 * time.Minute)
+	// the app started again: the term is on disk, and the first read finds it past
+	mod := s.acc["mod"]
+	l = New(l.st, mod.pub, func(b []byte) ([]byte, error) { return signWith(mod, b), nil })
+	l.SetGroupRules(s.rules)
+	l.SetClock(func() time.Time { return now })
+	hidden("after the term")
+	if textHeld(t, l, s.c, theirs) || textHeld(t, l, s.c, edited) {
+		t.Fatal("not erased after seven days")
+	}
+}
+
+// handedOn reports whether l gives the body of the message id to others: to a snapshot (history for a newcomer)
+// and to a copy that asks by sync.
+func handedOn(t *testing.T, s *split, l *Log, id EventID) (export, sync bool) {
+	t.Helper()
+	full := func(raws [][]byte) bool {
+		found := false
+		for _, raw := range raws {
+			if e, got, err := Decode(raw); err == nil && got == id {
+				found = true
+				if !Stripped(e) {
+					return true
+				}
+			}
+		}
+		if !found {
+			t.Fatal("the event is not handed on at all")
+		}
+		return false
+	}
+	newcomer := groupReplica(t, s.acc["ann"], s.rules)
+	var answered [][]byte
+	groups := func(ConvID) (Conv, bool) { return s.c, true }
+	for _, m := range l.HandleSync(s.acc["ann"].id, newcomer.Want(s.c), groups) {
+		answered = append(answered, m.GetEvents().GetEvents()...)
+	}
+	return full(l.Export(s.c, 1<<20)), full(answered)
+}
+
+// The term runs from the date of the deletion, not from when a copy got it; and while a body waits for it, it is
+// given to nobody.
+func TestAHeldBodyIsNotHandedOnAndItsTermRunsFromTheDeletion(t *testing.T) {
+	s := newSplit(t)
+	msg := s.say("dora", "dora's words")
+	edit := s.do("dora", func(l *Log) ([]byte, EventID, error) { return l.AppendEdit(s.c, msg, "dora's new words") })
+	start := time.Now()
+	mod := s.logs["mod"]
+	mod.SetClock(func() time.Time { return start })
+	// carl's copy hears of the deletion six days later
+	late := s.logs["carl"]
+	now := start.Add(6 * 24 * time.Hour)
+	late.SetClock(func() time.Time { return now })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+
+	for _, id := range []EventID{msg, edit} {
+		if !textHeld(t, late, s.c, id) {
+			t.Fatal("the copy that had the body lost it before the term")
+		}
+		if export, sync := handedOn(t, s, late, id); export || sync {
+			t.Fatalf("a hidden body is handed on: export %v, sync %v", export, sync)
+		}
+	}
+	// a newcomer gets the history and never the body
+	newcomer := groupReplica(t, s.acc["ann"], s.rules)
+	newcomer.ImportHistory(s.c, late.Export(s.c, 1<<20))
+	if textHeld(t, newcomer, s.c, msg) || textHeld(t, newcomer, s.c, edit) {
+		t.Fatal("a newcomer holds the hidden body")
+	}
+	now = start.Add(8 * 24 * time.Hour)
+	_, _, _ = late.History(s.c, "", 10)
+	if textHeld(t, late, s.c, msg) || textHeld(t, late, s.c, edit) {
+		t.Fatal("a copy that got the deletion on day six still holds the text on day eight")
+	}
+}
+
+// A deletion that turns out to be without the right: the body is handed on again.
+func TestABodyIsHandedOnAgainWhenTheDeletionFalls(t *testing.T) {
+	s := newSplit(t, "bob", "dora")
+	msg := s.say("dora", "dora's words")
+	s.part('A')
+	s.remove("owner", "bob")
+	s.do("bob", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+	if export, sync := handedOn(t, s, s.logs["dora"], msg); export || sync {
+		t.Fatalf("hidden, yet handed on: export %v, sync %v", export, sync)
+	}
+	s.join()
+	if export, sync := handedOn(t, s, s.logs["dora"], msg); !export || !sync {
+		t.Fatalf("shown again, yet not handed on: export %v, sync %v", export, sync)
+	}
+}
+
+// A deletion that reaches a copy late (a split longer than the term, or a date set back) still leaves the body one
+// more day: the removal of whoever deleted may be on its way with it.
+func TestALateDeletionLeavesADayToFall(t *testing.T) {
+	s := newSplit(t, "bob", "dora")
+	msg := s.say("dora", "dora's words")
+	now := time.Now().Add(9 * 24 * time.Hour)
+	s.logs["dora"].SetClock(func() time.Time { return now })
+	s.part('A')
+	s.remove("owner", "bob")
+	s.do("bob", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+	if !textHeld(t, s.logs["dora"], s.c, msg) {
+		t.Fatal("a deletion nine days old erased as it came")
+	}
+	now = now.Add(23 * time.Hour)
+	s.join()
+	if _, shown := texts(t, s.logs["dora"], s.c)["dora's words"]; !shown {
+		t.Fatal("the deletion fell and the message did not come back")
+	}
+}
+
+func TestALateDeletionErasesAfterADay(t *testing.T) {
+	s := newSplit(t)
+	msg := s.say("dora", "dora's words")
+	now := time.Now().Add(9 * 24 * time.Hour)
+	l := s.logs["carl"]
+	l.SetClock(func() time.Time { return now })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+	now = now.Add(24*time.Hour - time.Minute)
+	_, _, _ = l.History(s.c, "", 10)
+	if !textHeld(t, l, s.c, msg) {
+		t.Fatal("erased within the day")
+	}
+	now = now.Add(2 * time.Minute)
+	_, _, _ = l.History(s.c, "", 10)
+	if textHeld(t, l, s.c, msg) {
+		t.Fatal("not erased after the day")
+	}
+}
+
+// A message a second device of the author wrote stands in its own lane: its body is erased there all the same.
+func TestABodyInALaneIsErased(t *testing.T) {
+	s := newSplit(t)
+	s.logs["dora"].SetLane(func() []byte { return bytes.Repeat([]byte{1}, laneLen) })
+	own := s.say("dora", "dora's own words")
+	theirs := s.say("dora", "dora's other words")
+	s.do("dora", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, own) })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, theirs) })
+	l := s.logs["carl"]
+	if textHeld(t, l, s.c, own) {
+		t.Fatal("the author's deletion left the body")
+	}
+	if !textHeld(t, l, s.c, theirs) {
+		t.Fatal("a moderator's deletion erased at once")
+	}
+	l.SetClock(func() time.Time { return time.Now().Add(8 * 24 * time.Hour) })
+	_, _, _ = l.History(s.c, "", 10)
+	if textHeld(t, l, s.c, theirs) {
+		t.Fatal("not erased after the term")
+	}
 }

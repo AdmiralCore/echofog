@@ -57,6 +57,7 @@ func (w *relayedCall) addDirectPath(t *testing.T) (id uint64, silent *atomic.Boo
 // replaces it is the only way left: it becomes the active path, so that streams and the signals of
 // the call go on it too, not only the media (review 789, finding 1, HIGH).
 func TestNewCircuitTakesOverFromAFailingDirectPath(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, nil, asBuilt, asBuilt)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -113,6 +114,7 @@ func (w *relayedCall) longestGap(from, to time.Time) time.Duration {
 // A call is on a direct path and the path dies without a word. The call goes on over the relay
 // within two seconds, in the same session (DIR-4).
 func TestCallFallsBackToTheRelayWhenTheDirectPathDies(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, nil, asBuilt, asBuilt)
 	stop := make(chan struct{})
 	defer close(stop)

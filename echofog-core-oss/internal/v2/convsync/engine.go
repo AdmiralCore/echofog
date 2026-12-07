@@ -474,7 +474,7 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 	if len(others) == 0 {
 		return
 	}
-	_ = e.sendAll(ctx, others, &chatpb.PersonalMessageProto{ConvEvent: raw})
+	_ = e.sendAll(ctx, others, &chatpb.PersonalMessageProto{ConvEvent: e.log.Shareable(c, raw)})
 }
 
 // Compare brings the logs of one conversation of this node and of another member together, both

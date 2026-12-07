@@ -18,6 +18,7 @@ import (
 // the verified session; requiring a card from the card book would make the echo service unable to
 // reply to the peer that just sent it a datagram (T0.3).
 func TestDatagramPortSendReusesLiveSessionWithoutCard(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)

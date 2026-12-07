@@ -36,14 +36,15 @@ func hasAny(name string, subs []string) bool {
 }
 
 // Interfaces lists the usable interfaces: one entry per interface and IP family (IPv4 primary
-// address, IPv6 link-local address). The OS network type is not read here: it is NetworkUnknown,
-// so the "auto" mode asks the user once (§8).
+// address, IPv6 link-local address). The OS network type is not read here: it is NetworkUnknown. The network of the
+// default route carries its identifier, so "auto" mode runs there once the user has marked it (§8).
 func (NetTransport) Interfaces() ([]IfaceInfo, error) {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return nil, err
 	}
 	var out []IfaceInfo
+	gwLink, gwID, known := defaultNetwork()
 	for _, ni := range ifs {
 		base := IfaceInfo{
 			Link: ni.Index, Name: ni.Name,
@@ -52,6 +53,9 @@ func (NetTransport) Interfaces() ([]IfaceInfo, error) {
 			PointToPoint: ni.Flags&net.FlagPointToPoint != 0,
 			Tunnel:       hasAny(ni.Name, tunnelNames),
 			Virtual:      hasAny(ni.Name, virtualNames),
+		}
+		if known && ni.Index == gwLink {
+			base.NetID = gwID
 		}
 		addrs, err := ni.Addrs()
 		if err != nil {

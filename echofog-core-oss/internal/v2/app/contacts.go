@@ -230,6 +230,7 @@ func (a *App) DeleteContact(node string) error {
 	a.cmu.Unlock()
 	if err == nil {
 		a.dropDrafts("d:" + node)
+		a.cancelOffersTo(node)
 		err = a.dropLocalNotices(node)
 	}
 	return err
@@ -240,6 +241,7 @@ func (a *App) Block(node string) error {
 	if err := a.markBlocked(node); err != nil {
 		return err
 	}
+	a.cancelOffersTo(node)
 	return a.forgetReach(node)
 }
 

@@ -58,6 +58,10 @@ export function CallStreamStats(arg1) {
   return window['go']['main']['App']['CallStreamStats'](arg1);
 }
 
+export function CallTag(arg1) {
+  return window['go']['main']['App']['CallTag'](arg1);
+}
+
 export function CancelFile(arg1) {
   return window['go']['main']['App']['CancelFile'](arg1);
 }
@@ -356,6 +360,10 @@ export function SendPickedGroupFile(arg1, arg2, arg3, arg4) {
 
 export function SetLANDiscovery(arg1) {
   return window['go']['main']['App']['SetLANDiscovery'](arg1);
+}
+
+export function SetLANNetwork(arg1) {
+  return window['go']['main']['App']['SetLANNetwork'](arg1);
 }
 
 export function GetAnonymity() {

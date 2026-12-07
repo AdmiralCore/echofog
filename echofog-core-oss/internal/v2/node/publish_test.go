@@ -71,6 +71,7 @@ func ownDevices(t *testing.T, nd *testNode, now time.Time) (*objects.DeviceList,
 // The node publishes its account's device list under the node ID next to the public card
 // (objects.md §6, dht.md §2): this is the first step of the chain node ID → devices → card.
 func TestOwnRecordsContainDeviceListAndPublicCard(t *testing.T) {
+	t.Parallel()
 	raw := &settableClock{now: time.Now()}
 	nd := newPublishNode(t, raw)
 
@@ -101,6 +102,7 @@ func TestOwnRecordsContainDeviceListAndPublicCard(t *testing.T) {
 // A list is issued again when less than 10 days remain (objects.md §6) with a higher seq, and
 // the issued list is kept in the store (AD13).
 func TestDeviceListIsReissuedWhenTenDaysRemain(t *testing.T) {
+	t.Parallel()
 	raw := &settableClock{now: time.Now()}
 	nd := newPublishNode(t, raw)
 
@@ -141,6 +143,7 @@ func TestDeviceListIsReissuedWhenTenDaysRemain(t *testing.T) {
 
 // A seq that restarts from a lost store must not be below what readers saw: it follows the clock.
 func TestDeviceListSeqFollowsTheClock(t *testing.T) {
+	t.Parallel()
 	raw := &settableClock{now: time.Now()}
 	nd := newPublishNode(t, raw)
 	dl, _ := ownDevices(t, nd, raw.Now())
@@ -172,6 +175,7 @@ func sealOwnHint(t *testing.T, nd *testNode, seq uint64, notAfter time.Time) []b
 
 // Prekeys and mailbox hints go through the same helper (T7.1, T7.4): an own record is accepted.
 func TestPublishOwnAcceptsOwnRecords(t *testing.T) {
+	t.Parallel()
 	raw := &settableClock{now: time.Now()}
 	nd := newPublishNode(t, raw)
 
@@ -194,6 +198,7 @@ func TestPublishOwnAcceptsOwnRecords(t *testing.T) {
 // The helper never lets a record out that is not this node's own, nor a card that is not public
 // (objects.md §3.3): a peer card carries the noise3 masking keys.
 func TestPublishOwnRefusesForeignAndNonPublic(t *testing.T) {
+	t.Parallel()
 	raw := &settableClock{now: time.Now()}
 	nd := newPublishNode(t, raw)
 	other := newPublishNode(t, raw)
@@ -234,6 +239,7 @@ func TestPublishOwnRefusesForeignAndNonPublic(t *testing.T) {
 // public listing offers nothing to the DHT, registers nothing, and the helper refuses all labels,
 // the device list included (it would tie the node ID to the device key).
 func TestUnlistedProfilesPublishNothing(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		vis    cards.Visibility
@@ -294,6 +300,7 @@ func TestUnlistedProfilesPublishNothing(t *testing.T) {
 
 // The seq of a new list is above the previous one even when the clock is behind it.
 func TestDeviceListSeqIsAbovePreviousWhenClockIsBehind(t *testing.T) {
+	t.Parallel()
 	raw := &settableClock{now: time.Now()}
 	clk, err := clock.New(clock.Config{Now: raw.Now})
 	if err != nil {

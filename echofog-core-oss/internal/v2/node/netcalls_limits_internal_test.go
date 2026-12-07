@@ -65,6 +65,7 @@ func (s *callStand) round() []int {
 }
 
 func TestCallBackCallsEightTheOnesWithLettersFirst(t *testing.T) {
+	t.Parallel()
 	s := newCallStand(t)
 	for n := byte(1); n <= 16; n++ {
 		s.lose(n)
@@ -96,6 +97,7 @@ func TestCallBackCallsEightTheOnesWithLettersFirst(t *testing.T) {
 }
 
 func TestCallBackWaitsLongerForOneWhoDoesNotAnswer(t *testing.T) {
+	t.Parallel()
 	s := newCallStand(t)
 	s.lose(1)
 	s.waiting[[32]byte{1}] = true
@@ -122,6 +124,7 @@ func TestCallBackWaitsLongerForOneWhoDoesNotAnswer(t *testing.T) {
 }
 
 func TestCallBackCallsAContactOnceInThirtySeconds(t *testing.T) {
+	t.Parallel()
 	s := newCallStand(t)
 	s.answer = func(DeviceID) callOutcome { return callAnswered }
 	s.lose(1)
@@ -143,6 +146,7 @@ func TestCallBackCallsAContactOnceInThirtySeconds(t *testing.T) {
 // Nothing was sent where there was no relay to send it through: it counts neither against the round
 // nor against the contact. A contact there is a session with already costs nothing either.
 func TestCallBackCountsOnlyWhatWasSent(t *testing.T) {
+	t.Parallel()
 	s := newCallStand(t)
 	for n := byte(1); n <= 8; n++ {
 		s.lose(n)

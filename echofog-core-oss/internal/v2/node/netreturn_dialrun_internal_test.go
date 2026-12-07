@@ -27,6 +27,7 @@ func takeAndFail(t *testing.T, r *Runtime, ctx context.Context, pair session.Pai
 }
 
 func TestDialRunOwesItsPenaltyWhenTheNetworkStayed(t *testing.T) {
+	t.Parallel()
 	r, pair, paused := dialRunStand(t)
 	ctx, end := r.BeginDialRun(context.Background())
 	takeAndFail(t, r, ctx, pair, r.policy.Epoch())
@@ -40,6 +41,7 @@ func TestDialRunOwesItsPenaltyWhenTheNetworkStayed(t *testing.T) {
 }
 
 func TestDialRunDebtGoesWithTheNetworkItWasEarnedOn(t *testing.T) {
+	t.Parallel()
 	r, pair, paused := dialRunStand(t)
 	ctx, end := r.BeginDialRun(context.Background())
 	takeAndFail(t, r, ctx, pair, r.policy.Epoch())
@@ -56,6 +58,7 @@ func TestDialRunDebtGoesWithTheNetworkItWasEarnedOn(t *testing.T) {
 // A dial that had the attempt of a lifting and was overtaken closes its pair at once: waiting for
 // the end of the run would let every further candidate of the run try the pair again.
 func TestOvertakenDialDoesNotWaitForTheEndOfItsRun(t *testing.T) {
+	t.Parallel()
 	r, pair, paused := dialRunStand(t)
 	r.policy.Forgive() // a lifting
 	ctx, end := r.BeginDialRun(context.Background())

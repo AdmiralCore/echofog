@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"slices"
 	"reflect"
 	"regexp"
 	"testing"
@@ -49,6 +50,9 @@ func goodIface(i int) IfaceInfo {
 	return IfaceInfo{Iface: Iface{Index: i, Addr: a, Prefixes: []netip.Prefix{netip.PrefixFrom(a, 24).Masked()}}, Name: "eth", Up: true, Network: NetworkPrivate}
 }
 
+// ownNets are the networks the user of the test rig has marked as their own.
+var ownNets = map[string]bool{"home": true, "open": true}
+
 func newMgr(t *testing.T, st *Settings, tr *memTransport) (*Manager, *tnode, *[]Event) {
 	t.Helper()
 	clk := &testClock{t: epoch0}
@@ -60,7 +64,7 @@ func newMgr(t *testing.T, st *Settings, tr *memTransport) (*Manager, *tnode, *[]
 		Engine: a.e, Transport: tr, Settings: func() Settings { return *st },
 		Sink:  func(e Event) { events = append(events, e) },
 		After: func(d time.Duration, f func()) { f() },
-		Asked: func(string) (bool, bool) { return false, false },
+		Own:   func(id string) bool { return ownNets[id] },
 	})
 	t.Cleanup(m.Close)
 	return m, a, &events
@@ -105,16 +109,42 @@ func TestHardOffModes(t *testing.T) {
 	}
 }
 
-func TestAutoByNetworkType(t *testing.T) {
+// In auto mode nothing is sent or read except on networks the user marked as their own, whatever the OS calls
+// them; a network the OS calls public gets nothing even if marked, and one without an identifier cannot be marked.
+func TestAutoOnlyOnMarkedNetworks(t *testing.T) {
 	st := Settings{Mode: ModeAuto}
-	pub, priv, unk := goodIface(1), goodIface(2), goodIface(3)
-	pub.Network, priv.Network, unk.Network = NetworkPublic, NetworkPrivate, NetworkUnknown
-	tr := &memTransport{ifaces: []IfaceInfo{pub, priv, unk}}
+	home, cafe, nameless, open := goodIface(1), goodIface(2), goodIface(3), goodIface(4)
+	home.NetID, home.Network = "home", NetworkUnknown
+	cafe.NetID = "cafe" // the OS calls it private
+	open.NetID, open.Network = "open", NetworkPublic
+	tr := &memTransport{ifaces: []IfaceInfo{cafe, nameless, open}}
 	m, _, _ := newMgr(t, &st, tr)
 	m.Tick()
-	if tr.opens != 1 || tr.conns[0].ifc.Index != 2 {
-		t.Fatalf("auto opened %d interfaces", tr.opens)
+	if tr.opens != 0 || tr.sends != 0 {
+		t.Fatalf("no marked network here: opens=%d sends=%d", tr.opens, tr.sends)
 	}
+	if s := m.State(); s.State != "off" || s.Reason != "unmarked" {
+		t.Fatalf("state %+v", s)
+	}
+	if got := m.Networks(); !slices.Equal(got, []string{"cafe", "open"}) {
+		t.Fatalf("networks %v", got)
+	}
+	tr.ifaces = []IfaceInfo{home, cafe}
+	m.Tick()
+	if tr.opens != 1 || tr.conns[0].ifc.Index != 1 || tr.sends == 0 {
+		t.Fatalf("marked network: opens=%d sends=%d", tr.opens, tr.sends)
+	}
+	delete(ownNets, "home")
+	defer func() { ownNets["home"] = true }()
+	sends := tr.sends
+	m.Tick()
+	if tr.closes != 1 || tr.sends != sends {
+		t.Fatalf("unmarked: closes=%d, sent %d more", tr.closes, tr.sends-sends)
+	}
+}
+
+func TestInterfaceFilters(t *testing.T) {
+	st := Settings{}
 	st.Mode = ModeOn
 	bad := []IfaceInfo{goodIface(4), goodIface(5), goodIface(6), goodIface(7), goodIface(8)}
 	bad[0].Loopback, bad[1].PointToPoint, bad[2].Tunnel, bad[3].Virtual, bad[4].Up = true, true, true, true, false

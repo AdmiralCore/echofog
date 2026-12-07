@@ -100,6 +100,9 @@ func (t *Tree) Root() Hash { return t.levels[len(t.levels)-1][0] }
 // Leaves is the number of chunks.
 func (t *Tree) Leaves() int { return len(t.levels[0]) }
 
+// Leaf is the hash of chunk i.
+func (t *Tree) Leaf(i int) Hash { return t.levels[0][i] }
+
 // Proof is the audit path of chunk i: the sibling hashes from the leaf up to the root, leaving out
 // the levels where the node has no partner.
 func (t *Tree) Proof(i int) []Hash {

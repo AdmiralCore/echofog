@@ -12,6 +12,7 @@ import (
 // TestPublicAddrEventUsesTheInjectedClock (AD13): the event time is the node's corrected clock,
 // not the wall clock.
 func TestPublicAddrEventUsesTheInjectedClock(t *testing.T) {
+	t.Parallel()
 	fixed := time.Date(2031, 3, 4, 5, 6, 7, 0, time.UTC)
 	clk, err := clock.New(clock.Config{Now: func() time.Time { return fixed }})
 	if err != nil {

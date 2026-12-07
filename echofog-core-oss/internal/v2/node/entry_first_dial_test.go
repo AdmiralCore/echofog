@@ -17,6 +17,7 @@ import (
 // A node that never had a session loses the first try of its only entry: the pair opens again
 // within 20 seconds and the node is in within 30. After that the ordinary pauses are back.
 func TestTheFirstEntryOfANewNodeIsTriedAgainSoon(t *testing.T) {
+	t.Parallel()
 	raw := &fakeRaw{now: time.Now()}
 	clock := func(c *node.Config) { c.CarrierClock = fakeCarrierClock{raw: raw} }
 	advance := func(d time.Duration) {

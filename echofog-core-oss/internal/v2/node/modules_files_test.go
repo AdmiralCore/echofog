@@ -32,6 +32,7 @@ func openFiles(t *testing.T, a, b *testNode, queue *carrierQueue) (*mux.Stream, 
 // A node built with Config.Files serves files/2 and offers the server to the app; one built without it
 // offers no files service at all.
 func TestFilesServiceIsOfferedOnlyWithTheFlag(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := filesNode(t, cards.Hidden, nil, nil)
 	b := filesNode(t, cards.Visible, []carrier.Listener{queue}, func([16]byte, [32]byte) {})
@@ -63,6 +64,7 @@ func TestFilesServiceIsOfferedOnlyWithTheFlag(t *testing.T) {
 // OpenFiles finds a device of the account and opens a files/2 stream to it; an account nobody can find
 // is an error, not a hang.
 func TestOpenFilesFailsForAnAccountItCannotFind(t *testing.T) {
+	t.Parallel()
 	a := filesNode(t, cards.Hidden, nil, nil)
 	a.start(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

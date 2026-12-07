@@ -33,8 +33,8 @@ type LANOptions struct {
 	Settings func() lan.Settings
 	// Transport opens sockets; nil uses the real UDP transport.
 	Transport lan.Transport
-	// Asked answers the one-time question "find friends on this network?" (§8).
-	Asked func(network string) (allowed, answered bool)
+	// Own says whether the user marked the network with this identifier as their own (§8).
+	Own func(netID string) bool
 	// Sink receives lan.nearby events (no address, port, tag or nonce).
 	Sink func(lan.PublicEvent)
 	// OnState receives state changes (on, off, locked, unavailable).
@@ -144,7 +144,7 @@ func (r *Runtime) StartLAN(opt LANOptions) (*LAN, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	l := &LAN{r: r, eng: eng, cancel: cancel, done: make(chan struct{})}
 	l.mgr = lan.NewManager(lan.ManagerConfig{
-		Engine: eng, Transport: tr, Settings: opt.Settings, Asked: opt.Asked, OnState: opt.OnState,
+		Engine: eng, Transport: tr, Settings: opt.Settings, Own: opt.Own, OnState: opt.OnState,
 		Sink: func(ev lan.Event) {
 			if pe, ok := lan.ToPublic(ev); ok && opt.Sink != nil {
 				opt.Sink(pe)
@@ -184,6 +184,9 @@ func (l *LAN) dialAllowed(settings func() lan.Settings) func() bool {
 		return !st.Anonymous && !st.Strict && st.Mode != lan.ModeOff && l.mgr.State().State == "on"
 	}
 }
+
+// Networks lists the identifiers of the networks this computer is on now (auto-lan.md §8).
+func (l *LAN) Networks() []string { return l.mgr.Networks() }
 
 // Poke runs a tick now. The app calls it when a setting or the contact list changed.
 func (l *LAN) Poke() { l.mgr.Poke() }
