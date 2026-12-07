@@ -156,3 +156,5 @@ func (r *Runtime) connectForwarder(m [32]byte) {
 	default:
 	}
 }
+
+func (r *Runtime) ensureForwarders() {}

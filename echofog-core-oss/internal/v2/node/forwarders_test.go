@@ -35,12 +35,12 @@ func TestForwardersOfAnotherOperatorThenNetworkComeFirst(t *testing.T) {
 	}
 }
 
-// A node that had to hand a letter to the mailbox relay itself counts it and connects a second relay,
-// so that the next letter takes two hops.
-func TestAfterASingleHopTheNodeConnectsASecondRelay(t *testing.T) {
-	w := newMailboxWorld(t)
+// forwarderWorld is a mailbox world with one more mail relay g, whose card a hidden sender holds.
+func forwarderWorld(t *testing.T) (w *mailboxWorld, g, sender *testNode, connected func() [][32]byte) {
+	t.Helper()
+	w = newMailboxWorld(t)
 	qG := newCarrierQueue()
-	g := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qG}, nil, func(c *cards.Config) {
+	g = newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qG}, nil, func(c *cards.Config) {
 		c.Role, c.Flags = objects.RoleServer, objects.FlagMailbox
 		c.Listeners[0].Host = "192.0.2.7"
 	}, func(c *node.Config) {
@@ -48,8 +48,7 @@ func TestAfterASingleHopTheNodeConnectsASecondRelay(t *testing.T) {
 	})
 	g.start(t)
 
-	var sender *testNode
-	connected := func() (out [][32]byte) {
+	connected = func() (out [][32]byte) {
 		for _, c := range sender.rt.RelayCandidates() {
 			if c.Connected && c.Flags&objects.FlagMailbox != 0 {
 				out = append(out, [32]byte(c.Device))
@@ -75,6 +74,13 @@ func TestAfterASingleHopTheNodeConnectsASecondRelay(t *testing.T) {
 	if err := sender.rt.IngestPeerCard(g.publicCard(t).Env.Raw); err != nil {
 		t.Fatal(err)
 	}
+	return w, g, sender, connected
+}
+
+// A node that had to hand a letter to the mailbox relay itself counts it and connects a second relay,
+// so that the next letter takes two hops.
+func TestAfterASingleHopTheNodeConnectsASecondRelay(t *testing.T) {
+	w, g, sender, connected := forwarderWorld(t)
 
 	var got [][]byte
 	var mu sync.Mutex
@@ -113,5 +119,22 @@ func TestAfterASingleHopTheNodeConnectsASecondRelay(t *testing.T) {
 			t.Fatal("no second relay was connected")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// The node keeps two mail relays connected without waiting for a letter that had to take one hop.
+func TestTheNodeKeepsMailRelaysConnectedWithNoLetterSent(t *testing.T) {
+	w, g, sender, connected := forwarderWorld(t)
+	node.EnsureForwardersForTest(sender.rt)
+	if got := connected(); len(got) != 1 || got[0] != [32]byte(g.id.DeviceID) {
+		t.Fatalf("connected mail relays: %d", len(got))
+	}
+	// the card of a second one is learnt: it is connected on the next round
+	if err := sender.rt.IngestPeerCard(w.m.publicCard(t).Env.Raw); err != nil {
+		t.Fatal(err)
+	}
+	node.EnsureForwardersForTest(sender.rt)
+	if got := connected(); len(got) != 2 {
+		t.Fatalf("connected mail relays after the second card: %d", len(got))
 	}
 }

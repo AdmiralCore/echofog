@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -55,11 +56,43 @@ func TestTheOnlyRelayTakesTheLetterAndItIsTold(t *testing.T) {
 	}
 }
 
-// A letter is not held back by forwarders that refuse it: the recipient's relay takes it at last.
-func TestTheRecipientsRelayTakesWhatTheOthersRefused(t *testing.T) {
-	d := &hopDepositor{status: map[[32]byte]uint32{{'F'}: mailbox.StatusRefused}}
-	asked, single := hop(t, d, [32]byte{'M'}, [32]byte{'F'})
-	if !slices.Equal(asked, [][32]byte{{'F'}, {'M'}}) || len(single) != 1 {
-		t.Fatalf("asked %v, single hops %v", asked, single)
+// Forwarders that refuse are no reason to hand the letter to the recipient's relay at once: it would
+// learn who writes, and it can make them refuse by not taking what they forward. While a relay was not
+// asked, it is asked next; when all have failed, the letter waits for SingleHopAfter, and only then a
+// later attempt hands it to the recipient's relay.
+func TestRefusedByTheOthersTheLetterWaitsBeforeASingleHop(t *testing.T) {
+	d := &hopDepositor{status: map[[32]byte]uint32{{'A'}: mailbox.StatusRefused, {'B'}: mailbox.StatusRefused,
+		{'C'}: mailbox.StatusRefused}}
+	single, now := 0, time.Now()
+	m := &MailboxMail{
+		Sender:    d,
+		Via:       func() [][32]byte { return [][32]byte{{'M'}, {'A'}, {'B'}, {'C'}} },
+		HS:        func([32]byte, []byte) ([]byte, error) { return make([]byte, 32), nil },
+		Now:       func() time.Time { return now },
+		SingleHop: func([32]byte) { single++ },
+	}
+	to := MailTarget{Relay: [32]byte{'M'}, NotAfter: now.Add(time.Hour)}
+	held := func(want ...[32]byte) {
+		t.Helper()
+		d.asked = nil
+		err := m.DepositTo(context.Background(), to, []byte("x"))
+		if !errors.Is(err, ErrSingleHopHeld) || errors.Is(err, mailbox.ErrRefused) {
+			t.Fatalf("%v", err)
+		}
+		if !slices.Equal(d.asked, want) || single != 0 {
+			t.Fatalf("asked %v, want %v; single hops %d", d.asked, want, single)
+		}
+	}
+	held([32]byte{'A'}, [32]byte{'B'})
+	held([32]byte{'C'}, [32]byte{'A'}) // the one not asked yet is first
+	now = now.Add(SingleHopAfter - time.Second)
+	held([32]byte{'A'}, [32]byte{'B'})
+	now = now.Add(time.Second)
+	d.asked = nil
+	if err := m.DepositTo(context.Background(), to, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.asked, [][32]byte{{'M'}}) || single != 1 {
+		t.Fatalf("asked %v, single hops %d", d.asked, single)
 	}
 }

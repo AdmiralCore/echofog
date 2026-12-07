@@ -309,6 +309,9 @@ var ErrNoMailbox = errors.New("chat: no mailbox queue of the contact")
 var (
 	// ErrAnchorUnknown is a mailbox relay whose handshake key is not known here.
 	ErrAnchorUnknown = errors.New("chat: the key of the mailbox relay is not known")
+	// ErrSingleHopHeld is a deposit no forwarding relay took, kept for another attempt through one
+	// before the relay of the queue takes it itself.
+	ErrSingleHopHeld = errors.New("chat: single-hop-mail: waiting for a forwarding relay")
 	// ErrNoRelays is a deposit with no forwarding relay to hand it to.
 	ErrNoRelays = errors.New("chat: no forwarding relay")
 	// ErrRelayDial is a forwarding relay that was not reached, or that did not reach the mailbox relay.
@@ -492,3 +495,7 @@ func named(err error) error {
 	}
 	return fmt.Errorf("%w: %w", mailbox.ErrRefused, err)
 }
+
+// SingleHopAfter is how long a letter that no forwarding relay takes waits before the relay of its
+// queue takes it.
+const SingleHopAfter = 10 * time.Minute

@@ -46,3 +46,6 @@ func OrderForwardersForTest(m ForwarderForTest, list ...ForwarderForTest) (out [
 	}
 	return out
 }
+
+// EnsureForwardersForTest runs one round of keeping the mail relays connected.
+func EnsureForwardersForTest(r *Runtime) { r.ensureForwarders() }
