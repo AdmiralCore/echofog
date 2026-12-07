@@ -44,6 +44,9 @@ const (
 	// ringFresh is how long ago, by the clock of the relay it lay on, an invitation may have been
 	// stored and still ring.
 	ringFresh = 60 * time.Second
+	// ringFor is how long a call rings here at most: past it, it is a missed one, whether or not the cancel
+	// of the caller ever came.
+	ringFor = 60 * time.Second
 	// strangerEvery is how often one account that is no contact is heard; maxStrangers bounds how many
 	// are within that time.
 	strangerEvery = time.Minute
@@ -129,6 +132,9 @@ func NewRing(cfg RingConfig) *Ring {
 	}
 	if cfg.After == nil {
 		cfg.After = time.After
+	}
+	if cfg.RingAfter == nil {
+		cfg.RingAfter = time.After
 	}
 	return &Ring{cfg: cfg, calls: map[string]*ringCall{}, heard: map[[32]byte]time.Time{}, subs: map[int]func(CallEvent){}}
 }
@@ -338,6 +344,9 @@ func (r *Ring) answer(id string, state CallState, kind chatpb.CallKind) (string,
 		return "", ErrNoSuchCall
 	}
 	c.state = state
+	if c.end != nil {
+		c.end() // the timer of the ring
+	}
 	r.mu.Unlock()
 	return c.coordinator, r.send(c.peer, id, kind)
 }
@@ -403,11 +412,58 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 		state = CallIncoming
 	}
 	c.state, c.stale = state, mutual && !fresh
+	var replaced []string
+	var old []*ringCall
+	if rings {
+		// one caller rings with one call at a time: the older one of the same account is missed
+		for oid, o := range r.calls {
+			if o != c && !o.out && o.peer == from && o.state == CallIncoming {
+				o.state, o.stale = CallMissed, false
+				if o.end != nil {
+					o.end()
+				}
+				replaced, old = append(replaced, oid), append(old, o)
+			}
+		}
+		r.ringForLocked(id, c)
+	}
 	r.mu.Unlock()
+	for i, o := range old {
+		r.emit(replaced[i], o, CallMissed)
+	}
 	if rings {
 		_ = r.send(from, id, chatpb.CallKind_CALL_KIND_RINGING)
 	}
 	r.emit(id, c, state)
+}
+
+// ringForLocked ends the ringing of a call after ringFor.
+func (r *Ring) ringForLocked(id string, c *ringCall) {
+	if r.done {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.end = cancel
+	after := r.cfg.RingAfter
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		defer cancel()
+		over := after(ringFor)
+		select {
+		case <-ctx.Done():
+			return
+		case <-over:
+		}
+		r.mu.Lock()
+		if c.state != CallIncoming || ctx.Err() != nil {
+			r.mu.Unlock()
+			return
+		}
+		c.state, c.stale = CallMissed, false
+		r.mu.Unlock()
+		r.emit(id, c, CallMissed)
+	}()
 }
 
 func (r *Ring) cancelled(from [32]byte, id string) {
@@ -427,6 +483,9 @@ func (r *Ring) cancelled(from [32]byte, id string) {
 	}
 	rang := c.state == CallIncoming || c.state == ""
 	c.state, c.stale = CallMissed, false
+	if c.end != nil {
+		c.end()
+	}
 	r.mu.Unlock()
 	if rang {
 		r.emit(id, c, CallMissed)
