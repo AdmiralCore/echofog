@@ -219,7 +219,9 @@ func (r *Runtime) registerChat() {
 			if via == nil {
 				via = r.cfg.MailboxRelays
 			}
-			cfg.Mail = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now}
+			r.mailOut = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now,
+				Prefer: r.preferForwarders, SingleHop: r.singleHop}
+			cfg.Mail = r.mailOut
 		}
 	}
 	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)
@@ -276,6 +278,14 @@ func (r *Runtime) registerChat() {
 		r.mu.Lock()
 		r.mailRecv = recv
 		r.mu.Unlock()
+	}
+
+	if r.mailOut != nil {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			r.keepForwarders()
+		}()
 	}
 
 	if recv != nil {

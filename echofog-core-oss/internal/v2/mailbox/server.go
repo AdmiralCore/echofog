@@ -349,7 +349,54 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s.salt = salt
+	if err := s.hideOwners(); err != nil {
+		return nil, err
+	}
 	return s, nil
+}
+
+// owner is how the store names the node that made a queue.
+func (s *Server) owner(node [32]byte) (h [32]byte) {
+	copy(h[:], s.opaque("mailbox-owner", node[:]))
+	return h
+}
+
+// queueFrom reads a queue record with its owner in the form of owner.
+func (s *Server) queueFrom(raw []byte) (queueRecord, error) {
+	rec, err := parseQueueRecord(raw)
+	if err == nil && rec.openOwner {
+		rec.Owner, rec.openOwner = s.owner(rec.Owner), false
+	}
+	return rec, err
+}
+
+// hideOwners rewrites the queue records that still hold their owner's node ID. A damaged record is
+// left for the code that meets it.
+func (s *Server) hideOwners() error {
+	prefix := []byte("q/")
+	var start []byte
+	for {
+		entries, err := s.cfg.Store.ScanFrom(prefix, start, 64)
+		if err != nil {
+			return fmt.Errorf("mailbox: reading queues: %w", err)
+		}
+		for _, e := range entries {
+			start = e.Key
+			if len(e.Value) == 0 || e.Value[0] == queueRecordVersion {
+				continue
+			}
+			rec, err := s.queueFrom(e.Value)
+			if err != nil {
+				continue
+			}
+			if err := s.putQueueLocked(e.Key[len(prefix):], rec, s.now()); err != nil {
+				return fmt.Errorf("mailbox: rewriting a queue: %w", err)
+			}
+		}
+		if len(entries) < 64 {
+			return nil
+		}
+	}
 }
 
 // Limits returns the effective limits.
@@ -382,8 +429,11 @@ func (s *Server) loadSalt() ([32]byte, error) {
 
 // Queue records are versioned; the version is the first byte. Version 2 keeps a hash of the
 // queue's auth key and the key itself sealed under the profile salt, never the raw key bytes.
+// Version 3 keeps the owner as an HMAC of its node ID under the salt (Server.owner); versions 1
+// and 2 held the node ID itself and are rewritten when the relay starts.
 const (
-	queueRecordVersion       byte = 2
+	queueRecordVersion       byte = 3
+	queueRecordVersionOpen   byte = 2
 	queueRecordVersionLegacy byte = 1
 	authKeySealedSize             = chacha20poly1305.NonceSize + 32 + chacha20poly1305.Overhead
 )
@@ -408,6 +458,8 @@ type queueRecord struct {
 	Count      uint32
 	Bytes      int64
 	Owner      [32]byte
+	// openOwner: Owner was read from a layout that held the node ID itself.
+	openOwner bool
 
 	// legacyAuthKey is filled only when a version 1 record is read; putQueueLocked re-seals it.
 	legacyAuthKey [32]byte
@@ -434,7 +486,8 @@ func (r queueRecord) encode() []byte {
 func parseQueueRecord(b []byte) (queueRecord, error) {
 	var r queueRecord
 	switch {
-	case len(b) == queueRecordSize && b[0] == queueRecordVersion:
+	case len(b) == queueRecordSize && (b[0] == queueRecordVersion || b[0] == queueRecordVersionOpen):
+		r.openOwner = b[0] == queueRecordVersionOpen
 		r.Public = b[1]&1 != 0
 		r.PowBits = uint32(b[2])
 		copy(r.AuthKeyID[:], b[3:35])
@@ -456,6 +509,7 @@ func parseQueueRecord(b []byte) (queueRecord, error) {
 		r.Count = binary.BigEndian.Uint32(b[51:55])
 		r.Bytes = int64(binary.BigEndian.Uint64(b[55:63]))
 		copy(r.Owner[:], b[63:95])
+		r.openOwner = true
 		return r, nil
 	default:
 		return r, ErrCorrupt
@@ -791,7 +845,7 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 		Expires: now.Add(ttl).Unix(),
 	}
 	copy(rec.legacyAuthKey[:], auth.Key())
-	copy(rec.Owner[:], p.Node[:])
+	rec.Owner = s.owner(p.Node)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -856,7 +910,8 @@ func (s *Server) deposit(p Peer, m Deposit, w *writtenItem) (uint32, []byte, err
 	}
 	// The owner is the node that created the queue. Everyone else (a first contact on a public
 	// queue, or a sender hidden behind a forwarding relay) must not be able to tell the queue state.
-	external := !bytes.Equal(p.Node[:], rec.Owner[:])
+	owner := s.owner(p.Node)
+	external := !hmac.Equal(owner[:], rec.Owner[:])
 	if s.cfg.Metered {
 		s.mu.Unlock()
 		return StatusRefused, nil, nil
@@ -1419,7 +1474,7 @@ func (s *Server) authKeyOf(queue []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mailbox: reading a queue: %w", err)
 	}
-	rec, err := parseQueueRecord(raw)
+	rec, err := s.queueFrom(raw)
 	if err != nil {
 		return nil, nil
 	}
@@ -1445,7 +1500,7 @@ func (s *Server) loadQueueLocked(q []byte, now time.Time) (queueRecord, error) {
 	if err != nil {
 		return queueRecord{}, err
 	}
-	rec, err := parseQueueRecord(raw)
+	rec, err := s.queueFrom(raw)
 	if err != nil {
 		return queueRecord{}, err
 	}
@@ -1504,8 +1559,7 @@ func (s *Server) expireQueueLocked(q []byte, rec queueRecord, now time.Time) err
 	}
 	_ = s.cfg.Store.Delete(queueKey(q))
 	_ = s.cfg.Store.Delete(queueExpiryKey(q, rec.Expires*int64(time.Second), rec.Public))
-	owner := s.opaque("mailbox-owner", rec.Owner[:])
-	_ = s.cfg.Store.Delete(ownerKey(owner, q))
+	_ = s.cfg.Store.Delete(ownerKey(rec.Owner[:], q))
 	return nil
 }
 
@@ -1635,7 +1689,7 @@ func (s *Server) expireQueueEntryLocked(q []byte, expires int64, indexKey []byte
 	case err != nil:
 		return err
 	}
-	rec, err := parseQueueRecord(raw)
+	rec, err := s.queueFrom(raw)
 	if err != nil {
 		return err
 	}
@@ -1657,7 +1711,7 @@ func (s *Server) applyExpiryDeltasLocked(deltas []*expiryDelta, now time.Time) e
 		case err != nil:
 			return err
 		}
-		rec, err := parseQueueRecord(raw)
+		rec, err := s.queueFrom(raw)
 		if err != nil {
 			return err
 		}

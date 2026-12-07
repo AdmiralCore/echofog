@@ -45,7 +45,7 @@ func TestTheLineOfARelayNotReachedSaysWhatStoppedIt(t *testing.T) {
 	cases = append(cases, struct {
 		err  error
 		want string
-	}{m.DepositTo(context.Background(), target(7, c.Now().Add(time.Hour)), []byte("e")), "status-unreachable"})
+	}{heldBy(m.DepositTo(context.Background(), target(7, c.Now().Add(time.Hour)), []byte("e"))), "status-unreachable"})
 	for _, tc := range cases {
 		out := &lines{}
 		s := &Service{cfg: ServiceConfig{Log: slog.New(slog.NewTextHandler(out, nil))}}

@@ -46,6 +46,8 @@ func ErrorClass(err error) string {
 		return "timeout"
 	case errors.Is(err, context.Canceled):
 		return "stopped"
+	case errors.Is(err, ErrSingleHopHeld): // before what the forwarders said
+		return "single-hop-mail"
 	case errors.Is(err, mailbox.ErrRefused):
 		return "refused-by-anchor"
 	case errors.Is(err, ErrQueueFull):
@@ -66,8 +68,19 @@ func ErrorClass(err error) string {
 	return "error"
 }
 
+// heldBy is the failure of the forwarders behind a held letter; another error is itself.
+func heldBy(err error) error {
+	if both, ok := err.(interface{ Unwrap() []error }); ok && errors.Is(err, ErrSingleHopHeld) {
+		if list := both.Unwrap(); len(list) == 2 {
+			return list[1]
+		}
+	}
+	return err
+}
+
 // depositCauses says in words of our own what stands behind a class of a refused deposit.
 var depositCauses = map[string]string{
+	"single-hop-mail":   "waiting for a relay that forwards",
 	"anchor-unknown":    "no key of the mailbox relay",
 	"no-relays":         "no session with a relay that forwards",
 	"dial":              "no way to the relay",
@@ -147,8 +160,12 @@ func (s *Service) dlDeposit(it *item, err error) error {
 		if why := depositCauses[class]; why != "" {
 			more = []any{"why", why}
 		}
-		if class == "dial" {
-			more = append(more, "cause", relayCause(err))
+		last := heldBy(err)
+		if last != err {
+			more = append(more, "forwarder", ErrorClass(last)) // what the forwarders answered
+		}
+		if ErrorClass(last) == "dial" {
+			more = append(more, "cause", relayCause(last))
 		}
 		s.dlOut(it, "deposit-refused", "mailbox", class, more...)
 	}
