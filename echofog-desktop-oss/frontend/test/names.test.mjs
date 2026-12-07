@@ -55,6 +55,17 @@ test('every answer of a claim has its words', () => {
   assert.equal(retryLater('not-found'), false);
 });
 
+// names.md section 5: a search says whether the server is busy or silent; nothing is sent again by itself
+test('a search has its own words, none of them those of a registration', () => {
+  assert.equal(searchNote('rate'), 'names.search.busy');
+  assert.equal(searchNote('unavailable'), 'names.search.unavailable');
+  for (const status of ['puzzle', 'queued', 'something new', undefined]) assert.equal(searchNote(status), 'names.search.failed', String(status));
+  for (const key of ['names.search.busy', 'names.search.unavailable', 'names.search.failed', 'names.search.after']) {
+    for (const l of ['en', 'ru']) assert.ok(texts[l][key], `${l} ${key}`);
+  }
+  assert.match(texts.ru['names.search.busy'], /\{time\}/);
+});
+
 // An error of a search or of an addition is never shown as "nothing found"
 test('only not-found says that nobody was found', () => {
   assert.equal(searchNote('ok'), '');
