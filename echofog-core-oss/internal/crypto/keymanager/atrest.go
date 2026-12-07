@@ -264,19 +264,28 @@ func (am *AccountManager) trimHeldLocked(now time.Time) {
 
 // DeleteOPK uses up a one-time prekey: a second session with it is impossible.
 func (am *AccountManager) DeleteOPK(pub [32]byte) error {
+	// A sweep moves a handed-out key to the held ones under this lock: look and erase under it too,
+	// or a key used up during the move stays among the held.
+	am.opkMu.Lock()
+	defer am.opkMu.Unlock()
+	handedOut := false
 	if jit := append([]byte(jitOPKPrefix), pub[:]...); am.storage.Exists(jit) {
-		am.opkMu.Lock()
-		defer am.opkMu.Unlock()
 		if err := am.storage.Delete(jit); err != nil {
 			return err
 		}
 		if am.jitCount > 0 {
 			am.jitCount--
 		}
-		return nil
+		handedOut = true
 	}
 	if held := append([]byte(jitHeldPrefix), pub[:]...); am.storage.Exists(held) {
-		return am.storage.Delete(held)
+		if err := am.storage.Delete(held); err != nil {
+			return err
+		}
+		handedOut = true
+	}
+	if handedOut {
+		return nil
 	}
 	return am.storage.Delete(append([]byte(opkPrefix), pub[:]...))
 }
