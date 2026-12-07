@@ -200,7 +200,8 @@ type ConversationDTO struct {
 	Members int    `json:"members,omitempty"`
 	// Can is what I may do in the chat.
 	Can ConvCan `json:"can"`
-	// a group I joined and wait to be let in: "approval", "admission" or "noroute" (group_pending.go)
+	// a group I joined and wait to be let in: "approval", "admission" or "noroute" (group_pending.go),
+	// "nobody" when no member who may let me in is there (protocol 2)
 	Pending string `json:"pending,omitempty"`
 	// PendingUntil: for a group we wait to be let into, the time (unix seconds) up to which the request
 	// is repeated (protocol 2)
