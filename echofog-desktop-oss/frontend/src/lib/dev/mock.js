@@ -1091,6 +1091,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   SetUploadCapacity: () => null,
   SetCallBackdrop: (name) => { backdrops[SELF] = name; if (call.members.length) emit('call:roster', roster()); return null; },
   JoinRoom: () => joinRoom(),
+  CallTag: (id) => (id ? '0badcafe' : ''),
   SubmitCallAnswer: (sdp) => submitAnswer(sdp),
   GetCallRoster: () => roster(),
   GetCallSlots: () => Object.entries(call.slots).map(([slot, v]) => ({ slot, ...v, active: true })),
@@ -2092,7 +2093,7 @@ if (BRIDGE) {
     'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatSendVoice', 'ChatVoiceClip', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatPollSend', 'ChatPollVote', 'ChatPollClose', 'ChatForward', 'ChatMarkRead',
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
-    'InviteToCall', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
+    'InviteToCall', 'CallTag', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
     'UpdateStreamQuality', 'StopScreenShare', 'WatchStream', 'UnwatchStream', 'SetUploadCapacity', 'SetVADState', 'SetCallBackdrop'];
   for (const name of BRIDGED) {
     impl[name] = async (...args) => {

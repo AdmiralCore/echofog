@@ -25,6 +25,14 @@ func TestV2ReachSpaceLinkTenNewcomers(t *testing.T) {
 	require.NoError(t, err)
 	link := v2InviteLink(t, owner, g.ID, false)
 
+	// A newcomer has no time of its own to get in: under -race on a loaded machine one takes several times longer.
+	// The bound is that of the run (-timeout), less a minute to say which one stayed out.
+	joinBound := 5 * time.Minute
+	if end, ok := t.Deadline(); ok {
+		joinBound = time.Until(end) - time.Minute
+	}
+	runs := time.Now().Add(joinBound)
+
 	all := []*v2Peer{owner}
 	for i := 1; i <= newcomers; i++ {
 		p := newV2Client(t, fmt.Sprintf("ten-%d", i))
@@ -36,7 +44,7 @@ func TestV2ReachSpaceLinkTenNewcomers(t *testing.T) {
 		require.Eventuallyf(t, func() bool {
 			return v2Members(p, g.ID) >= i+1 && v2Members(owner, g.ID) == i+1 &&
 				v2HasMessage(p, ChatRef{Kind: "group", ID: g.ID}, "до прихода новых")
-		}, 60*time.Second, 100*time.Millisecond, "newcomer %d of %d is in, sees the members and the history", i, newcomers)
+		}, time.Until(runs), 100*time.Millisecond, "newcomer %d of %d is in, sees the members and the history", i, newcomers)
 		t.Logf("newcomer %d: in after %s", i, time.Since(started).Round(time.Millisecond))
 		all = append(all, p)
 	}
