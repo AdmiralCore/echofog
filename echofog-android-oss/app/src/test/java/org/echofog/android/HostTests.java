@@ -2680,13 +2680,10 @@ public final class HostTests {
             }
             check(screens.contains("seal(typed.getText().toString(), true, go, status)"), "the restore screen");
             check(screens.contains("seal(phrase, false, go, status)"), "the screen of a new phrase");
-            check(screens.contains("if (typed) {
-                    Mobile.restoreAccount("
-                    .replace("
-", screens.contains("
-") ? "
-" : "
-")), "a typed phrase is restored");
+            int branch = screens.indexOf("if (typed) {");
+            int restored = screens.indexOf("Mobile.restoreAccount(");
+            int made = screens.indexOf("Mobile.createAccount(");
+            check(branch >= 0 && branch < restored && restored < made, "a typed phrase is restored, a new one made");
         });
         current = "linkOwner";
         check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
