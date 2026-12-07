@@ -58,3 +58,30 @@ func TestNoMoreCircuitsGiveUpTheirPlaceThanTheLimit(t *testing.T) {
 		t.Fatalf("closing %d, places %d, want %d and 1", w.srv.closing[pair], w.srv.perPair[pair], limit)
 	}
 }
+
+// A circuit that gave up its place gives back, when it ends, what it holds then: neither count of
+// the pair keeps anything.
+func TestAnEndedClosingCircuitLeavesNoCountBehind(t *testing.T) {
+	w := boundWorld(t)
+	a := w.join(newTNode(t), "10.0.0.1", true)
+	b := w.join(newTNode(t), "10.0.0.2", true)
+	st, err := a.dial(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := takeInbound(t, b)
+	closing := func() int {
+		w.srv.mu.Lock()
+		defer w.srv.mu.Unlock()
+		return len(w.srv.closing)
+	}
+	_ = st.Close()
+	waitFor(t, func() bool { return closing() == 1 })
+	_ = in.Stream.Close()
+	waitFor(t, func() bool { return w.srv.ActiveCircuits() == 0 })
+	w.srv.mu.Lock()
+	defer w.srv.mu.Unlock()
+	if len(w.srv.closing) != 0 || len(w.srv.perPair) != 0 {
+		t.Fatalf("left behind: closing %v, places %v", w.srv.closing, w.srv.perPair)
+	}
+}
