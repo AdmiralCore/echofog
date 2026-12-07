@@ -115,39 +115,5 @@ func pbString(b []byte, num protowire.Number, s string) []byte {
 	return protowire.AppendString(b, s)
 }
 
-// pbWalk calls fn for every field of a protobuf message: v for varint fields, s for
-// length-delimited ones. Unknown fields reach fn too, which ignores them by number. Malformed
-// wire data (bad tag, truncated value, group types) is ErrMalformed.
-func pbWalk(p []byte, fn func(num protowire.Number, typ protowire.Type, v uint64, s []byte) error) error {
-	for len(p) > 0 {
-		num, typ, n := protowire.ConsumeTag(p)
-		if n < 0 {
-			return malformed("protobuf tag")
-		}
-		p = p[n:]
-		var v uint64
-		var s []byte
-		switch typ {
-		case protowire.VarintType:
-			v, n = protowire.ConsumeVarint(p)
-		case protowire.BytesType:
-			s, n = protowire.ConsumeBytes(p)
-		case protowire.Fixed32Type:
-			var x uint32
-			x, n = protowire.ConsumeFixed32(p)
-			v = uint64(x)
-		case protowire.Fixed64Type:
-			v, n = protowire.ConsumeFixed64(p)
-		default:
-			return malformed("protobuf wire type")
-		}
-		if n < 0 {
-			return malformed("protobuf value")
-		}
-		p = p[n:]
-		if err := fn(num, typ, v, s); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+// pbWalk is WalkFields with the errors of this package.
+func pbWalk(p []byte, fn FieldFunc) error { return WalkFields(p, malformed, fn) }
