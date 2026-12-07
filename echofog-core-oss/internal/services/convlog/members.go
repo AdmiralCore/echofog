@@ -193,6 +193,9 @@ type members struct {
 	links map[chainHash]link
 	load  func(types.PeerID, chainHash) (link, bool)
 	cur   *link
+	// chains are the links indexed for reaches, until the history changes; ref is for tests
+	chains map[types.PeerID]*chains
+	ref    chainRef
 }
 
 // memberState is who is in a group, and with which role, at one point of its log.
