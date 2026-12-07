@@ -32,8 +32,8 @@ var (
 	// ErrStripped: a copy without a body of an event whose body decides what it does. Not kept.
 	ErrStripped = errors.New("a copy of the event without its body")
 	ErrNotFound = errors.New("not found")
-	// ErrQuota: the author has as many events of unknown kinds in the conversation as they may.
-	ErrQuota = errors.New("quota of events of unknown kinds reached")
+	// ErrQuota: the author has as many events of the sort in the conversation as they may.
+	ErrQuota = errors.New("quota of events of one author reached")
 )
 
 // maxEmojiPerMessage bounds the distinct reactions on one message.
