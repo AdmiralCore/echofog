@@ -86,6 +86,9 @@ type Events struct {
 	// Control is a knock, a reset or a read receipt (a delivery confirmation updates the status of the
 	// message instead).
 	Control func(from [32]byte, c *chatpb.Control)
+	// Renewed says that this node started the session with an account anew, because its letters
+	// stopped opening.
+	Renewed func(node [32]byte)
 }
 
 // Self is the local identity.

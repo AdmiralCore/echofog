@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
@@ -76,5 +77,64 @@ func TestABlockedContactLeavesNoLocalLine(t *testing.T) {
 	r.a.Sink().Emit(node.Event{Kind: node.EventContactDevice, Contact: node.NodeID(contact)})
 	if got, err := r.a.LocalNotices(hexOf(contact[:])); err != nil || len(got) != 0 {
 		t.Fatalf("a blocked contact got a line: %v %v", got, err)
+	}
+}
+
+// 1087b: the session with a contact set up anew leaves one line, whichever side started it.
+func TestASessionSetUpAnewLeavesOneLine(t *testing.T) {
+	r := newRig(t, app.ModePublic)
+	if _, err := r.a.AddByLink(context.Background(), contactURL); err != nil {
+		t.Fatal(err)
+	}
+	contact, stranger := nid(7), nid(33)
+	reset := &chatpb.Control{Kind: &chatpb.Control_Reset_{Reset_: &chatpb.Reset{}}}
+	ev := r.a.ChatEvents(nil)
+	if ev.Renewed == nil {
+		t.Fatal("the app does not hear that a session was started anew")
+	}
+	ev.Control(stranger, reset)
+	ev.Renewed(stranger)
+	if got, _ := r.a.LocalNotices(hexOf(stranger[:])); len(got) != 0 {
+		t.Fatalf("a stranger got a line: %v", got)
+	}
+	ev.Control(contact, reset)
+	ev.Control(contact, reset) // the other side asks again and again
+	ev.Renewed(contact)
+	got, err := r.a.LocalNotices(hexOf(contact[:]))
+	if err != nil || len(got) != 1 || got[0].Code != app.LocalSessionReset {
+		t.Fatalf("lines %+v %v", got, err)
+	}
+}
+
+func TestMarkingTheSafetyCodeLeavesALine(t *testing.T) {
+	r := newRig(t, app.ModePublic)
+	if _, err := r.a.AddByLink(context.Background(), contactURL); err != nil {
+		t.Fatal(err)
+	}
+	n := nid(7)
+	peer := hexOf(n[:])
+	for _, on := range []bool{true, true, false} {
+		if err := r.a.SetVerified(peer, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := r.a.LocalNotices(peer)
+	if err != nil || len(got) != 1 || got[0].Code != app.LocalCodeVerified {
+		t.Fatalf("lines %+v %v", got, err)
+	}
+}
+
+func TestADeviceTurnedOffLeavesALineInEachChat(t *testing.T) {
+	r := newRig(t, app.ModePublic)
+	if _, err := r.a.AddByLink(context.Background(), contactURL); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.a.DeviceTurnedOff(); err != nil {
+		t.Fatal(err)
+	}
+	n := nid(7)
+	got, err := r.a.LocalNotices(hexOf(n[:]))
+	if err != nil || len(got) != 1 || got[0].Code != app.LocalDeviceOff {
+		t.Fatalf("lines %+v %v", got, err)
 	}
 }

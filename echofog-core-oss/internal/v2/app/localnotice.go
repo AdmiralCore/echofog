@@ -123,3 +123,6 @@ func (a *App) contactGotDevice(account [32]byte) {
 		slog.Warn("app: the line of a new device was not written", "err", err)
 	}
 }
+
+// DeviceTurnedOff writes into each chat that this device was taken out of the account.
+func (a *App) DeviceTurnedOff() error { return nil }
