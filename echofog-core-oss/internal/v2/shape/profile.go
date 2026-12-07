@@ -99,10 +99,12 @@ var (
 		Keepalive: Range{defaultKeepaliveMin, defaultKeepaliveMax},
 	}
 	defaultUDPProfile = Profile{
-		ID:        IDDefaultUDP,
-		InitLen:   &Range{700, 1000},
-		Pad:       &Range{0, 48},
-		Junk:      &Junk{Count: Range{0, 2}, Len: Range{32, 256}, Gap: Range{5, 30}},
+		ID:      IDDefaultUDP,
+		InitLen: &Range{700, 1000},
+		Pad:     &Range{0, 48},
+		Junk:    &Junk{Count: Range{0, 2}, Len: Range{32, 256}, Gap: Range{5, 30}},
+		// A flow starts with a datagram shaped like a QUIC v1 Initial; the responder drops it.
+		Decoys:    []Decoy{{Kind: DecoyQUICInitial}},
 		Keepalive: Range{defaultKeepaliveMin, defaultKeepaliveMax},
 		IdlePad:   &Range{500, 4000},
 	}

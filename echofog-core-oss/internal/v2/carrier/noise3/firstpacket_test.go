@@ -168,7 +168,11 @@ func TestFirstDatagramLengthVariesAcrossFlows(t *testing.T) {
 		if len(sizes) == 0 {
 			t.Fatal("no client datagram seen")
 		}
-		seen[sizes[0]] = true
+		// the profile's decoy comes first and has the one length of a QUIC Initial (wire.md §2.7)
+		if len(sizes) < 2 || sizes[0] != 1200 {
+			t.Fatalf("flow %d: no decoy first: %v", i, sizes)
+		}
+		seen[sizes[1]] = true
 	}
 	if len(seen) < 4 {
 		t.Fatalf("first datagram lengths of 8 flows: %d distinct values, want at least 4", len(seen))

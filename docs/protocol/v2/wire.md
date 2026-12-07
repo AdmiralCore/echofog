@@ -940,7 +940,7 @@ Built-in profiles:
 | `buckets` | — | 512, 1024, 1460, 2920, 4096 |
 | `pad_budget` | — | [4096, 16384], drawn per stream direction |
 | `junk` | count [0, 2], len [32, 256], gap [5, 30] ms | — |
-| `decoys` | none | — |
+| `decoys` | one, kind 3 (shaped like a QUIC Initial) | — |
 | `keepalive_s` | [12, 24] | [12, 24] |
 | `idle_pad_ms` | [500, 4000] | [500, 4000] |
 
