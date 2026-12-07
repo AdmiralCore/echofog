@@ -215,9 +215,9 @@ func isTLSClientHello(b []byte) bool {
 	return len(b) > 5 && b[0] == 0x16 && b[1] == 0x03 && b[2] == 0x01 && b[5] == 0x01
 }
 
-// noise3 has no header at all: it is a flow of random bytes (high entropy, popcount about 4, nothing in common
-// between the starts of two flows). To a classifier of "fully encrypted" traffic that is itself a class.
-func TestLookNoise3IsRandomBytes(t *testing.T) {
+// noise3 has no header: what follows the first datagram of a flow looks like random bytes. The first datagram
+// is a decoy of the default profile shaped like a QUIC v1 Initial (wire.md §2.7), which the responder drops.
+func TestLookNoise3StartsLikeQUIC(t *testing.T) {
 	c := card(t)
 	d := noise3.NewDialer(noise3.DialerConfig{})
 	l := flights(t, "udp", func(ctx context.Context, port uint32) {
@@ -227,13 +227,13 @@ func TestLookNoise3IsRandomBytes(t *testing.T) {
 			_ = conn.Close()
 		}
 	})
+	for _, f := range l.first {
+		if !isQUICv1Initial(f) || f[0]&0x30 != 0 {
+			t.Errorf("first datagram is not shaped like a QUIC v1 Initial: len %d, %x", len(f), f[:5])
+		}
+	}
 	if l.entropy < 7.8 || l.popcount < 3.8 || l.popcount > 4.2 {
 		t.Errorf("not random-looking any more: entropy %.2f, popcount %.2f", l.entropy, l.popcount)
-	}
-	for _, f := range l.first {
-		if isQUICv1Initial(f) {
-			t.Errorf("a flow starts like QUIC")
-		}
 	}
 }
 
