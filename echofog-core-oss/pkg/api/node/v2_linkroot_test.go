@@ -55,3 +55,12 @@ func TestTheRootOfALinkedAndOfALockedProfile(t *testing.T) {
 	_, err = locked.v2LinkRoot()
 	require.ErrorIs(t, err, app.ErrLinkLocked)
 }
+
+// The desktop asks the app password again at the "yes" of a link.
+func TestTheDesktopAsksThePasswordToLink(t *testing.T) {
+	a := newV2Peer(t, "link")
+	a.start()
+	require.NoError(t, a.api.v2LinkAuth("пароль-link"))
+	require.ErrorIs(t, a.api.v2LinkAuth("пароль-другой"), app.ErrLinkPassword)
+	require.ErrorIs(t, a.api.v2LinkAuth(""), app.ErrLinkPassword)
+}

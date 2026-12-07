@@ -18,3 +18,11 @@ func (n *NodeApi) v2LinkRoot() ([]byte, error) {
 	defer zero(chain)
 	return append(append(make([]byte, 0, len(key)+len(chain)), key...), chain...), nil
 }
+
+// v2LinkAuth checks the app password again before the root leaves: an unlocked window is not enough.
+func (n *NodeApi) v2LinkAuth(password string) error {
+	if password == "" || n.node.VerifyPassword([]byte(password)) != nil {
+		return app.ErrLinkPassword
+	}
+	return nil
+}
