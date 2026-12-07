@@ -353,6 +353,9 @@ func (r *Runtime) doneWanting(node [32]byte) {
 }
 
 func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
+	if r.namedAddressBarred() {
+		return false
+	}
 	for _, addr := range a.Addrs {
 		t := BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])}
 		var opt DialOpt

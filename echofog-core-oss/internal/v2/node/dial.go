@@ -201,9 +201,14 @@ func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
 	if r.cfg.ChatContacts != nil && slices.Contains(r.cfg.ChatContacts(), card.NodeID) {
 		return true
 	}
-	// a relay to go through, an entry node, a dial under a throwaway identity (an exit), a mail server of its own
-	return !opt.relayHop && !opt.EntryNode && !opt.ListEntry && opt.Local == nil && !r.ownMailServer(card.DeviceID)
+	// a relay to go through, a node its own DHT found, an entry node, a dial under a throwaway identity (an exit), a
+	// mail server of its own
+	return !opt.relayHop && !opt.dhtNode && !opt.EntryNode && !opt.ListEntry && opt.Local == nil && !r.ownMailServer(card.DeviceID)
 }
+
+// namedAddressBarred says that an address the other side named (its anchors) is not to be dialed: the route is
+// relay-only and nothing hides this node's address.
+func (r *Runtime) namedAddressBarred() bool { return r.CallRoute() == route.Relay && r.egress == nil }
 
 // ownMailServer says that the device is one this node was set to keep or hand over its mail at.
 func (r *Runtime) ownMailServer(device [32]byte) bool {

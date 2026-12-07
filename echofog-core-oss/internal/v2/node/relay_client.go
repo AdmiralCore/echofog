@@ -430,6 +430,9 @@ next:
 // node, its keys and its addresses, not its card. The card read at an address is taken only if it is
 // that node's, with that handshake key, and says it relays.
 func (r *Runtime) anchorCard(ctx context.Context, a objects.Anchor) (*objects.Card, error) {
+	if r.namedAddressBarred() {
+		return nil, ErrRelayRequired
+	}
 	last := relay.ErrNoRelay
 	for _, addr := range a.Addrs {
 		if addr.GetHost() == "" {
