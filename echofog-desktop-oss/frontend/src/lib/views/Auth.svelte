@@ -89,6 +89,8 @@
     } catch (err) {
       const wait = /too many wrong passwords: try again in (\d+) s/.exec(errText(err));
       error = wait ? $t('devguard.wait', { n: Number(wait[1]) }) : errText(err);
+      // the code of the core (AccessNoListenCode): the welcome screen words it as the settings do
+      if (error === 'access-no-listen') error = $t('access.noListen');
     } finally {
       busy = false;
     }

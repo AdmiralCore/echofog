@@ -127,3 +127,9 @@ test('the new texts exist in both languages and name no sharing', () => {
     }
   }
 });
+
+// FIRSTRUN-ACCESS-MODE: the welcome screen is refused the same way, and words the code too
+test('the welcome screen words the refusal of the hidden mode', () => {
+  const auth = readFileSync(new URL('../src/lib/views/Auth.svelte', import.meta.url), 'utf8');
+  assert.match(auth, /'access-no-listen'[^\n]*\$t\('access\.noListen'\)/);
+});

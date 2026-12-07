@@ -30,7 +30,9 @@ test('a contact is nearby only when the core lists it; the status line tells con
   assert.equal(isNearby(on, id.toUpperCase()), true);
   assert.equal(isNearby(on, 'bb'.repeat(32)), false);
   assert.equal(isNearby(on, ''), false);
-  assert.equal(nearKind(on, id, true), 'lan');
+  // seen nearby is not connected over the network: the mark of the path comes from the path in use
+  assert.equal(nearKind(on, id, true), '', 'connected another way: the ordinary status');
+  assert.equal(nearKind({ ...on, overLan: [id] }, id.toUpperCase(), true), 'lan');
   assert.equal(nearKind(on, id, false), 'near');
   assert.equal(nearKind(on, 'bb'.repeat(32), true), '');
 });
