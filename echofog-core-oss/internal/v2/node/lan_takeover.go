@@ -23,7 +23,7 @@ const (
 )
 
 type lanNear struct {
-	ev    lan.Event // the last answer that named where to dial
+	ev    lan.Event // the last answer that named where to dial; no ports: only a probe of the device was heard
 	lost  time.Time // since when no way carries to the device; zero: one does
 	aside time.Time // since when the session sends past the local network with no path over it; zero: it does not
 	next  time.Time
@@ -31,12 +31,13 @@ type lanNear struct {
 	dials bool // a dial of the watcher is under way
 }
 
-// note keeps where the devices on this network answered from.
+// note keeps which devices are on this network and where they answered from. A probe says the first only: a path to the
+// device on a marked network is a local one, but nothing is dialed before a valid ack (auto-lan.md §5.2).
 func (l *LAN) note(ev lan.Event) {
 	l.nearMu.Lock()
 	defer l.nearMu.Unlock()
 	switch ev.Kind {
-	case lan.EventDial:
+	case lan.EventNearbyOn, lan.EventDial:
 		if l.near == nil {
 			l.near = map[DeviceID]*lanNear{}
 		}
@@ -44,8 +45,10 @@ func (l *LAN) note(ev lan.Event) {
 		if l.near[d] == nil {
 			l.near[d] = &lanNear{}
 		}
-		l.near[d].ev = ev
-		l.near[d].ev.Delay = 0
+		if ev.Kind == lan.EventDial {
+			l.near[d].ev = ev
+			l.near[d].ev.Delay = 0
+		}
 	case lan.EventNearbyOff:
 		delete(l.near, DeviceID(ev.Device))
 	}
@@ -130,7 +133,7 @@ func (l *LAN) due(now time.Time, allowed func() bool) (out []lanTry) {
 		if string(self[:]) > string(d[:]) && now.Sub(since) < lanHigherWait {
 			continue
 		}
-		if n.dials || now.Before(n.next) {
+		if len(n.ev.Ports) == 0 || n.dials || now.Before(n.next) {
 			continue
 		}
 		n.pause = min(max(2*n.pause, lanRetryFirst), lanRetryMost)
@@ -144,13 +147,13 @@ func (l *LAN) due(now time.Time, allowed func() bool) (out []lanTry) {
 // sendsOnLANLocked says whether the path in use goes over a marked network. nearMu is held.
 func (l *LAN) sendsOnLANLocked(d DeviceID, s *mux.Session) bool {
 	id, kind, ok := s.ActivePath()
-	return ok && kind == mux.PathDirect && l.ownAddrLocked(d, pathAddr(s, id))
+	return ok && kind == mux.PathDirect && l.ownAddrLocked(d, l.r.pathAddr(s, id))
 }
 
 // lanPathLocked is a direct path of the session over a marked network. nearMu is held.
 func (l *LAN) lanPathLocked(d DeviceID, s *mux.Session) (uint64, bool) {
 	for _, id := range s.PathsOfKind(mux.PathDirect) {
-		if l.ownAddrLocked(d, pathAddr(s, id)) {
+		if l.ownAddrLocked(d, l.r.pathAddr(s, id)) {
 			return id, true
 		}
 	}

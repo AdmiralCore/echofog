@@ -22,7 +22,7 @@ func (r *Runtime) viaNow(peer DeviceID, est *session.Established) string {
 	if est.Session != nil {
 		if id, k, ok := est.Session.ActivePath(); ok {
 			kind = k
-			if a := pathAddr(est.Session, id); a.IsValid() {
+			if a := r.pathAddr(est.Session, id); a.IsValid() {
 				at = a
 			}
 		}
@@ -36,21 +36,26 @@ func (r *Runtime) viaNow(peer DeviceID, est *session.Established) string {
 	return ViaDirect
 }
 
-// pathAddr is the address of the far end of a path, or the zero value when its carrier names none.
-func pathAddr(s *mux.Session, id uint64) netip.Addr {
+// pathAddr is the address of the far end of a path: what its carrier names, else what this node dialed to open it (a
+// dialed noise3 carrier names nothing). The zero value when neither is known.
+func (r *Runtime) pathAddr(s *mux.Session, id uint64) netip.Addr {
 	c, ok := s.CarrierOfPath(id)
 	if !ok {
 		return netip.Addr{}
 	}
-	ra, ok := c.(interface{ RemoteAddr() net.Addr })
-	if !ok || ra.RemoteAddr() == nil {
-		return netip.Addr{}
+	if ra, ok := c.(interface{ RemoteAddr() net.Addr }); ok && ra.RemoteAddr() != nil {
+		if p, err := netip.ParseAddrPort(ra.RemoteAddr().String()); err == nil {
+			return p.Addr()
+		}
 	}
-	p, err := netip.ParseAddrPort(ra.RemoteAddr().String())
+	r.pathsMu.Lock()
+	host := r.pathPairs[pathKey{sid: s.SID(), id: id}].pair.Host
+	r.pathsMu.Unlock()
+	a, err := netip.ParseAddr(host)
 	if err != nil {
 		return netip.Addr{}
 	}
-	return p.Addr()
+	return a
 }
 
 // noteOwnNetworks keeps the prefixes of the marked networks for onOwnNetwork; it runs after every tick.
