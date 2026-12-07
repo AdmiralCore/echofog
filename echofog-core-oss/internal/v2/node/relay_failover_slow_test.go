@@ -40,9 +40,11 @@ func TestSlowRelayInACallIsNotTakenForDead(t *testing.T) {
 	waitFor(t, 10*time.Second, "media through a relay", func() bool { return count.Load() > 100 })
 	used := w.usedRelay(t)
 	for _, p := range w.lines[used] {
-		p.SetLatency(200 * time.Millisecond) // two lines each way: 0.8 s there and back
+		p.SetDelay(200 * time.Millisecond) // two lines each way: 0.8 s there and back
 	}
 	time.Sleep(6 * time.Second)
+	before := count.Load()
+	waitFor(t, 3*time.Second, "media still coming through the slow relay", func() bool { return count.Load() > before+20 })
 	if n := w.caller.rt.DeadRelaysForTest(); n != 0 {
 		t.Errorf("the slow relay was noted as dead (%d)", n)
 	}
