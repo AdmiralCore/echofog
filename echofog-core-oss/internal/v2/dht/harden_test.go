@@ -168,7 +168,7 @@ func TestHardenPrivateRangesExempt(t *testing.T) {
 
 // A network whose nodes all lie in one /16 (a pilot, one hoster, a LAN, a testbed) finds its records.
 func TestHardenOneSixteenNetworkFinds(t *testing.T) {
-	for _, size := range []int{3, 5, 8, 20, 40} {
+	for _, size := range []int{1, 2, 3, 4, 5, 8, 20, 40} {
 		found := 0
 		for seed := int64(1); seed <= 12; seed++ {
 			rnd := newRand(seed)
