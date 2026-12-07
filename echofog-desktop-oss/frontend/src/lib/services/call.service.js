@@ -40,6 +40,7 @@ const PREVIEW_SLOTS = 1;
 // The whisper (docs/protocol/v2/vwhisper.md §7.3) takes the last two lines of the bridge's offer, so no other
 // line moves: the line the whisper branch of the microphone goes out on, and the track an incoming whisper plays on.
 const WHISPER_TX = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS + STREAM_AUDIO_SLOTS + PREVIEW_SLOTS;
+const VOICE_LINES = [LOCAL.mic, WHISPER_TX]; // what goes out as voice: both at a constant bitrate (voicecbr.js)
 const WHISPER_MAX_MS = 60_000; // the core owns the limit; this one only keeps the screen honest
 const WHISPER_POLL_MS = 400;
 // an incoming whisper plays a little louder and brighter than the room's voices: it is "closer"
@@ -1691,12 +1692,12 @@ async function applyAudioBitrate(sender, kbps) {
 
 // The answer says the same of the microphone as the offer: the core reads there whether the voice is constant.
 function bridgeAnswer(sdp, streamLines) {
-  return opusVoice(opusStereo(sdp, streamLines), [LOCAL.mic], get(voiceSaveTraffic));
+  return opusVoice(opusStereo(sdp, streamLines), VOICE_LINES, get(voiceSaveTraffic));
 }
 
-// The bridge's offer as the window takes it: the screen's sound in stereo, the microphone at a constant bitrate.
+// The bridge's offer as the window takes it: the screen's sound in stereo, the voice at a constant bitrate.
 function bridgeOffer(sdp) {
-  return opusVoice(opusStereo(sdp, [LOCAL.screenAudio]), [LOCAL.mic], get(voiceSaveTraffic));
+  return opusVoice(opusStereo(sdp, [LOCAL.screenAudio]), VOICE_LINES, get(voiceSaveTraffic));
 }
 
 // opusStereo marks Opus as stereo with a music bitrate on the given m-lines (0-based): in an
