@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -342,6 +343,7 @@ func (l *Log) Open(c Conv) error {
 
 // txn gathers the writes of one event so they land together.
 type txn struct {
+	woken   []byte // where the event applied as modeWoken is stored
 	l       *Log
 	c       Conv
 	bc      string
@@ -530,6 +532,7 @@ const (
 	modeNew        applyMode = iota // a new event: stored with its effects
 	modeReplay                      // a stored event, applied again by a rebuild
 	modeReplayFork                  // a stored event of an equivocating author, applied again
+	modeWoken                       // a stored event that waited for its message (txn.woken is where it is stored)
 )
 
 // apply applies one verified event: its effects on the views, and the bookkeeping of the version
@@ -568,8 +571,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	var err error
 	if !own && (t.c.Kind == KindGroup || e.Kind == KindThread) && waitsForTarget(e) && !t.view(hexRef(e.Target)).Present &&
 		l.rightsAt(t.c, t.bc, authorID, e.Author, at).Member {
-		// it cannot be weighed without the channel of what it acts on: kept without effect, and the arrival of
-		// the target computes the conversation again
+		// it cannot be weighed without the channel of what it acts on: kept without effect until the target
+		// comes (wake)
 		if mode == modeNew && t.meta.Waiting[author] >= MaxWaitingPerAuthor {
 			return fmt.Errorf("%w: operations waiting for their message", ErrQuota)
 		}
@@ -577,7 +580,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			t.meta.Waiting = map[string]uint32{}
 		}
 		t.meta.Waiting[author]++ // a rebuild counts them again, without those whose message came
-		t.put(parkKey(t.bc, hexRef(e.Target)), []byte(idHex))
+		t.put(parkKey(t.bc, hexRef(e.Target), idHex), []byte(idHex))
 	} else if e.Kind == KindMember {
 		err = l.applyMember(t, e, at, raw, mode)
 	} else {
@@ -623,9 +626,6 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // @all takes its own right, checked here like the others
 			}
 			err = t.applyMsg(e, idHex, author, rights.Info, &store)
-			if err == nil && mode == modeNew && l.st.Exists(parkKey(t.bc, idHex)) {
-				t.meta.Rebuild = true
-			}
 		case KindEdit:
 			if !editAllowed(e, rights) {
 				return ErrForbidden
@@ -730,7 +730,9 @@ func waitsForTarget(e *Event) bool {
 	return false
 }
 
-func parkKey(bc, target string) []byte { return bs(pfxPark + bc + "/" + target) }
+func parkPrefix(bc, target string) []byte { return bs(pfxPark + bc + "/" + target + "/") }
+
+func parkKey(bc, target, id string) []byte { return append(parkPrefix(bc, target), id...) }
 
 func (t *txn) ownsTarget(e *Event, author string) bool {
 	if len(e.Target) == 0 {
@@ -768,6 +770,12 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 	author := peerHex(AuthorID(e))
 	ba := l.ba(author)
 	ekey := eventKey(t.bc, ba, e.Seq)
+	if mode == modeWoken { // counted when it came
+		if !bytes.Equal(store, raw) {
+			t.put(t.woken, store)
+		}
+		return
+	}
 	l.noteTips(t, e, author)
 	links, forked := l.storeLink(t.bc, e)
 	t.head = append(t.head, links...)
@@ -1229,14 +1237,12 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 			t.meta.Rebuild = true
 			l.markRebuild(c, bc)
 		}
+		if e.Kind == KindMsg {
+			l.wake(c, bc, id.String(), ch)
+		}
 		if live && t.meta.Rebuild {
 			if rc, rerr := l.rebuildLocked(c, bc); rerr == nil {
-				rc.Members = ch.Members         // what this event did to the members is still news
-				for _, m := range ch.Messages { // and so is a message, as it now is
-					if now, ok := l.render(bc, m.Conv, m.ID); ok {
-						rc.Messages = append(rc.Messages, now)
-					}
-				}
+				rc.Members = ch.Members // what this event did to the members is still news
 				ch = rc
 			}
 		}
@@ -1244,6 +1250,77 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 	l.mu.Unlock()
 	l.notify(ch)
 	return id, err == nil, err
+}
+
+// wake applies the operations that waited for the message id, which is stored now, in log order, and brings
+// ch (what the message's arrival changed) up to date. Only they are weighed: the conversation is not computed
+// again. Call with l.mu held.
+func (l *Log) wake(c Conv, bc, id string, ch *Change) {
+	waiting, err := l.st.FindValues(parkPrefix(bc, id), 0)
+	if err != nil || len(waiting) == 0 {
+		return
+	}
+	type op struct {
+		storedEvent
+		key, mark []byte
+	}
+	var ops []op
+	for _, w := range waiting {
+		o := op{mark: w.Key}
+		raw, err := l.st.Get(indexKey(bc, string(w.Value)))
+		var ie indexEntry
+		if err != nil || json.Unmarshal(raw, &ie) != nil {
+			continue
+		}
+		for _, k := range [][]byte{eventKey(bc, l.ba(ie.A), ie.S), forkKey(bc, string(w.Value))} {
+			if !l.st.Exists(k) {
+				continue
+			}
+			if raw, err := l.st.Get(k); err == nil {
+				if e, eid, err := Decode(raw); err == nil && eid.String() == string(w.Value) {
+					o.storedEvent, o.key = storedEvent{e: e, id: eid, raw: raw}, k
+					break
+				}
+			}
+		}
+		if o.e != nil {
+			ops = append(ops, o)
+		}
+	}
+	sort.Slice(ops, func(i, j int) bool {
+		return pos{ops[i].e.Lamport, ops[i].id.String()}.less(pos{ops[j].e.Lamport, ops[j].id.String()})
+	})
+	t := l.newTxn(c, bc, l.loadMeta(bc, c))
+	for _, o := range ops {
+		t.woken = o.key
+		err := l.apply(t, o.e, o.id, o.raw, false, modeWoken)
+		if err != nil {
+			slog.Debug("convlog: an operation on a message does not count", "conv", c.ID.String()[:8],
+				"kind", o.e.Kind, "event", o.id.String(), "reason", err)
+			t.meta.HeldLamport = max(t.meta.HeldLamport, o.e.Lamport)
+		}
+		if a := peerHex(AuthorID(o.e)); t.meta.Waiting[a] > 0 {
+			t.meta.Waiting[a]--
+		}
+		t.put(indexKey(bc, o.id.String()), l.marker(o.e, err != nil))
+		t.del(o.mark)
+	}
+	if t.commit(nil, "") != nil {
+		l.markRebuild(c, bc) // not written: computed again later
+		return
+	}
+	t.touch(id)
+	now := t.change()
+	seen := map[string]bool{}
+	for _, m := range now.Messages {
+		seen[m.ID] = true
+	}
+	for _, m := range ch.Messages {
+		if !seen[m.ID] {
+			now.Messages = append(now.Messages, m)
+		}
+	}
+	ch.Messages, ch.Meta, ch.Rev = now.Messages, now.Meta, now.Rev
 }
 
 // release takes back the note of the event being applied (see members.note). Call with l.mu held.
@@ -1822,7 +1899,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxQuarantine} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxPark, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err

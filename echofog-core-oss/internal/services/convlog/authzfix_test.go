@@ -290,3 +290,37 @@ func TestARightNobodyHadUsedIsTakenToo(t *testing.T) {
 		t.Fatalf("banned %d: the late ban counts", got)
 	}
 }
+
+// The arrival of a message something waited for applies what waited and no more: the conversation is not
+// computed again.
+func TestWhatWaitedIsAppliedWithoutARebuild(t *testing.T) {
+	w := newAuthz(t)
+	raw, id := say(t, w.ly, w.c, "overtaken")
+	if _, _, err := w.lx.Ingest(w.c, raw); err != nil {
+		t.Fatal(err)
+	}
+	react, _, err := w.lx.AppendReact(w.c, id, "+", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.la.Ingest(w.c, raw); err != nil {
+		t.Fatal(err)
+	}
+	pin, pinID, err := w.la.AppendKept(w.c, Draft{Kind: KindPin, Target: id, Body: encodeBody(&PinBody{On: true})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, live := range []bool{true, false} {
+		l := w.receiver(react, pin)
+		rebuilt := false
+		l.OnChange(func(ch Change) { rebuilt = rebuilt || ch.Rebuilt })
+		if _, _, err := l.ingest(w.c, raw, live); err != nil {
+			t.Fatal(err)
+		}
+		l.RebuildIfNeeded(w.c)
+		m, ok := l.Message(w.c, id)
+		if rebuilt || !ok || !m.Pinned || len(m.Reactions) != 1 || !l.Accepted(w.c, pinID) {
+			t.Fatalf("live %v: rebuilt %v, found %v, pinned %v, reactions %d", live, rebuilt, ok, m.Pinned, len(m.Reactions))
+		}
+	}
+}
