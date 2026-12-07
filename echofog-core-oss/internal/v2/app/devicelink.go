@@ -18,7 +18,11 @@ import (
 
 var (
 	// ErrLinkOff reports a node that cannot link a device: no channel, or a runtime that holds no device list.
-	ErrLinkOff = errors.New("app: linking a device is not available here")
+	// ErrLinkPassword reports a "yes" without the right app password (LinkAuth wraps it).
+	ErrLinkPassword = errors.New("app: wrong app password")
+	ErrLinkOff      = errors.New("app: linking a device is not available here")
+	// ErrLinkLocked reports a host whose keys are locked: it has no root to hand over (LinkRoot wraps it).
+	ErrLinkLocked = errors.New("app: the profile is locked")
 	// ErrNoLinking reports a confirmation with nothing to confirm.
 	ErrNoLinking = errors.New("app: no device is being linked")
 )
@@ -72,7 +76,7 @@ var ErrNotPrimaryDevice = errors.New("app: only the primary device links another
 
 // LinkConfirm is the answer of the person to "is this your device, do the codes match?". On yes it lists the device and sends the
 // package; on no it forgets the linking (the invitation stays used up).
-func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
+func (a *App) LinkConfirm(ctx context.Context, yes bool, password string) error {
 	a.lk.mu.Lock()
 	ap, ch := a.lk.cur, a.lk.ch
 	a.lk.cur, a.lk.ch = nil, nil
@@ -82,6 +86,10 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 	}
 	if !yes {
 		return nil
+	}
+	// asked again: the account may have been handed to another device since the scan
+	if st := a.DeviceState(); st.ReadOnly || !st.Primary {
+		return ErrNotPrimaryDevice
 	}
 	// a failure before the package is on the channel leaves the linking as it was, so that "yes" can be said again: the device
 	// is in the list (listing it twice changes nothing), and the invitation is not used up for nothing
@@ -94,6 +102,11 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 			a.lk.mu.Unlock()
 		}
 		return err
+	}
+	if a.cfg.LinkAuth != nil {
+		if err := a.cfg.LinkAuth(password); err != nil {
+			return retry(err) // nothing was listed or sent: the person types it again
+		}
 	}
 	rt, ok := a.cfg.Runtime.(deviceLinkRuntime)
 	if !ok {

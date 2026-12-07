@@ -169,6 +169,7 @@ func seal(s *session, p *Package) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer clear(plain) // it holds the root of the account's key tree
 	aead, err := chacha20poly1305.NewX(s.key)
 	if err != nil {
 		return nil, err

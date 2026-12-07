@@ -63,13 +63,19 @@ func (a *App) LinkDeviceScan(text string) (string, error) {
 	return nodeAPI.LinkDeviceScan(text)
 }
 
-// LinkDeviceConfirm is the answer of the person: the digits match and this is their device (true), or not (false).
-func (a *App) LinkDeviceConfirm(yes bool) error {
+// LinkDeviceConfirm is the answer of the person: the digits match and this is their device (true), or not (false). A yes hands
+// over the account, so it takes the app password again, under the same slow-down as the login.
+func (a *App) LinkDeviceConfirm(yes bool, appPassword string) error {
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return errNodeNotStarted
 	}
-	return nodeAPI.LinkDeviceConfirm(yes)
+	if yes {
+		if err := a.checkPassword(appPassword); err != nil {
+			return err
+		}
+	}
+	return nodeAPI.LinkDeviceConfirm(yes, appPassword)
 }
 
 // MakeDevicePrimary makes this device the main one of the account.

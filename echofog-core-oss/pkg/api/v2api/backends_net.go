@@ -25,7 +25,7 @@ type AppLayer interface {
 	DeviceState() app.DeviceState
 	Devices() []app.DeviceView
 	LinkScan(text string) (string, error)
-	LinkConfirm(ctx context.Context, yes bool) error
+	LinkConfirm(ctx context.Context, yes bool, password string) error
 	MakeDevicePrimary() error
 	RevokeDevice(id string) error
 	Preview(text string) (app.LinkInfo, error)
@@ -333,10 +333,10 @@ func (b *NetBackend) LinkDeviceScan(text string) (string, error) {
 }
 
 // LinkDeviceConfirm is the person's answer to "do the digits match, is this your device?".
-func (b *NetBackend) LinkDeviceConfirm(yes bool) error {
+func (b *NetBackend) LinkDeviceConfirm(yes bool, password string) error {
 	ctx, cancel := Ctx()
 	defer cancel()
-	return Err(b.app.LinkConfirm(ctx, yes))
+	return Err(b.app.LinkConfirm(ctx, yes, password))
 }
 
 // MakeDevicePrimary makes this device the main one of the account: the others stay listed and only read.
