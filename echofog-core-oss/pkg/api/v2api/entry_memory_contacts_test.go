@@ -70,7 +70,9 @@ func (f *fakeNode) card(_ context.Context, device [32]byte) (*objects.Card, bool
 	return nil, false
 }
 
-func (f *fakeNode) isContact(account [32]byte) bool { return f.contacts[account] }
+func (f *fakeNode) isPerson(account [32]byte) bool { return f.contacts[account] }
+
+func accountOf(c *objects.Card) [32]byte { return [32]byte(c.Account.Key()) }
 
 func (f *fakeNode) dial(_ context.Context, entries []bootstrap.Entry) int {
 	for _, en := range entries {
@@ -96,7 +98,7 @@ func memoryOver(node *fakeNode, boot *bootstrap.Manager) *Entry {
 // The server of a contact is not written down, though this node has a session with it.
 func TestTheServerOfAContactIsNotRemembered(t *testing.T) {
 	plain, friend := serverCard(t, "plain", "192.0.2.11"), serverCard(t, "friend", "192.0.2.12")
-	e := memoryOver(&fakeNode{servers: []*objects.Card{plain, friend}, contacts: map[[32]byte]bool{friend.NodeID: true}}, nil)
+	e := memoryOver(&fakeNode{servers: []*objects.Card{plain, friend}, contacts: map[[32]byte]bool{accountOf(friend): true}}, nil)
 	e.Remember(context.Background())
 	require.Equal(t, [][32]byte{plain.DeviceID}, keptDevices(e))
 }
@@ -111,7 +113,7 @@ func TestAContactIsNotDialedFromTheMemory(t *testing.T) {
 	require.Len(t, keptDevices(e), 2)
 	e.mem = entrymem.Open(disk, time.Now) // a restart: who owns each node is kept too
 
-	node.contacts = map[[32]byte]bool{friend.NodeID: true}
+	node.contacts = map[[32]byte]bool{accountOf(friend): true}
 	e.DialRemembered(context.Background())
 	require.Equal(t, [][32]byte{plain.DeviceID}, node.dialed)
 	for _, r := range e.mem.List() {

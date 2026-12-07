@@ -15,9 +15,9 @@ import (
 )
 
 // The nodes reached before (ENTRY-MEMORY): a way back into the network when no entry node answers.
-// Only a node of a trusted source is noted: what the user or the build named, the own mailbox relays,
-// the public servers this node has dialed for itself, and what is remembered already. An address a contact gave is none of these,
-// and the nodes of contacts are left out.
+// Only a node of a trusted source is noted: what the user or the build named, the mailbox relays that hold
+// its queues, the relays it has registered at, and what is remembered already. An address a contact gave is none of these,
+// and the nodes of contacts and of members of shared groups are left out.
 
 const (
 	entryMemoryNamespace = "v2/entrymem"
@@ -37,7 +37,8 @@ type memoryHost interface {
 	ownServers() map[[32]byte]string
 	// card is the card of the device that has a session now.
 	card(ctx context.Context, device [32]byte) (*objects.Card, bool)
-	isContact(account [32]byte) bool
+	// isPerson says that the account (its key) is a contact or a member of a shared group.
+	isPerson(account [32]byte) bool
 	dial(ctx context.Context, entries []bootstrap.Entry) int
 	now() time.Time
 }
@@ -48,10 +49,15 @@ type runtimeMemory struct {
 }
 
 func (h runtimeMemory) anchors() [][32]byte {
-	if r := h.rt.MailReceiver(); r != nil {
-		return r.Anchors()
+	r := h.rt.MailReceiver()
+	if r == nil {
+		return nil
 	}
-	return nil
+	var out [][32]byte
+	for _, q := range r.Queues() { // an anchor counts once it holds a queue of this node
+		out = append(out, q.Relay)
+	}
+	return out
 }
 
 func (h runtimeMemory) ownServers() map[[32]byte]string { return h.rt.OwnServers() }
@@ -69,7 +75,7 @@ func (h runtimeMemory) card(ctx context.Context, device [32]byte) (*objects.Card
 	return peer.Card, true
 }
 
-func (h runtimeMemory) isContact(account [32]byte) bool { return h.rt.IsContact(account) }
+func (h runtimeMemory) isPerson(account [32]byte) bool { return h.rt.IsPerson(account) }
 
 func (h runtimeMemory) dial(ctx context.Context, entries []bootstrap.Entry) int {
 	joined, _ := dialBootstrapEntries(ctx, &keeperHost{rt: h.rt}, entries, h.log)
@@ -169,7 +175,7 @@ func (e *Entry) Remember(ctx context.Context) {
 		if linked[device] {
 			continue
 		}
-		if card, ok := e.kept.card(ctx, device); ok && !e.kept.isContact(card.NodeID) {
+		if card, ok := e.kept.card(ctx, device); ok && !e.kept.isPerson([32]byte(card.Account.Key())) {
 			e.mem.Note(card, role)
 		}
 	}
@@ -181,8 +187,8 @@ func (e *Entry) DialRemembered(ctx context.Context) int {
 	if e.mem == nil || e.kept == nil {
 		return 0
 	}
-	// A contact may have been added since the record was written, and a dial of a line knows no card.
-	lines := slices.DeleteFunc(e.mem.Lines(), func(l entrymem.Line) bool { return e.kept.isContact(l.Account) })
+	// Somebody may have become a contact or a member since the record was written, and a dial of a line knows no card.
+	lines := slices.DeleteFunc(e.mem.Lines(), func(l entrymem.Line) bool { return e.kept.isPerson(l.Account) })
 	if len(lines) > rememberedDials {
 		lines = lines[:rememberedDials]
 	}

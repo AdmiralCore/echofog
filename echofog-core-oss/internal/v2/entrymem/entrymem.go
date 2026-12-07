@@ -58,7 +58,7 @@ type Remembered struct {
 // Line is one address of a remembered node, as a line of an entry list.
 type Line struct {
 	Device [32]byte
-	// Account owns the device: the caller leaves out the accounts it must not dial.
+	// Account is the key of the account of the device: the caller leaves out those it must not dial.
 	Account [32]byte
 	Text    string
 }
@@ -165,7 +165,7 @@ func (m *Memory) Note(c *objects.Card, role string) {
 	if m.forgotten[c.DeviceID] {
 		return
 	}
-	n := node{Device: append([]byte(nil), c.DeviceID[:]...), Account: append([]byte(nil), c.NodeID[:]...), Role: role, Lines: lines, LastOK: now.Unix()}
+	n := node{Device: append([]byte(nil), c.DeviceID[:]...), Account: append([]byte(nil), c.Account.Key()...), Role: role, Lines: lines, LastOK: now.Unix()}
 	if i := m.find(c.DeviceID); i >= 0 {
 		old := m.nodes[i]
 		if old.Role == RoleEntry {
