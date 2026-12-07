@@ -11,6 +11,7 @@ import (
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 // The vector chat2_seal: the sealing key and the box are the bytes of the spec.
@@ -206,5 +207,40 @@ func TestTheSealingKeyRotatesAndTheOldOneEnds(t *testing.T) {
 	clock.Advance(2 * time.Hour)
 	if _, err := b.c.OpenEnvelope(to, env); !errors.Is(err, ErrOpen) {
 		t.Fatalf("the old key after its 60 days: %v", err)
+	}
+}
+
+// fullKV reads but does not write: the disk on the day of a rotation.
+type fullKV struct{ store.KV }
+
+var errFull = errors.New("disk full")
+
+func (fullKV) Put([]byte, []byte) error { return errFull }
+
+// A new sealing key that cannot be written is not a refusal: what is kept still opens, and what does
+// not open is not called unopenable while the keys cannot be kept.
+func TestARotationThatCannotBeWrittenKeepsTheOldKeys(t *testing.T) {
+	clock := newClock()
+	b := newUser(t, clock)
+	to := b.node()
+	old := b.bundle()
+	env, err := SealEnvelope(to, publicBundle(old).IdentityKey, old.Body.GetSealKem(), []byte("sealed before"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(SealKEMRotation + time.Hour)
+	kv := b.c.keysKV
+	b.c.keysKV = fullKV{kv}
+	if _, err := b.c.OpenEnvelope(to, env); err != nil {
+		t.Fatalf("the kept key: %v", err)
+	}
+	bad := append([]byte(nil), env...)
+	bad[len(bad)-1] ^= 1
+	if _, err := b.c.OpenEnvelope(to, bad); err == nil || errors.Is(err, ErrOpen) {
+		t.Fatalf("while the keys cannot be written: %v", err)
+	}
+	b.c.keysKV = kv
+	if _, err := b.c.OpenEnvelope(to, bad); !errors.Is(err, ErrOpen) {
+		t.Fatalf("once they can: %v", err)
 	}
 }
