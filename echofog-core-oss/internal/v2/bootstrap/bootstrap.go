@@ -416,7 +416,7 @@ func (s *Service) logRefusal(e Entry, err error) {
 // (Explicit), and its node is one of their entry nodes (EntryNode). The official list is neither.
 // A dial of any list is a ListEntry.
 func userDial(user bool) node.DialOpt {
-	return node.DialOpt{Explicit: user, EntryNode: user, ListEntry: true, Infra: true}
+	return node.DialOpt{Explicit: user, EntryNode: user, ListEntry: true}
 }
 
 // own reports a line the user added by hand: neither the official list nor one that came with a link.

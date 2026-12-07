@@ -183,6 +183,7 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 		r.noteEntrySession(est.SID)
 	}
 	r.rememberCard(est, card, opt.Explicit)
+	r.rememberEntryDial(est, opt)
 	r.keepAnchorCard(est, card)
 	r.bindInitiatorKey(est, card)
 	r.ensureServing(est)
@@ -190,8 +191,8 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 }
 
 // onlyByRelay says that a new connection of this dial may only go through a relay: the route is relay-only and the
-// dial is not one of a node this one works through. Every new session passes here. What a dial is for decides it,
-// never what the card says of its owner: a contact is a contact whatever its role. Behind a proxy (where calls are
+// dial is not one of a node this one works through. Every new session passes here. What the node dials for decides
+// it, never what the card says of its owner; a contact is a contact whatever the purpose. Behind a proxy (where calls are
 // relayed anyway) a dial goes out through it and shows no address, as before.
 func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
 	if r.CallRoute() != route.Relay || r.egress != nil || opt.Carrier != nil || opt.CarrierFunc != nil || opt.CarrierCard != nil {
@@ -200,10 +201,18 @@ func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
 	if r.cfg.ChatContacts != nil && slices.Contains(r.cfg.ChatContacts(), card.NodeID) {
 		return true
 	}
-	// a relay to go through, an entry node, a dial under a throwaway identity (an exit), a server dialed on the
-	// node's own account
-	return !opt.relayHop && !opt.EntryNode && !opt.ListEntry && opt.Local == nil &&
-		!(opt.Infra && card.Role() == objects.RoleServer)
+	// a relay to go through, an entry node, a dial under a throwaway identity (an exit), a mail server of its own
+	return !opt.relayHop && !opt.EntryNode && !opt.ListEntry && opt.Local == nil && !r.ownMailServer(card.DeviceID)
+}
+
+// ownMailServer says that the device is one this node was set to keep or hand over its mail at.
+func (r *Runtime) ownMailServer(device [32]byte) bool {
+	for _, list := range []func() [][32]byte{r.cfg.MailboxRelays, r.cfg.MailboxVia} {
+		if list != nil && slices.Contains(list(), device) {
+			return true
+		}
+	}
+	return false
 }
 
 // dialIdentity returns the local identity of the handshake: the main one, or the one supplied by

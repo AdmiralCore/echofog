@@ -122,9 +122,6 @@ type DialOpt struct {
 	// Timers replaces mux session timers of a session this call dials (session.WithTimers); zero
 	// fields keep the defaults. A session that exists already is taken as it is.
 	Timers mux.Timers
-	// Infra marks a dial of a node this one works through, made on its own: a DHT or mail server, a server it
-	// knows to get in by. With a relay-only route such a server is still dialed (never a contact).
-	Infra bool
 	// relayHop marks the dial of a relay to go through.
 	relayHop bool
 }

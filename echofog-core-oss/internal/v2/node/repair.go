@@ -173,13 +173,28 @@ func jittered(d time.Duration) time.Duration {
 // exemption on its redials while D21 still applies (draft join-policy.md §1.3).
 func (r *Runtime) repairOptFor(sid [16]byte) DialOpt {
 	opt := r.repairOpt
-	opt.Infra = true // a server's session is brought back; a contact is gated whatever this says
 	r.pathsMu.Lock()
 	if r.sessionExplicit[sid] {
 		opt.Explicit = true
 	}
+	if r.sessionEntry[sid] {
+		opt.ListEntry = true // an entry's session is brought back as one
+	}
 	r.pathsMu.Unlock()
 	return opt
+}
+
+// rememberEntryDial marks a session a dial of an entry opened, for its repairs.
+func (r *Runtime) rememberEntryDial(est *session.Established, opt DialOpt) {
+	if !opt.EntryNode && !opt.ListEntry || est == nil || est.Session == nil {
+		return
+	}
+	r.pathsMu.Lock()
+	defer r.pathsMu.Unlock()
+	if r.sessionEntry == nil {
+		r.sessionEntry = map[[16]byte]bool{}
+	}
+	r.sessionEntry[est.SID] = true
 }
 
 // repairCard is the card the session was dialed with; nil when unknown.
@@ -218,6 +233,7 @@ func (r *Runtime) forgetCard(sid [16]byte) {
 	r.pathsMu.Lock()
 	delete(r.sessionCards, sid)
 	delete(r.sessionExplicit, sid)
+	delete(r.sessionEntry, sid)
 	r.pathsMu.Unlock()
 }
 

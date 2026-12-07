@@ -241,7 +241,7 @@ func (e *Entry) DialCards(ctx context.Context) (int, string) {
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
-		_, _, err := e.rt.Session(dctx, v2node.DeviceID(c.DeviceID), v2node.DialOpt{Card: c, Infra: true})
+		_, _, err := e.rt.Session(dctx, v2node.DeviceID(c.DeviceID), v2node.DialOpt{Card: c})
 		cancel()
 		if err == nil {
 			return 1, ""
@@ -304,7 +304,7 @@ func dialCandidateCards(ctx context.Context, h bootstrap.Host, cands []bootstrap
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, v2KeeperCardDial)
-		_, _, err := h.Session(dctx, v2node.DeviceID(cand.Card.DeviceID), v2node.DialOpt{Card: cand.Card, Infra: true})
+		_, _, err := h.Session(dctx, v2node.DeviceID(cand.Card.DeviceID), v2node.DialOpt{Card: cand.Card})
 		cancel()
 		if err == nil {
 			return 1, ""

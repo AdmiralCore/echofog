@@ -118,11 +118,17 @@ func TestARelayOnlyRouteNeverDialsAContact(t *testing.T) {
 // dial of an entry node, or of another node this one works through, goes out itself.
 func TestARelayOnlyRouteDoesNotBelieveTheRoleOfACard(t *testing.T) {
 	var dials atomic.Int32
-	var contacts atomic.Pointer[[][32]byte]
+	var contacts, mail atomic.Pointer[[][32]byte]
 	guest := reachClientWith(t, func(cfg *node.Config) {
 		cfg.DialContext = func(context.Context, string, string) (net.Conn, error) {
 			dials.Add(1)
 			return nil, errors.New("the test lets nothing out")
+		}
+		cfg.MailboxVia = func() [][32]byte {
+			if m := mail.Load(); m != nil {
+				return *m
+			}
+			return nil
 		}
 		cfg.ChatContacts = func() [][32]byte {
 			if c := contacts.Load(); c != nil {
@@ -158,6 +164,10 @@ func TestARelayOnlyRouteDoesNotBelieveTheRoleOfACard(t *testing.T) {
 	contacts.Store(&[][32]byte{[32]byte(server.id.NodeID)})
 	refused("a contact named as an entry node", node.DialOpt{EntryNode: true, ListEntry: true, Explicit: true})
 
+	contacts.Store(&[][32]byte{[32]byte(server.id.NodeID)})
+	mail.Store(&[][32]byte{[32]byte(server.id.DeviceID)})
+	refused("a contact named as a mail server", node.DialOpt{})
+	mail.Store(nil)
 	contacts.Store(nil)
 	_ = dial(node.DialOpt{EntryNode: true, ListEntry: true, Explicit: true})
 	if dials.Load() == 0 {

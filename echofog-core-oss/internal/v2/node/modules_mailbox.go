@@ -111,7 +111,6 @@ func (d mailboxDialer) Dial(ctx context.Context, device [32]byte) (mailbox.Conn,
 	if d.opts != nil {
 		opt = d.opts(device)
 	}
-	opt.Infra = true
 	p, st, err := d.r.Open(ctx, DeviceID(device), service.Mailbox, opt)
 	if err != nil {
 		return nil, mailboxDialError{err}
