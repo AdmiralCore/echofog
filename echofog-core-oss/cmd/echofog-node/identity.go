@@ -210,6 +210,7 @@ func restoreCmd(args []string) int {
 	if err != nil {
 		fatal("%v", err)
 	}
+	defer func() { n.Stop() }()
 	if n.IsRegistered() {
 		if !*force {
 			fatal("an identity already exists in %s; add --force to replace it (its messages and contacts are deleted)", k.dataDir)
