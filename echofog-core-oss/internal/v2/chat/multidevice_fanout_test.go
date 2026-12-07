@@ -167,8 +167,8 @@ func TestAnAnnouncedQueueIsKeptPerDevice(t *testing.T) {
 	}
 }
 
-// A book that knows queues of accounts only: the copy for another device is not put into the queue of
-// the account, where the first device would take it and drop it.
+// A book that knows queues of accounts only: no envelope for a device of a two-device account is put
+// there, where another device would take it and drop it.
 func TestACopyIsNotPutIntoTheQueueOfTheAccount(t *testing.T) {
 	w := newWorld(t)
 	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{},
@@ -182,8 +182,8 @@ func TestACopyIsNotPutIntoTheQueueOfTheAccount(t *testing.T) {
 	w.send(a, b1, "one queue")
 	w.later(a, 0)
 	w.later(a, 0)
-	if n := len(m.at(1)); n != 1 {
-		t.Fatalf("%d envelopes in the queue of the account, want that of the first device only", n)
+	if n := len(m.at(1)); n != 0 {
+		t.Fatalf("%d envelopes in the queue of the account, want none", n)
 	}
 }
 
@@ -286,5 +286,80 @@ func TestAnIntroductionNamesTheQueueOfItsDevice(t *testing.T) {
 		if !ok || got.Private.GetQueue()[0] != byte(i+1) {
 			t.Fatalf("device %d: %v %v", i+1, got.Private, ok)
 		}
+	}
+}
+
+// The second device reads the letter from its mailbox and its receipt names the message: the message
+// is delivered, and the envelope of the first device is not given up for it.
+func TestAReceiptOfAnotherDeviceFromTheMailboxDoesNotStopTheFirst(t *testing.T) {
+	w, a, b1, b2, m, _ := twoDeviceWorld(t)
+	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
+	id := w.send(a, b1, "receipt by mail")
+	w.later(a, 0)
+	w.later(a, 0)
+	if len(m.at(1)) != 1 || len(m.at(2)) != 1 {
+		t.Fatalf("queues %d and %d", len(m.at(1)), len(m.at(2)))
+	}
+	if !b2.svc.ReceiveItem(context.Background(), m.at(2)[0]) {
+		t.Fatal("the second device did not take its letter")
+	}
+	w.tick(b2) // the receipt goes to a
+	b2.svc.Wait()
+	if st, _ := a.svc.Status(id); st != StateDelivered {
+		t.Fatalf("status %v after the receipt of the second device", st)
+	}
+	w.later(a, 25*time.Hour)
+	if len(m.at(1)) != 2 {
+		t.Fatalf("the envelope of the first device: %d deposits, want it laid down again", len(m.at(1)))
+	}
+	if a.delivered[id] != 1 {
+		t.Fatalf("told delivered %d times", a.delivered[id])
+	}
+}
+
+// The copies are not messages of the user: no status of theirs is told.
+func TestNoStatusOfACopyIsTold(t *testing.T) {
+	w, a, b1, b2, _, _ := twoDeviceWorld(t)
+	w.down[b1.self.Device], w.down[b2.self.Device] = true, true
+	id := w.send(a, b1, "one message")
+	w.later(a, 0)
+	w.later(a, 0)
+	w.later(a, 25*time.Hour)
+	a.evMu.Lock()
+	defer a.evMu.Unlock()
+	for got := range a.status {
+		if got != id {
+			t.Fatalf("a status of %x, which is not the message %x", got[:4], id[:4])
+		}
+	}
+}
+
+// The directory of the node answers with the keys of every device it holds, not of one: without them
+// there is nothing to seal a copy for. An introduction older than the newest still gives its keys.
+func TestTheDirectoryAnswersWithTheKeysOfEveryDevice(t *testing.T) {
+	w := newWorld(t)
+	b1 := w.newPeer()
+	b2 := w.secondDevice(b1)
+	for name, seqs := range map[string][2]uint64{"newer second": {5, 6}, "older second": {6, 5}} {
+		t.Run(name, func(t *testing.T) {
+			e := &kenv{w: w, bundleN: map[[32]byte]int{}, books: map[[32]byte]*objects.CardBook{}, kvs: map[[32]byte]*memKV{}, dirs: map[[32]byte]*KnownDir{}, dhtDown: true}
+			d := e.dirFor([32]byte{0xa})
+			for i, p := range []*peer{b1, b2} {
+				if err := d.Offer(b1.self.Node, introOf(t, p, seqs[i])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := d.Resolve(context.Background(), b1.self.Node)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[[32]byte]bool{}
+			for _, pk := range res.Prekeys {
+				got[pk.DeviceID] = true
+			}
+			if len(res.Prekeys) != 2 || !got[b1.self.Device] || !got[b2.self.Device] {
+				t.Fatalf("%d sets of prekeys: %v", len(res.Prekeys), got)
+			}
+		})
 	}
 }
