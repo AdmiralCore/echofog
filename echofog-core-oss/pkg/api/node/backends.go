@@ -64,6 +64,9 @@ type netBackend interface {
 	GetPeers() []dto.PeerDTO
 	GetProxySettings() (ProxyStatus, error)
 	GetDeviceState() (DeviceStateDTO, error)
+	GetDevices() ([]DeviceDTO, error)
+	LinkDeviceScan(text string) (string, error)
+	LinkDeviceConfirm(yes bool, code, password string) error
 	GetRelaySettings() (RelaySettingsDTO, error)
 	MakeDevicePrimary() error
 	GetRelayStatus() (RelayStatus, error)
@@ -97,6 +100,7 @@ type contactBackend interface {
 	BanContact(peerID string) error
 	BlockPeer(peerID string) error
 	CanRing(peerID string) bool
+	ContactSafety(peerID string) (dto.SafetyDTO, error)
 	DeleteContact(peerID string) error
 	DismissAllMessageRequests() (int, error)
 	DismissMessageRequest(peerID string) error
@@ -105,6 +109,7 @@ type contactBackend interface {
 	GetMessageRequests() ([]contacts.Request, error)
 	NewContact(contact dto.ContactDTO) error
 	SetContactProfile(peerID, alias, avatarBase64 string) error
+	SetContactVerified(peerID string, verified bool) error
 	UnblockPeer(peerID string) error
 }
 
@@ -185,6 +190,7 @@ type groupBackend interface {
 	AccountImport(path, password string) (AccountImportInfo, error)
 	AccountInvites() (int, error)
 	AccountInvitesRevoke() (int, error)
+	AccountApplyCopy(raw []byte) (AccountImportInfo, error)
 	GroupTimeout(groupID, memberID string, minutes int) error
 	InspectGroupInvite(text string) (GroupInvitePreview, error)
 	JoinGroup(invite string) (GroupDTO, error)

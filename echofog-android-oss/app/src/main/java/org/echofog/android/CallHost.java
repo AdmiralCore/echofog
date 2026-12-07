@@ -27,6 +27,7 @@ final class CallHost implements CallGate.Phone {
     static final int REQUEST_CAMERA = 5;
     private static final String TAG = "EchoFog";
     private static final String INCOMING = "\"event\":\"call:incoming\"";
+    private static final String ELSEWHERE = "\"event\":\"call:elsewhere\"";
     private static final String ACCEPTED = "{\"event\":\"call:accept\"}";
 
     private static final CallHost INSTANCE = new CallHost();
@@ -153,6 +154,8 @@ final class CallHost implements CallGate.Phone {
     void event(String json) {
         if (json.contains(INCOMING)) {
             incoming(json);
+        } else if (json.contains(ELSEWHERE)) {
+            elsewhere(json);
         }
         if (gate.inCall()) {
             main.post(() -> gate.event(json));
@@ -177,14 +180,28 @@ final class CallHost implements CallGate.Phone {
         });
     }
 
+    /** Another device of the account answered or refused the call: stop ringing. Queued behind its invitation. */
+    private void elsewhere(String json) {
+        core.execute(() -> {
+            try {
+                String callId = new JSONObject(json).getJSONObject("data").optString("callId");
+                main.post(() -> ringer.decline(callId));
+            } catch (JSONException e) {
+                Log.w(TAG, "an event of a call cannot be read");
+            }
+        });
+    }
+
     /** The alias of the contact whose field is value, or null. Off the main thread. */
-    private static String alias(String field, String value) {
+    private String alias(String field, String value) {
         try {
             JSONArray contacts = new JSONArray(Mobile.call("GetContacts", "[]"));
             for (int i = 0; i < contacts.length(); i++) {
                 JSONObject c = contacts.getJSONObject(i);
                 if (value != null && value.equalsIgnoreCase(c.optString(field))) {
-                    return c.optString("alias");
+                    String alias = c.optString("alias");
+                    String unnamed = Mobile.unnamedContact(alias);
+                    return unnamed.isEmpty() ? alias : context.getString(R.string.contact_unnamed, unnamed);
                 }
             }
         } catch (Exception e) {

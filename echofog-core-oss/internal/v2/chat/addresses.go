@@ -124,7 +124,7 @@ func addressMark(l []MailTarget) []byte {
 // when the letter or the address is new and once a day after, on the second when SecondAnchorAfter
 // passed without a receipt. It reports whether these bytes lie in a queue.
 func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *item, to [32]byte, env []byte) bool {
-	all := book.Addresses(to)
+	all := addressesFor(book, it, to)
 	now := s.cfg.Now()
 	s.mu.Lock()
 	targets := live(all.Private, now)
@@ -485,6 +485,9 @@ func (s *Service) why(it *item, reason string) {
 
 // shownLocked is the state of an item as it is told outside. s.mu is held.
 func shownLocked(it *item) State {
+	if it.Fam {
+		return StateDelivered // another device of the account has it; this envelope goes on to its own
+	}
 	if (it.Stale || it.Full) && it.active() {
 		return StateStale
 	}
@@ -507,6 +510,51 @@ func addressRequest() *chatpb.PersonalMessageProto {
 	nonce := make([]byte, 8)
 	_, _ = rand.Read(nonce) // crypto/rand does not fail
 	return &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: nonce}}}}
+}
+
+// MailDeviceKey is the key under which a MailDirectory keeps the queue a device of an account
+// announced, beside the one under the account (MULTIDEVICE-4).
+func MailDeviceKey(node, device [32]byte) [32]byte {
+	h := sha256.New()
+	h.Write([]byte("echofog/chat/maildev|"))
+	h.Write(node[:])
+	h.Write(device[:])
+	return [32]byte(h.Sum(nil))
+}
+
+// DeviceAddresses is an Addresses that knows the queues of one device of an account. ok is false when
+// it has none for the device.
+type DeviceAddresses interface {
+	AddressesOf(peer, device [32]byte) (PeerAddresses, bool)
+}
+
+// AddressesOf implements DeviceAddresses: the queue the device announced.
+func (a directoryAddresses) AddressesOf(peer, device [32]byte) (PeerAddresses, bool) {
+	if t, ok := a.d.Get(MailDeviceKey(peer, device)); ok {
+		return PeerAddresses{Private: []MailTarget{t}}, true
+	}
+	return PeerAddresses{}, false
+}
+
+// maxFanout is how many devices of one account a message is sealed for.
+const maxFanout = 4
+
+// addressesFor is where the envelope of an item lies: the queues of its device when the book knows
+// them; a device of a several-device account that has none is given none, not the queue of another.
+func addressesFor(book Addresses, it *item, to [32]byte) PeerAddresses {
+	if da, ok := book.(DeviceAddresses); ok && it.Device != ([32]byte{}) {
+		if pa, ok := da.AddressesOf(to, it.Device); ok {
+			if len(pa.Recovery) == 0 {
+				pa.Recovery = book.Addresses(to).Recovery
+			}
+			return pa
+		}
+	}
+	if it.Pin || it.Multi {
+		// the queue of the account may be that of any of its devices: the envelope waits for its own
+		return PeerAddresses{Recovery: book.Addresses(to).Recovery}
+	}
+	return book.Addresses(to)
 }
 
 // refusal says that a mailbox, or the relay on the way to it, answered and would not take the item. The

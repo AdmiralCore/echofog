@@ -463,6 +463,11 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 // CurrentDeviceListForTest is the device list the runtime would publish now.
 func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDeviceList(r.clock.Now()) }
 
+// OfferKeys hands the node the keys of a device of account without its addresses.
+func OfferKeys(r *Runtime, account [32]byte, in *chatpb.Intro) error {
+	return r.chatDirectory().(*chat.KnownDir).OfferKeys(account, in)
+}
+
 // MailboxLimited exposes the rule of the receiver's long poll to the tests.
 func MailboxLimited(bg Background) bool { return mailboxLimited(bg) }
 
@@ -485,4 +490,9 @@ func LatestScope(r *Runtime, d DeviceID) objects.Scope { return r.cards.Peer(d).
 func LANRemember(r *Runtime, d DeviceID, addr netip.Addr) {
 	r.lanFeature.Load().note(lan.Event{Kind: lan.EventDial, Device: lan.DeviceID(d), Addr: addr,
 		Ports: []lan.PortSuite{{Suite: uint16(objects.SuiteNoise3), Port: 4101}}})
+}
+
+// LANOnOwnNetwork is the rule behind ViaLAN.
+func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
+	return r.lanFeature.Load().onOwnNetwork(d, at)
 }

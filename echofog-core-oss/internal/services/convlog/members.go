@@ -193,6 +193,9 @@ type members struct {
 	links map[chainHash]link
 	load  func(types.PeerID, chainHash) (link, bool)
 	cur   *link
+	// chains are the links indexed for reaches, until the history changes; ref is for tests
+	chains map[types.PeerID]*chains
+	ref    chainRef
 }
 
 // memberState is who is in a group, and with which role, at one point of its log.
@@ -282,8 +285,13 @@ func decodeMember(e *Event) (*MemberBody, bool) {
 			return nil, false
 		}
 	case MemberTimeout:
-		if len(b.Member) != authorLen || b.Until < 0 {
+		if len(b.Member) != authorLen || b.Until < 0 || len(b.UptoLanes) > maxLane {
 			return nil, false
+		}
+		for _, x := range b.UptoLanes {
+			if !validLane(x.Lane) {
+				return nil, false
+			}
 		}
 		// the longest timeout counts from the event's own time: a client that does not keep to
 		// it (the app's form does) cannot keep a member silent for good under a timeout

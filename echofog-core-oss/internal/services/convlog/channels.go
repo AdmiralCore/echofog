@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 
@@ -176,7 +177,7 @@ func (t *txn) applyChannel(e *Event, author string, rights Rights, actor *Role, 
 			return ErrForbidden
 		}
 	}
-	reg := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}
+	reg := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}
 	created := e.Lamport
 	if known && cur.Created < created {
 		created = cur.Created

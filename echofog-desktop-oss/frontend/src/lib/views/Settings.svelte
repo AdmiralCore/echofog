@@ -47,6 +47,7 @@
   import PrivacyCard from '../components/PrivacyCard.svelte';
   import RememberCard from '../components/RememberCard.svelte';
   import AccountCopyCard from '../components/AccountCopyCard.svelte';
+  import DevicesCard from '../components/DevicesCard.svelte';
   import DeviceGuardCard from '../components/DeviceGuardCard.svelte';
   import PasswordCard from '../components/PasswordCard.svelte';
   import AutostartCard from '../components/AutostartCard.svelte';
@@ -108,6 +109,7 @@
   ];
   const SECTIONS = [
     { id: 'profile', g: 'profile', kw: ['settings.g.profile', 'settings.displayName', 'settings.yourKey', 'settings.signOut'] },
+    { id: 'devices', g: 'profile', kw: ['devices.title', 'devices.hint', 'devices.link'] },
     { id: 'accountcopy', g: 'profile', lacks: 'accountCopy', kw: ['accountcopy.title', 'accountcopy.hint', 'accountcopy.save', 'accountcopy.restore'] },
     { id: 'appearance', g: 'look', kw: ['settings.appearance', 'settings.appearanceHint', 'settings.theme', 'settings.themeSystem', 'settings.themeLight', 'settings.themeDark', 'settings.feedTitle', 'settings.motionTitle'] },
     { id: 'language', g: 'look', kw: ['settings.language', 'settings.languageHint'] },
@@ -455,6 +457,7 @@
           </div>
         </section>
       {/if}
+      {#if shown('devices')}<div id="s-devices"><DevicesCard /></div>{/if}
       {#if shown('accountcopy')}<div id="s-accountcopy"><AccountCopyCard /></div>{/if}
       {#if shown('password')}<div id="s-password"><PasswordCard /></div>{/if}
       {#if shown('remember')}<div id="s-remember"><RememberCard on:state={(e) => (remembered = e.detail.enabled)} /></div>{/if}

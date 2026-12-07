@@ -86,6 +86,9 @@ type Events struct {
 	// Control is a knock, a reset or a read receipt (a delivery confirmation updates the status of the
 	// message instead).
 	Control func(from [32]byte, c *chatpb.Control)
+	// Renewed says that this node started the session with an account anew, because its letters
+	// stopped opening.
+	Renewed func(node [32]byte)
 }
 
 // Self is the local identity.
@@ -112,6 +115,8 @@ type ServiceConfig struct {
 	Intro func() *chatpb.Intro
 	// CardHash names the version of our card in every personal message; nil or a nil result: none.
 	CardHash func() []byte
+	// OwnDevices lists the other devices of this account (owndev.go); nil: the directory is asked.
+	OwnDevices func() [][32]byte
 	// Introducing, when set, is told of a letter whose introduction held, before it is handed over.
 	Introducing func(from [32]byte, envelope []byte)
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
@@ -178,6 +183,9 @@ type Stats struct {
 // Service is the delivery side of chat/2: outbox, receiving, deduplication and recovery.
 type Service struct {
 	cfg ServiceConfig
+
+	// hidden are the IDs of the copies of a message for other devices: no status of theirs is told
+	hidden sync.Map
 
 	journal journalMemory // storm.go
 
@@ -247,7 +255,10 @@ type Service struct {
 	fresh map[[32]byte]bool
 	// boxedStart: accounts whose session start was left in a mailbox, until when (call.go)
 	boxedStart map[[32]byte]int64
-	receiptN   int
+	// the other devices of this account, as last asked for (owndev.go)
+	ownAt    time.Time
+	ownDevs  [][32]byte
+	receiptN int
 	// catch-up of spaces: how many, for each account, and their bytes (accounting.go)
 	bulkN     int
 	bulkPeer  map[[32]byte]int
@@ -285,21 +296,30 @@ type item struct {
 	Attempts  int      `json:"attempts"`
 	Next      int64    `json:"next"` // unix nanoseconds
 	ForceInit bool     `json:"force_init,omitempty"`
+	Resealed  int      `json:"resealed,omitempty"` // how often a refused envelope of it was sealed anew
 	Control   bool     `json:"control,omitempty"`
-	Receipt   bool     `json:"receipt,omitempty"`
-	Wire      bool     `json:"wire,omitempty"`   // the wire of another service, not a letter of a person
-	Sync      bool     `json:"sync,omitempty"`   // a sync of conversations: no letter of a person either
-	Created   int64    `json:"created"`          // unix seconds
-	Seq       uint64   `json:"seq"`              // order of sending, so that messages made in one instant keep it
-	Init      bool     `json:"init,omitempty"`   // its envelope starts the chat session with the device
-	Boxed     []byte   `json:"boxed,omitempty"`  // the mark of the envelope that is in the mailbox
-	Urgent    bool     `json:"urgent,omitempty"` // what a window says now (an announcement of a call): it is not held back by the pace
-	acct      int      // bytes counted for it while it is active, 0 when it is not counted
-	acctBulk  bool     // counted as catch-up of a space (accounting.go)
-	trying    bool     // an attempt is at work on it; tried is s.ways when it began
-	tried     uint64
-	way       chan struct{} // s.wayc when the attempt began: closed when a way came since
-	Since     int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
+	// Fan-out to the devices of an account (MULTIDEVICE-4): the item of the message goes to one device;
+	// for each other device a copy is made that carries the same message ID on the wire.
+	Msg      [16]byte `json:"msg,omitempty"`    // the message ID of a copy (it is the ID of the item that made it)
+	Pin      bool     `json:"pin,omitempty"`    // a copy: it goes to Device only and is not shown
+	Fanned   bool     `json:"fanned,omitempty"` // the copies are made
+	Fam      bool     `json:"fam,omitempty"`    // a device of the account has confirmed the message
+	Multi    bool     `json:"multi,omitempty"`  // its account has several devices: no queue of the account
+	Receipt  bool     `json:"receipt,omitempty"`
+	Wire     bool     `json:"wire,omitempty"`   // the wire of another service, not a letter of a person
+	Sync     bool     `json:"sync,omitempty"`   // a sync of conversations: no letter of a person either
+	Created  int64    `json:"created"`          // unix seconds
+	Seq      uint64   `json:"seq"`              // order of sending, so that messages made in one instant keep it
+	Init     bool     `json:"init,omitempty"`   // its envelope starts the chat session with the device
+	Boxed    []byte   `json:"boxed,omitempty"`  // the mark of the envelope that is in the mailbox
+	Urgent   bool     `json:"urgent,omitempty"` // what a window says now (an announcement of a call): it is not held back by the pace
+	Only     []byte   `json:"only,omitempty"`   // the one device of the account it is written to (a copy for an own device); zero: any
+	acct     int      // bytes counted for it while it is active, 0 when it is not counted
+	acctBulk bool     // counted as catch-up of a space (accounting.go)
+	trying   bool     // an attempt is at work on it; tried is s.ways when it began
+	tried    uint64
+	way      chan struct{} // s.wayc when the attempt began: closed when a way came since
+	Since    int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
 	// where it lies in the queues of the account (addresses.go)
 	Posted   int64      `json:"posted,omitempty"` // unix nanoseconds of the last deposit of the day
 	Second   bool       `json:"second,omitempty"` // the second anchor has it, or the first would not take it
@@ -381,6 +401,9 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 				it.Created = cfg.Now().Unix() // a record from before the lifetimes: it starts now
 			}
 			s.items[it.ID] = &it
+			if it.Pin {
+				s.hidden.Store(it.ID, true)
+			}
 			if it.Seq > s.seq {
 				s.seq = it.Seq
 			}
@@ -437,6 +460,12 @@ func (s *Service) enqueue(to [32]byte, m *chatpb.PersonalMessageProto, forceInit
 }
 
 func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool) ([16]byte, error) {
+	return s.putTo(to, [32]byte{}, 0, m, forceInit, recovery, space)
+}
+
+// putTo is put with a device that alone is written to (only; zero: any), and a term after which the item is let go
+// (life; zero: none of its own).
+func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool) ([16]byte, error) {
 	var id [16]byte
 	if m == nil {
 		return id, errors.New("chat: no message")
@@ -462,11 +491,17 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
 		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, News: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
+	if only != ([32]byte{}) {
+		it.Only = only[:]
+	}
 	// a call and the word of a window go ahead of the pace; any other wire (a forward, an album, a voice message) is
 	// counted in it like a letter
 	it.Urgent = strings.HasPrefix(msg.GetMetadata(), "fogcall2:")
 	if roomAnnouncement(msg.GetMetadata()) {
 		it.Until = now.Add(roomLife).UnixNano()
+	}
+	if life > 0 {
+		it.Until = now.Add(life).UnixNano()
 	}
 	s.mu.Lock()
 	if c := msg.GetCall(); c != nil {
@@ -510,6 +545,9 @@ func (s *Service) Status(id [16]byte) (State, bool) {
 }
 
 func (s *Service) emitStatus(id [16]byte, st State) {
+	if _, copyOf := s.hidden.Load(id); copyOf {
+		return // the copy for another device is not a message of the user
+	}
 	if f := s.cfg.Events.Status; f != nil {
 		f(id, st)
 	}
@@ -589,6 +627,9 @@ func (s *Service) set(it *item, st State, next time.Time) {
 		s.dlState(it, st)
 		s.emitStatus(it.ID, shown) // a stale address outlasts a pause
 	}
+	if st == StateDelivered && it.Pin {
+		s.familyConfirmed(it.Msg, it.To)
+	}
 }
 
 // afterWayLocked is when the item is due next. An attempt that began before a way to its account
@@ -623,7 +664,7 @@ func (s *Service) retry(it *item, st State) {
 // envelope makes sure the item has an envelope for a device of the answer res. false: it did not
 // and the item is dealt with.
 func (s *Service) envelope(it *item, res *dht.Resolved) bool {
-	pk := pickPrekeys(res)
+	pk := pickPrekeysOf(res, it)
 	if pk == nil {
 		s.why(it, whyNotFound)
 		s.dlOut(it, "not-sent", "", "no-prekeys")
@@ -684,12 +725,16 @@ func (s *Service) attempt(ctx context.Context, it *item, lookups map[[32]byte]lo
 }
 
 func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]lookup) {
+	lk := it.To // a copy for one device of an own account has its own lookup: the answer names that device alone
+	if len(it.Only) == 32 {
+		lk = [32]byte(it.Only)
+	}
 	s.mu.Lock()
 	if s.renewLocked(it) {
-		delete(lookups, it.To) // looked up again, for a new start
+		delete(lookups, lk) // looked up again, for a new start
 	}
 	s.mu.Unlock()
-	l, ok := lookups[it.To]
+	l, ok := lookups[lk]
 	if !ok {
 		s.mu.Lock()
 		forced := it.ForceInit || s.fresh[it.To]
@@ -698,8 +743,11 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		if forced {
 			rctx = WithFreshStart(ctx) // a new Start must not take a one-time prekey that was used
 		}
+		if len(it.Only) == 32 {
+			rctx = WithDevice(rctx, [32]byte(it.Only))
+		}
 		l.res, l.err = s.cfg.Dir.Resolve(rctx, it.To)
-		lookups[it.To] = l
+		lookups[lk] = l
 	}
 	res, err := l.res, l.err
 	if err != nil || res == nil || res.Devices == nil {
@@ -711,6 +759,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	if !s.envelope(it, res) {
 		return
 	}
+	s.fanOut(it, res)
 	// A received Reset (forceFresh) or a new session (invalidate) may drop the envelope concurrently:
 	// read the device and the envelope under the same lock they are written with (ЧМ-6).
 	s.mu.Lock()
@@ -727,7 +776,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		s.ask(ctx, it, to, env)
 		return
 	}
-	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() {
+	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() && len(it.Only) != 32 {
 		switch {
 		case boxed:
 			// it waits in the mailbox: the call that may find the device is not waited for
@@ -750,6 +799,10 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	s.dlOut(it, "sent", "direct", "call")
 	status, err := s.deliver(ctx, it, device, env)
 	if s.sent(it, device, env, status, err) {
+		return
+	}
+	if len(it.Only) == 32 {
+		s.retry(it, StateWaiting) // sealed for one device: no mailbox of the account could hand it to the right one
 		return
 	}
 	// not reachable directly: a mailbox takes it once; the recipient's receipt confirms it
@@ -799,7 +852,7 @@ func (s *Service) keepBoxed(ctx context.Context, it *item, to [32]byte, env []by
 var errTooLarge = errors.New("chat: envelope above the limit")
 
 // pickPrekeys chooses the device to send to: the first listed device whose prekeys the list vouches
-// for (per-device fan-out is later, services.md 4.4).
+// for; the other devices get copies of their own (fanout.go, services.md 4.4).
 func pickPrekeys(res *dht.Resolved) *objects.Prekeys {
 	for _, p := range res.Prekeys {
 		if p != nil && p.VouchedBy(res.Devices) {
@@ -809,12 +862,33 @@ func pickPrekeys(res *dht.Resolved) *objects.Prekeys {
 	return nil
 }
 
+// pickPrekeysOf is the choice for an item: what is meant for one device, a copy of an own account
+// (Only) or of the recipient's (Pin), is sealed for that device and no other.
+func pickPrekeysOf(res *dht.Resolved, it *item) *objects.Prekeys {
+	switch {
+	case len(it.Only) == 32:
+		return pickPrekeysFor(res, it.Only)
+	case it.Pin:
+		return pickPrekeysFor(res, it.Device[:])
+	}
+	return pickPrekeys(res)
+}
+
+// wireID is the message ID its envelope carries.
+func (it *item) wireID() [16]byte {
+	if it.Msg != ([16]byte{}) {
+		return it.Msg
+	}
+	return it.ID
+}
+
 // build makes the sealed envelope of an item for a device.
 func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) ([]byte, error) {
 	s.mu.Lock()
 	plain, force := it.Plain, it.ForceInit
 	s.mu.Unlock()
-	in := &chatpb.Inner{Sender: s.cfg.Self.Account, Device: s.cfg.Self.DeviceKey, Id: it.ID[:], Time: uint64(s.cfg.Now().Unix())}
+	wire := it.wireID()
+	in := &chatpb.Inner{Sender: s.cfg.Self.Account, Device: s.cfg.Self.DeviceKey, Id: wire[:], Time: uint64(s.cfg.Now().Unix())}
 	if !force {
 		m, err := s.cfg.Crypto.Encrypt(pk.DeviceID, plain)
 		switch {
@@ -905,7 +979,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				t.RelayCard = q.GetRelayCard()
 				// it must end in the future and within a queue's longest life (30 days)
 				if now := s.cfg.Now(); now.Before(t.NotAfter) && !t.NotAfter.After(now.Add(maxQueueLife)) {
-					s.announcedQueue(node, t)
+					s.announcedQueue(node, device, t)
 				}
 			}
 			return nil
@@ -920,8 +994,13 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				s.mu.Unlock()
 				if confirmed {
 					s.dlOut(it, "receipt", "", "")
-					s.set(it, StateDelivered, time.Time{})
+					if it.Device != device && it.Device != ([32]byte{}) && s.hasCopies(mid) {
+						s.familyConfirmed(mid, node) // another device of the account: this envelope goes on
+					} else {
+						s.set(it, StateDelivered, time.Time{})
+					}
 				}
+				s.deviceConfirmed(mid, node, device)
 			}
 			return nil
 		}

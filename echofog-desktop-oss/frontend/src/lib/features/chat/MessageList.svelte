@@ -11,6 +11,8 @@
   import MessageBubble from './MessageBubble.svelte';
   import { collapse } from '../../album.js';
   import { withMissed } from '../../missed.js';
+  import { withNotices } from '../../localnotices.js';
+  import { App, on } from '../../api.js';
   import { withFiles } from '../../dmfiles.js';
   import { transfers } from '../../stores/files.js';
   import { missedBook } from '../../stores/missed.js';
@@ -28,8 +30,22 @@
   $: feed = collapse($messages);
   // the missed calls stand among the messages; those older than the loaded page wait for it
   // the files of a direct chat are cards of their own: the core keeps them as transfers, not as messages
+  // the service lines of this device alone; read when the chat is opened and when the core says one was added
+  let local = [];
+  let localOf = '';
+  async function readLocal(peer) {
+    localOf = peer;
+    if (!peer) { local = []; return; }
+    try {
+      const got = await App.ChatLocalNotices({ kind: 'dm', id: peer });
+      if (localOf === peer) local = Array.isArray(got) ? got : [];
+    } catch (_) { local = []; /* an older core has none */ }
+  }
+  $: peer = conv.kind === 'direct' ? conv.peerId : '';
+  $: if (peer !== localOf) readLocal(peer);
+  onDestroy(on('app:notice', (n) => { if (n?.kind === 'local-line') readLocal(localOf); }));
   $: rows = conv.kind === 'direct'
-    ? withMissed(withFiles(feed.list, $transfers, conv.peerId), $missedBook, conv.peerId, $t('chats.missedLine')).filter((m, i, all) => !$hasOlder || !m.id.startsWith('missed:') || all.slice(0, i).some((x) => !x.id.startsWith('missed:')))
+    ? withNotices(withMissed(withFiles(feed.list, $transfers, conv.peerId), $missedBook, conv.peerId, $t('chats.missedLine')).filter((m, i, all) => !$hasOlder || !m.id.startsWith('missed:') || all.slice(0, i).some((x) => !x.id.startsWith('missed:'))), local, $t, conv.name, $hasOlder)
     : feed.list;
 
   // ---- scrolling ---------------------------------------------------------------------------------

@@ -312,12 +312,14 @@ message Prekeys {
 ```
 message DeviceList {
   repeated Device devices = 1;          // ≤ 16
+  uint32 last_lane = 2;                 // the highest lane number ever given out; never goes down
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
   uint64 added = 2;
   uint32 flags = 3;                     // bit 0: primary
   string label = 4;                     // ≤ 32 bytes
+  uint32 lane = 5;                      // 1..63: the device's lane in the conversation logs; 0: none
 }
 ```
 
@@ -326,6 +328,13 @@ list is a valid object, but no card can be valid with it; entries with unknown k
 Required
 from v2.0: every card embeds the current list, and the list is also stored in the DHT under the
 account's node ID. In v2.0 it lists exactly one device, flagged primary.
+
+**Lane numbers** (services.md §10.1). When a list names more than one device, the primary device
+numbers those that have none: itself first (1 for the device the account began on), then the others,
+each above `last_lane`, and it puts a number on a device it links in the list it hands over. A number
+is not given out again. Past 63 a linking is refused. Two lists signed apart may give one number to
+two devices; the list with the highest `seq` holds, and the device it does not give the number to
+takes the one the primary gives it next.
 
 `seq` is `max(previous seq + 1, issue time in unix seconds)`, the previous one being the last the
 signer knows it issued (none on a new or restored profile). Receivers keep the list with the highest

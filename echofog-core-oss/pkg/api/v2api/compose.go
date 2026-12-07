@@ -16,6 +16,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -226,12 +227,21 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ncfg.ChatEvents = chat.Events{
 		Message: func(in chat.Incoming) error {
 			a := getApp()
+			if a != nil {
+				// a copy or a word of another device of this account: the app's own business, nobody else's
+				if own, err := a.TakeFromOwnDevice(context.Background(), in); own {
+					return err
+				}
+			}
 			noteHeard(a, in.From, in.Stored) // before the chat changes: its row carries the time
 			if s := in.Message.GetCall(); s != nil {
 				// a call rings or is missed by the time the relay got it
 				if a != nil {
 					a.OnCallSignal(in.From, s, in.Stored)
 				}
+			} else if a != nil && devlink.IsLetter(in.Message.GetText()) && a.TakeLinkLetter(in.From, in.Message.GetText()) {
+				// a service letter of a device link, for a node that waits for one (a guest): never written down or shown.
+				// On any other node the same text is an ordinary message of a stranger.
 			} else if a != nil {
 				// not written down: the error goes back to chat, which does not acknowledge it
 				if _, err := a.TakeIncoming(app.WithStored(context.Background(), in.Stored), in.From, in.Message); err != nil {
@@ -255,6 +265,14 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 			}
 			if host.Control != nil {
 				host.Control(from, c)
+			}
+		},
+		Renewed: func(nd [32]byte) {
+			if a := getApp(); a != nil {
+				a.SessionRenewed(nd)
+			}
+			if host.Renewed != nil {
+				host.Renewed(nd)
 			}
 		},
 	}
@@ -336,7 +354,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	eng, err := convsync.New(convsync.Config{
 		Pub: pub, Sign: sign, Store: st.Store("v2/app/convs"), IDs: ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
-		Net: states.Wrap(LazyChat{ref}), Dir: directory, Now: rt.Clock().Now,
+		Net: states.Wrap(LazyChat{ref}), Own: LazyChat{ref}, Dir: directory, Now: rt.Clock().Now,
 		Letters: LazyChat{ref}, Joined: func() []convlog.Conv { return book.SharedGroups(pub) },
 		Live: func(account [32]byte) bool { r := ref.Get(); return r != nil && r.HasSession(node.NodeID(account)) },
 		CardOf: func(anchor [32]byte, hs []byte) []byte {
@@ -355,12 +373,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		return nil, fmt.Errorf("conversations: %w", err)
 	}
 	rt.OnNetworkReturn(eng.NetworkReturned)
-	eng.Log().SetWriteGuard(func() error { // a second device of the account only reads (MULTIDEVICE-1)
-		if rt.DeviceRole().Writer {
-			return nil
-		}
-		return convlog.ErrReadOnlyDevice
-	})
+	wireDevices(eng.Log(), st.Store(DeviceLaneNS), rt.DeviceRole)
 	acfg := cfg.App
 	acfg.Runtime, acfg.Links, acfg.Clock = rt, ln, rt.Clock()
 	acfg.Self = acct.NodeID()

@@ -143,12 +143,17 @@ func TestTheStateSignals(t *testing.T) {
 
 type gatedCallbacks struct {
 	fakeCallbacks
-	gate chan struct{}
-	mu   sync.Mutex
-	got  []string
+	gate    chan struct{}
+	entered chan struct{} // told once, when the first event is with the app
+	mu      sync.Mutex
+	got     []string
 }
 
 func (g *gatedCallbacks) OnEvent(j string) {
+	select {
+	case g.entered <- struct{}{}:
+	default:
+	}
 	<-g.gate
 	g.mu.Lock()
 	g.got = append(g.got, j)
@@ -157,9 +162,13 @@ func (g *gatedCallbacks) OnEvent(j string) {
 
 // An event that falls out of the full queue is said: the window then reads again (android-client §2.4).
 func TestALostEventIsSaid(t *testing.T) {
-	cb := &gatedCallbacks{gate: make(chan struct{})}
+	cb := &gatedCallbacks{gate: make(chan struct{}), entered: make(chan struct{}, 1)}
 	p := newPump(cb)
 	defer p.close()
+	// the app is stuck on a first event before the queue overflows: all that falls out is one gap, said once. A pump
+	// that woke in the middle of the overflow would rightly say two.
+	p.emit(event(map[string]any{"kind": "x"}))
+	<-cb.entered
 	for range queueSize + 20 {
 		p.emit(event(map[string]any{"kind": "x"}))
 	}
@@ -175,7 +184,7 @@ func TestALostEventIsSaid(t *testing.T) {
 		}
 		total := len(cb.got)
 		cb.mu.Unlock()
-		if n == 1 && total >= queueSize {
+		if n == 1 && total == queueSize+2 { // the first, the word of the gap and a full queue
 			return
 		}
 		if time.Now().After(deadline) {

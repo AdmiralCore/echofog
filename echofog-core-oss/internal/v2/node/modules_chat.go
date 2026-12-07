@@ -10,6 +10,7 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -195,6 +196,14 @@ func (r *Runtime) registerChat() {
 		Store:  r.cfg.Store.Store(ChatNamespace),
 		Now:    r.clock.Now,
 		Events: r.cfg.ChatEvents,
+		OwnDevices: func() (out [][32]byte) {
+			for _, d := range r.AccountDevices() {
+				if k, err := keys.Parse(d.Key); err == nil && !d.This {
+					out = append(out, k.ID())
+				}
+			}
+			return out
+		},
 		Renews: r.cfg.ChatIsContact,
 
 		IsContact: r.cfg.ChatIsContact,

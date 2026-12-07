@@ -1001,6 +1001,43 @@ public final class HostTests {
 
     // PHONE-NOTIFY-REPLY-1: one notification per chat, and the actions kept while the core is down
     private static void chatNoticeTests() {
+        test("no Russian text outside values-ru", () -> {
+            try (java.util.stream.Stream<java.nio.file.Path> files = java.nio.file.Files.walk(java.nio.file.Paths.get("main"))) {
+                for (java.nio.file.Path file : (Iterable<java.nio.file.Path>) files::iterator) {
+                    String name = file.toString().replace('\\', '/');
+                    if (!name.matches(".*\\.(java|kt|xml)") || name.contains("/values-ru/")) {
+                        continue;
+                    }
+                    String text = new String(java.nio.file.Files.readAllBytes(file), java.nio.charset.StandardCharsets.UTF_8);
+                    check(text.chars().noneMatch(c -> Character.UnicodeBlock.of(c) == Character.UnicodeBlock.CYRILLIC), name);
+                }
+            }
+        });
+        test("labels the core wrote are said in the words of the phone", () -> {
+            java.util.Map<String, String> fields = new java.util.HashMap<>();
+            fields.put("name", "stored name");
+            fields.put("contact", "1a2b3c");
+            fields.put("author", "stored author");
+            fields.put("authorContact", "4d5e6f");
+            fields.put("text", "stored text");
+            fields.put("album", "3");
+            ChatNotices.say(fields, "Contact %s", "Album: %s");
+            same(fields.get("name"), "Contact 1a2b3c", "name");
+            same(fields.get("author"), "Contact 4d5e6f", "author");
+            same(fields.get("text"), "Album: 3", "text");
+            java.util.Map<String, String> own = new java.util.HashMap<>();
+            own.put("name", "Ann");
+            ChatNotices.say(own, "Contact %s", "Album: %s");
+            same(own.get("name"), "Ann", "a name of a person stays");
+            check(!own.containsKey("text"), "no text appears from nothing");
+        });
+        test("a Russian text of the core is not shown on a phone in another language", () -> {
+            String russian = new String(Character.toChars(0x43d)) + new String(Character.toChars(0x435));
+            same(CoreText.shown(russian, false, "refused"), "refused", "english phone");
+            same(CoreText.shown(russian, true, "refused"), russian, "russian phone");
+            same(CoreText.shown("bad link", false, "refused"), "bad link", "latin text");
+            same(CoreText.shown(null, false, "refused"), "refused", "no text");
+        });
         test("an event with its chat is a message, and makes one notice per chat with its last five lines", () -> {
             String head = "{\"kind\":\"message.new\",\"source\":\"chat\"";
             String hidden = head + ",\"chatKind\":\"dm\",\"chat\":\"c1\",\"msg\":\"m1\"}";
@@ -2610,8 +2647,76 @@ public final class HostTests {
         });
     }
 
+    /** GUEST-BOOTSTRAP: a yes to a new device waits for the owner of the phone. */
+    private static void linkOwnerTests() {
+        test("a yes to a new device reaches the core only after the owner confirmed", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<Bridge.Confirmation> asked = new ArrayList<>();
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {}
+
+                @Override
+                public void proveOwner(Bridge.Confirmation answer) {
+                    asked.add(answer);
+                }
+            };
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out);
+            same(core.calls, new ArrayList<String>(), "nothing before the answer");
+            asked.get(0).no("no");
+            same(core.calls, new ArrayList<String>(), "refused: nothing reaches the core");
+            same(out.sent, Arrays.asList("err\n1\nno"), "the page is told");
+            bridge.onMessage("2\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out);
+            asked.get(1).yes();
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [true,\"482 913\",\"\"]"), "confirmed: it goes");
+        });
+
+        test("a no needs nobody's proof, and a call that is not plain is refused", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
+            bridge.onMessage("1\nLinkDeviceConfirm\n[false,\"\",\"\"]", out);
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [false,\"\",\"\"]"), "a no goes");
+            bridge.onMessage("2\nLinkDeviceConfirm\n[true]", out);
+            bridge.onMessage("4\nLinkDeviceConfirm\n[false,\"\"]", out); // a call without the digits is not read
+            bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out); // a host that cannot ask refuses
+            same(core.calls.size(), 1, "no yes without a host that asks");
+        });
+        current = "linkOwner";
+        check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
+        check(LinkOwner.way(true, 30) == LinkOwner.Way.PROMPT, "Android 11: the system prompt");
+        check(LinkOwner.way(true, 29) == LinkOwner.Way.KEYGUARD, "before it: the lock screen");
+    }
+
+    /** MULTIDEVICE-2B-5: the steps of the first-run screen "Sign in from another device". */
+    private static void linkStepTests() {
+        current = "linkSteps";
+        // GUEST-BOOTSTRAP: no invitation within the limit is an error, not an endless "Starting"
+        check(!LinkSteps.startTimedOut("", 1_000, 1_000 + LinkSteps.START_LIMIT_MS - 1), "still within the limit");
+        check(LinkSteps.startTimedOut("", 1_000, 1_000 + LinkSteps.START_LIMIT_MS), "the limit passed: an error");
+        check(LinkSteps.startTimedOut(null, 1_000, 1_000 + LinkSteps.START_LIMIT_MS), "null is no invitation");
+        check(!LinkSteps.startTimedOut("echofog://link/1?x", 1_000, 1_000_000), "an invitation never times out");
+        check(LinkSteps.entryLines(" a \r\n\n b ").equals(java.util.Arrays.asList("a", "b")), "one line a server, blanks dropped");
+        check(LinkSteps.entryLines("  ").isEmpty() && LinkSteps.entryLines(null).isEmpty(), "no lines");
+        check(LinkSteps.of("", "", false, "") == LinkSteps.Step.STARTING, "no invitation yet: starting");
+        check(LinkSteps.of(null, null, false, null) == LinkSteps.Step.STARTING, "nulls are no answer");
+        check(LinkSteps.of("echofog://link/1?x", "", false, "") == LinkSteps.Step.INVITATION, "an invitation, nobody answered");
+        check(LinkSteps.of("echofog://link/1?x", "482913", false, "") == LinkSteps.Step.CODE, "the digits are shown to compare");
+        check(LinkSteps.of("echofog://link/1?x", "482913", true, "") == LinkSteps.Step.CONFIRMED, "matched: wait for the main device");
+        check(LinkSteps.of("echofog://link/1?x", "482913", true, "copy") == LinkSteps.Step.DONE, "the profile is made");
+        check(LinkSteps.of("", "", false, "nocopy") == LinkSteps.Step.DONE, "done wins over the rest");
+        check("482 913".equals(LinkSteps.digits("482913")), "digits in two groups");
+        check("482 913".equals(LinkSteps.digits("482 913")), "digits already grouped");
+        check("".equals(LinkSteps.digits(null)), "no digits");
+        check(LinkSteps.withoutCopy("nocopy") && !LinkSteps.withoutCopy("copy"), "the notice is for a link without the copy only");
+        check(LinkSteps.POLL_MS >= 500, "the core is not asked in a tight loop");
+    }
+
     public static void main(String[] args) {
         linkTests();
+        linkStepTests();
         callTests();
         cameraTests();
         lifecycleTests();
@@ -2623,6 +2728,7 @@ public final class HostTests {
         hostRequestTests();
         jobTests();
         bridgeTests();
+        linkOwnerTests();
         confirmTests();
         avatarTests();
         voiceTests();

@@ -1048,7 +1048,8 @@ func (x *Prekeys) GetOpks() [][]byte {
 
 type DeviceList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Devices       []*Device              `protobuf:"bytes,1,rep,name=devices,proto3" json:"devices,omitempty"` // <= 16 processed
+	Devices       []*Device              `protobuf:"bytes,1,rep,name=devices,proto3" json:"devices,omitempty"`                    // <= 16 processed
+	LastLane      uint32                 `protobuf:"varint,2,opt,name=last_lane,json=lastLane,proto3" json:"last_lane,omitempty"` // the highest lane number ever given out (1..63); never goes down
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1090,12 +1091,20 @@ func (x *DeviceList) GetDevices() []*Device {
 	return nil
 }
 
+func (x *DeviceList) GetLastLane() uint32 {
+	if x != nil {
+		return x.LastLane
+	}
+	return 0
+}
+
 type Device struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Key           []byte                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"` // akey of the device identity
 	Added         uint64                 `protobuf:"varint,2,opt,name=added,proto3" json:"added,omitempty"`
 	Flags         uint32                 `protobuf:"varint,3,opt,name=flags,proto3" json:"flags,omitempty"` // bit 0: primary
 	Label         string                 `protobuf:"bytes,4,opt,name=label,proto3" json:"label,omitempty"`  // <= 32 bytes
+	Lane          uint32                 `protobuf:"varint,5,opt,name=lane,proto3" json:"lane,omitempty"`   // the number this device writes the conversation logs under (1..63); 0: none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1156,6 +1165,13 @@ func (x *Device) GetLabel() string {
 		return x.Label
 	}
 	return ""
+}
+
+func (x *Device) GetLane() uint32 {
+	if x != nil {
+		return x.Lane
+	}
+	return 0
 }
 
 type Anchors struct {
@@ -1919,15 +1935,17 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x03kem\x18\x04 \x01(\fR\x03kem\x12\x1f\n" +
 	"\vkem_created\x18\x05 \x01(\x04R\n" +
 	"kemCreated\x12\x12\n" +
-	"\x04opks\x18\x06 \x03(\fR\x04opks\"B\n" +
+	"\x04opks\x18\x06 \x03(\fR\x04opks\"_\n" +
 	"\n" +
 	"DeviceList\x124\n" +
-	"\adevices\x18\x01 \x03(\v2\x1a.echofog.v2.objects.DeviceR\adevices\"\\\n" +
+	"\adevices\x18\x01 \x03(\v2\x1a.echofog.v2.objects.DeviceR\adevices\x12\x1b\n" +
+	"\tlast_lane\x18\x02 \x01(\rR\blastLane\"p\n" +
 	"\x06Device\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
 	"\x05added\x18\x02 \x01(\x04R\x05added\x12\x14\n" +
 	"\x05flags\x18\x03 \x01(\rR\x05flags\x12\x14\n" +
-	"\x05label\x18\x04 \x01(\tR\x05label\"?\n" +
+	"\x05label\x18\x04 \x01(\tR\x05label\x12\x12\n" +
+	"\x04lane\x18\x05 \x01(\rR\x04lane\"?\n" +
 	"\aAnchors\x124\n" +
 	"\aanchors\x18\x01 \x03(\v2\x1a.echofog.v2.objects.AnchorR\aanchors\"\x9a\x01\n" +
 	"\x06Anchor\x12\x12\n" +

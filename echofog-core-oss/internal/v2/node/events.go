@@ -68,6 +68,8 @@ const (
 	// has for it: the secret may be old, and a fresh one is needed. Refusals are uniform, so the
 	// contact may also just be away.
 	EventMeetSecretStale EventKind = "node.meet-secret-stale"
+	// EventContactDevice: the signed device list of an account gained a device; Event.Contact names the account.
+	EventContactDevice EventKind = "node.contact-device"
 )
 
 // Event is one runtime event. Message is operator-facing text; it never contains keys, addresses
@@ -87,7 +89,7 @@ type Event struct {
 	Visibility cards.Visibility
 	// PublicAddr is the payload of EventPublicAddr.
 	PublicAddr netip.Addr
-	// Contact is the payload of EventMeetSecretStale: the node ID of the contact.
+	// Contact is the payload of EventMeetSecretStale and EventContactDevice: the node ID of the account.
 	Contact NodeID
 	// Update is the payload of EventUpdateAvailable.
 	Update *release.Event

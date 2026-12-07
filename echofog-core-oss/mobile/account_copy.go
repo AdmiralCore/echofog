@@ -2,6 +2,7 @@ package mobile
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,4 +57,19 @@ func (i *instance) accountCopyOpen(rel, password string) (v2api.AccountImportInf
 	_ = os.Remove(path)
 	_ = os.Remove(filepath.Dir(path))
 	return info, err
+}
+
+// ApplyLinkedCopy takes in the copy of the account that the main device sent with a device link (in memory, no file, no
+// password), once the node of the linked profile runs; it returns how many contacts came. Spaces are joined in the background.
+func ApplyLinkedCopy(plain []byte) (int, error) {
+	mu.Lock()
+	i := cur
+	mu.Unlock()
+	if i == nil || i.app == nil {
+		return 0, errors.New("mobile: no node runs")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := i.app.ImportAccountPlain(ctx, plain)
+	return res.Contacts, err
 }

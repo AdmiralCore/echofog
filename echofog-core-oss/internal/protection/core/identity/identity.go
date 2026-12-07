@@ -96,6 +96,21 @@ func (m *identityManager) RestoreFromMnemonic(mnemonic []byte, passphrase []byte
 	return nil
 }
 
+// RestoreFromRoot makes the key tree of the profile from the root a device link handed over: 64 bytes, the BIP-39 seed (the
+// key and the chain code), as KeyManagerFromPhrase makes it. The caller's slice is wiped.
+func (m *identityManager) RestoreFromRoot(root []byte) error {
+	defer memguard.WipeBytes(root)
+	if len(root) != 64 {
+		return errors.New("identity: the root of a key tree is 64 bytes")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.KeyManager = keymanager.NewKeyManager(root, m.storage)
+	m.isUnlocked = true
+	_ = m.refreshCachedKeys()
+	return nil
+}
+
 func (m *identityManager) GenerateNewIdentity(passphrase []byte) (*ProtectedMnemonic, error) {
 	mnemonicEnclave, err := keymanager.GenerateSecureMnemonic()
 	if err != nil {

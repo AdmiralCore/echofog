@@ -23,6 +23,8 @@ message Event {
                          // the signature covers SHA-256(body), so a stripped event still verifies
   bytes  prev      = 13; // signed, outside the body: the author's event before this one in this
                          // conversation (32 bytes, the full hash); empty for the first
+  bytes  lane      = 14; // signed: the device of the author that wrote it (8 bytes); empty: lane 0.
+                         // seq, prev and the version vector are per (author, lane)
   bytes  sig       = 15;
 }
 
@@ -76,6 +78,7 @@ message CloseBody {
 message SeqEntry {
   bytes  author = 1; // 32-byte identity public key
   uint64 seq    = 2;
+  bytes  lane   = 3; // the lane seq counts in; empty: lane 0
 }
 
 message EditBody {
@@ -111,6 +114,8 @@ message MemberBody {
   int64 until = 9;
   // remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
   repeated bytes seen = 10;
+  // timeout: upto_seq is lane 0's; the last number seen in each other lane of the member (author empty)
+  repeated SeqEntry upto_lanes = 11;
 }
 
 // InviteDef is an invitation to a group: who may invite makes one (with how long it lets people
@@ -283,6 +288,7 @@ message Have {
   // Want: the state of the author's tips (16 bytes), and the events named as prev that are not held
   bytes          state   = 3;
   repeated bytes missing = 4;  // full hashes, at most 32
+  bytes          lane    = 5;  // the author's lane the numbers are of; empty: lane 0
 }
 
 message Events {

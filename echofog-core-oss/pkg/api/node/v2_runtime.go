@@ -271,6 +271,7 @@ func (n *NodeApi) startV2Locked() error {
 	}
 	// The call transport exists only after Runtime.Start registered the services, so the call
 	// layer is built here, not while the stack is assembled (V2-FIELD-1: "v2 calls are off").
+	n.applyLinkCopy(ctx, s) // the copy that came with a device link, once
 	s.startCalls(ctx, n.Logger)
 	n.startLAN(s)
 	n.v2s = s
@@ -740,6 +741,10 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 			HistoryKV:   s.st.Store("v2/app/convs"),
 			// the https form of space invitations: the page the contact links use too
 			JoinHost: objects.JoinPageOf(set.JoinPage),
+			// the desktop as the main device of a link: the new device gets the root of this account
+			LinkRoot: n.v2LinkRoot,
+			// and only to the one who knows the app password, asked again at the yes
+			LinkAuth: n.v2LinkAuth,
 		},
 		FetchFiles: true,
 		OnIngest:   func() { s.ingested.Add(1) },
@@ -778,9 +783,10 @@ func (s *v2Stack) startCalls(ctx context.Context, log *slog.Logger) {
 		return
 	}
 	c.SetLifecycle(ctx)
-	c.EnableSign(s.ap)    // CALL-SIGN-1: members announce their signing keys, the call layer checks a coordinator's list against them
-	c.EnableStage(s.ap)   // MSG-STAGE-1: the app tells the call layer who may speak in a stage
-	c.EnableWhisper(s.ap) // whisper of a voice room: off when the host or the build cannot do it
+	c.EnableSign(s.ap)               // CALL-SIGN-1: members announce their signing keys, the call layer checks a coordinator's list against them
+	c.EnableStage(s.ap)              // MSG-STAGE-1: the app tells the call layer who may speak in a stage
+	c.EnableWhisper(s.ap)            // whisper of a voice room: off when the host or the build cannot do it
+	s.ap.SetInCall(c.Manager().Busy) // the history sync between own devices waits during a call
 	s.calls = c
 }
 

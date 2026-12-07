@@ -124,12 +124,14 @@ message Prekeys {
 
 message DeviceList {
   repeated Device devices = 1;          // <= 16 processed
+  uint32 last_lane = 2;                 // the highest lane number ever given out (1..63); never goes down
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
   uint64 added = 2;
   uint32 flags = 3;                     // bit 0: primary
   string label = 4;                     // <= 32 bytes
+  uint32 lane = 5;                      // the number this device writes the conversation logs under (1..63); 0: none
 }
 
 // ---------------------------------------------------------------------------------------------

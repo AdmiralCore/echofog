@@ -98,6 +98,11 @@ final class Bridge {
         /** Whether the core joined, after a yes to callJoin. */
         default void callJoined(boolean ok) {}
 
+        /** The page says yes to a new device of the account: the host first asks who holds the phone. */
+        default void proveOwner(Confirmation answer) {
+            answer.no("this needs the owner of the phone");
+        }
+
         /** The page leaves its call. */
         default void callLeft() {}
 
@@ -199,6 +204,8 @@ final class Bridge {
     private static final Pattern SAVE_TEXT = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]{0,200})\"\\s*,\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
     // AccountCopySave: the password of the copy, one JSON string
     private static final Pattern ONE_JSON_STRING = Pattern.compile("\\s*\\[\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
+    // LinkDeviceConfirm on a phone: the answer, the digits typed from the new device, and no password (there is none)
+    private static final Pattern LINK_ANSWER = Pattern.compile("\\s*\\[\\s*(true|false)\\s*,\\s*\"[0-9 ]{0,7}\"\\s*,\\s*\"\"\\s*]\\s*");
     private static final Pattern NO_ARGS = Pattern.compile("\\s*\\[\\s*]\\s*");
     private static final String UNREAD = "the call is not named plainly";
     private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
@@ -300,6 +307,18 @@ final class Bridge {
         if (!isArray(args)) {
             err(page, id, "the arguments are not a list");
             return;
+        }
+        if ("LinkDeviceConfirm".equals(method)) {
+            // a yes hands the account to a new device: whoever in the page called, the phone asks who holds it
+            Matcher answer = LINK_ANSWER.matcher(args);
+            if (!answer.matches()) {
+                err(page, id, UNREAD);
+                return;
+            }
+            if ("true".equals(answer.group(1))) {
+                host.proveOwner(once(page, id, method, args, result -> {}));
+                return;
+            }
         }
         if ("InviteToCall".equals(method)) {
             // ringing somebody is the user's act: the host asks, whatever in the page called

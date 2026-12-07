@@ -19,8 +19,8 @@ const (
 	maxBare          = 1024
 )
 
-func bareKey(author string, kind uint32, target string) string {
-	return author + "/" + strconv.FormatUint(uint64(kind), 10) + "/" + target
+func bareKey(writer string, kind uint32, target string) string {
+	return writer + "/" + strconv.FormatUint(uint64(kind), 10) + "/" + target
 }
 
 // noteBare takes a tombstone in: nothing is remembered when what replaced it is held already.
@@ -30,27 +30,36 @@ func (t *txn) noteBare(e *Event, author string) {
 	}
 	target := hexRef(e.Target)
 	v := t.view(target)
+	writer := writerOf(e)
 	switch e.Kind {
 	case KindEdit:
 		// the author's own deletion counts before its message has come
 		_, mine := v.Deletes[author]
-		if del, _ := v.deleted(); del || mine || v.Edits[author].S > e.Seq {
+		slot, had := v.Edits[author]
+		newer, ok := v.newestOf(writer, KindEdit, "", slot, had)
+		if del, _ := v.deleted(); del || mine || ok && newer.S > e.Seq {
 			return
 		}
 	case KindPollVote:
-		if v.Votes[author].S > e.Seq {
+		slot, had := v.Votes[author]
+		if newer, ok := v.newestOf(writer, KindPollVote, "", slot, had); ok && newer.S > e.Seq {
 			return
 		}
 	case KindReact:
-		// the emoji was in the body: any later reaction of the author on the message counts as the replacement
+		// the emoji was in the body: any later reaction of this lane on the message counts as the replacement
 		for _, by := range v.Reacts {
-			if by[author].S > e.Seq {
+			if r, ok := by[author]; ok && r.A+r.N == writer && r.S > e.Seq {
+				return
+			}
+		}
+		for k, r := range v.Aside {
+			if asideKind(k) == KindReact && r.A+r.N == writer && r.S > e.Seq {
 				return
 			}
 		}
 	}
-	k := bareKey(author, e.Kind, target)
-	if _, ok := t.meta.Bare[k]; !ok && !t.meta.roomForBare(author) {
+	k := bareKey(writer, e.Kind, target)
+	if _, ok := t.meta.Bare[k]; !ok && !t.meta.roomForBare(writer) {
 		return
 	}
 	if t.meta.Bare == nil {
@@ -61,20 +70,24 @@ func (t *txn) noteBare(e *Event, author string) {
 	}
 }
 
-// roomForBare makes room for one more mark of author. A mark is given up between the lowest and the newest of its
-// author: the lowest says from where to ask again (everything above it comes with the answer), and the newest is the
-// one a peer would hide. false: every author holds one mark and the conversation is full.
-func (m *Meta) roomForBare(author string) bool {
-	count, mine, most, heavy := map[string]int{}, 0, 0, ""
+// roomForBare makes room for one more mark of writer. The bound is the author's, over all their lanes: five devices get
+// no more marks than one. A mark is given up in the lane that holds the most, between its lowest and its newest: the
+// lowest says from where to ask that lane again (everything above it comes with the answer), and the newest is the one
+// a peer would hide. false: every author holds one mark and the conversation is full.
+func (m *Meta) roomForBare(writer string) bool {
+	author, _ := splitWriter(writer)
+	count, lanes := map[string]int{}, map[string]int{}
+	most, heavy := 0, ""
 	for k := range m.Bare {
-		a, _, _ := strings.Cut(k, "/")
+		w, _, _ := strings.Cut(k, "/")
+		a, _ := splitWriter(w)
+		lanes[w]++
 		count[a]++
 		if count[a] > most {
 			most, heavy = count[a], a
 		}
 	}
-	mine = count[author]
-	switch {
+	switch mine := count[author]; {
 	case mine >= maxBarePerAuthor:
 		heavy = author
 	case len(m.Bare) < maxBare:
@@ -85,9 +98,18 @@ func (m *Meta) roomForBare(author string) bool {
 		}
 		heavy = author
 	}
-	var first, second string // the keys of heavy's highest and next highest numbers
+	var lane string // the fullest lane of heavy; of equals the one that is asking, then the first by name
+	for w, n := range lanes {
+		if a, _ := splitWriter(w); a != heavy {
+			continue
+		}
+		if n > lanes[lane] || n == lanes[lane] && lane != writer && (w == writer || w < lane) {
+			lane = w
+		}
+	}
+	var first, second string // the keys of the lane's highest and next highest numbers
 	for k, seq := range m.Bare {
-		if !strings.HasPrefix(k, heavy+"/") {
+		if !strings.HasPrefix(k, lane+"/") {
 			continue
 		}
 		switch {
@@ -97,8 +119,8 @@ func (m *Meta) roomForBare(author string) bool {
 			second = k
 		}
 	}
-	// the newest of the other author stays; of this one the newest is the mark that is coming
-	if heavy == author || second == "" {
+	// the newest of another lane stays; of the one that is asking the newest is the mark that is coming
+	if lane == writer || second == "" {
 		delete(m.Bare, first)
 	} else {
 		delete(m.Bare, second)
@@ -107,10 +129,22 @@ func (m *Meta) roomForBare(author string) bool {
 }
 
 // confirmBare forgets the tombstones that the event e, held in full, has replaced.
-func (t *txn) confirmBare(e *Event, author string) {
-	k := bareKey(author, e.Kind, hexRef(e.Target))
+func (t *txn) confirmBare(e *Event) {
+	k := bareKey(writerOf(e), e.Kind, hexRef(e.Target))
 	if s, ok := t.meta.Bare[k]; ok && e.Seq > s {
 		delete(t.meta.Bare, k)
+	}
+}
+
+// dropBare forgets the edit tombstones of author on a message they deleted themselves, whatever the lane.
+func (t *txn) dropBare(author, target string) {
+	suffix := "/" + strconv.FormatUint(uint64(KindEdit), 10) + "/" + target
+	for k := range t.meta.Bare {
+		if w, _, _ := strings.Cut(k, "/"); strings.HasSuffix(k, suffix) {
+			if a, _ := splitWriter(w); a == author {
+				delete(t.meta.Bare, k)
+			}
+		}
 	}
 }
 
@@ -124,7 +158,7 @@ func (t *txn) confirmDeleted(target string) {
 	}
 }
 
-// bareFloors is, per author with unconfirmed tombstones, the number just below the oldest of them.
+// bareFloors is, per writer with unconfirmed tombstones, the number just below the oldest of them.
 func (m *Meta) bareFloors() map[string]uint64 {
 	var out map[string]uint64
 	for k, seq := range m.Bare {

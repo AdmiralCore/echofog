@@ -250,6 +250,14 @@ type DeviceStateDTO struct {
 	Banner   string `json:"banner,omitempty"`
 }
 
+// DeviceDTO is a device of the account in the list of devices.
+type DeviceDTO struct {
+	Label   string `json:"label,omitempty"`
+	Primary bool   `json:"primary"`
+	This    bool   `json:"this"`
+	Added   int64  `json:"added"`
+}
+
 // RelayStatus is the relay settings together with what they produce right now.
 type RelayStatus struct {
 	Settings RelaySettingsDTO `json:"settings"`

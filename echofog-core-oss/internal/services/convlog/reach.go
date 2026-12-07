@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"math"
 	"strings"
@@ -111,7 +112,7 @@ func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMo
 	if e.Body == nil && len(e.BodyHash) != 0 {
 		return nil // an older record: its body went when a newer one came
 	}
-	next := Reach{Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}}
+	next := Reach{Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}}
 	if len(e.Body) != 0 {
 		b, err := checkReachBody(e.Body)
 		if err != nil {
@@ -130,8 +131,7 @@ func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMo
 	if err != nil {
 		return err
 	}
-	ba := l.ba(author)
-	l.keepLatest(t, e, reachKey(t.bc, ba), ba, next.Reg, raw, &t.meta.Reaches, author, own, mode, store)
+	l.keepLatest(t, e, reachKey(t.bc, l.ba(author)), next.Reg, raw, &t.meta.Reaches, author, own, mode, store)
 	return nil
 }
 
@@ -146,7 +146,7 @@ type recordHead struct {
 
 // keepLatest stores record under key when e is the latest event of its kind by its author, and
 // strips the body of every other one. counts bounds the events of the kind taken from one author.
-func (l *Log) keepLatest(t *txn, e *Event, key []byte, ba string, reg Reg, record []byte, counts *map[string]uint32, author string, own bool, mode applyMode, store *[]byte) {
+func (l *Log) keepLatest(t *txn, e *Event, key []byte, reg Reg, record []byte, counts *map[string]uint32, author string, own bool, mode applyMode, store *[]byte) {
 	strip := func() {
 		if len(e.Body) != 0 {
 			if out, err := Encode(Strip(e)); err == nil {
@@ -168,14 +168,14 @@ func (l *Log) keepLatest(t *txn, e *Event, key []byte, ba string, reg Reg, recor
 	}
 	if cur, ok := t.record(key); ok {
 		switch {
-		case cur.Reg.S == reg.S && cur.Reg.A == reg.A && cur.Reg.L == reg.L:
+		case cur.Reg.S == reg.S && cur.Reg.A == reg.A && cur.Reg.N == reg.N && cur.Reg.L == reg.L:
 			return // the same event again (a rebuild)
 		case !reg.after(cur.Reg):
 			strip()
 			return
 		default:
 			if len(cur.Card) != 0 || len(cur.KEM) != 0 || len(cur.Seal) != 0 {
-				t.strip(eventKey(t.bc, ba, cur.Reg.S))
+				t.strip(eventKey(t.bc, t.l.ba(cur.Reg.A+cur.Reg.N), cur.Reg.S))
 			}
 		}
 	}
@@ -203,7 +203,7 @@ func (l *Log) upgradeRecord(c Conv, bc string, e *Event, raw []byte) *Change {
 	default:
 		return nil
 	}
-	ekey := eventKey(bc, l.ba(author), e.Seq)
+	ekey := eventKey(bc, l.ba(writerOf(e)), e.Seq)
 	kept, err := l.st.Get(ekey)
 	if err != nil {
 		return nil
@@ -213,7 +213,7 @@ func (l *Log) upgradeRecord(c Conv, bc string, e *Event, raw []byte) *Change {
 		return nil
 	}
 	t := l.newTxn(c, bc, l.loadMeta(bc, c))
-	if cur, ok := t.record(key); ok && cur.Reg.after(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}) {
+	if cur, ok := t.record(key); ok && cur.Reg.after(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}) {
 		return nil // a newer record counts: the body of this one stays out
 	}
 	store := raw

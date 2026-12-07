@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -116,7 +117,7 @@ func (t *txn) applyGroupMeta(e *Event, id, author string, rights Rights) error {
 	if len(e.Body) > MaxGroupMetaBody || proto.Unmarshal(e.Body, &b) != nil || !ValidGroupMeta(b.Name, b.Description) {
 		return ErrBadBody
 	}
-	next := GroupMeta{Name: b.Name, Description: b.Description, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}, ID: id}
+	next := GroupMeta{Name: b.Name, Description: b.Description, Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}, ID: id}
 	if raw, ok := t.read(groupMetaKey(t.bc)); ok {
 		var cur GroupMeta
 		if json.Unmarshal(raw, &cur) == nil && !next.supersedes(cur) {

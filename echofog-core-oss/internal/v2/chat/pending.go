@@ -16,6 +16,7 @@ import (
 
 	chatcrypto "github.com/echofog/echofog-core/internal/v2/chat/crypto"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/dht"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -336,7 +337,17 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	// The answer is remembered per account and the incoming flow has a budget: repeated init
 	// envelopes must not turn into repeated DHT searches that reveal whom the recipient is
 	// interested in (ЧМ-2).
-	res, err := s.resolveForIncoming(ctx, node)
+	var res *dht.Resolved
+	var err error
+	if node == s.cfg.Self.Node {
+		// another device of this account: the directory answers for one device at a time, ask for the one that writes
+		if !s.takeResolveSlot() {
+			return nil, chatpb.StatusRefused, true
+		}
+		res, err = s.cfg.Dir.Resolve(WithDevice(ctx, device), node)
+	} else {
+		res, err = s.resolveForIncoming(ctx, node)
+	}
 	if err != nil {
 		return nil, chatpb.StatusRefused, true
 	}
@@ -388,7 +399,8 @@ func (s *Service) finish(l *letter) (status uint32, transient bool) {
 
 // taken is what follows a letter the application took, with the state of its ratchet saved.
 func (s *Service) taken(l *letter) {
-	confirm := confirmed(l.pm)
+	// what another device of this account wrote is not confirmed: its sender sees the answer of the session
+	confirm := confirmed(l.pm) && l.Node != s.cfg.Self.Node
 	if confirm {
 		_ = s.cfg.Store.PutTTL(receiptKey(l.hash), l.Node[:], seenFor+24*time.Hour)
 	}

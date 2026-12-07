@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/echofog/echofog-core/internal/storage"
@@ -17,8 +19,8 @@ import (
 // (MemberBody.seen), so what the remover saw is told apart from whatever the removed one signs
 // afterwards, wherever they place it and however they number it.
 
-// maxSeen bounds the heads a removal names.
-const maxSeen = 16
+// maxSeen bounds the heads a removal names: one for every lane an author can have.
+const maxSeen = maxLane + 1
 
 // link is one step of a chain: what the event with full hash names as the one before it.
 type link struct {
@@ -41,12 +43,16 @@ func linkRec(h, prev chainHash, ba string) []byte { return key(h[:], prev[:], bs
 // another event already names the same one.
 func (l *Log) storeLink(bc string, e *Event) (sets []storage.Entry, forked bool) {
 	h, prev := hashOf(e), prevOfEvent(e)
-	ba := l.ba(peerHex(AuthorID(e)))
-	sets = []storage.Entry{{Key: linkKey(bc, h.id()), Value: linkRec(h, prev, ba)}}
+	author := l.ba(peerHex(AuthorID(e)))
+	sets = []storage.Entry{{Key: linkKey(bc, h.id()), Value: linkRec(h, prev, author)}}
 	if prev == (chainHash{}) {
 		return sets, false
 	}
-	k := nextKey(bc, ba, prev)
+	if len(e.Lane) != 0 {
+		// two lanes may name one event: a fork is two of one writer; followed looks at this mark too
+		sets = append(sets, storage.Entry{Key: nextKey(bc, author+laneMark, prev), Value: h[:]})
+	}
+	k := nextKey(bc, l.ba(writerOf(e)), prev)
 	if l.st.Exists(k) {
 		raw, err := l.st.Get(k)
 		return sets, err == nil && !bytes.Equal(raw, h[:])
@@ -94,7 +100,16 @@ func (l *Log) eventByHash(bc string, h chainHash) (raw []byte, e *Event, fork bo
 
 // followed reports whether some stored event of author names h as the one before it.
 func (l *Log) followed(bc string, author types.PeerID, h chainHash) bool {
-	return l.st.Exists(nextKey(bc, l.ba(peerHex(author)), h))
+	ba := l.ba(peerHex(author))
+	return l.st.Exists(nextKey(bc, ba, h)) || l.st.Exists(nextKey(bc, ba+laneMark, h))
+}
+
+// laneMark sets apart what the lanes of an author name from what lane 0 does.
+const laneMark = "+"
+
+// followedBy is followed for the events of one writer.
+func (l *Log) followedBy(bc, writer string, h chainHash) bool {
+	return l.st.Exists(nextKey(bc, l.ba(writer), h))
 }
 
 // prevOf is the link of author's event with full hash h, among the events held (the one being
@@ -118,7 +133,7 @@ func (m *members) prevOf(author types.PeerID, h chainHash) (chainHash, bool) {
 }
 
 func (m *members) invalidate() {
-	m.exclKnown, m.cutList = false, nil
+	m.exclKnown, m.cutList, m.chains = false, nil, nil
 }
 
 // note tells the history about the event being applied, which is not stored yet. It matters only
@@ -126,7 +141,7 @@ func (m *members) invalidate() {
 func (m *members) note(k link) {
 	named := !m.exclKnown
 	for _, c := range m.cutList {
-		named = named || c.past[k.hash]
+		named = named || c.past.has(k.hash)
 	}
 	if named {
 		m.cur = &k
@@ -141,49 +156,6 @@ func (m *members) release() {
 	}
 }
 
-// pastOf is the causal past of seen: every hash reached from it by following prev through the
-// target's events. A hash whose event is not held belongs to it; what lies behind it is not known.
-func (m *members) pastOf(target types.PeerID, seen []chainHash) map[chainHash]bool {
-	past := map[chainHash]bool{}
-	for _, h := range seen {
-		for h != (chainHash{}) && !past[h] {
-			past[h] = true
-			prev, ok := m.prevOf(target, h)
-			if !ok {
-				break
-			}
-			h = prev
-		}
-	}
-	return past
-}
-
-// reaches reports whether the chain of target that goes back from h passes through join.
-func (m *members) reaches(k *cut, h, join chainHash) bool {
-	var path []chainHash
-	for h != (chainHash{}) {
-		if h == join || k.reach[join][h] {
-			if k.reach == nil {
-				k.reach = map[chainHash]map[chainHash]bool{}
-			}
-			if k.reach[join] == nil {
-				k.reach[join] = map[chainHash]bool{}
-			}
-			for _, p := range path {
-				k.reach[join][p] = true
-			}
-			return true
-		}
-		prev, ok := m.prevOf(k.target, h)
-		if !ok {
-			return false
-		}
-		path = append(path, h)
-		h = prev
-	}
-	return false
-}
-
 // heads are the heads of author's chains as this copy holds them: the events that count and that no
 // other such event names as the one before it, the highest numbers first, maxSeen at most. Call
 // with l.mu held.
@@ -194,7 +166,7 @@ func (l *Log) heads(c Conv, bc string, author types.PeerID) ([][]byte, error) {
 	}
 	var counted []head
 	named := map[chainHash]bool{}
-	err := l.eventsOfAuthor(bc, author, func(e *Event) bool {
+	err := l.eventsOfAuthor(c, bc, author, func(e *Event) bool {
 		if !l.cutAway(c, bc, e) {
 			counted = append(counted, head{hashOf(e), e.Seq})
 			named[prevOfEvent(e)] = true
@@ -221,15 +193,20 @@ func (l *Log) heads(c Conv, bc string, author types.PeerID) ([][]byte, error) {
 
 // eventsOfAuthor calls f for every stored event of author until it returns false. They were
 // verified when they were taken, so they are not verified again.
-func (l *Log) eventsOfAuthor(bc string, author types.PeerID, f func(*Event) bool) error {
-	for i, prefix := range [][]byte{eventPrefix(bc, l.ba(peerHex(author))), forkPrefix(bc)} {
+func (l *Log) eventsOfAuthor(c Conv, bc string, author types.PeerID, f func(*Event) bool) error {
+	var prefixes [][]byte
+	for _, w := range l.loadMeta(bc, c).writers(author) {
+		prefixes = append(prefixes, eventPrefix(bc, l.ba(w)))
+	}
+	prefixes = append(prefixes, forkPrefix(bc))
+	for i, prefix := range prefixes {
 		entries, err := l.st.FindValues(prefix, 0)
 		if err != nil {
 			return err
 		}
 		for _, en := range entries {
 			e := &Event{}
-			if proto.Unmarshal(en.Value, e) != nil || (i == 1 && AuthorID(e) != author) {
+			if proto.Unmarshal(en.Value, e) != nil || (i == len(prefixes)-1 && AuthorID(e) != author) {
 				continue
 			}
 			if !f(e) {
@@ -257,7 +234,7 @@ func (l *Log) cutAway(c Conv, bc string, e *Event) bool {
 // anyCutAway reports whether some stored event of author is taken away.
 func (l *Log) anyCutAway(c Conv, bc string, author types.PeerID) bool {
 	found := false
-	err := l.eventsOfAuthor(bc, author, func(e *Event) bool {
+	err := l.eventsOfAuthor(c, bc, author, func(e *Event) bool {
 		found = l.cutAway(c, bc, e)
 		return !found
 	})
@@ -279,7 +256,7 @@ func (l *Log) completes(c Conv, bc string, e *Event) bool {
 	for _, k := range cuts {
 		if k.target == author {
 			has = true
-			inPast = inPast || k.past[h]
+			inPast = inPast || k.past.has(h)
 		}
 	}
 	if !has || l.cutAway(c, bc, e) {
@@ -304,8 +281,9 @@ func (l *Log) refused(bc string, id EventID) bool {
 }
 
 // nextPrev is what the next event of this account names: the join that let it in last, while no
-// event of its own follows that one, and otherwise the last event it wrote. Call with l.mu held.
-func (l *Log) nextPrev(c Conv, bc string, meta *Meta) []byte {
+// event of its own follows that one, and otherwise the last event it wrote; per lane, the first
+// event of a lane naming the account's newest one. Call with l.mu held.
+func (l *Log) nextPrev(c Conv, bc string, meta *Meta, lane []byte) []byte {
 	if rules := l.groupRules(); c.Kind == KindGroup && rules != nil {
 		m := l.membersOf(bc)
 		var admission chainHash
@@ -315,12 +293,15 @@ func (l *Log) nextPrev(c Conv, bc string, meta *Meta) []byte {
 				admission = ev.hash
 			}
 		})
-		if admission != (chainHash{}) && !l.followed(bc, l.self, admission) {
+		if admission != (chainHash{}) && !l.followedBy(bc, writerName(l.self, lane), admission) {
 			return admission[:]
 		}
 	}
-	if b, err := hex.DecodeString(meta.OwnHead); err == nil && len(b) == hashLen {
+	if b, err := hex.DecodeString(meta.own(hex.EncodeToString(lane)).OwnHead); err == nil && len(b) == hashLen {
 		return b
+	}
+	if len(lane) != 0 {
+		return l.latestOwn(bc, meta)
 	}
 	return nil
 }
@@ -349,10 +330,10 @@ func (l *Log) withSeen(c Conv, bc string, body []byte) ([]byte, error) {
 	return proto.MarshalOptions{Deterministic: true}.Marshal(&b)
 }
 
-// maxDefineSeen bounds the events a role definition names: one of each holder who used what it takes.
+// maxDefineSeen bounds the events a role definition names: one of each lane of a holder who used what it takes.
 const maxDefineSeen = 256
 
-// withHeld fills in, for a role definition that takes rights away, the last event of each holder that needed
+// withHeld fills in, for a role definition that takes rights away, the last event of each lane of a holder that needed
 // one of them.
 func (l *Log) withHeld(c Conv, bc string, b *MemberBody, body []byte) ([]byte, error) {
 	rules := l.groupRules()
@@ -384,19 +365,21 @@ func (l *Log) withHeld(c Conv, bc string, b *MemberBody, body []byte) ([]byte, e
 		if lost == 0 || len(b.Seen) >= maxDefineSeen {
 			continue
 		}
-		var last *Event
-		err := l.eventsOfAuthor(bc, id, func(e *Event) bool {
-			if (last == nil || e.Seq > last.Seq) && !l.cutAway(c, bc, e) && l.needOf(bc, e)&lost != 0 {
-				last = e
+		last := map[string]*Event{} // by lane: each is a chain of its own
+		err := l.eventsOfAuthor(c, bc, id, func(e *Event) bool {
+			if was := last[string(e.Lane)]; (was == nil || e.Seq > was.Seq) && !l.cutAway(c, bc, e) && l.needOf(bc, e)&lost != 0 {
+				last[string(e.Lane)] = e
 			}
 			return true
 		})
 		if err != nil {
 			return body, err
 		}
-		if last != nil {
-			h := hashOf(last)
-			b.Seen = append(b.Seen, h[:])
+		for _, lane := range slices.Sorted(maps.Keys(last)) {
+			if len(b.Seen) < maxDefineSeen {
+				h := hashOf(last[lane])
+				b.Seen = append(b.Seen, h[:])
+			}
 		}
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(b)

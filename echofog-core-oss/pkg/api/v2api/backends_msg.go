@@ -47,6 +47,7 @@ type Messenger interface {
 	PixelClear(ctx context.Context, id, node string) error
 	GroupAvatars(id string) ([]app.AvatarEntry, error)
 	GroupAvatarPose(ctx context.Context, id string, slot int, img []byte) error
+	LocalNotices(peer string) ([]app.LocalNotice, error)
 	ChatMuteUntil(ref app.ChatRef, until int64) error
 	ChatMutedUntil(ref app.ChatRef) (int64, error)
 	SaveMessage(m app.SavedMessage) (app.SavedMessage, error)
@@ -113,6 +114,7 @@ type Messenger interface {
 	ImportAccount(ctx context.Context, path, password string) (app.AccountImport, error)
 	AccountInvites() (int, error)
 	RevokeAccountInvites(ctx context.Context) (int, error)
+	ImportAccountPlain(ctx context.Context, raw []byte) (app.AccountImport, error)
 	SubscribeGroupEvents(fn func(app.GroupEvent)) (cancel func())
 	ActiveGroupCall(group, room string) (app.GroupCallInfo, bool)
 

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/files"
 )
 
@@ -50,6 +51,28 @@ func SetBanAnswerWait(t testing.TB, d time.Duration) {
 // PublishMailAlone writes the record of a node without a way into a group, with a made-up mail part.
 func PublishMailAlone(a *App, group string) {
 	a.publishMail(context.Background(), mailRT{}, convlog.Group(group), a.cfg.Groups.cfg.Pub)
+}
+
+// SetLinkChannelForTest sets the channel the device link uses.
+func (a *App) SetLinkChannelForTest(ch devlink.Channel) { a.cfg.LinkChannel = ch }
+
+// SetLinkAuthForTest sets who is asked the password before the root leaves.
+func (a *App) SetLinkAuthForTest(f func(string) error) { a.cfg.LinkAuth = f }
+
+// SetLinkRootForTest sets where the device link takes the root of the key tree from.
+func (a *App) SetLinkRootForTest(f func() ([]byte, error)) { a.cfg.LinkRoot = f }
+
+// SetChatForTest sets the chat the app sends letters with.
+func (a *App) SetChatForTest(c Chat) { a.cfg.Chat = c }
+
+// LinkCodeForTest is the code of the linking that waits for an answer, "" when none does.
+func (a *App) LinkCodeForTest() string {
+	a.lk.mu.Lock()
+	defer a.lk.mu.Unlock()
+	if a.lk.cur == nil {
+		return ""
+	}
+	return a.lk.cur.Code()
 }
 
 // CheckDisk is one look of the disk watch.

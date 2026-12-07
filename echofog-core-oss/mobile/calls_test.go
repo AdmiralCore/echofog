@@ -54,6 +54,7 @@ func callEvents(cb *appCallbacks, name string) []map[string]any {
 var allowedCallData = map[string][]string{
 	"call:incoming":   {"callId", "coordinator", "from", "timestamp"},
 	"call:missed":     {"callId", "coordinator", "from", "timestamp"},
+	"call:elsewhere":  {"callId", "coordinator", "from", "timestamp"},
 	"call:media_slot": {"slot", "kind", "peer", "streamId", "active"},
 	"call:roster":     {"callId", "self", "coordinator", "members", "streams"},
 	"call:media_link": {"up"},
@@ -366,5 +367,28 @@ func TestStopEndsTheCall(t *testing.T) {
 	}
 	if _, in := phone.calls.Manager().Snapshot(); in {
 		t.Fatal("the call outlived the node")
+	}
+}
+
+// While the phone is in a call the history between the devices of the account waits: the app is told.
+func TestTheAppOfThePhoneKnowsOfACall(t *testing.T) {
+	_, line := entryHost(t)
+	cb := newAppCallbacks()
+	cb.setAddrs(strings.Join(hostAddrs(t), "\n") + "\n")
+	startApp(t, t.TempDir(), cb, &xorStore{}, "")
+	defer func() { _ = Stop() }()
+	must[any](t, "SetCountry", "de")
+	must[any](t, "AddBootstrapNode", line)
+	if cur.app.InCall() {
+		t.Fatal("in a call before any")
+	}
+	self := call(t, "self", "{}")["node"].(string)
+	must[string](t, "JoinRoom", strings.Repeat("ab", 16), self)
+	if !cur.app.InCall() {
+		t.Fatal("the app does not know of the call")
+	}
+	must[any](t, "LeaveRoom")
+	if cur.app.InCall() {
+		t.Fatal("still in a call after it")
 	}
 }

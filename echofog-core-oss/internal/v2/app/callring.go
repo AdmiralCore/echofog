@@ -28,6 +28,7 @@ func (a *App) newRing() *Ring {
 		Known:   a.contactOK,
 		ByLink:  func(n [32]byte) bool { return a.byLink(hex.EncodeToString(n[:])) },
 	}
+	cfg.Answered = a.sayAnswered
 	cfg.Coordinator = a.cfg.Self
 	if b, err := hex.DecodeString(a.callPeer().String()); err == nil && len(b) == 32 {
 		cfg.Coordinator = [32]byte(b)

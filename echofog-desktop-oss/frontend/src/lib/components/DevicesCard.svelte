@@ -1,0 +1,105 @@
+<script>
+  // The devices of the account and linking a new one (MULTIDEVICE-2B3): paste what the new device shows, type its six digits, say yes.
+  import { onMount } from 'svelte';
+  import { App, errText } from '../api.js';
+  import { t } from '../i18n/index.js';
+  import { deviceRows, looksLikeInvitation } from '../devices.js';
+  import { onPhone } from '../platform.js';
+  import Icon from './ui/Icon.svelte';
+
+  let rows = [];
+  let text = '';
+  let scanned = false;
+  let typed = ''; // the six digits read on the new device
+  let password = '';
+  let busy = false;
+  let error = '';
+  let notice = '';
+
+  const load = async () => {
+    try { rows = deviceRows(await App.GetDevices()); } catch (e) { error = $t('devices.failed', { text: errText(e) }); }
+  };
+  onMount(load);
+
+  async function scan() {
+    error = notice = '';
+    busy = true;
+    try {
+      await App.LinkDeviceScan(text.trim());
+      scanned = true;
+    } catch (e) {
+      error = $t('devices.failed', { text: errText(e) });
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function decide(yes) {
+    error = notice = '';
+    busy = true;
+    try {
+      // the phone has no app password; the desktop asks it again for a yes
+      await App.LinkDeviceConfirm(yes, typed, password);
+      notice = yes ? $t('devices.done') : $t('devices.cancelled');
+      text = typed = password = '';
+      scanned = false;
+      await load();
+    } catch (e) {
+      // A failed send keeps the invitation: the same code can be confirmed again.
+      error = /wrong app password|Неверный пароль приложения/i.test(errText(e))
+        ? $t('remember.wrongPassword')
+        : /digits don.t match|Цифры не совпадают/i.test(errText(e))
+        ? $t('devices.wrongCode')
+        : $t('devices.failed', { text: errText(e) });
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+<div class="card stack">
+  <div class="card-head">
+    <span class="ico"><Icon name="settings" size={19} /></span>
+    <div class="grow">
+      <h2>{$t('devices.title')}</h2>
+      <p class="small muted">{$t('devices.hint')}</p>
+    </div>
+  </div>
+  {#if rows.length === 0}
+    <p class="small faint">{$t('devices.empty')}</p>
+  {:else}
+    <ul class="stack">
+      {#each rows as d}
+        <li class="row">
+          <span class="grow">{d.label || $t('devices.unnamed')} <span class="small muted">· {d.this ? $t('devices.this') : $t('devices.other')}</span></span>
+          <span class="small faint">{d.primary ? $t('devices.primary') : $t('devices.readonly')}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+  <h3>{$t('devices.link')}</h3>
+  {#if !onPhone()}<p class="small muted">{$t('devices.linkHint')}</p>{/if}
+  {#if !scanned}
+    <textarea rows="3" bind:value={text} placeholder={$t('devices.paste')} aria-label={$t('devices.paste')} disabled={busy}></textarea>
+    <div class="row"><button class="primary" on:click={scan} disabled={busy || !looksLikeInvitation(text)}>{$t('devices.next')}</button></div>
+  {:else}
+    <p class="warn error"><strong>{$t('devices.warn')}</strong></p>
+    <label class="small" for="link-code">{$t('devices.compare')}</label>
+    <input id="link-code" class="code" inputmode="numeric" autocomplete="off" maxlength="7" bind:value={typed} disabled={busy} />
+    {#if !onPhone()}
+      <label class="small" for="link-password">{$t('devices.password')}</label>
+      <input id="link-password" type="password" autocomplete="current-password" bind:value={password} disabled={busy} />
+    {/if}
+    <div class="row">
+      <button class="primary" on:click={() => decide(true)} disabled={busy || typed.replace(/\D/g, '').length !== 6 || (!onPhone() && !password)}>{$t('devices.yes')}</button>
+      <button on:click={() => decide(false)} disabled={busy}>{$t('devices.no')}</button>
+    </div>
+  {/if}
+  {#if error}<p class="small error">{error}</p>{/if}
+  {#if notice}<p class="small ok">{notice}</p>{/if}
+</div>
+
+<style>
+  .code { font-size: 1.8rem; letter-spacing: 0.1em; }
+  .warn { font-size: 1.15rem; }
+</style>

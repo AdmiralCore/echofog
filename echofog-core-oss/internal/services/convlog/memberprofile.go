@@ -3,6 +3,7 @@ package convlog
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -82,7 +83,7 @@ func (t *txn) applyMemberProfile(e *Event, id, author string, rights Rights) err
 	if count >= MaxMemberProfilesPerAuthor {
 		return ErrBadBody // a member writes at most a thousand profile records in a group
 	}
-	next := MemberProfile{Name: b.Name, Avatar: b.Avatar, Permit: b.Permit, Reg: Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}, ID: id}
+	next := MemberProfile{Name: b.Name, Avatar: b.Avatar, Permit: b.Permit, Reg: Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}, ID: id}
 	if raw, ok := t.read(key); ok {
 		var cur MemberProfile
 		if json.Unmarshal(raw, &cur) == nil {

@@ -1588,8 +1588,8 @@ node writes the first kind to its journal. While nothing cuts the author, both c
 
 **What a removal saw.** A removal, a ban and a role change carry `MemberBody.seen`: the **heads of the
 target's chains** the actor holds as full hashes (events of the target no held event of theirs names as `prev`), at
-most 16, the highest numbers first when there are more. An empty `seen` means the actor held nothing
-of the target. A body with more than 16 is refused. (`upto_seq` is no longer used by removals and
+most 64 (one for each lane, §10.1), the highest numbers first when there are more. An empty `seen` means the actor held nothing
+of the target. A body with more than 64 is refused. (`upto_seq` is no longer used by removals and
 bans; a timeout still uses it.)
 
 **The causal past** of `seen` is every event reached from its hashes by following `prev` through events of
@@ -1613,8 +1613,8 @@ not count. It cannot be placed back where the lost right was still held.
 **A role definition that takes rights** (a permission, or rank, which takes those that go by rank) from a
 role is a demotion of each of its holders that takes only the events that need a taken right: such an event
 of a holder that stands before the definition and is not in the causal past of `seen` does not count. Its
-`seen` holds 32 zero bytes and then, for each holder who used a taken right, the full hash of their last such
-event, at most 256 in all; a holder beyond that loses what the definer had seen too. A definition with an
+`seen` holds 32 zero bytes and then, for each holder who used a taken right, the full hash of the last such
+event in each of their lanes, at most 256 in all; a holder beyond that loses what the definer had seen too. A definition with an
 empty `seen` (an older build's) or one that only adds cuts nothing.
 
 **Operations ahead of their message.** A deletion, an edit, a pin, a reaction, a vote, the closing of a
@@ -1635,8 +1635,8 @@ revoked by its maker, or by who manages roles with a rank no lower than the make
 saw. The same holds for a removal by somebody who holds nothing of the target (everything of theirs
 falls, on every copy) and for a leaving signed by a device that lost its older chains. While a copy lacks
 a link, it does not count what lies behind it, so copies agree once they hold the same events.
-A member let in again more than 16 times has more chains than `seen` holds, and a later removal
-keeps the newest 16. Events signed
+A member with more than 64 chains (lanes, and times let in again) has more than `seen` holds, and a later removal
+keeps the newest 64. Events signed
 by a build without `prev` are in no chain: after a cut of their author they do not count.
 
 **Ownership does not move.** In a group with a start, an event that gives the role `owner` (a role
@@ -1665,6 +1665,46 @@ the fingerprint while a gap is left.
 **Not covered by these rules.** A build that does not keep to them still takes such events, so copies of
 old and new builds can differ until the old ones are updated. A kind a build does not know is refused
 without its body: a later kind that is to travel stripped needs a build that knows it.
+
+### 10.1 Device lanes
+
+The devices of one account sign with one account key. So that two of them can write at once, an
+event may carry `lane` (field 14): one byte, the number 1..63 that the account's device list gives
+the writing device (objects.md §6). It is signed: a non-empty `lane` is appended to the signed bytes
+after `prev` as the ASCII bytes "lane" and then the lane, length-prefixed; an empty one adds nothing.
+An event whose `lane` is of another length or outside the range is refused, so an author has at most
+63 lanes besides lane 0 on every copy, whatever order events come in. An event without it is in
+**lane 0**.
+
+**Which lane a device writes in.** The account's only device writes in lane 0. Once it has a number
+it writes under it and never goes back to lane 0. A number the current list gives the device counts;
+without one it goes on with the number it had, unless the list has given that to another device. A
+device that is one of several and has no number does not write (a linked one from its first start),
+nor does one the list does not hold.
+
+**Per (author, lane):** `seq`, the chain `prev` continues, the numbers of the version vector, the
+tips and the fingerprint, and what makes a fork (two events of one writer under one number or with
+one `prev`). `Have` carries `lane` (field 5); the fingerprint of §10 goes over writers in ascending
+order of the peer id in hex followed by the lane in hex. **Per author, whatever the lane:** who may
+do what, the registers of edits, reactions and the like (equal clocks and authors: the higher lane
+wins), `MemberBody.seen` (the heads over all the target's lanes), and the causal past, which follows
+`prev` from one lane into another.
+
+**The first event of a lane** names the author's newest event held (the highest clock), or the join
+that let the author in where this lane has not named it yet. Two lanes may name one event: that is
+not a fork.
+
+**Closing and timeouts.** `CloseBody.last` has one entry per author and lane (`SeqEntry.lane`,
+field 3), in ascending order of key then lane. A timeout says in `upto_seq` the last number seen in
+lane 0 and in `MemberBody.upto_lanes` (field 11, `lane` and `seq`, at most 63) those of the other
+lanes; a lane it does not name had nothing before it.
+
+**Replaced votes, reactions and edits.** A copy drops the body only of an earlier one of the same
+(author, lane) on the same subject, and takes a bodyless one at its word only when a later one of that
+writer is held (for an edit, also the deletion of the message). What another lane of the author wrote,
+whatever its number, replaces and confirms nothing.
+
+**Older builds** do not know `lane`: the signature of such an event does not verify for them.
 
 ## 11. Conversation sync (`conv_sync`)
 

@@ -23,6 +23,9 @@ type AppLayer interface {
 	RevokePass(ctx context.Context, id string) (app.PassView, error)
 	RotateAccessKeys(ctx context.Context) error
 	DeviceState() app.DeviceState
+	Devices() []app.DeviceView
+	LinkScan(text string) (string, error)
+	LinkConfirm(ctx context.Context, yes bool, code, password string) error
 	MakeDevicePrimary() error
 	Preview(text string) (app.LinkInfo, error)
 	AddByLink(ctx context.Context, text string) (app.Contact, error)
@@ -314,6 +317,30 @@ func (b *NetBackend) GetDeviceState() (DeviceStateDTO, error) {
 	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner}, nil
 }
 
+// GetDevices lists the devices of the account, this one first.
+func (b *NetBackend) GetDevices() ([]DeviceDTO, error) {
+	list := b.app.Devices()
+	out := make([]DeviceDTO, 0, len(list))
+	for _, d := range list {
+		out = append(out, DeviceDTO{Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added})
+	}
+	return out, nil
+}
+
+// LinkDeviceScan takes the text a new device shows in. The digits are not given to the window: the person reads them on
+// the new device and types them for LinkDeviceConfirm.
+func (b *NetBackend) LinkDeviceScan(text string) (string, error) {
+	_, err := b.app.LinkScan(text)
+	return "", Err(err)
+}
+
+// LinkDeviceConfirm is the person's answer to "link this device?"; a yes carries the digits typed from its screen.
+func (b *NetBackend) LinkDeviceConfirm(yes bool, code, password string) error {
+	ctx, cancel := Ctx()
+	defer cancel()
+	return Err(b.app.LinkConfirm(ctx, yes, code, password))
+}
+
 // MakeDevicePrimary makes this device the main one of the account: the others stay listed and only read.
 func (b *NetBackend) MakeDevicePrimary() error { return Err(b.app.MakeDevicePrimary()) }
 
@@ -337,6 +364,34 @@ func (b *ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 		out = append(out, dto.ContactDTO{PeerID: c.Node, PubKey: c.Node, Alias: c.Alias})
 	}
 	return out, nil
+}
+
+// safetyApp compares accounts: the safety code and the user's mark.
+type safetyApp interface {
+	Safety(node string) (code string, verified bool, err error)
+	SetVerified(node string, on bool) error
+}
+
+// ContactSafety is the safety code of me and the contact, and whether it was marked as compared.
+func (b *ContactBackend) ContactSafety(peerID string) (dto.SafetyDTO, error) {
+	s, ok := b.app.(safetyApp)
+	if !ok {
+		return dto.SafetyDTO{}, ErrNotBuilt
+	}
+	code, verified, err := s.Safety(peerID)
+	if err != nil {
+		return dto.SafetyDTO{}, Err(err)
+	}
+	return dto.SafetyDTO{Code: code, Verified: verified}, nil
+}
+
+// SetContactVerified keeps or takes away the mark that the safety code was compared.
+func (b *ContactBackend) SetContactVerified(peerID string, verified bool) error {
+	s, ok := b.app.(safetyApp)
+	if !ok {
+		return ErrNotBuilt
+	}
+	return Err(s.SetVerified(peerID, verified))
 }
 
 // needContactLink answers a key without a link, and the contact link of protocol 1 that carries no

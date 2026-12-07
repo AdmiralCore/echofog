@@ -19,12 +19,17 @@ var (
 // nothing behind; a directory that cannot be synced after it is still an error, and the file stays: an
 // account is never removed.
 func writeAccountFile(dir string, blob []byte) (err error) {
+	return writeSealedFile(dir, identityFile, blob)
+}
+
+// writeSealedFile is writeAccountFile for the file called name.
+func writeSealedFile(dir, name string, blob []byte) (err error) {
 	_, statErr := os.Stat(dir)
 	newDir := errors.Is(statErr, os.ErrNotExist)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	path := filepath.Join(dir, identityFile)
+	path := filepath.Join(dir, name)
 	tmp := path + ".tmp"
 	defer func() {
 		if err != nil {

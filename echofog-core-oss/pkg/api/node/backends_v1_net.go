@@ -91,6 +91,18 @@ func (n *NodeApi) GetDeviceState() (DeviceStateDTO, error) {
 	return n.netDomain().GetDeviceState()
 }
 
+func (n *NodeApi) GetDevices() ([]DeviceDTO, error) {
+	return n.netDomain().GetDevices()
+}
+
+func (n *NodeApi) LinkDeviceScan(text string) (string, error) {
+	return n.netDomain().LinkDeviceScan(text)
+}
+
+func (n *NodeApi) LinkDeviceConfirm(yes bool, code, password string) error {
+	return n.netDomain().LinkDeviceConfirm(yes, code, password)
+}
+
 func (n *NodeApi) MakeDevicePrimary() error {
 	return n.netDomain().MakeDevicePrimary()
 }

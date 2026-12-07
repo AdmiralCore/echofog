@@ -805,6 +805,13 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return null;
   },
   GetDeviceState: () => ({ devices: 1, primary: true, readOnly: false }),
+  GetDevices: () => [{ label: 'Desktop', primary: true, this: true, added: Date.now() - 86400000 }, { label: 'Phone', primary: false, this: false, added: Date.now() - 3600000 }],
+  LinkDeviceScan: (text) => { if (!String(text).trim().startsWith('echofog://link/1')) throw new Error('not a link from a device'); return '482 913'; },
+  LinkDeviceConfirm: (yes, code) => { if (yes && String(code).replace(/\D/g, '') !== '482913') throw new Error('Цифры не совпадают — проверьте код на другом устройстве'); return null; },
+  LinkGuestStart: (pass) => { if (String(pass).length < 8) throw new Error('the password is too short'); return 'echofog://link/1?d=demo&k=demo&n=demo&e=9999999999'; },
+  LinkGuestMatched: () => null,
+  LinkGuestState: () => ({ code: '482913', done: false }),
+  LinkGuestCancel: () => null,
   MakeDevicePrimary: () => null,
   RotateAccessSecret: () => { accessMock.secret = randomSecret(); return accessLink(); },
   RemoveJoinedPeer: (id) => { accessMock.joined = accessMock.joined.filter((j) => j.peerId !== id); return null; },
@@ -1957,6 +1964,17 @@ Object.assign(impl, {
       for (const u of (m.text || '').match(/https?:\/\/[^\s]+/g) || []) out.links.push({ url: u, messageId: m.id, author: m.author, mine: m.mine, ts: m.ts });
     }
     return out;
+  },
+  ContactSafety: (peer) => {
+    const ct = contacts.find((x) => x.peer_id === peer);
+    if (!ct) throw new Error('not a contact');
+    return { code: '90968 23599 30034 16854 52739 65524 30725 17138 87214 17649 45324 46678', verified: !!ct.verified };
+  },
+  SetContactVerified: (peer, on) => {
+    const ct = contacts.find((x) => x.peer_id === peer);
+    if (!ct) throw new Error('not a contact');
+    ct.verified = on;
+    return null;
   },
   SetContactProfile: (peer, alias, avatar) => {
     const ct = contacts.find((x) => x.peer_id === peer);

@@ -20,8 +20,17 @@ import android.widget.ScrollView;
 import android.widget.TableLayout;
 import android.widget.TableRow;
 import android.widget.TextView;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import java.io.File;
 import java.security.SecureRandom;
 import java.util.concurrent.CompletableFuture;
+import mobile.Callbacks;
 import mobile.Mobile;
 
 /**
@@ -115,6 +124,9 @@ final class AccountScreens {
     /** The activity goes away. */
     void close() {
         closed = true;
+        if (poll != null) {
+            handler.removeCallbacks(poll);
+        }
         previous = null;
         column.removeAllViews();
     }
@@ -137,6 +149,7 @@ final class AccountScreens {
         text(activity.getString(R.string.account_tagline), 16);
         button(R.string.account_new).setOnClickListener(v -> create());
         button(R.string.account_restore).setOnClickListener(v -> restore());
+        button(R.string.account_link).setOnClickListener(v -> link());
     }
 
     private void create() {
@@ -148,7 +161,7 @@ final class AccountScreens {
             phrase = Mobile.newMnemonic();
         } catch (Exception e) {
             welcome();
-            text(activity.getString(R.string.account_failed, e.getMessage()), 15);
+            text(activity.getString(R.string.account_failed, reason(e)), 15);
             return;
         }
         showPhrase(phrase);
@@ -245,6 +258,220 @@ final class AccountScreens {
         button(R.string.back).setOnClickListener(v -> back());
     }
 
+
+    // ---- Sign in from another device (MULTIDEVICE-2B-5) -------------------------------------------------------------
+    // The phone has no account yet: the core runs a guest for the linking only. The invitation is shown as text to copy or share
+    // (the main device pastes it), then the six digits; the root never reaches this code: the core makes the profile itself.
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private volatile boolean linking;
+    private volatile boolean matched;
+    private volatile String invitation = "";
+    private volatile String code = "";
+    private volatile String received = "";
+    private volatile String linkError = "";
+    private volatile long linkStarted;
+    /** What the person pasted as entry nodes; kept for a retry. */
+    private String entryText = "";
+    private Runnable poll;
+
+    private File guestDir() {
+        return new File(activity.getCacheDir(), "linkguest");
+    }
+
+    /** The guest has no window of its own: its events and sockets need nothing from the host. */
+    private static final class GuestCallbacks implements Callbacks {
+        @Override
+        public void protect(long fd) {}
+
+        @Override
+        public String localAddrs() {
+            return "";
+        }
+
+        @Override
+        public void onEvent(String json) {}
+    }
+
+    private void link() {
+        if (leaveIfMade()) {
+            return;
+        }
+        clear(false);
+        onWelcome = false;
+        title(R.string.link_title);
+        text(activity.getString(R.string.link_hint), 15);
+        text(activity.getString(R.string.link_warn), 15).setTypeface(Typeface.DEFAULT_BOLD);
+        text(activity.getString(R.string.link_entry), 15);
+        EditText entry = new EditText(activity);
+        guard(entry, InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        entry.setMaxLines(4);
+        entry.setText(entryText);
+        column.addView(entry, wide());
+        text(activity.getString(R.string.link_entry_hint), 13);
+        Button go = button(R.string.link_start);
+        go.setOnClickListener(v -> {
+            entryText = entry.getText().toString();
+            startLink(go);
+        });
+        button(R.string.back).setOnClickListener(v -> back());
+    }
+
+    private void startLink(Button go) {
+        go.setEnabled(false);
+        invitation = code = received = linkError = "";
+        matched = false;
+        linking = true;
+        previous = this::cancelLink;
+        showLink();
+        java.util.List<String> entries = LinkSteps.entryLines(entryText);
+        new Thread(() -> {
+            try {
+                Mobile.linkGuestStart(guestDir().getAbsolutePath(), new GuestCallbacks());
+                for (String line : entries) {
+                    Mobile.linkGuestAddEntry(line);
+                }
+                linkStarted = SystemClock.elapsedRealtime();
+            } catch (Exception e) {
+                Mobile.linkGuestCancel(guestDir().getAbsolutePath());
+                linkError = reason(e);
+                activity.runOnUiThread(() -> { linking = false; showLink(); });
+                return;
+            }
+            schedulePoll();
+        }, "echofog-link").start();
+    }
+
+    private void schedulePoll() {
+        poll = () -> new Thread(this::pollLink, "echofog-link-poll").start();
+        handler.postDelayed(poll, LinkSteps.POLL_MS);
+    }
+
+    /** One look at the core, off the main thread. */
+    private void pollLink() {
+        if (closed || !linking) {
+            return;
+        }
+        try {
+            if (invitation.isEmpty()) {
+                invitation = Mobile.linkGuestInvitation();
+                if (LinkSteps.startTimedOut(invitation, linkStarted, SystemClock.elapsedRealtime())) {
+                    throw new IllegalStateException(activity.getString(R.string.link_no_server));
+                }
+            } else if (code.isEmpty()) {
+                code = Mobile.linkGuestCode();
+            } else if (matched) {
+                received = Mobile.linkGuestReceive(CoreHost.dataDir(activity), guestDir().getAbsolutePath(), new KeystoreSecretStore());
+            }
+        } catch (Exception e) {
+            linkError = reason(e);
+            linking = false;
+            Mobile.linkGuestCancel(guestDir().getAbsolutePath());
+        }
+        activity.runOnUiThread(() -> {
+            if (closed) {
+                return;
+            }
+            showLink();
+            if (linking && received.isEmpty()) {
+                schedulePoll();
+            }
+        });
+    }
+
+    private void showLink() {
+        clear(false);
+        onWelcome = false;
+        title(R.string.link_title);
+        if (!linkError.isEmpty()) {
+            text(activity.getString(R.string.link_failed, linkError), 15);
+            button(R.string.link_retry).setOnClickListener(v -> link());
+            button(R.string.back).setOnClickListener(v -> back());
+            previous = this::welcome;
+            return;
+        }
+        previous = this::cancelLink;
+        switch (LinkSteps.of(invitation, code, matched, received)) {
+            case STARTING:
+                text(activity.getString(R.string.link_starting), 15);
+                break;
+            case INVITATION:
+                text(activity.getString(R.string.link_show), 15);
+                TextView shown = text(invitation, 12);
+                shown.setTypeface(Typeface.MONOSPACE);
+                shown.setTextIsSelectable(true);
+                button(R.string.link_copy).setOnClickListener(v -> copyInvitation());
+                button(R.string.link_share).setOnClickListener(v -> shareInvitation());
+                text(activity.getString(R.string.link_waiting), 15);
+                break;
+            case CODE:
+                text(activity.getString(R.string.link_compare), 16);
+                text(LinkSteps.digits(code), 36).setTypeface(Typeface.MONOSPACE);
+                button(R.string.link_match).setOnClickListener(v -> decide(true));
+                button(R.string.link_nomatch).setOnClickListener(v -> decide(false));
+                break;
+            case CONFIRMED:
+                text(LinkSteps.digits(code), 36).setTypeface(Typeface.MONOSPACE);
+                text(activity.getString(R.string.link_after_match), 15);
+                break;
+            default:
+                linking = false;
+                text(activity.getString(R.string.link_done), 16);
+                if (LinkSteps.withoutCopy(received)) {
+                    text(activity.getString(R.string.link_no_copy), 15);
+                }
+                text(activity.getString(R.string.link_no_phrase), 15);
+                button(R.string.account_continue).setOnClickListener(v -> leaveIfMade());
+                previous = null;
+                return;
+        }
+        button(R.string.link_cancel).setOnClickListener(v -> cancelLink());
+    }
+
+    private void decide(boolean yes) {
+        new Thread(() -> {
+            try {
+                Mobile.linkGuestMatched(yes);
+            } catch (Exception e) {
+                linkError = reason(e);
+            }
+            activity.runOnUiThread(() -> {
+                if (yes && linkError.isEmpty()) {
+                    matched = true;
+                    showLink();
+                } else if (!yes) {
+                    cancelLink();
+                } else {
+                    linking = false;
+                    showLink();
+                }
+            });
+        }, "echofog-link-answer").start();
+    }
+
+    private void copyInvitation() {
+        ClipboardManager clips = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clips != null) {
+            clips.setPrimaryClip(ClipData.newPlainText("EchoFog", invitation));
+        }
+    }
+
+    private void shareInvitation() {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, invitation);
+        activity.startActivity(Intent.createChooser(send, activity.getString(R.string.link_share)));
+    }
+
+    private void cancelLink() {
+        linking = false;
+        matched = false;
+        invitation = code = received = "";
+        if (poll != null) {
+            handler.removeCallbacks(poll);
+        }
+        new Thread(() -> Mobile.linkGuestCancel(guestDir().getAbsolutePath()), "echofog-link-cancel").start();
+        welcome();
+    }
+
     /** A field for words of a phrase: the keyboard learns and suggests nothing, nothing else keeps them. */
     private static void guard(EditText field, int flags) {
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
@@ -270,6 +497,11 @@ final class AccountScreens {
                 then.run();
             }
         };
+    }
+
+    private String reason(Exception e) {
+        return CoreText.shown(e.getMessage(), "ru".equals(activity.getString(R.string.language)),
+                activity.getString(R.string.core_refused));
     }
 
     private String describe(PhraseProblem problem) {
@@ -300,7 +532,7 @@ final class AccountScreens {
                 Mobile.createAccount(dir, phrase, new KeystoreSecretStore());
                 return null;
             } catch (Exception e) {
-                return String.valueOf(e.getMessage()); // the binding's errors hold no phrase
+                return reason(e); // the binding's errors hold no phrase
             }
         }), go, status);
     }

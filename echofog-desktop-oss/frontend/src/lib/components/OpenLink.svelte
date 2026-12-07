@@ -143,6 +143,8 @@
         <div class="what">
           {#if card === 'reading' && !error}
             <span class="small faint">{$t('links.reading')}</span>
+          {:else if card === 'device'}
+            <span class="small error">{$t('links.deviceWarn')}</span>
           {:else if card === 'old'}
             <span class="small">{$t('chats.err.keyNeedsLink')}</span>
           {:else if card === 'hidden'}

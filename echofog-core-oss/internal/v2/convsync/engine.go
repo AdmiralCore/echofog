@@ -70,7 +70,9 @@ type Config struct {
 	// Rules tells the log about groups (founder, roles); nil means direct chats only.
 	Rules convlog.GroupRules
 	Net   Net
-	Dir   Directory
+	// Own writes what this device says in a direct chat to the other devices of the account; nil: nobody does.
+	Own Own
+	Dir Directory
 	// Groups resolves a conversation id a peer names to a group we are in.
 	Groups func(convlog.ConvID) (convlog.Conv, bool)
 	// Members lists the public keys of a group's members.
@@ -251,6 +253,9 @@ func (e *Engine) pickLive(list [][32]byte, n int) [][32]byte {
 func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error {
 	e.markActive(c)
 	e.repeatNews(c, raw, true)
+	if c.Kind == convlog.KindDM && e.cfg.Own != nil {
+		e.copyOwn(c, raw)
+	}
 	members := e.recipients(c)
 	pm := &chatpb.PersonalMessageProto{ConvEvent: raw}
 	if c.Kind == convlog.KindGroup && e.cfg.Letters != nil && len(members) <= MailLimit {

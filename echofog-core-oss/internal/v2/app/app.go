@@ -18,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/access"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/routepolicy"
@@ -101,6 +102,8 @@ type Config struct {
 	// Store keeps the app's own records (contacts, the saved mode). Required.
 	Store store.KV
 	Clock Clock
+	// InCall says whether a call is going on here: the history sync between own devices waits then. Nil: never.
+	InCall func() bool
 	// MemberFresh says whether, by this node's own copy of the group log, a member joined the group less than 10
 	// minutes ago, in a group that was older than that when it joined (dice.md section 7.6); nil: nobody is fresh.
 	MemberFresh func(group string, node [32]byte) bool // nil: the node's own record (diceguard.go)
@@ -126,6 +129,13 @@ type Config struct {
 	// Groups is the register of the groups this node is in; the conversation engine is built with its
 	// rules (Rules, Conv, Members, SharedGroups). Nil turns the group calls off.
 	Groups *GroupBook
+	// LinkChannel is where a device being linked and this one meet (devlink); nil turns LinkScan off.
+	LinkChannel devlink.Channel
+	// LinkRoot gives the root of the account's key tree (64 bytes: key and chain code, identity.FromMaster) to the device link; the
+	// host holds it (the node does not). The caller wipes the slice. nil turns linking off.
+	LinkRoot func() ([]byte, error)
+	// LinkAuth asks the app password again before the root leaves, though the profile is unlocked; nil: the host has none.
+	LinkAuth func(password string) error
 	// Voice is the live roster of the voice rooms; nil turns GroupVoice off.
 	Voice VoiceRooms
 	// States tells the delivery state of the own messages; nil leaves them without one.
@@ -194,57 +204,64 @@ type Config struct {
 
 // App is the application layer of one node. It is safe for concurrent use.
 type App struct {
-	ring *Ring // the one-to-one calls (callring.go)
+	ring *Ring   // the one-to-one calls (callring.go)
+	own  ownSync // what the devices of the account tell each other (owndev.go)
+	hist histState
 
 	gate gate // who may write, and the bounds of message requests (gate.go)
 
 	cfg Config
 
-	lc        sync.Mutex // serializes Start and Stop
-	running   atomic.Bool
-	cmu       sync.Mutex // contacts: read-modify-write
-	kmu       sync.Mutex // knock answers: last answer per contact
-	knocked   map[[32]byte]time.Time
-	asked     map[[32]byte]time.Time // knocks sent and not yet answered, by contact
-	ntc       notices                // notices for the UI (notice.go)
-	disk      diskWatch              // the room on the disk (disk.go)
-	chats     chatState
-	rr        readReceipts // read receipts of the direct chats (readrcpt.go)
-	hmu       sync.Mutex   // history handed to newcomers: when, per group and key
-	handed    map[string]handedRec
-	refused   map[string]time.Time   // group/key: when a refusal of an admission went to it last
-	handRate  map[string]*handBucket // per group, under hmu
-	handQueue map[string][]joinWait  // per group, the join requests that wait; under hmu
-	handRead  int                    // histories read from a log for newcomers; under hmu
-	handHist  map[string]handHistory // per group, the history read last for a newcomer; under hmu
-	reqMu     sync.Mutex             // a join request: the limits counted and the request written
-	fx        fileState
-	st        storageState
-	ph        phoneSeen // when this node first saw the entries of a telephone game (phone.go)
-	dg        diceGuard // what the dice ask of the node: who is fresh, and whether the node was in trouble
-	gev       groupEvents
-	vpn       vpnState
-	exit      exitState
-	whole     wholeState
-	gc        callBook
-	jr        joinState                       // the repeats of the join messages (groupjoin.go)
-	pt        profileTimers                   // the waits of the own profile (member_profile_window.go)
-	spc       spaceState                      // the ways between members of spaces (spaceways.go)
-	jc        joinCompareState                // the comparisons after our joins (groupcompare.go)
-	wh        atomic.Pointer[whisperHolder]   // who says what this node announces of whisper (whisper.go)
-	sg        atomic.Pointer[signHolder]      // who says what signing key this node announces (signkeys.go)
-	stg       atomic.Pointer[stageGateHolder] // the call layer's side of a stage (stage.go)
-	stdev     atomic.Pointer[deviceResolver]  // how a call peer is mapped to its account (stage.go)
-	sgl       atomic.Pointer[signListener]    // who is told when a member announces a new signing key
-	sgMu      sync.Mutex                      // guards sgRe
-	sgRe      map[string]*signRecheck         // per call: when its signers were last rechecked
-	dr        doorRuntime                     // the door of a voice room (groupdoor.go)
-	vmu       sync.Mutex                      // the saved exits and the history
-	svmu      sync.Mutex                      // the saved messages and their count
-	drmu      sync.Mutex                      // the drafts (drafts.go)
-	svn       int
-	svCounted bool
-	seen      seenSet // messages already told as new
+	lc      sync.Mutex // serializes Start and Stop
+	running atomic.Bool
+	cmu     sync.Mutex // contacts: read-modify-write
+	lines   sync.Mutex // the local lines of the chats
+	kmu     sync.Mutex // knock answers: last answer per contact
+	knocked map[[32]byte]time.Time
+	asked   map[[32]byte]time.Time // knocks sent and not yet answered, by contact
+	ntc     notices                // notices for the UI (notice.go)
+	disk    diskWatch              // the room on the disk (disk.go)
+	chats   chatState
+	rr      readReceipts // read receipts of the direct chats (readrcpt.go)
+	hmu     sync.Mutex   // history handed to newcomers: when, per group and key
+	handed  map[string]handedRec
+	refused map[string]refusals // group/key: the refusals of an admission that went to it lately
+	// refusedHere is when this node was refused a link of a group last, by group/nonce (refusedLately)
+	refusedHere map[string]time.Time
+	handRate    map[string]*handBucket // per group, under hmu
+	handQueue   map[string][]joinWait  // per group, the join requests that wait; under hmu
+	handRead    int                    // histories read from a log for newcomers; under hmu
+	handHist    map[string]handHistory // per group, the history read last for a newcomer; under hmu
+	reqMu       sync.Mutex             // a join request: the limits counted and the request written
+	fx          fileState
+	st          storageState
+	ph          phoneSeen // when this node first saw the entries of a telephone game (phone.go)
+	dg          diceGuard // what the dice ask of the node: who is fresh, and whether the node was in trouble
+	gev         groupEvents
+	vpn         vpnState
+	exit        exitState
+	whole       wholeState
+	gc          callBook
+	jr          joinState                       // the repeats of the join messages (groupjoin.go)
+	pt          profileTimers                   // the waits of the own profile (member_profile_window.go)
+	spc         spaceState                      // the ways between members of spaces (spaceways.go)
+	jc          joinCompareState                // the comparisons after our joins (groupcompare.go)
+	wh          atomic.Pointer[whisperHolder]   // who says what this node announces of whisper (whisper.go)
+	sg          atomic.Pointer[signHolder]      // who says what signing key this node announces (signkeys.go)
+	stg         atomic.Pointer[stageGateHolder] // the call layer's side of a stage (stage.go)
+	stdev       atomic.Pointer[deviceResolver]  // how a call peer is mapped to its account (stage.go)
+	sgl         atomic.Pointer[signListener]    // who is told when a member announces a new signing key
+	sgMu        sync.Mutex                      // guards sgRe
+	sgRe        map[string]*signRecheck         // per call: when its signers were last rechecked
+	dr          doorRuntime                     // the door of a voice room (groupdoor.go)
+	vmu         sync.Mutex                      // the saved exits and the history
+	svmu        sync.Mutex                      // the saved messages and their count
+	drmu        sync.Mutex                      // the drafts (drafts.go)
+	svn         int
+	svCounted   bool
+	seen        seenSet    // messages already told as new
+	lk          linkState  // the device being linked (devicelink.go)
+	gu          guestState // the invitation of this node as a new device (guestlink.go)
 }
 
 // New creates an App.
@@ -300,6 +317,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.startJoinCompare()
 	a.startSpaces()
 	a.startSpaceRounds()
+	a.startHistory()
 	return nil
 }
 
@@ -321,6 +339,7 @@ func (a *App) Stop(ctx context.Context) error {
 	a.stopSpaces()
 	a.stopSpaceRounds()
 	a.stopReads()
+	a.stopHistory()
 	a.stopFiles()
 	return a.cfg.Runtime.Stop(ctx)
 }

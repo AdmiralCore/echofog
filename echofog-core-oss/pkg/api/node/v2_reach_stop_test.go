@@ -2,6 +2,8 @@ package node
 
 import (
 	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +12,33 @@ import (
 
 // stopBound is how long a stop of a node may take, whoever is away and whatever waits for them.
 const stopBound = 6 * time.Second
+
+// stacksOfASlowStop writes down, when the stop under way has taken two thirds of its bound, who is stopping and who
+// is at the chat keys or the store: a stop that runs long is rare and comes only on a loaded machine. The caller
+// calls the returned function when the stop is over.
+func stacksOfASlowStop(t *testing.T) (over func()) {
+	done, wrote := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(wrote)
+		select {
+		case <-done:
+			return
+		case <-time.After(stopBound * 2 / 3):
+		}
+		buf := make([]byte, 32<<20)
+		var keep []string
+		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+			for _, of := range []string{".Stop(", ".stop", ".Close(", "chat/crypto", "internal/v2/store"} {
+				if strings.Contains(g, of) {
+					keep = append(keep, g)
+					break
+				}
+			}
+		}
+		t.Logf("a stop is slow:\n%s", strings.Join(keep, "\n\n"))
+	}()
+	return func() { close(done); <-wrote }
+}
 
 // The members of a space go away, words for them wait in the outbox and a pass is calling them
 // through the entry node. The stop of the author does not wait for that pass.

@@ -80,6 +80,17 @@ func (n *v1NetBackend) GetDeviceState() (DeviceStateDTO, error) {
 	return DeviceStateDTO{Devices: 1, Primary: true}, nil
 }
 
+// GetDevices: protocol 1 has one device per account.
+func (n *v1NetBackend) GetDevices() ([]DeviceDTO, error) {
+	return []DeviceDTO{{This: true, Primary: true}}, nil
+}
+
+var errLinkV2 = errors.New("linking a device is made by protocol 2")
+
+func (n *v1NetBackend) LinkDeviceScan(text string) (string, error) { return "", errLinkV2 }
+
+func (n *v1NetBackend) LinkDeviceConfirm(yes bool, code, password string) error { return errLinkV2 }
+
 // MakeDevicePrimary: nothing to do on a lone device.
 func (n *v1NetBackend) MakeDevicePrimary() error { return nil }
 

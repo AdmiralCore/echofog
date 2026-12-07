@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -18,7 +20,10 @@ import (
 // device list under the key "devices".
 const PublishNamespace = "v2/publish"
 
-const devicesKey = "devices"
+const devicesKey = DeviceListKey
+
+// DeviceListKey is the record of the signed device list in the store of PublishNamespace.
+const DeviceListKey = "devices"
 
 // deviceListRenewBefore is how long before the end of its lifetime the device list is issued
 // again (objects.md §6: republished when less than 10 days remain).
@@ -107,8 +112,11 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 			}
 		}
 	}
-	raw, err := chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver)
+	raw, err := chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver, lastLane(kv))
 	if err != nil {
+		return nil, err
+	}
+	if err := keepLastLane(kv, raw, now); err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(raw, d.raw) {
@@ -218,7 +226,47 @@ func (r *Runtime) listed() bool {
 // chooseDeviceList is the list a device hands out given the newest list of its account it knows (nil: none): that list
 // itself while it holds the device and has time left, signed again with the same devices when it is about to end, and
 // otherwise (or when the device takes over as the primary one) a list that holds the device beside the others.
-func chooseDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
+// The primary device also numbers the lanes of the devices that have none (identity.NumberDeviceList); floor is the
+// highest number it has seen given out.
+func chooseDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool, floor uint32) ([]byte, error) {
+	raw, err := signedDeviceList(known, account, device, now, takeOver)
+	if err != nil {
+		return nil, err
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil || !identity.DeviceRole(dl, device.Public()).Primary {
+		return raw, nil
+	}
+	return account.NumberDeviceList(dl, device.Public(), floor, now)
+}
+
+// lastLaneKey keeps the highest lane number seen given out: a list that expired, and is signed anew, does not hold it.
+const lastLaneKey = "devices-last-lane"
+
+func lastLane(kv KV) uint32 {
+	if kv != nil {
+		if b, err := kv.Get([]byte(lastLaneKey)); err == nil && len(b) == 1 {
+			return uint32(b[0])
+		}
+	}
+	return 0
+}
+
+func keepLastLane(kv KV, raw []byte, now time.Time) error {
+	if kv == nil {
+		return nil
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return nil
+	}
+	if n := min(dl.Body.GetLastLane(), identity.MaxLane); n > lastLane(kv) {
+		return kv.Put([]byte(lastLaneKey), []byte{byte(n)})
+	}
+	return nil
+}
+
+func signedDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
 	if known != nil && known.Contains(device.Public()) && !takeOver {
 		if time.Unix(int64(known.Env.NotAfter), 0).Sub(now) >= deviceListRenewBefore {
 			return known.Env.Raw, nil
@@ -241,7 +289,7 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	raw, err := chooseDeviceList(known, account, device, now, false)
+	raw, err := chooseDeviceList(known, account, device, now, false, lastLane(kv))
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +301,87 @@ func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device
 	return raw, nil
 }
 
+// AddLinkedDevice puts a device that is being linked (devlink) into the account's device list, as a device that is not the
+// primary one, and publishes the list. It returns the list the new device is to hold. Only the device that is the primary one
+// does this; the list read–modify–write rule of MULTIDEVICE-1 applies (nothing is dropped, the number rises).
+func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
+	if !r.DeviceRole().Primary {
+		return nil, ErrNotPrimary
+	}
+	k, err := keys.Parse(key)
+	if err != nil {
+		return nil, err
+	}
+	d := &r.devList
+	d.mu.Lock()
+	now := r.clock.Now()
+	cur, err := r.deviceListLocked(now, false)
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	known, err := objects.VerifyDeviceList(cur, now)
+	if err != nil {
+		d.mu.Unlock()
+		return nil, err
+	}
+	raw, err := r.cfg.Account.IssueDeviceListFor(known, k, now, false)
+	var kv KV
+	if r.cfg.Store != nil {
+		kv = r.cfg.Store.Store(PublishNamespace)
+	}
+	if err == nil {
+		raw, err = r.numberLinked(raw, k, lastLane(kv), now)
+	}
+	if err == nil {
+		err = keepLastLane(kv, raw, now)
+	}
+	if err == nil && !bytes.Equal(raw, cur) {
+		if r.cfg.Store != nil {
+			err = r.cfg.Store.Store(PublishNamespace).Put([]byte(devicesKey), raw)
+		}
+		if err == nil {
+			d.raw = raw
+			if r.cardBook != nil {
+				if dl, verr := objects.VerifyDeviceList(raw, now); verr == nil {
+					_ = r.cardBook.AddDeviceList(dl)
+				}
+			}
+		}
+	}
+	d.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if cl := r.DHT(); cl != nil && r.listed() {
+		cl.PublishNow()
+	}
+	return raw, nil
+}
+
+// numberLinked numbers the lanes of the list that adds a linked device with key k; a linking that gets no number is
+// refused (identity.ErrLanesExhausted).
+func (r *Runtime) numberLinked(raw []byte, k keys.AKey, floor uint32, now time.Time) ([]byte, error) {
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return nil, err
+	}
+	out, err := r.cfg.Account.NumberDeviceList(dl, r.cfg.Device.Public(), floor, now)
+	if err != nil {
+		return nil, err
+	}
+	if dl, err = objects.VerifyDeviceList(out, now); err != nil {
+		return nil, err
+	}
+	if identity.DeviceRole(dl, k).Lane == 0 {
+		return nil, identity.ErrLanesExhausted
+	}
+	return out, nil
+}
+
+// ErrNotPrimary refuses to link a device from one that is not the primary device of the account.
+var ErrNotPrimary = errors.New("node: only the primary device links another one")
+
 // ErrNotCaughtUp refuses to make this device the primary one before its log has reached the head of the primary device.
 var ErrNotCaughtUp = errors.New("node: this device has not caught up with the primary device")
 
@@ -263,4 +392,38 @@ func (r *Runtime) SetCaughtUpCheck(f func() bool) {
 		return
 	}
 	r.caughtUp.Store(&f)
+}
+
+// DeviceInfo is a device of the account as the list names it.
+type DeviceInfo struct {
+	Key     []byte
+	Label   string
+	Added   time.Time
+	Primary bool
+	This    bool
+}
+
+// AccountDevices lists the devices of the account by the newest list this node knows, this one first.
+func (r *Runtime) AccountDevices() []DeviceInfo {
+	now := r.clock.Now()
+	raw, err := r.currentDeviceList(now)
+	if err != nil {
+		return nil
+	}
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil {
+		return nil
+	}
+	me := r.cfg.Device.Public()
+	var out []DeviceInfo
+	for _, d := range dl.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil {
+			continue
+		}
+		out = append(out, DeviceInfo{Key: k, Label: d.GetLabel(), Added: time.Unix(int64(d.GetAdded()), 0),
+			Primary: d.GetFlags()&objects.DevicePrimary != 0, This: k.Equal(me)})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].This && !out[j].This })
+	return out
 }

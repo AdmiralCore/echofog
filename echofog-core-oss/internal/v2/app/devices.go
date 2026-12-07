@@ -1,6 +1,9 @@
 package app
 
-import "github.com/echofog/echofog-core/internal/v2/identity"
+import (
+	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/node"
+)
 
 // deviceRuntime is the part of *node.Runtime that knows the role of this device in the account's device list.
 type deviceRuntime interface {
@@ -23,11 +26,39 @@ func (a *App) DeviceState() DeviceState {
 		return DeviceState{Devices: 1, Primary: true}
 	}
 	r := rt.DeviceRole()
-	st := DeviceState{Devices: r.Devices, Primary: r.Primary, ReadOnly: !r.Writer}
+	st := DeviceState{Devices: r.Devices, Primary: r.Primary, ReadOnly: !r.Writer && !r.Listed}
+	// a listed device writes in its own lane, once it has one
+	st.ReadOnly = st.ReadOnly || r.Devices > 1 && r.Lane == 0
 	if st.ReadOnly {
 		st.Banner = ReadOnlyDeviceText
 	}
 	return st
+}
+
+// DeviceView is a device of the account for the list of devices in the settings.
+type DeviceView struct {
+	Label   string
+	Primary bool
+	This    bool
+	Added   int64
+}
+
+// deviceLister is the part of the runtime that names the devices of the account.
+type deviceLister interface {
+	AccountDevices() []node.DeviceInfo
+}
+
+// Devices lists the devices of the account, this one first; a runtime that knows no list gives this device alone.
+func (a *App) Devices() []DeviceView {
+	rt, ok := a.cfg.Runtime.(deviceLister)
+	if !ok {
+		return []DeviceView{{This: true, Primary: true}}
+	}
+	var out []DeviceView
+	for _, d := range rt.AccountDevices() {
+		out = append(out, DeviceView{Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added.Unix()})
+	}
+	return out
 }
 
 // MakeDevicePrimary signs the list in which this device is the first and primary one; the others stay listed but read only.

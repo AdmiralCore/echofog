@@ -246,6 +246,10 @@ export function ConnectionReport() {
   return window['go']['main']['App']['ConnectionReport']();
 }
 
+export function ContactSafety(arg1) {
+  return window['go']['main']['App']['ContactSafety'](arg1);
+}
+
 export function CreateGroup(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreateGroup'](arg1, arg2, arg3);
 }
@@ -966,6 +970,10 @@ export function SetContactProfile(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetContactProfile'](arg1, arg2, arg3);
 }
 
+export function SetContactVerified(arg1, arg2) {
+  return window['go']['main']['App']['SetContactVerified'](arg1, arg2);
+}
+
 export function SetCountry(arg1) {
   return window['go']['main']['App']['SetCountry'](arg1);
 }
@@ -1324,4 +1332,32 @@ export function AccountCopySave(arg1) {
 
 export function AddContactFromSpace(arg1, arg2) {
   return window['go']['main']['App']['AddContactFromSpace'](arg1, arg2);
+}
+
+export function GetDevices() {
+  return window['go']['main']['App']['GetDevices']();
+}
+
+export function LinkDeviceScan(arg1) {
+  return window['go']['main']['App']['LinkDeviceScan'](arg1);
+}
+
+export function LinkDeviceConfirm(arg1, arg2, arg3) {
+  return window['go']['main']['App']['LinkDeviceConfirm'](arg1, arg2, arg3);
+}
+
+export function LinkGuestStart(arg1) {
+  return window['go']['main']['App']['LinkGuestStart'](arg1);
+}
+
+export function LinkGuestMatched(arg1) {
+  return window['go']['main']['App']['LinkGuestMatched'](arg1);
+}
+
+export function LinkGuestState() {
+  return window['go']['main']['App']['LinkGuestState']();
+}
+
+export function LinkGuestCancel() {
+  return window['go']['main']['App']['LinkGuestCancel']();
 }

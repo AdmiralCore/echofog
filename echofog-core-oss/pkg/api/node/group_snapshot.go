@@ -57,6 +57,9 @@ func (n *v1GroupBackend) AccountImport(path, password string) (AccountImportInfo
 
 func (n *v1GroupBackend) AccountInvites() (int, error)       { return 0, errNoAccountCopy }
 func (n *v1GroupBackend) AccountInvitesRevoke() (int, error) { return 0, errNoAccountCopy }
+func (n *v1GroupBackend) AccountApplyCopy(raw []byte) (AccountImportInfo, error) {
+	return AccountImportInfo{}, errNoAccountCopy
+}
 
 var errNoAccountCopy = errors.New("a copy of the account is made by protocol 2")
 

@@ -313,6 +313,20 @@ export namespace dto {
 	        this.last_seen = source["last_seen"];
 	    }
 	}
+	export class SafetyDTO {
+	    code: string;
+	    verified: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SafetyDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.verified = source["verified"];
+	    }
+	}
 	export class DraftDTO {
 	    key: string;
 	    text: string;
@@ -749,6 +763,23 @@ export namespace logging {
 }
 
 export namespace main {
+	
+	export class LinkGuestDTO {
+	    code: string;
+	    done: boolean;
+	    copy?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LinkGuestDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.done = source["done"];
+	        this.copy = source["copy"];
+	    }
+	}
 	
 	export class AutoUnlockDTO {
 	    profile: string;
@@ -2400,6 +2431,24 @@ export namespace node {
 	        this.primary = source["primary"];
 	        this.readOnly = source["readOnly"];
 	        this.banner = source["banner"];
+	    }
+	}
+	export class DeviceDTO {
+	    label?: string;
+	    primary: boolean;
+	    this: boolean;
+	    added: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DeviceDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.primary = source["primary"];
+	        this.this = source["this"];
+	        this.added = source["added"];
 	    }
 	}
 	export class RelaySettingsDTO {

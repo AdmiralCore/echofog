@@ -43,6 +43,39 @@ func (a *App) GetDeviceState() (api.DeviceStateDTO, error) {
 	return nodeAPI.GetDeviceState()
 }
 
+// GetDevices lists the devices of the account, this one first.
+func (a *App) GetDevices() ([]api.DeviceDTO, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return nil, errNodeNotStarted
+	}
+	return nodeAPI.GetDevices()
+}
+
+// LinkDeviceScan takes the text a new device shows in; the digits stay on the screen of the new device.
+func (a *App) LinkDeviceScan(text string) (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.LinkDeviceScan(text)
+}
+
+// LinkDeviceConfirm is the answer of the person: link it (true, with the digits of the new device) or not (false). A yes hands
+// over the account, so it takes the app password again, under the same slow-down as the login.
+func (a *App) LinkDeviceConfirm(yes bool, code, appPassword string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	if yes {
+		if err := a.checkPassword(appPassword); err != nil {
+			return err
+		}
+	}
+	return nodeAPI.LinkDeviceConfirm(yes, code, appPassword)
+}
+
 // MakeDevicePrimary makes this device the main one of the account.
 func (a *App) MakeDevicePrimary() error {
 	nodeAPI := a.getAPI()

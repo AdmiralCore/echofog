@@ -3,9 +3,11 @@ import { writable, derived, get } from 'svelte/store';
 import { callService, callState } from '../services/call.service.js';
 import { InviteToCall, GetContacts, EndGroupCall, GetCallRoster } from '@wailsjs/go/main/App';
 import { EventsOn } from '@wailsjs/runtime/runtime';
+import { answeredElsewhere } from '../callelsewhere.js';
 import { loadPeerDirectory } from './peers.store.js';
 import { followCallPeople } from './callnodes.js';
 import { tr } from '../i18n/index.js';
+import { contactName } from '../labels.js';
 import { callErrorMessage } from '../call-errors.js';
 import { offers } from '../platform.js';
 import { hostRings, followHost } from '../phonecall.js';
@@ -186,6 +188,8 @@ function stopRingtone() {
     ring = null;
 }
 
+const elsewhere = answeredElsewhere();
+
 export function initCallEvents() {
     if (eventsReady) return;
     eventsReady = true;
@@ -213,8 +217,9 @@ export function initCallEvents() {
             let alias = '';
             try {
                 const contacts = (await GetContacts()) || [];
-                alias = contacts.find((c) => c.peer_id === ev.from)?.alias || '';
+                alias = contactName(contacts.find((c) => c.peer_id === ev.from)?.alias, tr);
             } catch (_) { /* contacts unavailable */ }
+            if (elsewhere.has(ev.callId)) return;
             incomingCall.set({
                 callId: ev.callId,
                 coordinator: ev.coordinator,
@@ -224,6 +229,14 @@ export function initCallEvents() {
             });
             startRingtone();
             ringUntilAnswered(ev.callId);
+        });
+        // another device of the account answered or refused it: stop ringing, say nothing to the caller
+        EventsOn('call:elsewhere', (ev) => {
+            if (!ev) return;
+            elsewhere.add(ev.callId);
+            if (get(incomingCall)?.callId !== ev.callId) return;
+            stopRingtone();
+            incomingCall.set(null);
         });
         // on the phone the host rings and the user answers there: the page takes the call up
         if (hostRings(globalThis.window)) {
@@ -475,7 +488,7 @@ export async function setRoomSwitch(name, allowed) {
 // the core's own words (Russian, from the node) are shown as they are; others give the generic line
 function overlayProblem(err) {
     const raw = (err && (err.message || String(err))) || '';
-    return /[а-яё]/i.test(raw) ? raw : tr('call.err.failed');
+    return err?.code || /[а-яё]/i.test(raw) ? raw : tr('call.err.failed');
 }
 
 /** Turns the room's throws on or off (the room's moderator only; the core refuses others). Returns

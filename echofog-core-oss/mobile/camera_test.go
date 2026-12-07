@@ -1,6 +1,9 @@
 package mobile
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 type qualityView struct {
 	ID     string `json:"id"`
@@ -27,16 +30,16 @@ func TestThePhoneStartsOnlyACameraStream(t *testing.T) {
 		{"s1", "", "360p30"}, // the core would take an empty kind for a screen
 		{"s1", "camera", "unknown"},
 	} {
-		if _, err := page[any](t, "StartStream", args...); err != errCameraOnly {
+		if _, err := page[any](t, "StartStream", args...); !errors.Is(err, errCameraOnly) {
 			t.Errorf("StartStream%v = %v, want the refusal %v", args, err, errCameraOnly)
 		}
 	}
 	// a camera at an allowed quality reaches the core, which has no call to put it in
-	if _, err := page[any](t, "StartStream", "s1", "camera", "360p30"); err == nil || err == errCameraOnly {
+	if _, err := page[any](t, "StartStream", "s1", "camera", "360p30"); err == nil || errors.Is(err, errCameraOnly) {
 		t.Errorf("StartStream camera 360p30 outside a call = %v, want the core's own refusal", err)
 	}
 	for _, name := range []string{"StopScreenShare", "WatchStream", "UnwatchStream"} {
-		if _, err := page[any](t, name, "s1"); err == errCameraOnly {
+		if _, err := page[any](t, name, "s1"); errors.Is(err, errCameraOnly) {
 			t.Errorf("%s was refused as not a camera", name)
 		}
 	}

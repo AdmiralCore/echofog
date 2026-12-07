@@ -67,7 +67,7 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 			gone[string(en.Key)] = true
 			dels = append(dels, en.Key, indexKey(bc, id.String()), linkKey(bc, id))
 			if p := prevOfEvent(e); p != (chainHash{}) {
-				dels = append(dels, nextKey(bc, l.ba(peerHex(AuthorID(e))), p))
+				dels = append(dels, nextKey(bc, l.ba(writerOf(e)), p), nextKey(bc, l.ba(peerHex(AuthorID(e)))+laneMark, p))
 			}
 			if e.Kind == KindMember {
 				dels = append(dels, memberKey(bc, e.Lamport, id.String()))
@@ -93,7 +93,7 @@ func (l *Log) healLocked(c Conv, bc string) *Change {
 			if err != nil || gone[string(en.Key)] {
 				continue
 			}
-			k := eventKey(bc, l.ba(peerHex(AuthorID(e))), e.Seq)
+			k := eventKey(bc, l.ba(writerOf(e)), e.Seq)
 			if gone[string(k)] {
 				delete(gone, string(k))
 				sets = append(sets, storage.Entry{Key: k, Value: en.Value})
@@ -128,10 +128,12 @@ type cut struct {
 	// stands after it in the log's order, where the rights of that point decide.
 	demotion bool
 	// lost: of a role definition, the permissions it took; the cut takes only what needs one of them.
-	lost  uint32
-	past  map[chainHash]bool // the causal past of what the actor saw (members.pastOf)
-	joins []memberRef        // the allowed joins of the target after the cut
-	reach map[chainHash]map[chainHash]bool
+	lost uint32
+	past chainSet // the causal past of what the actor saw (members.pastOf)
+	// joins are the allowed joins of the target after the cut: the end of one list the cuts of a
+	// target share, from the place in it this one takes
+	joins []memberRef
+	from  int
 }
 
 // memberRef is a membership event as a chain names it and as the log orders it.
@@ -152,14 +154,14 @@ func ownContent(kind uint32) bool { return kind == KindMsg || kind == KindEdit |
 // starts a chain at the admission, or goes on with theirs through it: what reaches an admission
 // that came after the cut, and stands after it, is theirs to sign again.
 func (m *members) covers(k *cut, s signedAt, p pos, content bool, need uint32) bool {
-	if k.past[s.hash] || k.lost != 0 && need&k.lost == 0 {
+	if k.past.has(s.hash) || k.lost != 0 && need&k.lost == 0 {
 		return false
 	}
 	if k.demotion {
 		return !content && p.less(k.at)
 	}
 	for _, j := range k.joins {
-		if j.at.less(p) && m.reaches(k, s.prev, j.hash) {
+		if j.at.less(p) && m.reaches(k.target, s.prev, j.hash) {
 			return false
 		}
 	}
@@ -180,6 +182,16 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 	var holders []types.PeerID // of the role being defined
 	var held []Role
 	rank := 0
+	index := map[types.PeerID]*chains{}
+	pastOf := func(target types.PeerID, seen []chainHash) chainSet {
+		x := index[target]
+		if x == nil {
+			x = newChains()
+			index[target] = x
+		}
+		return m.pastOf(x, target, seen)
+	}
+	joins := map[types.PeerID][]memberRef{}
 	m.replay(rules, c, excl, ri, func(ev memberEv, before *memberState) {
 		state = before
 		rank = before.roles[ev.author].Rank
@@ -206,7 +218,7 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 			for i, id := range holders {
 				if lost := lostBy(held[i], state.roles[id]); lost != 0 {
 					out = append(out, &cut{target: id, at: ev.at, rank: rank, demotion: true, lost: lost,
-						past: m.pastOf(id, seen)})
+						from: len(joins[id]), past: pastOf(id, seen)})
 				}
 			}
 			return
@@ -221,20 +233,19 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 			if ev.author == target {
 				seen = append(seen, ev.hash) // a leaving has seen itself and what it follows
 			}
-			out = append(out, &cut{target: target, at: ev.at, rank: rank, past: m.pastOf(target, seen)})
+			out = append(out, &cut{target: target, at: ev.at, rank: rank, from: len(joins[target]), past: pastOf(target, seen)})
 		case MemberRole:
 			if now, still := state.roles[target]; in && still && (had.Perms&^now.Perms != 0 || now.Rank < had.Rank) {
-				out = append(out, &cut{target: target, at: ev.at, rank: rank, demotion: true,
-					past: m.pastOf(target, seenHashes(ev.body))})
+				out = append(out, &cut{target: target, at: ev.at, rank: rank, demotion: true, from: len(joins[target]),
+					past: pastOf(target, seenHashes(ev.body))})
 			}
 		case MemberJoin:
-			for _, k := range out {
-				if k.target == target {
-					k.joins = append(k.joins, memberRef{ev.hash, ev.at})
-				}
-			}
+			joins[target] = append(joins[target], memberRef{ev.hash, ev.at})
 		}
 	})
+	for _, k := range out {
+		k.joins = joins[k.target][k.from:]
+	}
 	return out
 }
 

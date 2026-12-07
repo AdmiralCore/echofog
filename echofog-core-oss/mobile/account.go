@@ -22,14 +22,17 @@ func HasAccount(dataDir string) (bool, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return false, errors.New("mobile: data_dir is required")
 	}
-	_, err := os.Stat(filepath.Join(dataDir, identityFile))
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, os.ErrNotExist):
-		return false, nil
+	for _, name := range []string{identityFile, linkedFile} {
+		_, err := os.Stat(filepath.Join(dataDir, name))
+		switch {
+		case err == nil:
+			return true, nil
+		case errors.Is(err, os.ErrNotExist):
+		default:
+			return false, fmt.Errorf("mobile: account file: %w", err)
+		}
 	}
-	return false, fmt.Errorf("mobile: account file: %w", err)
+	return false, nil
 }
 
 // normalPhrase returns the phrase as typed in its canonical form, or what is wrong with it: "count:N"
@@ -82,4 +85,64 @@ func CreateAccount(dataDir, phrase string, ss SecretStore) error {
 		return errors.New("mobile: there is an account already")
 	}
 	return sealPhrase(dataDir, norm, ss)
+}
+
+// ErrPhraseOnMainDevice is the answer to a request for the phrase of a linked profile: it holds the key tree, not the phrase.
+var ErrPhraseOnMainDevice = errors.New("mobile: the phrase is kept on the main device")
+
+// LinkedProfile reports whether the account of the data directory was made by linking this device to an account of another
+// one: it has no phrase, and the host says "the phrase is kept on the main device" where it would show it.
+func LinkedProfile(dataDir string) bool {
+	_, err := os.Stat(filepath.Join(dataDir, linkedFile))
+	return err == nil
+}
+
+// CreateLinkedAccount seals the root of a key tree (64 bytes) as the account of the data directory, for the next Start. It
+// makes an account only where there is none and only while no node runs, as CreateAccount does. root is wiped, also when
+// the call fails.
+func CreateLinkedAccount(dataDir string, root []byte, ss SecretStore) error {
+	defer func() {
+		for i := range root {
+			root[i] = 0
+		}
+	}()
+	lockIdle()
+	defer mu.Unlock()
+	if cur != nil {
+		return errors.New("mobile: a node runs")
+	}
+	if len(root) != 64 {
+		return errors.New("mobile: the root of a key tree is 64 bytes")
+	}
+	if ss == nil {
+		return errors.New("mobile: no secret store: the account would not be kept")
+	}
+	has, err := HasAccount(dataDir)
+	if err != nil {
+		return err
+	}
+	if has {
+		return errors.New("mobile: there is an account already")
+	}
+	blob, err := ss.Wrap(root, []byte(linkedEntropy))
+	if err != nil {
+		return fmt.Errorf("mobile: the keystore did not seal the account: %w", err)
+	}
+	return writeSealedFile(dataDir, linkedFile, blob)
+}
+
+// openLinkedRoot reads the root of a linked profile; the caller wipes it.
+func openLinkedRoot(dir string, ss SecretStore) ([]byte, error) {
+	blob, err := os.ReadFile(filepath.Join(dir, linkedFile))
+	if err != nil {
+		return nil, fmt.Errorf("mobile: account file: %w", err)
+	}
+	root, err := ss.Unwrap(blob, []byte(linkedEntropy))
+	if err != nil {
+		return nil, fmt.Errorf("mobile: the keystore did not open the account: %w", err)
+	}
+	if len(root) != 64 {
+		return nil, errors.New("mobile: the sealed root is damaged")
+	}
+	return root, nil
 }

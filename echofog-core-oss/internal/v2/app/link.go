@@ -13,7 +13,9 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	dialplan "github.com/echofog/echofog-core/internal/v2/carrier"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/exit"
+	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -216,10 +218,30 @@ func UserMessage(err error) string {
 	}
 	var timeout *convlog.TimeoutError
 	switch {
+	case errors.Is(err, devlink.ErrExpired):
+		return "Срок приглашения истёк: покажите новое приглашение на устройстве, которое привязывается"
+	case errors.Is(err, devlink.ErrReplay):
+		return "Это приглашение уже использовано: покажите новое приглашение на устройстве, которое привязывается"
+	case errors.Is(err, devlink.ErrInvite):
+		return "Это не приглашение для привязки устройства"
+	case errors.Is(err, ErrNotPrimaryDevice):
+		return "Привязывать устройства можно только с основного устройства"
+	case errors.Is(err, ErrLinkOwner):
+		return "Нужно подтвердить, что это вы"
+	case errors.Is(err, ErrLinkPassword):
+		return "Неверный пароль приложения"
+	case errors.Is(err, ErrLinkCode):
+		return "Цифры не совпадают — проверьте код на другом устройстве"
+	case errors.Is(err, ErrLinkLocked):
+		return "Разблокируйте профиль"
+	case errors.Is(err, ErrLinkOff):
+		return "Привязка устройств здесь недоступна"
 	case errors.Is(err, links.ErrEntryNeedsConsent):
 		return links.ErrEntryNeedsConsent.Error() // a code: the window asks its question for it
 	case errors.Is(err, node.ErrNotCaughtUp):
 		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
+	case errors.Is(err, identity.ErrLanesExhausted):
+		return "Лимит привязок исчерпан"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):
 		return ReadOnlyDeviceText
 	case errors.Is(err, ErrBadProfile):

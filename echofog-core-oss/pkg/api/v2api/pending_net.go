@@ -140,6 +140,18 @@ func (PendingNet) GetDeviceState() (DeviceStateDTO, error) {
 	return DeviceStateDTO{}, ErrNotBuilt
 }
 
+func (PendingNet) GetDevices() ([]DeviceDTO, error) {
+	return nil, ErrNotBuilt
+}
+
+func (PendingNet) LinkDeviceScan(text string) (string, error) {
+	return "", ErrNotBuilt
+}
+
+func (PendingNet) LinkDeviceConfirm(yes bool, code, password string) error {
+	return ErrNotBuilt
+}
+
 func (PendingNet) MakeDevicePrimary() error {
 	return ErrNotBuilt
 }

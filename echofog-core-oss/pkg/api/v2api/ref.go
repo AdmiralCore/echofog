@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/chat"
@@ -61,6 +62,20 @@ func (l LazyChat) SendCall(to [32]byte, c *chatpb.CallSignal) ([16]byte, error) 
 		return [16]byte{}, errors.New("chat is not running")
 	}
 	return rt.Chat().SendCall(to, c)
+}
+
+// SendOwn writes to the other devices of this account; nothing goes when the chat is not running.
+func (l LazyChat) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) int {
+	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
+		return rt.Chat().SendOwn(m, life)
+	}
+	return 0
+}
+
+// SendOwnTo writes to one other device of this account; false when the chat is not running.
+func (l LazyChat) SendOwnTo(dev [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) bool {
+	rt := l.Ref.Get()
+	return rt != nil && rt.Chat() != nil && rt.Chat().SendOwnTo(dev, m, life)
 }
 
 // AskAddress asks an account for its current address through its recovery queue.

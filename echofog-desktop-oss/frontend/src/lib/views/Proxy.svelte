@@ -2,6 +2,7 @@
   import { withEntryConsent } from '../stores/entryconsent.js';
   import { onMount, onDestroy } from 'svelte';
   import { App, on, errText, copy } from '../api.js';
+  import { wordedText } from '../coreerr.js';
   import { EXIT_PROBLEMS, isSiteFailure, refusalKey, historyKey } from '../vpnreason.js';
   import { bytes, price, usdPerGb, microPerMb, when, short, amount, duration, countryName } from '../format.js';
   import Icon from '../components/ui/Icon.svelte';
@@ -21,6 +22,7 @@
   import ExitAccessCard from '../components/ExitAccessCard.svelte';
   import { parseRelayLink } from '../contact.js';
   import { t, lang } from '../i18n/index.js';
+  import { contactName } from '../labels.js';
   import { ask } from '../stores/dialog.js';
   import { me } from '../stores/session.js';
   import { view } from '../stores/nav.js';
@@ -330,7 +332,7 @@
   $: connectedExit = exits.find((e) => e.peerId === vpn.relayPeerId);
   $: lastExit = history.find((s) => !s.active);
   $: shownExits = showAllHistory ? saved : saved.slice(0, 6);
-  $: exitName = (e) => e.name || contactName(e.peerId) || short(e.peerId);
+  $: exitName = (e) => e.name || nameOf(e.peerId) || short(e.peerId);
   // where an exit is, when its location is known (it is looked up for the exits in the history):
   // "Netherlands, Amsterdam · 5f09…"
   $: whereExit = (e) => {
@@ -353,7 +355,7 @@
       .map(([k, v]) => `${$t(historyKey(k))}: ${v}`).join('\n');
     return { site, exit, known, title: (title ? title + '\n\n' : '') + $t('proxy.hist.refusedHelp') };
   };
-  $: contactName = (id) => contacts.find((c) => (c.peer_id || '').toLowerCase() === id)?.alias || '';
+  $: nameOf = (id) => contactName(contacts.find((c) => (c.peer_id || '').toLowerCase() === id)?.alias, $t);
   const sessionSeconds = (s) => Math.max(0, (s.active ? Math.floor(Date.now() / 1000) : s.endedAt || s.updatedAt) - s.startedAt);
   // the peer link being up is not enough: the exit itself says whether it serves us
   // the exit about to be used, to warn before connecting when it is paid
@@ -445,7 +447,7 @@
           {#if vpn.wholeComputer}
             <p class="small notice warn"><Icon name="shield" size={14} /> {$t(vpn.killSwitch ? 'proxy.killSwitchLimits' : 'proxy.wholeLeakWarning')}</p>
           {/if}
-          {#if vpn.wholeComputerError}<p class="small error">{vpn.wholeComputerError}</p>{/if}
+          {#if vpn.wholeComputerError}<p class="small error">{wordedText(vpn.wholeComputerError, $t)}</p>{/if}
         {/if}
         {#if !v2}
           <Toggle label={$t('proxy.autoSwitch')} hint={$t('proxy.autoSwitchHint')} checked={vpn.autoSwitch} disabled={busy === 'autoswitch'} on:change={(e) => setAutoSwitch(e.detail)} />
@@ -605,7 +607,7 @@
                       <input class="name-input" bind:value={nameDraft} maxlength="40" placeholder={$t('proxy.hist.namePlaceholder')} aria-label={$t('proxy.hist.rename')} autofocus
                         on:keydown={(ev) => { if (ev.key === 'Enter') saveName(e); if (ev.key === 'Escape') renaming = ''; }} on:blur={() => saveName(e)} />
                     {:else}
-                      <b class:mono={!e.name && !contactName(e.peerId)} title={e.peerId}>{exitName(e)}</b>
+                      <b class:mono={!e.name && !nameOf(e.peerId)} title={e.peerId}>{exitName(e)}</b>
                       <IconButton icon="edit" size="sm" label={$t('proxy.hist.rename')} on:click={() => startRename(e)} />
                     {/if}
                     {#if e.active}<span class="chip ok">{$t('proxy.hist.now')}</span>{/if}

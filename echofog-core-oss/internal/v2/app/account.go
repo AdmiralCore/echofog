@@ -146,34 +146,9 @@ func (a *App) ExportAccount(ctx context.Context, path, password string) error {
 	if utf8.RuneCountInString(password) < MinAccountPassword || strings.TrimSpace(password) == "" {
 		return ErrAccountPassword
 	}
-	doc := &accountDoc{V: accVersion, Account: a.selfHex(), At: a.cfg.Clock.Now().Unix()}
-	own := a.ownProfile()
-	doc.Name, doc.Avatar = own.Name, own.Avatar
-	cs, err := a.Contacts()
+	doc, err := a.accountDocument(ctx)
 	if err != nil {
 		return err
-	}
-	for _, c := range cs {
-		doc.Contact = append(doc.Contact, accountContact{Node: c.Node, Device: c.Device, Alias: c.Alias, Added: c.Added.Unix()})
-	}
-	if a.cfg.Prefs != nil {
-		doc.Rules = a.cfg.Prefs.ExportRules()
-	}
-	if a.cfg.Groups != nil {
-		gs, err := a.Groups()
-		if err != nil && !errors.Is(err, ErrChatOff) {
-			return err
-		}
-		for _, g := range gs {
-			if g.Pending {
-				continue
-			}
-			sp := AccountSpace{ID: g.ID, Title: g.Title}
-			if link, err := a.accountInvite(ctx, g.ID); err == nil {
-				sp.Invite = link
-			}
-			doc.Spaces = append(doc.Spaces, sp)
-		}
 	}
 	sealed, err := sealAccount(doc, password)
 	if err != nil {
@@ -195,6 +170,40 @@ const accountInviteLeft = 30 * 24 * time.Hour
 
 // MinAccountPassword is the fewest characters of the password of a copy: the core holds the line, whatever the window does.
 const MinAccountPassword = 10
+
+// accountDocument collects what a copy of the account holds.
+func (a *App) accountDocument(ctx context.Context) (*accountDoc, error) {
+	doc := &accountDoc{V: accVersion, Account: a.selfHex(), At: a.cfg.Clock.Now().Unix()}
+	own := a.ownProfile()
+	doc.Name, doc.Avatar = own.Name, own.Avatar
+	cs, err := a.Contacts()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cs {
+		doc.Contact = append(doc.Contact, accountContact{Node: c.Node, Device: c.Device, Alias: c.Alias, Added: c.Added.Unix()})
+	}
+	if a.cfg.Prefs != nil {
+		doc.Rules = a.cfg.Prefs.ExportRules()
+	}
+	if a.cfg.Groups != nil {
+		gs, err := a.Groups()
+		if err != nil && !errors.Is(err, ErrChatOff) {
+			return nil, err
+		}
+		for _, g := range gs {
+			if g.Pending {
+				continue
+			}
+			sp := AccountSpace{ID: g.ID, Title: g.Title}
+			if link, err := a.accountInvite(ctx, g.ID); err == nil {
+				sp.Invite = link
+			}
+			doc.Spaces = append(doc.Spaces, sp)
+		}
+	}
+	return doc, nil
+}
 
 // accountInvite is the way back into a space: the invitation the earlier copies hold, or one of the longest term, as a
 // group file makes one (made only when none is in force), or the space's quick link when no more invitations may be made.
@@ -239,6 +248,12 @@ func (a *App) ImportAccountFile(ctx context.Context, path, password string) (Acc
 	if err != nil {
 		return res, err
 	}
+	return a.applyAccount(ctx, doc)
+}
+
+// applyAccount takes what a copy holds into this account; a copy of another account is refused.
+func (a *App) applyAccount(ctx context.Context, doc *accountDoc) (AccountImport, error) {
+	var res AccountImport
 	if !strings.EqualFold(doc.Account, a.selfHex()) {
 		return res, ErrAccountOther
 	}
@@ -402,4 +417,39 @@ func (a *App) RevokeAccountInvites(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// ImportAccountPlain is ImportAccount for a copy that came in memory (a device link): no file, no password.
+func (a *App) ImportAccountPlain(ctx context.Context, raw []byte) (AccountImport, error) {
+	res, err := a.ApplyAccountCopyPlain(ctx, raw)
+	if err != nil {
+		return res, err
+	}
+	if len(res.Spaces) > 0 {
+		go func(sp []AccountSpace) {
+			bg, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+			defer cancel()
+			a.RejoinSpaces(bg, sp)
+		}(res.Spaces)
+	}
+	return res, nil
+}
+
+// AccountCopyPlain is a copy of the account as bytes in memory, not sealed: it goes only through the sealed channel of
+// a device link (LINK), never to a file.
+func (a *App) AccountCopyPlain(ctx context.Context) ([]byte, error) {
+	doc, err := a.accountDocument(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(doc)
+}
+
+// ApplyAccountCopyPlain takes a copy made by AccountCopyPlain in, as ImportAccountFile does a file.
+func (a *App) ApplyAccountCopyPlain(ctx context.Context, raw []byte) (AccountImport, error) {
+	var doc accountDoc
+	if len(raw) > accMaxPlain || json.Unmarshal(raw, &doc) != nil || doc.V != accVersion || len(doc.Spaces) > accMaxSpaces {
+		return AccountImport{}, ErrAccountFile
+	}
+	return a.applyAccount(ctx, &doc)
 }

@@ -1,5 +1,9 @@
 package org.echofog.android;
 
+import android.os.CancellationSignal;
+import android.hardware.biometrics.BiometricPrompt;
+import android.hardware.biometrics.BiometricManager;
+import android.app.KeyguardManager;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -75,6 +79,8 @@ public final class MainActivity extends Activity {
     private AvatarPick avatar;
     private static final int PICK_AVATAR = 2;
     private static final int REQUEST_VOICE = 3;
+    private static final int REQUEST_OWNER = 4711;
+    private Bridge.Confirmation ownerAnswer; // the yes of a device link that waits for the owner of the phone
     private final Handler mainThread = new Handler(Looper.getMainLooper());
     private VoiceGate voice; // the microphone of a voice message: a press, an indicator, the end in the background
     private TextView voiceBar;
@@ -293,6 +299,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int code, Intent data) {
+        if (request == REQUEST_OWNER) {
+            ownerAnswered(code == RESULT_OK);
+            return;
+        }
         if (files != null && files.onResult(request, code, data)) {
             return;
         }
@@ -589,6 +599,11 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void proveOwner(Bridge.Confirmation answer) {
+                MainActivity.this.proveOwner(answer);
+            }
+
+            @Override
             public void confirm(String method, String args, Bridge.Confirmation answer) {
                 confirmCall(method, args, answer);
             }
@@ -704,6 +719,72 @@ public final class MainActivity extends Activity {
      * main thread. The words are the host's, and what they name is what the core reads in the
      * call's string: the page cannot choose what the user agrees to.
      */
+    /** Asks the system who holds the phone before a new device gets the account. The yes goes to the core with a proof. */
+    private void proveOwner(Bridge.Confirmation answer) {
+        mainThread.post(() -> {
+            String refused = getString(R.string.link_owner_refused);
+            if (ownerAnswer != null || isFinishing()) {
+                answer.no(refused);
+                return;
+            }
+            KeyguardManager lock = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            LinkOwner.Way way = LinkOwner.way(lock != null && lock.isDeviceSecure(), Build.VERSION.SDK_INT);
+            ownerAnswer = answer;
+            String title = getString(R.string.link_owner_title);
+            switch (way) {
+                case NO_LOCK:
+                    new AlertDialog.Builder(this)
+                            .setMessage(R.string.link_owner_no_lock)
+                            .setPositiveButton(R.string.link_owner_continue, (d, w) -> ownerAnswered(true))
+                            .setNegativeButton(android.R.string.cancel, (d, w) -> ownerAnswered(false))
+                            .setOnCancelListener(d -> ownerAnswered(false))
+                            .show();
+                    break;
+                case PROMPT:
+                    new BiometricPrompt.Builder(this)
+                            .setTitle(title)
+                            .setSubtitle(getString(R.string.link_owner_why))
+                            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                            .build()
+                            .authenticate(new CancellationSignal(), getMainExecutor(),
+                                    new BiometricPrompt.AuthenticationCallback() {
+                                        @Override
+                                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                                            ownerAnswered(true);
+                                        }
+
+                                        @Override
+                                        public void onAuthenticationError(int code, CharSequence text) {
+                                            ownerAnswered(false);
+                                        }
+                                    });
+                    break;
+                default:
+                    Intent ask = lock.createConfirmDeviceCredentialIntent(title, getString(R.string.link_owner_why));
+                    if (ask == null) {
+                        ownerAnswered(false);
+                        return;
+                    }
+                    startActivityForResult(ask, REQUEST_OWNER);
+            }
+        });
+    }
+
+    private void ownerAnswered(boolean proved) {
+        Bridge.Confirmation answer = ownerAnswer;
+        ownerAnswer = null;
+        if (answer == null) {
+            return;
+        }
+        if (proved) {
+            Mobile.linkApprove(); // one proof, one yes: the core sends nothing without it
+            answer.yes();
+        } else {
+            answer.no(getString(R.string.link_owner_refused));
+        }
+    }
+
     private void confirmCall(String method, String args, Bridge.Confirmation answer) {
         if ("RemoveGroupMember".equals(method)) { // its last argument is a switch, not a string
             if (confirmPending || isFinishing()) {
@@ -750,7 +831,9 @@ public final class MainActivity extends Activity {
                 try {
                     described = Mobile.describeCall(method, value);
                 } catch (Exception e) {
-                    refused = String.valueOf(e.getMessage()); // the core's text for a bad line or link
+                    // the core's text for a bad line or link
+                    refused = CoreText.shown(e.getMessage(), "ru".equals(getString(R.string.language)),
+                            getString(R.string.core_refused));
                 }
                 final String told = described;
                 final String why = refused;

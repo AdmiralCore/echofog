@@ -1,6 +1,7 @@
 package convlog
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -579,5 +580,27 @@ func TestALateDeletionErasesAfterADay(t *testing.T) {
 	_, _, _ = l.History(s.c, "", 10)
 	if textHeld(t, l, s.c, msg) {
 		t.Fatal("not erased after the day")
+	}
+}
+
+// A message a second device of the author wrote stands in its own lane: its body is erased there all the same.
+func TestABodyInALaneIsErased(t *testing.T) {
+	s := newSplit(t)
+	s.logs["dora"].SetLane(func() []byte { return bytes.Repeat([]byte{1}, laneLen) })
+	own := s.say("dora", "dora's own words")
+	theirs := s.say("dora", "dora's other words")
+	s.do("dora", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, own) })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, theirs) })
+	l := s.logs["carl"]
+	if textHeld(t, l, s.c, own) {
+		t.Fatal("the author's deletion left the body")
+	}
+	if !textHeld(t, l, s.c, theirs) {
+		t.Fatal("a moderator's deletion erased at once")
+	}
+	l.SetClock(func() time.Time { return time.Now().Add(8 * 24 * time.Hour) })
+	_, _, _ = l.History(s.c, "", 10)
+	if textHeld(t, l, s.c, theirs) {
+		t.Fatal("not erased after the term")
 	}
 }

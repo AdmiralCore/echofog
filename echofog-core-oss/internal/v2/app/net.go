@@ -48,7 +48,7 @@ func (a *App) NetStatus() NetStatus {
 	out := NetStatus{Running: a.running.Load(), Mode: a.cfg.Mode, NetClass: a.cfg.Runtime.NetClass().String(), Sessions: len(st.Sessions)}
 	for _, s := range st.Sessions {
 		p := PeerStatus{Device: fmt.Sprintf("%x", s.Device[:4]), Path: pathName(s.Path), Paths: len(s.Paths)}
-		if s.Path == mux.PathRelay {
+		if relayed(s) {
 			out.Relay++
 		} else {
 			out.Direct++
@@ -136,6 +136,14 @@ func (a *App) Report() string {
 		line("suite 0x%04x: %d", s, suites[uint16(s)])
 	}
 	return b.String()
+}
+
+// relayed says that the session sends through a relay now. A status that names no current path goes by the start.
+func relayed(s node.SessionStatus) bool {
+	if s.Via == "" {
+		return s.Path == mux.PathRelay
+	}
+	return s.Via == node.ViaRelay
 }
 
 // pathLines says over what each session sends now: a number, never whom or where.

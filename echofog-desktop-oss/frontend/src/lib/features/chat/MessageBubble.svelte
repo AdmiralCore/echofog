@@ -243,7 +243,7 @@
       <span class="text">{#if tone}<ToneText still={reduced} {tone} parts={mark(withNames(highlight(linkify(shownText), m, atNames(m, $nameOf, $mentionPeople[conv.id])), m, $nameOf, $me.id, $t('chats.You')), q).map((p) => ({ ...p, title: p.href ? linkHost(p.href) : undefined, cls: p.mention ? (m.mentioned ? 'at me' : 'at') : undefined }))} openLink={(e, href) => chat.openLink(e, href)} />{:else}{#each mark(withNames(highlight(linkify(shownText), m, atNames(m, $nameOf, $mentionPeople[conv.id])), m, $nameOf, $me.id, $t('chats.You')), q) as p}{#if p.href}<a href={p.href} title={linkHost(p.href)} rel="noreferrer noopener" on:click={(e) => chat.openLink(e, p.href)}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</a>{:else if p.mention}<span class="at" class:me={m.mentioned}>{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}</span>{:else if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{/if}</span>
     {/if}
     {#if groupLink}<InviteCard link={groupLink} mine={m.mine} bind:shown={cardShown} />{/if}
-    {#each otherCards.slice(0, 3) as c (c.link)}<LinkCard card={c} mine={m.mine} />{/each}
+    {#each otherCards.slice(0, 3) as c (c.link)}{#if c.kind === 'device'}<p class="small error">{$t('links.deviceWarn')}</p>{:else}<LinkCard card={c} mine={m.mine} />{/if}{/each}
   {/if}
   <span class="meta">
     {#if m.pinned}<span class="saved-mark" title={$t('chats.pinned')}><Icon name="pin" size={11} stroke={2.4} /></span>{/if}
