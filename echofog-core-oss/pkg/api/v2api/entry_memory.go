@@ -42,12 +42,15 @@ func (e *Entry) trustedDevices(anchors [][32]byte) map[[32]byte]string {
 		return out
 	}
 	for _, en := range e.boot.Entries() {
-		if device, ok := deviceOf(en); ok && !en.FromLink {
+		if device, ok := deviceOf(en); ok && !unconsented(en) {
 			out[device] = entrymem.RoleEntry
 		}
 	}
 	return out
 }
+
+// unconsented is a node from a link that the user has not agreed to connect to.
+func unconsented(en bootstrap.Entry) bool { return en.FromLink && !en.Consented }
 
 // Memory is the memory of the service; nil when there is none (anonymous mode, no stack).
 func (e *Entry) Memory() *entrymem.Memory { return e.mem }
@@ -62,7 +65,7 @@ func deviceOf(en bootstrap.Entry) ([32]byte, bool) {
 	return [32]byte{}, false
 }
 
-// linkedOnly are the devices that only a link named: nobody has agreed to keep them.
+// linkedOnly are the devices that only a link named, without consent: they are not kept.
 func (e *Entry) linkedOnly() map[[32]byte]bool {
 	out := map[[32]byte]bool{}
 	if e.boot == nil {
@@ -70,12 +73,12 @@ func (e *Entry) linkedOnly() map[[32]byte]bool {
 	}
 	entries := e.boot.Entries()
 	for _, en := range entries {
-		if device, ok := deviceOf(en); ok && en.FromLink {
+		if device, ok := deviceOf(en); ok && unconsented(en) {
 			out[device] = true
 		}
 	}
 	for _, en := range entries {
-		if device, ok := deviceOf(en); ok && !en.FromLink {
+		if device, ok := deviceOf(en); ok && !unconsented(en) {
 			delete(out, device)
 		}
 	}
