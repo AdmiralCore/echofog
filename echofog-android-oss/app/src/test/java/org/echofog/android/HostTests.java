@@ -2668,6 +2668,26 @@ public final class HostTests {
             bare.onMessage("2\nTakeOverAccount\n[\"\"]", out);
             same(core.calls.size(), 1, "a host that cannot ask refuses");
         });
+        test("a typed phrase restores an account, a new phrase makes one", () -> {
+            // the screens need Android to run: what they call is read from their source (we run in app/src)
+            String screens;
+            try {
+                screens = new String(java.nio.file.Files.readAllBytes(
+                        java.nio.file.Paths.get("main/java/org/echofog/android/AccountScreens.java")),
+                        java.nio.charset.StandardCharsets.UTF_8);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+            check(screens.contains("seal(typed.getText().toString(), true, go, status)"), "the restore screen");
+            check(screens.contains("seal(phrase, false, go, status)"), "the screen of a new phrase");
+            check(screens.contains("if (typed) {
+                    Mobile.restoreAccount("
+                    .replace("
+", screens.contains("
+") ? "
+" : "
+")), "a typed phrase is restored");
+        });
         current = "linkOwner";
         check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
         check(LinkOwner.way(true, 30) == LinkOwner.Way.PROMPT, "Android 11: the system prompt");
