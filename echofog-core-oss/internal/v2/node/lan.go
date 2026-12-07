@@ -287,6 +287,12 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool
 	if card == nil {
 		return
 	}
+	// the LAN key is in the peer card only: an invitation or public card issued later has nothing to dial with here
+	if lanBaseAddr(card) == nil && card.Body.GetLanMask() == nil {
+		if p := r.cards.book.Get([32]byte(peer), objects.ScopePeer, nil); p != nil {
+			card = p
+		}
+	}
 	r.lanDialCard(ctx, ev, card, allowed)
 }
 
