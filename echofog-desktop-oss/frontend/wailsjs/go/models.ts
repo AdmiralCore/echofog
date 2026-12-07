@@ -1739,6 +1739,8 @@ export namespace node {
 	    code?: string;
 	    source?: string;
 	    detected?: string;
+	    auto?: string;
+	    suggested?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new CountryStatus(source);
@@ -1750,6 +1752,8 @@ export namespace node {
 	        this.code = source["code"];
 	        this.source = source["source"];
 	        this.detected = source["detected"];
+	        this.auto = source["auto"];
+	        this.suggested = source["suggested"];
 	    }
 	}
 	export class ExitClientDTO {

@@ -80,3 +80,12 @@ end). `device=` in the same unsigned string does not protect against this.
 The source tree embeds an empty file and carries no address. A release build replaces it at build time with a signed list
 that is not in the repository: `efv2-release bootstrap-overlay --list <file> --keys <public keys> --core <dir> --out <overlay.json>`, then
 `go build -overlay <overlay.json> -ldflags "-X …/bootstrap.listKeysSpec=<public keys>"`.
+
+The anchor list of a build (`EFAL2`, handshake.md) is signed by a release key and embedded the same way:
+`efv2-release anchors sign --list <file> --key <file> --seq <N> --not-after <unix seconds> --out anchors.bin` (the key may come
+from the variable `EFV2_RELEASE_KEY` instead of a file; it is never a command-line value and never in the repository). The
+release build copies `anchors.bin` over `internal/v2/bootstrap/release/anchors.bin` in its own copy of the tree and is built with
+the release public keys (`-X …/bootstrap.releaseKeysSpec=<public keys>`); the file in the repository stays empty and the signed
+one is not committed. A pilot build carries one list with the anchors of pilot3 and weak2, and a changed list takes a higher
+`seq`. `efv2 run --anchor-list <file>` gives the node one more list besides the embedded one; the newest list that verifies and
+is within its term counts, and a list that does not leaves the one in force.

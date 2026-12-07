@@ -244,13 +244,79 @@ func (s *Service) pick() (normal, short [][32]byte) {
 
 // serve attempts what is due for an account the caller has claimed, in the order it was due.
 func (s *Service) serve(ctx context.Context, to [32]byte) {
-	lookups := map[[32]byte]lookup{} // one lookup per account and pass, not one per item
+	people := s.peopleAhead(to)
 	for _, it := range s.dueOf(to, false) {
+		if it.bulk() {
+			people.serve(ctx)
+		}
 		if ctx.Err() != nil {
 			return
 		}
-		s.attempt(ctx, it, lookups)
+		if !people.tried[it] {
+			s.attempt(ctx, it, people.lookups)
+		}
 	}
+}
+
+// lettersAhead is how many letters of people a pass takes before each item of catch-up.
+const lettersAhead = 3
+
+// fromPerson says whether the item is a letter of a person that has not been tried to an end yet: what the node says
+// of itself, a receipt among it, keeps its place. s.mu is held.
+func (it *item) fromPerson() bool {
+	return !it.bulk() && !it.Control && !it.Receipt && !it.Recovery && it.State == StateWaiting
+}
+
+// ahead serves the letters of people due for an account while a pass works through its pages: they do not wait for
+// the last of a history.
+type ahead struct {
+	s       *Service
+	to      [32]byte
+	tried   map[*item]bool
+	lookups map[[32]byte]lookup // one lookup per account and pass, not one per item
+}
+
+func (s *Service) peopleAhead(to [32]byte) *ahead {
+	return &ahead{s: s, to: to, tried: map[*item]bool{}, lookups: map[[32]byte]lookup{}}
+}
+
+// serve goes before each item of catch-up: it attempts up to lettersAhead of the letters due now, each with
+// what the node queued before it to say of itself, an introduction among it. Receipts keep their place.
+func (a *ahead) serve(ctx context.Context) {
+	var due, own []*item
+	now := a.s.cfg.Now().UnixNano()
+	a.s.mu.Lock()
+	for _, it := range a.s.items {
+		if it.To != a.to || it.Space || !it.active() || it.Next > now || a.tried[it] {
+			continue
+		}
+		switch {
+		case it.fromPerson():
+			due = append(due, it)
+		case !it.bulk() && it.Control && !it.Receipt && !it.Recovery:
+			own = append(own, it)
+		}
+	}
+	sortDue(due)
+	sortDue(own)
+	a.s.mu.Unlock()
+	for _, it := range due[:min(len(due), lettersAhead)] {
+		for _, o := range own {
+			if o.Seq < it.Seq {
+				a.try(ctx, o)
+			}
+		}
+		a.try(ctx, it)
+	}
+}
+
+// try attempts the item once in the pass.
+func (a *ahead) try(ctx context.Context, it *item) {
+	if ctx.Err() != nil || a.tried[it] {
+		return
+	}
+	a.tried[it] = true
+	a.s.attempt(ctx, it, a.lookups)
 }
 
 // dueOf is what is due for an account by one of the two ways, in the order it was due.

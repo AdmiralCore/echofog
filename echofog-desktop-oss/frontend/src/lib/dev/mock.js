@@ -651,7 +651,9 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     const q = (new URLSearchParams(location.search).get('country') || 'RU').toUpperCase();
     const found = q === 'NONE' ? '' : q;
     if (this.countryChoice) return { protocol: 2, code: this.countryChoice, source: this.countryChoice === 'none' ? 'unknown' : 'set', detected: this.countryChoice === 'none' ? '' : this.countryChoice, auto: found };
-    return { protocol: 2, code: '', source: found ? 'auto' : 'unknown', detected: found, auto: found };
+    // ?country=none&suggested=DE: one network reports an address, the node only suggests its country (the question)
+    const suggested = found ? '' : (new URLSearchParams(location.search).get('suggested') || '').toUpperCase();
+    return { protocol: 2, code: '', source: found ? 'auto' : 'unknown', detected: found, auto: found, suggested };
   },
   SetCountry(c) { this.countryChoice = c || ''; },
   volunteerMock: { protocol: 2, enabled: false, alwaysOn: false, checked: false, offer: false, failed: [], diskMB: 200, trafficMB: 1024, published: false, drainUntil: 0 },
