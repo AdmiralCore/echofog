@@ -246,9 +246,23 @@ func Open(cfg Config) (*Table, error) {
 // only when the card names the address the connection came from.
 func (t *Table) AddFromSession(card *objects.Card) bool { return t.add(card, true) }
 
-// AddFromCard adds a card learned from the DHT or PEX. A new device may be added; an existing
-// entry changes only with a strictly higher seq, so a third party can never rewrite its address.
+// AddFromCard adds a signed card as it is: a new device may be added; an existing entry changes only
+// with a strictly higher seq, so a third party can never rewrite its address. What a third party sends goes
+// through Update instead.
 func (t *Table) AddFromCard(card *objects.Card) bool { return t.add(card, false) }
+
+// Update takes a card somebody else sent (a lookup answer, a peer): it changes an entry the table holds
+// (higher seq, or the node turned unlisted) and adds nobody. A node gets a place only by answering us on a
+// session itself (dht.md §5), see AddFromSession.
+func (t *Table) Update(card *objects.Card) bool {
+	if card == nil || card.Env == nil {
+		return false
+	}
+	if card.Body.GetFlags()&objects.FlagUnlisted == 0 && !t.Has(DeviceID(card.DeviceID)) {
+		return false
+	}
+	return t.add(card, false)
+}
 
 func (t *Table) add(card *objects.Card, session bool) bool {
 	if card == nil || card.Env == nil {

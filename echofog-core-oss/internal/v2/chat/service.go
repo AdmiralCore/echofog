@@ -288,12 +288,14 @@ type item struct {
 	way       chan struct{} // s.wayc when the attempt began: closed when a way came since
 	Since     int64         `json:"since"` // when it entered StateMailbox, StateDelivered or StateFailed, unix seconds
 	// where it lies in the queues of the account (addresses.go)
-	Posted int64      `json:"posted,omitempty"` // unix nanoseconds of the last deposit of the day
-	Second bool       `json:"second,omitempty"` // the second anchor has it, or the first would not take it
-	Addr   []byte     `json:"addr,omitempty"`   // the mark of the queues it was written to
-	Gone   [][16]byte `json:"gone,omitempty"`   // those of them the relay does not know
-	Stale  bool       `json:"stale,omitempty"`  // no known address takes it
-	Why    string     `json:"why,omitempty"`    // the reason of the last failure
+	Posted   int64      `json:"posted,omitempty"` // unix nanoseconds of the last deposit of the day
+	Second   bool       `json:"second,omitempty"` // the second anchor has it, or the first would not take it
+	Addr     []byte     `json:"addr,omitempty"`   // the mark of the queues it was written to
+	Gone     [][16]byte `json:"gone,omitempty"`   // those of them the relay does not know
+	Stale    bool       `json:"stale,omitempty"`  // no known address takes it
+	Full     bool       `json:"full,omitempty"`   // every mailbox asked refused it
+	toldFull bool       // Full was told since the start: the window of a new start knows nothing
+	Why      string     `json:"why,omitempty"` // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
 	// Call: a call signal: it goes to every anchor at once and does not leave after Until, unix

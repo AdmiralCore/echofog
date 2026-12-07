@@ -12,6 +12,7 @@ import (
 // A relay that turns slow in the middle of a call, with answers after 0.8 s, is not taken for dead:
 // nothing is noted and no other circuit is asked.
 func TestSlowRelayInACallIsNotTakenForDead(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}

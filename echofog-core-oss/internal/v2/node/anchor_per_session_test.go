@@ -10,6 +10,7 @@ import (
 // Only an anchor (a server that relays) carries 256 circuits for one session, or the number of its
 // node.json; any other node that relays keeps the 16 of services.md §6.5, whatever it is told.
 func TestOnlyAnAnchorCarriesMoreCircuitsForASession(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name     string
 		platform node.Platform

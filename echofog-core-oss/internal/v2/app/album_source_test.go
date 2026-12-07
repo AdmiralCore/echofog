@@ -28,8 +28,7 @@ func openOf(t *testing.T, dir string) int {
 	return n
 }
 
-// POLISH-2: the sources of an album (one open file per picture) are held while its offers wait, and closed when the
-// offers run out because nobody took them in time. (The sender is not told when the receiver declines: DeclineFile
+// POLISH-2, 1080: the offers of an album hold no file while they wait, and none after they run out because nobody took them in time. (The sender is not told when the receiver declines: DeclineFile
 // tells nobody, so a refusal frees nothing until the offer expires; that is how it was designed, see the report.)
 func TestTheSourcesOfAnAlbumAreClosedWhenItsOffersExpire(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -50,8 +49,8 @@ func TestTheSourcesOfAnAlbumAreClosedWhenItsOffersExpire(t *testing.T) {
 			_ = alice.app.CancelFile(tr.ID)
 		}
 	})
-	if got := openOf(t, dir); got != 3 {
-		t.Fatalf("%d sources open while the offers wait, want 3", got)
+	if got := openOf(t, dir); got != 0 {
+		t.Fatalf("%d sources open while the offers wait, want 0", got)
 	}
 	w.clk.off.Add(int64(4 * time.Hour))
 	for _, tr := range sent {

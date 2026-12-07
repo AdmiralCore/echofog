@@ -134,9 +134,10 @@ victim's address and make the network dial it (reflection, V4).
 ## 5. Routing table
 
 - 256 buckets of `k = 20`; entries are (device ID, the device's current public card).
-- An entry is added or updated **only** from: an authenticated session with that node (the card from
-  the handshake), or a valid card with a higher `seq` than the one held. A third party can never
-  change the address of an entry: addresses come from the node's own card.
+- An entry is **added only** from an authenticated session with that node (the card from the
+  handshake). A card somebody else sent (`NODES`, `VALUE`, PEX) takes no place: the lookup asks the node, and
+  the session with it adds it. Such a card, if its `seq` is higher, does replace the card of an entry already
+  held. A third party can never change the address of an entry: addresses come from the node's own card.
 - Diversity: at most 2 entries per diversity unit per bucket, and at most 10 % of the table per /16
   (IPv6 /24).
 - A **full** bucket also takes at most 2 entries of one public /16 (IPv6 /24). The rule is soft: a bucket with

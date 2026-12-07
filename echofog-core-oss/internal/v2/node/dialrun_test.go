@@ -96,6 +96,7 @@ func (g *runRig) card(t *testing.T, ctx context.Context) error {
 // card. The line's failure must not close the pair before the card, the next candidate of the same
 // run, is tried.
 func TestAStaleEntryLineDoesNotCloseThePairForTheCard(t *testing.T) {
+	t.Parallel()
 	g := newRunRig(t, 1)
 	run, end := g.a.rt.BeginDialRun(g.ctx)
 	defer end()
@@ -113,6 +114,7 @@ func TestAStaleEntryLineDoesNotCloseThePairForTheCard(t *testing.T) {
 // Both candidates are dead: a run makes at most two failed handshakes to a pair, and then the pair
 // is paused once, not once per failure.
 func TestADeadPairIsPausedOnceAtTheEndOfTheRun(t *testing.T) {
+	t.Parallel()
 	g := newRunRig(t, 1, 443)
 	node.NoteFirstSession(g.a.rt) // a node that never had a session pauses an entry only briefly
 	run, end := g.a.rt.BeginDialRun(g.ctx)
@@ -146,6 +148,7 @@ func TestADeadPairIsPausedOnceAtTheEndOfTheRun(t *testing.T) {
 // line a good line still makes both its handshakes (the XX one and the join), and the run ends
 // with no pause.
 func TestAHandshakeThatWorkedSpendsNothingOfTheRunLimit(t *testing.T) {
+	t.Parallel()
 	g := newRunRig(t, 1)
 	run, end := g.a.rt.BeginDialRun(g.ctx)
 	g.line(t, run, 1)
@@ -163,6 +166,7 @@ func TestAHandshakeThatWorkedSpendsNothingOfTheRunLimit(t *testing.T) {
 
 // A dial that outlives its run is penalized at once, as outside a run.
 func TestAFailureAfterTheRunEndedIsPenalizedAtOnce(t *testing.T) {
+	t.Parallel()
 	g := newRunRig(t, 443)
 	run, end := g.a.rt.BeginDialRun(g.ctx)
 	end()

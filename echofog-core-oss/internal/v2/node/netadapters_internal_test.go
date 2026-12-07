@@ -4,6 +4,7 @@ import "testing"
 
 // The adapters software makes keep their addresses when the Wi-Fi is gone: they are not a network.
 func TestOnlyRealAdaptersMakeANetwork(t *testing.T) {
+	t.Parallel()
 	hw := func(addr bool) adapter { return adapter{kind: adapterHardware, hasAddr: addr} }
 	virtual := adapter{kind: adapterVirtual, hasAddr: true}
 	ppp := adapter{kind: adapterPPP, hasAddr: true}

@@ -218,6 +218,7 @@ func relayReturn(t *testing.T, senderOpens, atLoss bool, outage time.Duration) {
 }
 
 func TestNetworkReturnHearsTheOtherSideThroughARelay(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
@@ -225,6 +226,7 @@ func TestNetworkReturnHearsTheOtherSideThroughARelay(t *testing.T) {
 }
 
 func TestNetworkReturnOfADesktopHearsTheOtherSideThroughARelay(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
@@ -234,6 +236,7 @@ func TestNetworkReturnOfADesktopHearsTheOtherSideThroughARelay(t *testing.T) {
 // The other side opened the session of the two, and the outage is too short for it to have given
 // that session up.
 func TestNetworkReturnAfterAShortOutageHearsTheSideThatCalled(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}

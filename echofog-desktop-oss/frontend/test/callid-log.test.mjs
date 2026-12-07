@@ -1,6 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { moduleOf } from './hide-stubs.mjs';
 import { callTag } from '../src/lib/calltag.js';
 
@@ -12,11 +11,12 @@ globalThis.window = {};
 console.debug = console.warn = console.error = () => {};
 
 const ID = 'room_0123456789abcdef01234567';
-const sha8 = (s) => createHash('sha256').update(s).digest('hex').slice(0, 8);
+const TAG = 'c0re7a65'; // what the core makes of the ID
 
 const lines = [];
 let refuse = false;
 const core = {
+  CallTag: async (id) => (id === ID ? TAG : ''),
   LogUI: (level, component, msg, attrs) => { lines.push(msg + ' ' + JSON.stringify(attrs)); },
   JoinRoom: async () => { if (refuse) throw new Error('нет'); return ''; },
   SubmitCallAnswer: async () => {}, LeaveRoom: async () => {}, SetVADState: () => {},
@@ -49,7 +49,7 @@ callService.openMic = async () => {
 const clean = (said) => {
   const line = lines.find((l) => l.startsWith(said));
   assert.ok(line, 'the log has the line: ' + said);
-  assert.ok(line.includes(sha8(ID)), 'with the fingerprint of the call: ' + line);
+  assert.ok(line.includes(TAG), 'with the fingerprint the core made: ' + line);
   for (const l of lines) assert.ok(!l.includes(ID.slice(5, 17)), 'no part of the ID: ' + l);
 };
 
@@ -68,9 +68,9 @@ test('a join that fails writes no ID of the call either', async () => {
   clean('joining the call failed');
 });
 
-test('the fingerprint is the start of the SHA-256 of the ID, as the core writes it', () => {
-  assert.equal(callTag(ID), 'befe4dd3');
-  for (const s of ['a', 'x'.repeat(55), 'y'.repeat(56), 'z'.repeat(64), 'w'.repeat(200), 'звонок']) assert.equal(callTag(s), sha8(s), s);
-  assert.equal(callTag(''), '');
-  assert.equal(callTag(undefined), '');
+test('the window makes no fingerprint of its own: without the core a line holds none, never the ID', async () => {
+  assert.equal(await callTag(core, ID), TAG);
+  assert.equal(await callTag({}, ID), '');
+  assert.equal(await callTag({ CallTag: async () => { throw new Error('no'); } }, ID), '');
+  assert.equal(await callTag(undefined, ID), '');
 });

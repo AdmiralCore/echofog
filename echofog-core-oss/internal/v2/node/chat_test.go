@@ -37,6 +37,7 @@ func ownPrekeys(t *testing.T, nd *testNode) (*objects.Prekeys, []byte) {
 
 // A node with chat/2 publishes its prekeys/2 next to its device list and card (objects.md 5).
 func TestChatPublishesPrekeysAndTheCardCarriesTheirHash(t *testing.T) {
+	t.Parallel()
 	nd := chatNode(t, cards.Visible, nil)
 	nd.start(t)
 
@@ -58,6 +59,7 @@ func TestChatPublishesPrekeysAndTheCardCarriesTheirHash(t *testing.T) {
 }
 
 func TestChatDoesNotPublishForAnUnlistedNode(t *testing.T) {
+	t.Parallel()
 	nd := chatNode(t, cards.Hidden, nil)
 	nd.start(t)
 	if p, _ := ownPrekeys(t, nd); p != nil {
@@ -66,6 +68,7 @@ func TestChatDoesNotPublishForAnUnlistedNode(t *testing.T) {
 }
 
 func TestNodeWithoutChatFlagOffersNoChat(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, nil)
@@ -89,6 +92,7 @@ func openChat(t *testing.T, a, b *testNode, queue *carrierQueue) (*mux.Stream, e
 
 // BUNDLE_GET over a real direct session answers with a prekeys/2 that has one one-time prekey.
 func TestChatServesBundleGetOverASession(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := chatNode(t, cards.Hidden, nil) // a node offers a service only if it has a handler for it
 	b := chatNode(t, cards.Visible, []carrier.Listener{queue})
@@ -121,6 +125,7 @@ func TestChatServesBundleGetOverASession(t *testing.T) {
 // DELIVER over a real session reaches the service: an envelope that is not for this node gets
 // DELIVERED{refused}, like every other refusal.
 func TestChatDeliverOverASessionIsRefusedForGarbage(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := chatNode(t, cards.Hidden, nil)
 	b := chatNode(t, cards.Visible, []carrier.Listener{queue})
@@ -149,6 +154,7 @@ func TestChatDeliverOverASessionIsRefusedForGarbage(t *testing.T) {
 // The way a letter races the mailbox on is a session there already is: it calls nobody, and without
 // a session it says so at once.
 func TestChatWritesOnlyToASessionItHas(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := chatNode(t, cards.Hidden, nil)
 	b := chatNode(t, cards.Visible, []carrier.Listener{queue})

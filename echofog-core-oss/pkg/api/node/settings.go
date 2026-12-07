@@ -85,6 +85,9 @@ type persistedSettings struct {
 	Protocol int `json:"protocol,omitempty"`
 	// LANDiscovery is the switch of nearby contacts: "auto" (empty), "on" or "off" (auto-lan.md section 8).
 	LANDiscovery string `json:"lanDiscovery,omitempty"`
+	// LANNetworks are the networks marked as the user's own (hashes, see lan.IfaceInfo.NetID): in auto mode
+	// nearby contacts are looked for only there.
+	LANNetworks []string `json:"lanNetworks,omitempty"`
 	// HideAchievements is "do not show my achievements": the personal achievements are not counted
 	// and are not returned (docs/protocol/v2/achievements.md §5). Local only.
 	HideAchievements bool `json:"hideAchievements,omitempty"`

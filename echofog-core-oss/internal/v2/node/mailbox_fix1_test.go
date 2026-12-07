@@ -12,6 +12,7 @@ import (
 // shared, documentation, benchmarking or class E range, and no IPv6 form that embeds an IPv4 address
 // (NAT64, 6to4, Teredo, IPv4-mapped), which could lead into the operator's own network.
 func TestRelayCardAddressRule(t *testing.T) {
+	t.Parallel()
 	bad := []string{
 		"0.1.2.3", "10.0.0.1", "100.64.0.1", "127.0.0.1", "169.254.169.254", "172.16.0.1", "192.0.0.5", "192.0.2.7",
 		"192.88.99.1", "192.168.1.1", "198.18.0.1", "198.51.100.1", "203.0.113.9", "224.0.0.1", "240.0.0.1", "255.255.255.255",
@@ -32,6 +33,7 @@ func TestRelayCardAddressRule(t *testing.T) {
 
 // The fetch loop slows down on failures and does not hammer a relay that is down.
 func TestFetchPause(t *testing.T) {
+	t.Parallel()
 	p := time.Duration(0)
 	var got []time.Duration
 	for i := 0; i < 12; i++ {

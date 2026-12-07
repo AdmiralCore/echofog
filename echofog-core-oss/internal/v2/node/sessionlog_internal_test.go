@@ -16,6 +16,7 @@ import (
 // The journal names why a path was lost and who ended it, by class: never the error text, which
 // may hold an address.
 func TestPathLossClasses(t *testing.T) {
+	t.Parallel()
 	read := func(err error) error { return fmt.Errorf("%w: control stream: %w", mux.ErrPathFailed, err) }
 	cases := []struct {
 		name      string
@@ -42,6 +43,7 @@ func TestPathLossClasses(t *testing.T) {
 }
 
 func TestSessionEndClasses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		err       error

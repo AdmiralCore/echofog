@@ -268,6 +268,7 @@ func registerFakeModule(t *testing.T, rt *node.Runtime, m *fakeModule) {
 // in-memory carrier negotiate a service, exchange a stream, and the handler sees the verified
 // peer identity, session id and path.
 func TestFakeModuleSeesPeerOverTwoRuntimes(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
@@ -399,6 +400,7 @@ func (c *captureEvents) last(kind node.EventKind) (node.Event, bool) {
 // listener starts, publishes no public card, tells the operator, and still serves a peer that
 // holds its peer card.
 func TestNoCoverDoesNotPublishPublicCardButServesPeers(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	events := &captureEvents{}
 	b := newTestNode(t, cards.Visible, false, []carrier.Listener{queue}, events)

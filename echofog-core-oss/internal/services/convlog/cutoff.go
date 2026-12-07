@@ -33,6 +33,7 @@ func (l *Log) heal(c Conv) {
 	ch := l.healLocked(c, l.bc(c.ID))
 	l.mu.Unlock()
 	l.notify(ch)
+	l.eraseDue(c) // a sync of a conversation nobody reads finds a term past too
 }
 
 func (l *Log) healLocked(c Conv, bc string) *Change {

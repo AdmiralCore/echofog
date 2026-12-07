@@ -27,6 +27,7 @@ func (w *anchorWorld) kept(t *testing.T) func() *node.AnchorChooser {
 // After a restart the relays connect one by one: the kept anchors count as named for half an hour, so
 // the choice and its preferred anchor stay.
 func TestTheChoiceStaysOverARestartWhileTheAnchorsComeBack(t *testing.T) {
+	t.Parallel()
 	w := newAnchorWorld(5, each)
 	open := w.kept(t)
 	first := open().Choose()
@@ -59,6 +60,7 @@ func TestTheChoiceStaysOverARestartWhileTheAnchorsComeBack(t *testing.T) {
 
 // A kept pair is held to the rules too: not two volunteers, and not one provider while there is another.
 func TestAKeptPairIsHeldToTheRulesOfAChoice(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		mark func(*node.AnchorCandidate)

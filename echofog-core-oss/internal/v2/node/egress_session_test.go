@@ -149,6 +149,7 @@ func egressCarrierRegistry(roots *x509.CertPool) (*carrier.Registry, *recordingD
 // the carrier receives carries the proxy hook, no MSS opener (a proxy opens its own socket) and the
 // narrow-path/network state; the probe path keeps the same proxy hook.
 func TestSessionOpensThroughTheProxy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		suite uint32

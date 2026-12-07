@@ -87,8 +87,8 @@ type Meta struct {
 	FutureDue int64 `json:"future_due,omitempty"`
 	// Waiting counts, by author, the operations that wait for their message (MaxWaitingPerAuthor).
 	Waiting map[string]uint32 `json:"waiting,omitempty"`
-	// ModDeleted is, by message and moderator, when this copy first applied the deletion (modEraseDelay).
-	ModDeleted map[string]int64 `json:"mod_deleted,omitempty"`
+	// EraseDue is the time (unix ms) when the first body held after a moderator's deletion goes; 0 when none is held.
+	EraseDue int64 `json:"erase_due,omitempty"`
 	// Bare notes the tombstones whose replacement is not held (tombtrust.go): key author/kind/subject, the newest seq.
 	Bare map[string]uint64 `json:"bare,omitempty"`
 

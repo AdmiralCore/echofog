@@ -309,6 +309,7 @@ func outageFor(t *testing.T, def time.Duration) time.Duration {
 }
 
 func TestNetworkReturnsAfterTheDeviceHadNone(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
@@ -318,6 +319,7 @@ func TestNetworkReturnsAfterTheDeviceHadNone(t *testing.T) {
 // A phone reports the loss and, a few seconds later, the return. The loss lifts nothing, so it does
 // not stand in the way of the return.
 func TestNetworkReturnsSoonAfterAShortOutage(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
@@ -325,6 +327,7 @@ func TestNetworkReturnsSoonAfterAShortOutage(t *testing.T) {
 }
 
 func TestNetworkReturnsToADesktopThatHadNone(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
@@ -332,6 +335,7 @@ func TestNetworkReturnsToADesktopThatHadNone(t *testing.T) {
 }
 
 func TestNetworkReturnsAfterABlackHole(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("an outage takes real time")
 	}
@@ -342,6 +346,7 @@ func TestNetworkReturnsAfterABlackHole(t *testing.T) {
 // network changed, none is left: whoever counts the live ones (the keeper) dials again at once, not
 // when the grace of the session is over.
 func TestNetworkChangeLeavesNoSessionWithoutAPath(t *testing.T) {
+	t.Parallel()
 	p := newReturnPair(t)
 	if err := p.session(20 * time.Second); err != nil {
 		t.Fatalf("the first session: %v", err)
@@ -366,6 +371,7 @@ func TestNetworkChangeLeavesNoSessionWithoutAPath(t *testing.T) {
 // A dial that went out before the change and fails after it says nothing about the new network: it
 // leaves no pause on the pair.
 func TestNetworkChangeIsNotUndoneByADialItOvertook(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("a handshake timeout takes real time")
 	}

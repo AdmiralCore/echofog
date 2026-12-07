@@ -10,6 +10,7 @@ import (
 // COUNTRY-FIX-1: the journal says which country was decided and by what, otherwise a country the
 // user set cannot be told from one the node found.
 func TestCountryEventIsLoggedWithTheCodeAndTheSource(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	sink := logSink{log: slog.New(slog.NewTextHandler(&buf, nil))}
 	sink.Emit(Event{Kind: EventCountryChanged, Message: "country decided", Country: "UA", CountrySource: CountrySet})

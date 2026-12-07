@@ -190,6 +190,7 @@ func (w *relayWorld) openChat(t *testing.T) node.Peer {
 // A reaches B through R (N1: the relay client is wired into the node): the session is relayed, B's
 // module sees A, and R carries only the sealed circuit.
 func TestSessionThroughRelay(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorld(t, false)
 	p := w.openChat(t)
 	if p.Path != mux.PathRelay {
@@ -208,6 +209,7 @@ func TestSessionThroughRelay(t *testing.T) {
 // Cone NAT on both sides: the relayed session gets a direct path and moves to it; the targets are
 // only the addresses the rules allow.
 func TestRelayedSessionPunchesToDirectPath(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorld(t, true)
 	w.openChat(t)
 	// the punched path takes the session once it has proven itself (wire.md §8.6); path 0 is the
@@ -236,6 +238,7 @@ func TestRelayedSessionPunchesToDirectPath(t *testing.T) {
 // A punched path has not answered yet when it is bound: the session stays on the relay path until
 // the new one has proven itself, which takes a second of PONGs (wire.md §8.6).
 func TestPunchedPathIsNotUsedBeforeItIsProven(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorld(t, true)
 	w.openChat(t)
 	var activeAtFirst uint64
@@ -259,6 +262,7 @@ func TestPunchedPathIsNotUsedBeforeItIsProven(t *testing.T) {
 
 // Without a PunchNet (no datagram side) nothing is punched: the session stays relayed.
 func TestNoPunchWithoutNetwork(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorld(t, false)
 	w.openChat(t)
 	time.Sleep(500 * time.Millisecond)
@@ -284,6 +288,7 @@ func waitUntil(t *testing.T, d time.Duration, what string, cond func() bool) {
 // with the personal pass reaches it through R by the ID of the day, and R never saw the node ID in a
 // CONNECT.
 func TestHiddenNodeReachedThroughRendezvous(t *testing.T) {
+	t.Parallel()
 	f := newAccessFactory()
 	server, contacts, mgr := newHiddenAccessNode(t, f.build)
 	_ = contacts

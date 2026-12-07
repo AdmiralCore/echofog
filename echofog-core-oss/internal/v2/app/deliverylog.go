@@ -10,10 +10,7 @@ import (
 // The calls and voice rooms in the delivery journal (chat/deliverylog.go). The ID of a call is its
 // secret: a line holds the start of its hash.
 
-func dlCallID(callID string) string {
-	h := sha256.Sum256([]byte(callID))
-	return chat.ShortID(h[:])
-}
+func dlCallID(callID string) string { return CallTag(callID) }
 
 // dlCall writes a line about the call of a group or of one of its voice rooms.
 func dlCall(event, group, room, callID string, more ...any) {

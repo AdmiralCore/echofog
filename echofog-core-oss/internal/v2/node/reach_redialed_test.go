@@ -18,6 +18,7 @@ import (
 // opened it and has the smaller device ID), the new session is served: otherwise the peer is not
 // heard until the grace ends.
 func TestReachAPeerThatDialsAgainReplacesADeadSession(t *testing.T) {
+	t.Parallel()
 	type end struct {
 		n *testNode
 		q *carrierQueue

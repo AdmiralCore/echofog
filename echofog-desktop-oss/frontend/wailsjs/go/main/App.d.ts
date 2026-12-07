@@ -36,6 +36,8 @@ export function CallCatchUpView(arg1:string):Promise<boolean>;
 
 export function CallStreamStats(arg1:string):Promise<node.StreamStatsDTO>;
 
+export function CallTag(arg1:string):Promise<string>;
+
 export function CancelFile(arg1:string):Promise<void>;
 
 export function ChangePassword(arg1:string,arg2:string):Promise<void>;
@@ -185,6 +187,8 @@ export function SendPickedFile(arg1:string,arg2:string):Promise<dto.FileTransfer
 export function SendPickedGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;
 
 export function SetLANDiscovery(arg1:string):Promise<void>;
+
+export function SetLANNetwork(arg1:boolean):Promise<void>;
 
 export function GetAnonymity():Promise<node.AnonymityStatus>;
 

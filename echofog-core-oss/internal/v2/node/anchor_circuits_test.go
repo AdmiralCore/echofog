@@ -14,6 +14,7 @@ import (
 // Forty members of a space with a session of their own reach its author through the author's
 // anchor at the same time: every one of them gets a circuit.
 func TestFortySendersReachOneNodeThroughItsAnchor(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, func(c *node.Config) {
 		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
 	})

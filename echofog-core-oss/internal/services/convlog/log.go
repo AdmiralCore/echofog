@@ -105,8 +105,10 @@ type Log struct {
 	// dueAt is, by blinded conversation id, when the first event kept back for its date may count (Meta.FutureDue):
 	// a read looks here, so it costs nothing while nothing waits
 	dueAt sync.Map
-	rev   uint64
-	wants *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+	// eraseAt is, by blinded conversation id, when the first body held after a deletion goes (Meta.EraseDue); 0: none.
+	eraseAt sync.Map
+	rev     uint64
+	wants   *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -465,43 +467,6 @@ func (t *txn) stripEdits(v *View) {
 	}
 	for k, r := range v.Edits {
 		t.strip(eventKey(t.bc, t.l.ba(r.A), r.S)) // every author's newest: the older ones are tombstones already
-		r.Text = ""
-		v.Edits[k] = r
-	}
-}
-
-// modEraseDelay is how long the body of a message a moderator deleted stays stored: the removal or demotion
-// that takes the deletion back may still be on its way.
-const modEraseDelay = 24 * time.Hour
-
-// erases reports whether the body of a deleted message goes now: its author's own deletion at once, a
-// moderator's modEraseDelay after this copy first applied it.
-func (t *txn) erases(target, by string, v *View) bool {
-	if by == v.Author {
-		return true
-	}
-	now := t.l.now().UnixMilli()
-	k := target + "/" + by
-	since := t.meta.ModDeleted[k]
-	if since == 0 {
-		since = now
-		if t.meta.ModDeleted == nil {
-			t.meta.ModDeleted = map[string]int64{}
-		}
-		t.meta.ModDeleted[k] = since
-	}
-	due := since + modEraseDelay.Milliseconds()
-	if now >= due {
-		return true
-	}
-	t.meta.holdUntil(due + maxFutureSkewMs)
-	t.l.dueAt.Store(t.bc, t.meta.FutureDue)
-	return false
-}
-
-// hideEdits clears the texts of the edits in the view; the events keep them.
-func (v *View) hideEdits() {
-	for k, r := range v.Edits {
 		r.Text = ""
 		v.Edits[k] = r
 	}
@@ -952,24 +917,22 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 	v.ReplyTo, v.Thread = hexRef(e.ReplyTo), hexRef(e.Thread)
 	v.Channel = channelOf(e)
 	v.Stripped = stripped
-	del, by := v.deleted()
+	del, _ := v.deleted()
 	if del {
-		erase := t.erases(idHex, by, v)
 		if fid := v.fileID(); fid != "" {
 			v.GoneFile = fid
 		}
-		if erase {
-			if !stripped {
-				if out, err := Encode(Strip(e)); err == nil {
-					*store = out
-				}
-				v.Stripped = true
+		erase := t.erasable(idHex, v)
+		if !stripped && erase {
+			if out, err := Encode(Strip(e)); err == nil {
+				*store = out
 			}
-			t.stripEdits(v)
-		} else {
-			v.hideEdits()
+			v.Stripped = true
 		}
 		v.Text, v.Metadata, v.Att, v.Poll = "", "", nil, nil
+		if erase {
+			t.stripEdits(v)
+		}
 	} else if stripped {
 		v.Withheld = true
 	}
@@ -1070,13 +1033,16 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 	t.supersede(had, cur, nr, e, store)
 	t.confirmBare(e, author)
 	v.applyEdit(nr, evRef{A: author, S: e.Seq})
-	if del, by := v.deleted(); del {
-		if !Stripped(e) && t.erases(target, by, v) {
+	if del, _ := v.deleted(); del {
+		if !Stripped(e) && t.erasable(target, v) {
 			if out, err := Encode(Strip(e)); err == nil {
 				*store = out
 			}
 		}
-		v.hideEdits()
+		for k, r := range v.Edits {
+			r.Text = ""
+			v.Edits[k] = r
+		}
 	}
 	t.touch(target)
 	return nil
@@ -1101,17 +1067,15 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	if del, _ := v.deleted(); del {
 		t.confirmDeleted(target)
 	}
-	if del, by := v.deleted(); del && v.Present && !v.Stripped {
+	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
 		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
-		if t.erases(target, by, v) {
+		v.Withheld = false
+		v.Text, v.Metadata = "", ""
+		if t.erasable(target, v) {
 			t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
 			v.Stripped = true
 			t.stripEdits(v)
-		} else {
-			v.hideEdits()
 		}
-		v.Withheld = false
-		v.Text, v.Metadata = "", ""
 		if v.Pin != nil && v.Pin.On {
 			t.del(pinKey(t.bc, target))
 		}
@@ -1899,7 +1863,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxPark, pfxQuarantine} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxPark, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1940,6 +1904,7 @@ func (l *Log) Export(c Conv, maxBytes int) [][]byte {
 	size := 0
 	seen := map[string]bool{}
 	add := func(raw []byte) bool {
+		raw = l.shareable(bc, raw)
 		if size+len(raw) > maxBytes {
 			return false
 		}
@@ -2009,18 +1974,9 @@ func (l *Log) Kept(c Conv) int {
 // releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
 func (l *Log) releaseDue(c Conv) {
 	l.mend(c)
-	bc := l.bc(c.ID)
-	v, ok := l.dueAt.Load(bc)
-	if !ok { // not looked at since the start
-		l.mu.Lock()
-		due := int64(0)
-		if l.st.Exists(metaKey(bc)) {
-			due = l.loadMeta(bc, c).FutureDue
-		}
-		v, _ = l.dueAt.LoadOrStore(bc, due)
-		l.mu.Unlock()
-	}
-	if v.(int64) == 0 || l.now().UnixMilli() < v.(int64) {
+	l.eraseDue(c)
+	v, ok := l.dueAt.Load(l.bc(c.ID))
+	if !ok || l.now().UnixMilli() < v.(int64) {
 		return
 	}
 	l.RebuildIfNeeded(c)

@@ -9,6 +9,7 @@ import (
 // A punch network with no socket cannot punch: a node that has only that takes itself for one that
 // does not punch, so it asks no relay for addresses and gives none away for nothing.
 func TestPunchNetworkWithoutASocketIsNoPunching(t *testing.T) {
+	t.Parallel()
 	p := &Noise3Punch{}
 	r := &Runtime{cfg: Config{PunchNet: p, Profile: Profile{UDP: UDPFull}}}
 	if r.punchEnabled() {

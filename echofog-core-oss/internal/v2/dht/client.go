@@ -80,7 +80,7 @@ type ClientConfig struct {
 	Now func() time.Time
 	// Rand is the jitter source. Nil seeds one from the clock.
 	Rand *rand.Rand
-	// Learn is called for every verified card a node sent; nil adds it to Table with AddFromCard.
+	// Learn is called for every verified card a node sent; nil gives it to Table.Update.
 	Learn func(*objects.Card)
 	// OnQuery, when set, is told which path sends which query (tests, diagnostics).
 	OnQuery func(path int, to DeviceID)
@@ -131,7 +131,7 @@ func NewClient(cfg ClientConfig) (*Client, error) {
 	}
 	if cfg.Learn == nil {
 		tbl := cfg.Table
-		cfg.Learn = func(c *objects.Card) { tbl.AddFromCard(c) }
+		cfg.Learn = func(c *objects.Card) { tbl.Update(c) }
 	}
 	c := &Client{
 		cfg:  cfg,

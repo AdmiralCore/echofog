@@ -23,15 +23,19 @@ func (w *authzWorld) messageOf(l *Log, id EventID) string {
 
 // storedBody reports whether l still stores the text of some event.
 func (w *authzWorld) storedBody(l *Log, text string) bool {
-	for _, raw := range l.ExportFile(w.c, 1<<24) {
-		if strings.Contains(string(raw), text) {
+	entries, err := l.st.FindValues(bs(pfxEvent+l.bc(w.c.ID)+"/"), 0) // what is handed on goes without it
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	for _, en := range entries {
+		if strings.Contains(string(en.Value), text) {
 			return true
 		}
 	}
 	return false
 }
 
-func TestAModeratorsDeletionErasesAfterADay(t *testing.T) {
+func TestAModeratorsDeletionErasesLater(t *testing.T) {
 	w := newAuthz(t)
 	raw, id := say(t, w.ly, w.c, "harsh words")
 	w.spread(raw)
@@ -48,12 +52,12 @@ func TestAModeratorsDeletionErasesAfterADay(t *testing.T) {
 	if !w.storedBody(l, "harsh words") {
 		t.Fatal("erased at once")
 	}
-	now = now.Add(25 * time.Hour)
+	now = now.Add(eraseAfter + time.Hour)
 	if m, _ := l.Message(w.c, id); !m.Deleted {
 		t.Fatalf("not deleted: %+v", m)
 	}
 	if w.storedBody(l, "harsh words") {
-		t.Fatal("still stored after a day")
+		t.Fatal("still stored past the term")
 	}
 }
 
