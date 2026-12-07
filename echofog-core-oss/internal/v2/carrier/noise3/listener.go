@@ -2,8 +2,10 @@ package noise3
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/binary"
 	"fmt"
 	"github.com/echofog/echofog-core/internal/v2/carrier/sockbuf"
 	mrand "math/rand/v2"
@@ -653,6 +655,14 @@ func (l *Listener) newFlow(src netip.AddrPort, keys packet.Keys, initial int, ts
 	return l.newFlowFor(src, keys, initial, ts, now, nil)
 }
 
+// firstAnswerNumber draws the packet number a flow's answers start at, from [0, 2^31) so that a dialer that has
+// received nothing yet reads it in full (wire.md §2.6).
+func firstAnswerNumber() uint64 {
+	var b [4]byte
+	_, _ = rand.Read(b[:]) // crypto/rand does not fail
+	return uint64(binary.BigEndian.Uint32(b[:]) >> 1)
+}
+
 // newFlowFor creates a flow; with a parent it is that flow's successor (A-2) and is not entered in
 // the address table until it takes over.
 func (l *Listener) newFlowFor(src netip.AddrPort, keys packet.Keys, initial int, ts uint32, now time.Time, parent *flow) *flow {
@@ -695,6 +705,7 @@ func (l *Listener) newFlowFor(src netip.AddrPort, keys packet.Keys, initial int,
 		lastActive:  now,
 		sender:      shape.NewSender(l.profile, nil, l.lowPower),
 		maxDatagram: l.maxDatagram,
+		sendN:       firstAnswerNumber(),
 	}
 	f.silenceLimit = restartMin + time.Duration(randIntN(l.rnd, int((restartMax-restartMin)/time.Millisecond)+1))*time.Millisecond
 	if parent != nil {
