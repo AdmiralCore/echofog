@@ -337,3 +337,26 @@ func TestWhatWaitedIsAppliedWithoutARebuild(t *testing.T) {
 		}
 	}
 }
+
+// A definition takes back only what needed a right it took: what the holder did unheard of with a right they keep
+// still counts.
+func TestADefinitionLeavesWhatNeededARightItKept(t *testing.T) {
+	w := newAuthz(t)
+	pin, _, err := w.la.AppendPin(w.c, w.msg, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ban := member(t, w.la, w.c, &MemberBody{Action: MemberBan, Member: w.y.pub})
+	first, _ := say(t, w.lo, w.c, "so that the definition stands after")
+	second, _ := say(t, w.lo, w.c, "what the admin writes meanwhile")
+	narrowed := member(t, w.lo, w.c, &MemberBody{Action: MemberDefine,
+		Def: &RoleDef{Id: "admin", Perms: PermAll &^ (PermManageGroup | PermBan)}})
+	l := w.receiver(pin, ban, first, second, narrowed)
+	if got := len(l.Banned(w.c)); got != 1 {
+		t.Fatalf("banned %d: the late ban counts", got)
+	}
+	pins, err := l.Pins(w.c)
+	if err != nil || len(pins) != 1 {
+		t.Fatalf("pins %d %v: a right that was kept is taken back too", len(pins), err)
+	}
+}
