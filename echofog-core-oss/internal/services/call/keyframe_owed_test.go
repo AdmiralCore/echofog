@@ -49,7 +49,9 @@ func TestKeyframe_ARequestInsideTheServeIntervalIsServedWhenItEnds(t *testing.T)
 	n0, s0 := enc.count(), b.cm.KeyframesServed()
 
 	ask(w1.id)
-	require.Equal(t, n0+1, enc.count(), "the first request is served at once")
+	clk.advance(keyframeGather)
+	tick()
+	require.Equal(t, n0+1, enc.count(), "the first request is served when its window is over")
 	clk.advance(10 * time.Millisecond)
 	ask(w2.id) // a new viewer's request, 10 ms after the last key picture was asked for
 	clk.advance(10 * time.Millisecond)

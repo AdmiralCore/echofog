@@ -59,6 +59,11 @@ const (
 	maxAnchors = 2
 )
 
+// What an anchor that should have a letter did not take is brought to it later (hinted.go).
+const hintFirst = SecondAnchorAfter
+
+var maxOwedPerAccount, maxOwed = 64, 1024
+
 // Reasons of the last failure of an outgoing message (Detail).
 const (
 	whyNotFound  = "the recipient was not found"
@@ -127,25 +132,46 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		targets = live(all.Recovery, now)
 	}
 	if mark := addressMark(targets); !bytes.Equal(it.Addr, mark) {
-		it.Addr, it.Gone, it.Posted = mark, nil, 0
+		it.Addr, it.Gone, it.Posted, it.Owed = mark, nil, 0, nil
 	}
 	since := now.Sub(time.Unix(0, it.Posted))
 	fresh := it.Posted == 0 || !bytes.Equal(it.Boxed, envMark(env)) || since >= DepositEvery
 	second := !fresh && !it.Second && len(targets) > 1 && since >= SecondAnchorAfter
 	gone := slices.Clone(it.Gone)
-	s.mu.Unlock()
-	if !fresh && !second {
-		return true
+	switch {
+	case second && it.letter():
+		// the letter lies on the first anchor: the others are owed it, and nothing waits for them
+		it.Second, second = true, false
+		s.oweLocked(it, targets[1:], gone, now)
+		it.OwedAt = now.UnixNano()
+		_ = s.persist(it)
+	case second && s.pausedLocked(targets[1]):
+		it.Second, second = true, false
+		_ = s.persist(it)
 	}
-	stored, why := -1, whyNoAddress
 	var order []int
+	var away []int // refused a moment ago: not waited for while another anchor is there
 	for i, t := range targets {
 		if second && i == 0 || slices.Contains(gone, t.Queue) {
 			continue
 		}
+		if !it.Call && s.pausedLocked(t) {
+			away = append(away, i)
+			continue
+		}
 		order = append(order, i)
 	}
-	full := len(order) > 0 // every mailbox asked has refused it
+	if len(order) == 0 {
+		order, away = away, nil
+	}
+	s.mu.Unlock()
+	if !fresh && !second {
+		s.bringOwed(ctx, qm, it, targets)
+		return true
+	}
+	stored, why := -1, whyNoAddress
+	// every mailbox asked has refused it; with one left unasked it is not said of them all
+	full := len(order) > 0 && len(away) == 0
 	if it.Call || len(order) < 2 {
 		for _, i := range order {
 			t := targets[i]
@@ -171,7 +197,9 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 			why = err.Error()
 		}
 	} else {
-		stored, why, gone, full = s.depositHedged(ctx, qm, it, targets, order, env, gone)
+		var refused bool
+		stored, why, gone, refused = s.depositHedged(ctx, qm, it, targets, order, env, gone)
+		full = full && refused
 	}
 	allGone := len(targets) > 0
 	for _, t := range targets {
@@ -195,10 +223,20 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		if it.Stale {
 			it.Why = whyStale
 		}
+		if second && !allGone {
+			s.refusedLocked(targets[1])
+		}
 	case fresh:
 		it.Full = false
+		s.tookLocked(targets[stored])
+		for _, i := range order {
+			if i < stored && !slices.Contains(gone, targets[i].Queue) {
+				s.refusedLocked(targets[i]) // failed, or silent for DepositHedge
+			}
+		}
 		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0 || it.Call, envMark(env)
 		it.Stale, it.Why = false, ""
+		s.oweLocked(it, targets[:stored], gone, now)
 	default:
 		it.Full = false
 		it.Second = true
@@ -298,6 +336,9 @@ func (s *Service) nextDue(it *item, pause time.Duration) time.Time {
 	due := []time.Time{posted.Add(DepositEvery)}
 	if !it.Second {
 		due = append(due, posted.Add(SecondAnchorAfter))
+	}
+	if len(it.Owed) > 0 {
+		due = append(due, time.Unix(0, it.OwedAt))
 	}
 	for _, t := range due {
 		if t.After(now) && t.Before(next) {

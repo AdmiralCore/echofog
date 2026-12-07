@@ -199,6 +199,7 @@ func (s *Service) pick() (normal, short [][32]byte) {
 	if p, ok := s.cfg.MailDir.(interface{ Prune(time.Time) }); ok {
 		p.Prune(now)
 	}
+	s.settleAllDeferred()
 
 	s.mu.Lock()
 	var due, failed []*item

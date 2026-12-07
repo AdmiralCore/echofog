@@ -127,7 +127,7 @@ func Visibility(hidden bool, listeners []cards.Listener) cards.Visibility {
 // the mailbox needs, the access manager of a node without a listener, the country.
 type ComposeConfig struct {
 	// Node has Account, Device, Cards, Store, Clock, Profile, the listeners and whatever else is the
-	// host's. Compose sets Chat, ChatEvents, MailboxRelays, ChatContacts, Access (unless Access below
+	// host's. Compose sets Chat, ChatEvents, MailboxRelays, ChatContacts, ChatIsContact, Access (unless Access below
 	// is set) and, with Files, FilesOnDone.
 	Node node.Config
 	// Access is the manager of a node with a listener (its invitations); nil: Compose makes the manager
@@ -147,6 +147,8 @@ type ComposeConfig struct {
 	// (bootstrap-list.md section 5); nil: none.
 	EntryLine func() string
 	UseEntry  func(ctx context.Context, line string)
+	// EntryNeedsConsent: links.Config.EntryNeedsConsent.
+	EntryNeedsConsent func(line string) bool
 	// ChatDir replaces the DHT as the place accounts are looked up (tests).
 	ChatDir chat.Directory
 	// Log is for the link service.
@@ -199,8 +201,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	var appMu sync.RWMutex
 	var ap *app.App
 	getApp := func() *app.App { appMu.RLock(); defer appMu.RUnlock(); return ap }
-	states := app.NewChatStatesKV(st.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
-	states.Why = LazyChat{ref}.Why
+	states := app.NewChatStatesKV(st.Store("v2/app/delivery"))        // "delivered" survives a restart (STORE-1)
+	states.Why, states.Saved = LazyChat{ref}.Why, LazyChat{ref}.Saved // an outbox keeps more than the marks
 
 	// A node without a listener keeps the passes of the contacts who may come in through its entry node
 	// and makes the contact link (drafts/reach-card.md §2); a node with one has the manager of its
@@ -281,6 +283,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	}
 	ncfg.MailboxRelays = func() [][32]byte { return MailboxRelays(ref.Get()) }
 	ncfg.ChatContacts = func() [][32]byte { return ContactNodes(getApp()) }
+	ncfg.ChatIsContact = func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }
+	ncfg.ChatIsBlocked = func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) }
 	ncfg.ChatMembers = lazyMembers{getApp}
 	if ncfg.Files {
 		ncfg.FilesOnDone = func(fid [16]byte, nd [32]byte) {
@@ -316,7 +320,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		dialer = cfg.Dialer(rt)
 	}
 	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log,
-		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry, Intros: rt}
+		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry,
+		EntryNeedsConsent: cfg.EntryNeedsConsent, Intros: rt}
 	if mgr != nil {
 		lcfg.Inviter = mgr
 	}

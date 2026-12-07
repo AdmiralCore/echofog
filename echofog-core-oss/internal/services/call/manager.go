@@ -50,9 +50,17 @@ const (
 	reconcileInterval     = time.Second
 	pingInterval          = 300 * time.Millisecond
 	keyframeMinInterval   = 300 * time.Millisecond
-	// keyframeServeInterval: how often the broadcaster's encoder makes an IDR on request; each one
-	// is huge at 4K, and the frames right after it get starved into blur.
-	keyframeServeInterval = time.Second
+	// keyframeServeInterval is the least between two IDRs of our encoder asked for: each one is huge
+	// at 4K, and the frames right after it get starved into blur. It is also the longest a request
+	// waits.
+	keyframeServeInterval = 2 * time.Second
+	// Requests for our stream are gathered into one key picture (viewers who join or come back
+	// together): it is made when none came for keyframeGather, keyframeGatherMax after the first at
+	// the latest. keyframesPerMinute is what an ordinary minute holds: the periodic ones of the
+	// rewind buffers stop short of it; requests are served whatever it says.
+	keyframeGather     = 300 * time.Millisecond
+	keyframeGatherMax  = 1500 * time.Millisecond
+	keyframesPerMinute = 7
 	// weakKeyframeInterval: how often a weak viewer's keyframe requests go on. It loses much of
 	// the stream and would ask all the time, and every keyframe it got would be every viewer's.
 	weakKeyframeInterval = 5 * time.Second
@@ -147,9 +155,10 @@ type ActiveRoomState struct {
 	seen           map[floodKey]time.Time
 	keyframeSent   map[string]time.Time
 	keyframeServed map[string]time.Time
-	// keyframeOwed holds our streams with a keyframe request that came inside keyframeServeInterval
-	// of the last key picture: it is served when the interval is over (keyframeTickLocked)
-	keyframeOwed map[string]struct{}
+	// keyframeOwed holds our streams with keyframe requests not served yet (keyframeTickLocked);
+	// keyframeLog when the key pictures of the last minute were asked of the encoder
+	keyframeOwed map[string]keyframeAsk
+	keyframeLog  map[string][]time.Time
 	// keyframeUpOwed holds the streams we relay with a child's keyframe request that came inside
 	// keyframeMinInterval of our last request up: it goes up when the interval is over (keyframeTickLocked)
 	keyframeUpOwed map[string]struct{}

@@ -190,6 +190,19 @@ opened it; that is acceptable because it goes to the address that **proved `K_pa
 contact can do. A malicious contact can at most make a node send 96-B **probes** at an on-link victim (budget above), never
 a dial flight (T11).
 
+### 5.3 A node without a listener
+
+A node whose cards name no listener (an ordinary client) can still be reached on a network its user marked:
+
+- while the user has at least one marked network, its **peer** card (never the public or an invitation card, so never
+  the DHT) carries `lan_mask`: the masking key of the LAN listener, with **no address and no port**;
+- the listener is a `noise3` listener bound to the node's address **on a marked network only**; it opens when the node is
+  on that network and closes when it leaves. Its port is chosen anew and travels only in the ack (§4.3);
+- the address comes from discovery alone: the dialer takes the source of a valid ack, on its own link (§5.2), and the
+  masking key from the contact's card;
+- who is admitted does not change: the node answers as it does over a relay;
+- with a relay-only route there is no `lan_mask`, no listener and no dial: the feature is hard off.
+
 ## 6. What an observer sees
 
 ### 6.1 Passive observer on the link / any device on the link

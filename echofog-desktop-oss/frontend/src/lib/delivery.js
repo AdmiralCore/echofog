@@ -22,6 +22,26 @@ const WHY = {
   'the address of the recipient is stale': 'chats.why.stale',
 };
 
+// why a letter still waits: what the core's reason holds, and our line for it (some of the codes come
+// from parts of the core that are not in yet)
+const WAITS = [
+  ['no forwarding relay', 'chats.wait.noRelay'],
+  ['relay-required', 'chats.wait.needRelay'],
+  ['relay unreachable', 'chats.wait.relayDown'],
+  ['the recipient was not found', 'chats.wait.notFound'],
+  ['no mailbox address', 'chats.wait.noBox'],
+  ['no mailbox queue', 'chats.wait.noBox'],
+  ['key of the mailbox relay is not known', 'chats.wait.noBox'],
+  ['anchor is not known', 'chats.wait.noBox'],
+  ['no-own-device-card', 'chats.wait.ownDevice'],
+  ['device is removed', 'chats.wait.revoked'],
+  ['device-revoked', 'chats.wait.revoked'],
+  ['single-hop-mail', 'chats.wait.oneHop'],
+  ['mailbox-paused', 'chats.wait.paused'],
+  ['entry-needs-consent', 'chats.wait.entry', 'entry'],
+];
+const WAITING = ['waiting', 'offline', 'noroute'];
+
 /** What the mark and the line of a state of an own message are; `params.why` is itself a text key. */
 export function deliveryView(state, reason = '') {
   if (state === 'expired' || state === 'notSent') {
@@ -32,6 +52,8 @@ export function deliveryView(state, reason = '') {
     return { icon: 'alert', key: 'chats.dlv.boxDown', note: 'chats.dlv.boxDown' };
   }
   const v = MARKS[state] || MARKS.waiting;
+  const wait = reason && WAITING.includes(state) && WAITS.find(([part]) => reason.includes(part));
+  if (wait) return { ...v, note: wait[1], action: wait[2] };
   return { ...v, note: v.note || v.key };
 }
 

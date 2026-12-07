@@ -50,6 +50,7 @@ type NodeCard struct {
 	InviteId      []byte                 `protobuf:"bytes,17,opt,name=invite_id,json=inviteId,proto3" json:"invite_id,omitempty"`          // scope invite: the invitation's pass_id (8 bytes)
 	Devices       []byte                 `protobuf:"bytes,18,opt,name=devices,proto3" json:"devices,omitempty"`                            // the account's current devices/2 envelope; REQUIRED
 	Cluster       *ClusterRef            `protobuf:"bytes,19,opt,name=cluster,proto3" json:"cluster,omitempty"`                            // operator cluster membership; cluster.md §2
+	LanMask       *MaskKey               `protobuf:"bytes,20,opt,name=lan_mask,json=lanMask,proto3" json:"lan_mask,omitempty"`             // peer scope only: the masking key of the LAN listener (auto-lan.md §5.3)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -213,6 +214,13 @@ func (x *NodeCard) GetDevices() []byte {
 func (x *NodeCard) GetCluster() *ClusterRef {
 	if x != nil {
 		return x.Cluster
+	}
+	return nil
+}
+
+func (x *NodeCard) GetLanMask() *MaskKey {
+	if x != nil {
+		return x.LanMask
 	}
 	return nil
 }
@@ -1834,7 +1842,7 @@ var File_internal_v2_objects_pb_objects_proto protoreflect.FileDescriptor
 
 const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\n" +
-	"$internal/v2/objects/pb/objects.proto\x12\x12echofog.v2.objects\"\xa2\x05\n" +
+	"$internal/v2/objects/pb/objects.proto\x12\x12echofog.v2.objects\"\xda\x05\n" +
 	"\bNodeCard\x12\x1b\n" +
 	"\tproto_ver\x18\x01 \x01(\rR\bprotoVer\x12\x15\n" +
 	"\x06hs_key\x18\x02 \x01(\fR\x05hsKey\x12\x1b\n" +
@@ -1855,7 +1863,8 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x05scope\x18\x10 \x01(\rR\x05scope\x12\x1b\n" +
 	"\tinvite_id\x18\x11 \x01(\fR\binviteId\x12\x18\n" +
 	"\adevices\x18\x12 \x01(\fR\adevices\x128\n" +
-	"\acluster\x18\x13 \x01(\v2\x1e.echofog.v2.objects.ClusterRefR\acluster\"`\n" +
+	"\acluster\x18\x13 \x01(\v2\x1e.echofog.v2.objects.ClusterRefR\acluster\x126\n" +
+	"\blan_mask\x18\x14 \x01(\v2\x1b.echofog.v2.objects.MaskKeyR\alanMask\"`\n" +
 	"\n" +
 	"ClusterRef\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\fR\x04root\x12\x1e\n" +
@@ -2038,29 +2047,30 @@ var file_internal_v2_objects_pb_objects_proto_depIdxs = []int32{
 	11, // 3: echofog.v2.objects.NodeCard.exit:type_name -> echofog.v2.objects.ExitOffer
 	2,  // 4: echofog.v2.objects.NodeCard.prev_hs:type_name -> echofog.v2.objects.HsKey
 	1,  // 5: echofog.v2.objects.NodeCard.cluster:type_name -> echofog.v2.objects.ClusterRef
-	7,  // 6: echofog.v2.objects.SuiteParams.shape:type_name -> echofog.v2.objects.ShapeProfile
-	8,  // 7: echofog.v2.objects.ShapeProfile.init_len:type_name -> echofog.v2.objects.Range
-	8,  // 8: echofog.v2.objects.ShapeProfile.pad:type_name -> echofog.v2.objects.Range
-	8,  // 9: echofog.v2.objects.ShapeProfile.pad_budget:type_name -> echofog.v2.objects.Range
-	9,  // 10: echofog.v2.objects.ShapeProfile.junk:type_name -> echofog.v2.objects.Junk
-	10, // 11: echofog.v2.objects.ShapeProfile.decoys:type_name -> echofog.v2.objects.Decoy
-	8,  // 12: echofog.v2.objects.ShapeProfile.keepalive_s:type_name -> echofog.v2.objects.Range
-	8,  // 13: echofog.v2.objects.ShapeProfile.idle_pad_ms:type_name -> echofog.v2.objects.Range
-	8,  // 14: echofog.v2.objects.Junk.count:type_name -> echofog.v2.objects.Range
-	8,  // 15: echofog.v2.objects.Junk.len:type_name -> echofog.v2.objects.Range
-	8,  // 16: echofog.v2.objects.Junk.gap_ms:type_name -> echofog.v2.objects.Range
-	14, // 17: echofog.v2.objects.DeviceList.devices:type_name -> echofog.v2.objects.Device
-	16, // 18: echofog.v2.objects.Anchors.anchors:type_name -> echofog.v2.objects.Anchor
-	3,  // 19: echofog.v2.objects.Anchor.addrs:type_name -> echofog.v2.objects.Addr
-	18, // 20: echofog.v2.objects.MailboxHint.hints:type_name -> echofog.v2.objects.Hint
-	21, // 21: echofog.v2.objects.ReleaseObject.cosigs:type_name -> echofog.v2.objects.CoSig
-	23, // 22: echofog.v2.objects.Release.policies:type_name -> echofog.v2.objects.Policy
-	24, // 23: echofog.v2.objects.Release.artifacts:type_name -> echofog.v2.objects.Artifact
-	24, // [24:24] is the sub-list for method output_type
-	24, // [24:24] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	24, // [24:24] is the sub-list for extension extendee
-	0,  // [0:24] is the sub-list for field type_name
+	4,  // 6: echofog.v2.objects.NodeCard.lan_mask:type_name -> echofog.v2.objects.MaskKey
+	7,  // 7: echofog.v2.objects.SuiteParams.shape:type_name -> echofog.v2.objects.ShapeProfile
+	8,  // 8: echofog.v2.objects.ShapeProfile.init_len:type_name -> echofog.v2.objects.Range
+	8,  // 9: echofog.v2.objects.ShapeProfile.pad:type_name -> echofog.v2.objects.Range
+	8,  // 10: echofog.v2.objects.ShapeProfile.pad_budget:type_name -> echofog.v2.objects.Range
+	9,  // 11: echofog.v2.objects.ShapeProfile.junk:type_name -> echofog.v2.objects.Junk
+	10, // 12: echofog.v2.objects.ShapeProfile.decoys:type_name -> echofog.v2.objects.Decoy
+	8,  // 13: echofog.v2.objects.ShapeProfile.keepalive_s:type_name -> echofog.v2.objects.Range
+	8,  // 14: echofog.v2.objects.ShapeProfile.idle_pad_ms:type_name -> echofog.v2.objects.Range
+	8,  // 15: echofog.v2.objects.Junk.count:type_name -> echofog.v2.objects.Range
+	8,  // 16: echofog.v2.objects.Junk.len:type_name -> echofog.v2.objects.Range
+	8,  // 17: echofog.v2.objects.Junk.gap_ms:type_name -> echofog.v2.objects.Range
+	14, // 18: echofog.v2.objects.DeviceList.devices:type_name -> echofog.v2.objects.Device
+	16, // 19: echofog.v2.objects.Anchors.anchors:type_name -> echofog.v2.objects.Anchor
+	3,  // 20: echofog.v2.objects.Anchor.addrs:type_name -> echofog.v2.objects.Addr
+	18, // 21: echofog.v2.objects.MailboxHint.hints:type_name -> echofog.v2.objects.Hint
+	21, // 22: echofog.v2.objects.ReleaseObject.cosigs:type_name -> echofog.v2.objects.CoSig
+	23, // 23: echofog.v2.objects.Release.policies:type_name -> echofog.v2.objects.Policy
+	24, // 24: echofog.v2.objects.Release.artifacts:type_name -> echofog.v2.objects.Artifact
+	25, // [25:25] is the sub-list for method output_type
+	25, // [25:25] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	25, // [25:25] is the sub-list for extension extendee
+	0,  // [0:25] is the sub-list for field type_name
 }
 
 func init() { file_internal_v2_objects_pb_objects_proto_init() }

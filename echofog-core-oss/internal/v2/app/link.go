@@ -236,6 +236,8 @@ func UserMessage(err error) string {
 		return "Разблокируйте профиль"
 	case errors.Is(err, ErrLinkOff):
 		return "Привязка устройств здесь недоступна"
+	case errors.Is(err, links.ErrEntryNeedsConsent):
+		return links.ErrEntryNeedsConsent.Error() // a code: the window asks its question for it
 	case errors.Is(err, node.ErrNotCaughtUp):
 		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
 	case errors.Is(err, identity.ErrLanesExhausted):

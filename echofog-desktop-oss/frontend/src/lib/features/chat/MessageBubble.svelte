@@ -28,6 +28,7 @@
   import { linkCards, onlyLinks, withoutCardLinks } from '../../linkcards.js';
   import LinkCard from './LinkCard.svelte';
   import { useChat, stateOf } from './context.js';
+  import { view, focus } from '../../stores/nav.js';
   import { deliveryView, deliveryText, resendHow } from '../../delivery.js';
   import { reactionTargets } from '../../album.js';
   import { onDestroy, onMount } from 'svelte';
@@ -61,6 +62,7 @@
   let stShake = false;
   let stTimer = 0;
   $: dlv = deliveryView(stateOf(m), m.reason);
+  function openEntryNodes() { focus.set('bootstrap'); view.set('settings'); }
   let resending = false;
   async function again() {
     resending = true;
@@ -266,7 +268,7 @@
   {/if}
 </div>
 </div>
-{#if m.failed}<div class="fail-note small">{deliveryText($t, stateOf(m), m.reason)}{#if resendHow(m, onPhone())}<button type="button" class="again" disabled={resending} on:click|stopPropagation={again}>{$t('chats.sendAgain')}</button>{/if}</div>{:else if m.pending && (last || m.state === 'stale')}<div class="fail-note small pend">{deliveryText($t, stateOf(m), m.reason, 'note')}</div>{/if}
+{#if m.failed}<div class="fail-note small">{deliveryText($t, stateOf(m), m.reason)}{#if resendHow(m, onPhone())}<button type="button" class="again" disabled={resending} on:click|stopPropagation={again}>{$t('chats.sendAgain')}</button>{/if}</div>{:else if m.pending && (last || m.state === 'stale' || dlv.action)}<div class="fail-note small pend">{deliveryText($t, stateOf(m), m.reason, 'note')}{#if dlv.action === 'entry'}<button type="button" class="again" on:click|stopPropagation={openEntryNodes}>{$t('chats.wait.entryButton')}</button>{/if}</div>{/if}
 
 {#if burst}
   <!-- a burst sits over the chat, not in the feed: no layout, no scroll and no press is touched -->

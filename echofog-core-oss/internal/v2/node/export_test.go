@@ -26,6 +26,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/session"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/secret"
@@ -469,3 +470,12 @@ func OfferKeys(r *Runtime, account [32]byte, in *chatpb.Intro) error {
 
 // MailboxLimited exposes the rule of the receiver's long poll to the tests.
 func MailboxLimited(bg Background) bool { return mailboxLimited(bg) }
+
+// LANListen is the listener the node opens on a marked network.
+var LANListen = (*Runtime).lanListen
+
+// BehindProxy puts a running node behind a proxy: the call route is relay from now on, whatever was chosen.
+func BehindProxy(r *Runtime) {
+	r.egress = &Egress{Proxy: "127.0.0.1:9"}
+	r.SetCallRoute(route.Direct)
+}

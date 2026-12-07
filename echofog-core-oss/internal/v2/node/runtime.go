@@ -108,11 +108,18 @@ type Config struct {
 	NoVolunteerAnchors bool
 	MailboxVia         func() [][32]byte
 	ChatContacts       func() [][32]byte
+	// ChatIsContact says whether an account is a contact that is not blocked (chat.ServiceConfig.IsContact and
+	// Renews).
+	ChatIsContact func(node [32]byte) bool
+	// ChatIsBlocked is chat.ServiceConfig.IsBlocked.
+	ChatIsBlocked func(node [32]byte) bool
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 	// MailboxTotalItems and MailboxTotalBytes are what an anchor (a server that holds mail) takes in
 	// all; zero keeps mailbox.AnchorLimits.
 	MailboxTotalItems int
+	// MailboxQueueBytes is what an anchor keeps waiting in the queue of one recipient; zero keeps the default.
+	MailboxQueueBytes int64
 	MailboxTotalBytes int64
 	// MailboxQuotaItemsPerDay is what an anchor takes from one node in a day; zero keeps
 	// mailbox.AnchorLimits.
@@ -334,6 +341,8 @@ type Runtime struct {
 
 	anchorLost    sync.Map    // own anchor that does not answer -> what the last try met (anchors.go)
 	anchorsShared atomic.Bool // two of the mail anchors share a network or provider (anchors.go)
+	seenMu        sync.Mutex
+	seenNets      map[[32]byte]string // the network a dialed session of a device went to (anchors.go)
 
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
@@ -381,6 +390,7 @@ type Runtime struct {
 	// repairing holds the sessions a repair is running for; repairOpt is what a repair dials with.
 	repairing       map[[16]byte]bool
 	sessionCards    map[[16]byte]*objects.Card
+	sessionEntry    map[[16]byte]bool // sessions opened by a dial of an entry: their repairs are such dials too
 	sessionExplicit map[[16]byte]bool // sessions opened by an explicit dial: their repairs stay explicit (JOIN-POLICY-1)
 	repairOpt       DialOpt
 	healthyFn       func(*mux.Session) bool
@@ -413,6 +423,9 @@ type Runtime struct {
 	callAdmit         atomic.Pointer[func([32]byte) bool]
 	callNodes         callNodeBook // device -> account of the call/2 peers seen (modules_call.go)
 	callRoute         atomic.Uint32
+	relayChosen       atomic.Bool // the user chose a relay-only call route (RelayOnlyChosen)
+	lanFeature        atomic.Pointer[LAN]
+	lanPort           atomic.Uint32 // of the LAN listener of a node without one of its own; 0: none
 	callSignals       atomic.Pointer[signalHolder]
 	dht               *dht.Table
 	dhtServer         *dht.Server
@@ -1540,10 +1553,15 @@ func handshakeServices(offers []service.Offer) []handshake.ServiceOffer {
 	return out
 }
 
-// samplePeer gives the clock the time of the peer of a session this node dialed. Incoming sessions
+// samplePeer takes in what a session this node dialed shows of the peer: the network it is in and, for the
+// clock, its time. Incoming sessions
 // never call it: anyone can open one (handshake.md section 7).
 func (r *Runtime) samplePeer(est *session.Established) {
-	if est == nil || est.Peer == nil || est.PeerTime == 0 {
+	if est == nil || est.Peer == nil {
+		return
+	}
+	r.noteSeenNet(est)
+	if est.PeerTime == 0 {
 		return
 	}
 	r.clock.AddOutgoingSample(est.Remote.Addr(), time.Unix(int64(est.PeerTime), 0))

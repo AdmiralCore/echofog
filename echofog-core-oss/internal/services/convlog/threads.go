@@ -25,12 +25,37 @@ func (t *txn) applyThread(e *Event, author string, rights Rights) error {
 	if v.Present && v.Author != author && !rights.Moderate && !rights.Manage {
 		return ErrForbidden
 	}
-	r := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Text: b.Title}
-	if v.ThreadTitle == nil || r.after(*v.ThreadTitle) {
-		v.ThreadTitle = &r
-	}
+	v.applyThreadTitle(Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs, Text: b.Title,
+		Mod: rights.Moderate || rights.Manage})
 	t.touch(target)
 	return nil
+}
+
+func (v *View) applyThreadTitle(r Reg) {
+	key := r.A
+	if r.Mod {
+		key = "m:" + r.A
+	}
+	if v.ThreadTitles == nil {
+		v.ThreadTitles = map[string]Reg{}
+	}
+	if cur, ok := v.ThreadTitles[key]; !ok || r.after(cur) {
+		v.ThreadTitles[key] = r
+	}
+}
+
+// threadTitle is the newest name written by the message's author or with a moderator's right.
+func (v *View) threadTitle() string {
+	best := v.ThreadTitle
+	for _, r := range v.ThreadTitles {
+		if (r.Mod || v.Present && r.A == v.Author) && (best == nil || r.after(*best)) {
+			best = &r
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.Text
 }
 
 // AppendThreadTitle names the thread under root ("" clears the name).

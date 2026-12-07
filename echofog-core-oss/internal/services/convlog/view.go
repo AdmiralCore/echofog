@@ -83,7 +83,10 @@ type View struct {
 
 	Replies     int   `json:"replies,omitempty"`       // messages in its thread
 	LastReplyTS int64 `json:"last_reply_ts,omitempty"` // ms
-	// ThreadTitle names the thread under the message (last writer wins).
+	// ThreadTitles are the names given to the thread under the message, the newest of each writer; those written
+	// with a moderator's right apart (Mod). A name may come before its message, so whose counts is decided when shown.
+	ThreadTitles map[string]Reg `json:"thread_titles,omitempty"`
+	// ThreadTitle is the name in a view stored before ThreadTitles; it was checked when taken.
 	ThreadTitle *Reg `json:"thread_title,omitempty"`
 	Stripped    bool `json:"stripped,omitempty"` // its event no longer carries the body
 	// Att is the file the message carries (T11.3e).
@@ -200,10 +203,12 @@ type Reaction struct {
 
 // Message is what the app shows for one message: the view with every operation resolved.
 type Message struct {
-	ID          string     `json:"id"`
-	Conv        string     `json:"conv"`
-	Author      string     `json:"author"`
-	Mine        bool       `json:"mine"`
+	ID     string `json:"id"`
+	Conv   string `json:"conv"`
+	Author string `json:"author"`
+	Mine   bool   `json:"mine"`
+	// Reason is why a letter of mine still waits, in the words of the chat service.
+	Reason      string     `json:"reason,omitempty"`
 	TS          int64      `json:"ts"` // ms
 	Lamport     uint64     `json:"lamport"`
 	Type        uint32     `json:"type"`
@@ -334,9 +339,7 @@ func (v *View) Render(conv, self string) Message {
 		ReplyTo: v.ReplyTo, Thread: v.Thread, Channel: v.Channel, Replies: v.Replies, LastReplyAt: v.LastReplyTS,
 		Legacy: v.Legacy, Withheld: v.Withheld, Silent: v.Silent, Reactions: []Reaction{},
 	}
-	if v.ThreadTitle != nil {
-		m.ThreadTitle = v.ThreadTitle.Text
-	}
+	m.ThreadTitle = v.threadTitle()
 	m.Mentions, m.MentionsAll, m.Mentioned = v.Mentions, v.MentionsAll, !m.Mine && v.names(self)
 	m.Kind = "text"
 	switch {

@@ -122,6 +122,9 @@ type DialOpt struct {
 	// Timers replaces mux session timers of a session this call dials (session.WithTimers); zero
 	// fields keep the defaults. A session that exists already is taken as it is.
 	Timers mux.Timers
+	// relayHop marks the dial of a relay to go through, dhtNode that of a node the node's own DHT found.
+	relayHop bool
+	dhtNode  bool
 }
 
 // PeerStore is Host.Peers(): the new/tried candidate table of pex/2 (services.md §3). A candidate

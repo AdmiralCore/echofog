@@ -148,6 +148,14 @@ func (l LazyChat) Why(id [16]byte) string {
 	return ""
 }
 
+// Saved is the state and the reason the chat service holds for a message of ours.
+func (l LazyChat) Saved(id [16]byte) (chat.State, string, bool) {
+	if rt := l.Ref.Get(); rt != nil && rt.Chat() != nil {
+		return rt.Chat().Detail(id)
+	}
+	return 0, "", false
+}
+
 // LazyFiles adds shares to the files/2 server of the runtime once it runs.
 type LazyFiles struct{ Ref *RuntimeRef }
 
