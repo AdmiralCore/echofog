@@ -52,7 +52,7 @@ func (it *item) size() int { return len(it.Plain) + len(it.Env) + itemOverhead }
 
 // bulk reports whether the item is catch-up of a space (an event, a comparison, a page of history): it is not the
 // letter of a person, and does not take the room such a letter needs.
-func (it *item) bulk() bool { return it.Space || it.Sync }
+func (it *item) bulk() bool { return it.News || it.Space || it.Sync }
 
 // paced marks the DELIVER of the item with its class: all are counted in the pace of a session, and those that wait
 // are served in the order call, letter of a person, service, catch-up.

@@ -247,6 +247,10 @@ type path struct {
 	// outstanding; it stays a standby path until it recovers or dies (wire.md §8.3).
 	failing      bool
 	failingSince time.Time
+	// waitingSince is when the timers first saw something sent on the path that nothing has answered yet
+	// (zero: nothing waits). Silence is counted from here: a path is quiet between two keepalive PINGs
+	// for longer than FailSilence, and that says nothing about it. Under s.mu.
+	waitingSince time.Time
 	// local: a path over the local network (wire.md §8.6). unproven: it carries PING and PONG only;
 	// proofSince is when it began to wait for its proof, proofs the PONGs in a row since proofFirst,
 	// proving a PING of the proof in flight.
@@ -1538,11 +1542,17 @@ func (s *Session) tick(now time.Time) {
 			overdue = relayCallDead(sent, last, now, pongDeadline)
 		}
 		outstanding := pinging || lastSend.After(last)
+		if !outstanding {
+			p.waitingSince = time.Time{}
+		} else if p.waitingSince.Before(last) {
+			p.waitingSince = now
+		}
+		unanswered := outstanding && now.Sub(p.waitingSince) >= tm.FailSilence && silent >= tm.FailSilence
 		probe := false
 		var report *PathFailure
 		var note *PathNote
 		switch {
-		case !quiet && (p == active || calling) && !p.failing && (overdue || (outstanding && silent >= tm.FailSilence)):
+		case !quiet && (p == active || calling) && !p.failing && (overdue || unanswered):
 			p.failing, p.failingSince = true, now
 			note = &PathNote{SID: s.sid, Kind: p.kind, Failing: true, Trigger: "silence", Silent: silent, Threshold: tm.FailSilence, RTT: p.rtt}
 			if overdue {

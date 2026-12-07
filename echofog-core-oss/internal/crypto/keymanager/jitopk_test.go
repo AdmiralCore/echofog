@@ -221,9 +221,10 @@ func TestAnEvictedPrekeyIsHeldForADay(t *testing.T) {
 	acc, st := testAccount(t)
 	acc.StoredJITOPKs()
 	start := time.Now().Add(-2 * time.Hour)
+	// a second apart: the date of a prekey is kept in whole seconds, and among equals none is the oldest
 	first := storeAgedJIT(t, acc, start)
 	for i := 1; i < MaxJITOPKs*8/10; i++ {
-		storeAgedJIT(t, acc, start.Add(time.Duration(i)*time.Millisecond))
+		storeAgedJIT(t, acc, start.Add(time.Duration(i)*time.Second))
 	}
 	acc.jitCount = MaxJITOPKs * 8 / 10
 	if _, err := acc.CreateJITBundle(); err != nil {

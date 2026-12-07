@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { stageSwitchItem, splitRoom, deviceIn, handQueue, withoutList, stageOn, myStanding, youKey, MAX_LISTENER_FACES } from '../src/lib/stage.js'
+import { stageSwitchItem, splitRoom, deviceIn, handQueue, withoutList, stageOn, suggestStage, myStanding, youKey, MAX_LISTENER_FACES } from '../src/lib/stage.js'
 import { fromGroupEvent, dispatchGroupEvent, createBus, SWITCHES, EVENT_TYPES, switchKey } from '../src/lib/callevents.js'
 import call from '../src/lib/i18n/ns/call.js'
 
@@ -100,4 +100,15 @@ test('the menu row of the room switch offers the opposite of what the room has',
   assert.equal(stageSwitchItem({ stage: true }, t).label, 'call.switch.stage.off')
   assert.equal(stageSwitchItem({ stage: false }, t).label, 'call.switch.stage.on', 'off in the room: the row turns it on')
   assert.equal(stageSwitchItem(null, t).id, 'sw:stage')
+})
+
+test('a stage is suggested to whoever can start it, above eight people', () => {
+  const nine = Array.from({ length: 9 }, (_, i) => 'p' + i)
+  const host = view({ mode: 'open', host: true })
+  assert.equal(suggestStage(host, nine), true)
+  assert.equal(suggestStage(host, nine.slice(1)), false)
+  assert.equal(suggestStage(view({ mode: 'open', host: false }), nine), false)
+  assert.equal(suggestStage(view({ host: true }), nine), false)
+  assert.equal(suggestStage(null, nine), false)
+  assert.ok(call.ru['call.stage.suggest'] && call.en['call.stage.suggest'])
 })

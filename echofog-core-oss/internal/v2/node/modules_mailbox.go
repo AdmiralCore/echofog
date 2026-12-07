@@ -40,6 +40,9 @@ func (r *Runtime) registerMailbox() {
 	var limits *mailbox.Limits
 	if r.cfg.Profile.Platform == PlatformServer {
 		l := mailbox.AnchorLimits()
+		if r.cfg.MailboxQueueBytes > 0 {
+			l.PrivateBytes = r.cfg.MailboxQueueBytes
+		}
 		if r.cfg.MailboxTotalItems > 0 {
 			l.TotalItems = r.cfg.MailboxTotalItems
 		}
@@ -52,6 +55,8 @@ func (r *Runtime) registerMailbox() {
 		if r.cfg.MailboxQuotaBytesPerDay > 0 {
 			l.QuotaBytesPerDay = r.cfg.MailboxQuotaBytesPerDay
 		}
+		r.log.Info("mailbox: limits", "per_recipient", l.PrivateBytes, "per_sender_a_day", l.QuotaBytesPerDay,
+			"max_total", l.TotalBytes, "kept_for", l.ItemTTL)
 		limits = &l
 	} else if volunteer != nil {
 		l := mailbox.VolunteerLimits(volunteer.Disk, volunteer.TrafficPerDay)

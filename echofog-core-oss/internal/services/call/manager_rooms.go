@@ -62,7 +62,8 @@ func (m *CallManager) JoinRoom(callID string, coordinator types.PeerID, roomKey 
 		seen:           make(map[floodKey]time.Time),
 		keyframeSent:   make(map[string]time.Time),
 		keyframeServed: make(map[string]time.Time),
-		keyframeOwed:   make(map[string]struct{}),
+		keyframeOwed:   make(map[string]keyframeAsk),
+		keyframeLog:    make(map[string][]time.Time),
 		keyframeUpOwed: make(map[string]struct{}),
 		feedback:       make(map[string]map[types.PeerID]viewerReport),
 		paths:          make(map[string]map[types.PeerID]*viewerPath),
@@ -212,6 +213,8 @@ func (m *CallManager) leaveRoomLocked(room *ActiveRoomState, notify bool) {
 	// the stage is the call's: its rule, its judge and its gate go with it (stage.md §6.3, M6)
 	m.signedOnly, m.stageJudge = false, nil
 	m.stageMuted.Store(false)
+	m.voiceConstant.Store(false) // the next call's answer says it anew
+	m.micMuted.Store(false)
 
 	m.logger.Info("Left call room", "call_id", calllog.Call(room.CallID), "was_coord", room.IsCoordinator,
 		"duration", time.Since(room.startedAt).Round(time.Second).String())

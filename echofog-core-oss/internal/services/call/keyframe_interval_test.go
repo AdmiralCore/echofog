@@ -76,6 +76,7 @@ func (r *kfRig) viewerAsks() {
 	r.b.cm.mu.Lock()
 	r.b.cm.handleKeyframeRequestLocked(r.b.cm.activeRoom, r.w.id, "s", r.clk.now())
 	r.b.cm.unlockAndFlush()
+	serveGathered(r.b.cm)
 }
 
 func (r *kfRig) setRate(kbpsOfPreset float64, state string) {

@@ -192,10 +192,12 @@ type Reaction struct {
 
 // Message is what the app shows for one message: the view with every operation resolved.
 type Message struct {
-	ID          string     `json:"id"`
-	Conv        string     `json:"conv"`
-	Author      string     `json:"author"`
-	Mine        bool       `json:"mine"`
+	ID     string `json:"id"`
+	Conv   string `json:"conv"`
+	Author string `json:"author"`
+	Mine   bool   `json:"mine"`
+	// Reason is why a letter of mine still waits, in the words of the chat service.
+	Reason      string     `json:"reason,omitempty"`
 	TS          int64      `json:"ts"` // ms
 	Lamport     uint64     `json:"lamport"`
 	Type        uint32     `json:"type"`

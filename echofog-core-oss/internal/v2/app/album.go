@@ -197,12 +197,17 @@ func (a *App) SendAlbum(ctx context.Context, peerHex string, paths []string, cap
 	}
 	peerHex = strings.ToLower(peerHex)
 	ref := ChatRef{Kind: KindDM, ID: peerHex}
-	if _, err := a.resolve(ctx, ref, true); err != nil {
-		return convlog.Message{}, err
-	}
 	a.sweep()
 	ps, err := a.prepareAll(paths, [][32]byte{peer})
 	if err != nil {
+		return convlog.Message{}, err
+	}
+	if err := a.takeReply(peer, peerHex); err != nil {
+		closeAll(ps)
+		return convlog.Message{}, err
+	}
+	if _, err := a.resolve(ctx, ref, true); err != nil {
+		closeAll(ps)
 		return convlog.Message{}, err
 	}
 	thumbs := directThumbs(paths)

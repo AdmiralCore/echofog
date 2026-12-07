@@ -343,6 +343,8 @@ message VADState {
   bytes speaker = 1;
   bool speaking = 2;
   float audio_db = 3;
+  // pad makes the indicator of a constant voice one size whatever it says; receivers ignore it.
+  bytes pad = 4;
 }
 
 // CoordinatorHeartbeat mirrors signaling.CoordinatorHeartbeatPayload.

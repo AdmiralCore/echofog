@@ -618,6 +618,12 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 		if !ok || len(sm.DistributionTree[m.selfID]) == 0 {
 			continue // nobody watches: no buffer to feed
 		}
+		if ask, owed := room.keyframeOwed[id]; owed && now.Sub(ask.first) < keyframeServeInterval {
+			continue // a request is on its way to be served: that picture is the buffer's too
+		}
+		if m.keyframesMadeLocked(room, id, now) >= keyframesPerMinute-1 {
+			continue // the minute has had its share
+		}
 		since := now.Sub(room.keyframeServed[id])
 		if since < clipKeyframeInterval || since < keyframeServeInterval {
 			continue
@@ -627,7 +633,7 @@ func (m *CallManager) clipKeyframesLocked(room *ActiveRoomState, now time.Time) 
 		}
 		m.logger.Info("Stream event", "event", "keyframe", "reason", keyframeForRewind, "stream", id)
 		m.countKeyAsk(keyframeForRewind)
-		room.keyframeServed[id] = now
+		m.noteKeyframeLocked(room, id, now)
 		role := captureRole(ann.MediaType)
 		br, enc := room.Bridge, m.encoders[role]
 		m.later(func() {

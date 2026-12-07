@@ -320,7 +320,19 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 	if s.rt == nil || s.ap == nil {
 		return
 	}
-	l, err := s.rt.StartLAN(v2rt.LANOptions{
+	l, err := s.rt.StartLAN(n.lanOptions(s))
+	if err != nil {
+		if n.Logger != nil {
+			n.Logger.Warn("nearby contacts are off", "err", err)
+		}
+		return
+	}
+	s.lan = l
+}
+
+// lanOptions are what the application gives the feature.
+func (n *NodeApi) lanOptions(s *v2Stack) v2rt.LANOptions {
+	return v2rt.LANOptions{
 		Settings: n.lanSettings,
 		Own:      n.lanOwn,
 		Marked:   func() bool { return len(n.lanMarked()) > 0 },
@@ -343,14 +355,7 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 			}
 			return out
 		},
-	})
-	if err != nil {
-		if n.Logger != nil {
-			n.Logger.Warn("nearby contacts are off", "err", err)
-		}
-		return
 	}
-	s.lan = l
 }
 
 // OnLANNearby calls cb when a contact's device appears on or leaves this network. It returns the cancel.

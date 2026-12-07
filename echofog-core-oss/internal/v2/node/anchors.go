@@ -541,6 +541,8 @@ type anchorBook struct {
 	mu     sync.Mutex
 	loaded bool
 	list   signedList
+	// staleAt is when an older list was last said in the journal.
+	staleAt time.Time
 }
 
 const (
@@ -548,6 +550,8 @@ const (
 	anchorCardEvery   = time.Minute
 	anchorCardTimeout = 30 * time.Second
 	anchorCardDials   = 4
+	// anchorStaleEvery is the least time between two journal lines about an older list.
+	anchorStaleEvery = time.Minute
 )
 
 func (r *Runtime) signedList() signedList {
@@ -588,6 +592,12 @@ func (r *Runtime) ApplyAnchorList(seq uint64, list []SignedAnchor) (bool, error)
 		return false, errors.New("node: the anchor list in force cannot be read")
 	}
 	if seq <= b.list.Seq {
+		// An older list is said once a minute, with the seq of both lists and nothing else of them; the
+		// same seq is an ordinary start with the list that was applied before.
+		if now := r.clock.Now(); seq < b.list.Seq && now.Sub(b.staleAt) >= anchorStaleEvery {
+			b.staleAt = now
+			r.log.Info("anchor: list older than the one in force", "seq", seq, "held", b.list.Seq)
+		}
 		return false, nil
 	}
 	next := signedList{Seq: seq, Anchors: slices.Clone(list)}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -144,7 +145,9 @@ const maxTracked = 8192
 type ChatStates struct {
 	// Why, when set, tells why a chat/2 message is stale or given up.
 	Why func(msg [16]byte) string
-	why map[string]string // event id -> why it is stale or given up
+	// Saved, when set, is how the chat service holds a chat/2 message: its state and the reason.
+	Saved func(msg [16]byte) (chat.State, string, bool)
+	why   map[string]string // event id -> why it is stale or given up
 	// awaiting: event id -> how many of its letters wait for the address of a recipient
 	awaiting map[string]int
 
@@ -329,9 +332,90 @@ func (s *ChatStates) markRead(event string, peer [32]byte) bool {
 // StateOf is the state of an event, if this node sent it.
 func (s *ChatStates) StateOf(eventID string) (string, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	st, ok := s.state[eventID]
+	var msgs [][16]byte
+	if st == StateOffline && s.Saved != nil {
+		msgs = slices.Clone(s.msgs[eventID])
+	}
+	s.mu.Unlock()
+	if len(msgs) == 0 {
+		return st, ok
+	}
+	// queued as far as the marks go, which keep less than the outbox does over a restart
+	s.restore(msgs)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok = s.state[eventID]
 	return st, ok
+}
+
+// ReasonOf is why an event of ours still waits or was given up; empty for one that is on its way.
+func (s *ChatStates) ReasonOf(event string) string {
+	s.mu.Lock()
+	st, kept, saved := s.state[event], s.why[event], s.Saved
+	msgs := slices.Clone(s.msgs[event])
+	s.mu.Unlock()
+	if st != StateOffline && st != StateStale && st != StateExpired {
+		return ""
+	}
+	if saved != nil {
+		// of the letters of the event, one that is held as the event is shown
+		want := map[string]chat.State{StateOffline: chat.StateWaiting, StateStale: chat.StateStale, StateExpired: chat.StateFailed}[st]
+		for _, msg := range msgs {
+			held, why, ok := saved(msg) // asks the chat service: outside our lock
+			if ok && held == want && why != "" {
+				return why
+			}
+		}
+	}
+	return kept
+}
+
+// reasonIn asks states that can tell a reason.
+func reasonIn(states any, event string) string {
+	if r, ok := states.(interface{ ReasonOf(string) string }); ok {
+		return r.ReasonOf(event)
+	}
+	return ""
+}
+
+// restoreRank orders what the letters of one event are held as: the first of it is the state of the
+// event. A delivered one marks it, as when it happens; else one that waits leaves it queued.
+var restoreRank = map[chat.State]int{
+	chat.StateDelivered: 1, chat.StateWaiting: 2, chat.StateMailbox: 3, chat.StateStale: 4, chat.StateFailed: 5,
+}
+
+// restore takes the one state the chat service holds for the letters of an event and tells it, once,
+// with its reason.
+func (s *ChatStates) restore(msgs [][16]byte) {
+	var (
+		msg  [16]byte
+		held chat.State
+		why  string
+		rank int
+	)
+	for _, m := range msgs {
+		st, w, ok := s.Saved(m) // asks the chat service: before our lock
+		if r := restoreRank[st]; ok && r != 0 && (rank == 0 || r < rank) {
+			msg, held, why, rank = m, st, w, r
+		}
+	}
+	if rank == 0 {
+		return
+	}
+	s.mu.Lock()
+	ev, v, changed := s.statusLocked(msg, held)
+	if !changed {
+		s.mu.Unlock()
+		return
+	}
+	if s.why == nil {
+		s.why = map[string]string{}
+	}
+	s.why[ev] = why
+	tell := s.tellLocked(s.to[msg], ev, v)
+	s.mu.Unlock()
+	tell()
 }
 
 // OnStatus takes a status change of a chat/2 message. A delivered message never goes back.
@@ -494,6 +578,7 @@ func (a *App) dress(msgs []convlog.Message) []convlog.Message {
 					s = StateDelivered // with the setting off, what others read is not shown either
 				}
 				msgs[i].State = s
+				msgs[i].Reason = reasonIn(a.cfg.States, msgs[i].ID)
 				continue
 			}
 		}

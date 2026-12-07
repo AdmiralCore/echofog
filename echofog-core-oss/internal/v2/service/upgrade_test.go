@@ -16,24 +16,25 @@ import (
 
 // The upgradability test (versioning.md §2–§3): a "v2.1" node adds
 //   - a new service (names/2, service 9, reserved in v2.0),
-//   - a new chat/2 frame type that peers may ignore (0x44 REACTION, sent with IGNORABLE),
-//   - a new feature (0x0013),
+//   - a new chat/2 frame type that peers may ignore (REACTION, sent with IGNORABLE),
+//   - a new feature,
 //   - a new protobuf field (DELIVER.priority = 4, DELIVERED.read = 3),
-//   - a new IGNORABLE session-level control frame (0x15) and a new datagram type (0x15; 0x14 is CALL_WHISPER),
+//   - a new IGNORABLE session-level control frame and a new datagram type,
 // and must interoperate with a v2.0 node in both roles, with no abuse score, while two v2.1
-// nodes use the new things.
+// nodes use the new things. The new numbers are the ones the registries keep for tests, so a real
+// assignment cannot take them.
 
 const (
-	featureV21  uint16 = 0x0013
-	typeReact   uint64 = 0x44
-	ctrlV21     uint64 = 0x15
-	dgramV21    uint64 = 0x15
-	statusOK           = 0
-	fieldReq           = 1
-	fieldEnv           = 2
-	fieldStatus        = 2
-	fieldPrio          = 4 // new in v2.1 (DELIVER)
-	fieldRead          = 3 // new in v2.1 (DELIVERED)
+	featureV21  = FeatureExperimentalMin + 0x21
+	typeReact   = frame.TypeCompatTestService
+	ctrlV21     = frame.TypeCompatTest
+	dgramV21    = frame.DgramCompatTest
+	statusOK    = 0
+	fieldReq    = 1
+	fieldEnv    = 2
+	fieldStatus = 2
+	fieldPrio   = 4 // new in v2.1 (DELIVER)
+	fieldRead   = 3 // new in v2.1 (DELIVERED)
 )
 
 var chatV21 = Spec{ID: Chat, Name: "chat", Versions: map[uint64]Version{2: {Types: append(

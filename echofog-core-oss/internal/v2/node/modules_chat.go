@@ -195,6 +195,10 @@ func (r *Runtime) registerChat() {
 		Store:  r.cfg.Store.Store(ChatNamespace),
 		Now:    r.clock.Now,
 		Events: r.cfg.ChatEvents,
+		Renews: r.cfg.ChatIsContact,
+
+		IsContact: r.cfg.ChatIsContact,
+		IsBlocked: r.cfg.ChatIsBlocked,
 	}
 	if r.cfg.ChatMail != nil {
 		cfg.Mail = r.cfg.ChatMail
@@ -215,7 +219,9 @@ func (r *Runtime) registerChat() {
 			if via == nil {
 				via = r.cfg.MailboxRelays
 			}
-			cfg.Mail = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now}
+			r.mailOut = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now,
+				Prefer: r.preferForwarders, SingleHop: r.singleHop}
+			cfg.Mail = r.mailOut
 		}
 	}
 	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)
@@ -238,7 +244,7 @@ func (r *Runtime) registerChat() {
 	}
 	srv := chat.New(chat.Config{Bundles: cr, Receiver: svc, Now: r.clock.Now})
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
-		srv.Handle(ctx, chat.Peer{SID: p.SID, Path: p.Path, Remote: p.Remote, PassKey: r.passKeyOf(p.SID)}, st)
+		srv.Handle(ctx, chat.Peer{SID: p.SID, Node: p.Node, Device: p.Device, Path: p.Path, Remote: p.Remote, PassKey: r.passKeyOf(p.SID)}, st)
 	})
 	r.mu.Lock()
 	r.chat, r.chatKeys = svc, cr
@@ -272,6 +278,14 @@ func (r *Runtime) registerChat() {
 		r.mu.Lock()
 		r.mailRecv = recv
 		r.mu.Unlock()
+	}
+
+	if r.mailOut != nil {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			r.keepForwarders()
+		}()
 	}
 
 	if recv != nil {

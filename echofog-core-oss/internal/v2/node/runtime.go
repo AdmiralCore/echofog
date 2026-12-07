@@ -108,11 +108,18 @@ type Config struct {
 	NoVolunteerAnchors bool
 	MailboxVia         func() [][32]byte
 	ChatContacts       func() [][32]byte
+	// ChatIsContact says whether an account is a contact that is not blocked (chat.ServiceConfig.IsContact and
+	// Renews).
+	ChatIsContact func(node [32]byte) bool
+	// ChatIsBlocked is chat.ServiceConfig.IsBlocked.
+	ChatIsBlocked func(node [32]byte) bool
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 	// MailboxTotalItems and MailboxTotalBytes are what an anchor (a server that holds mail) takes in
 	// all; zero keeps mailbox.AnchorLimits.
 	MailboxTotalItems int
+	// MailboxQueueBytes is what an anchor keeps waiting in the queue of one recipient; zero keeps the default.
+	MailboxQueueBytes int64
 	MailboxTotalBytes int64
 	// MailboxQuotaItemsPerDay is what an anchor takes from one node in a day; zero keeps
 	// mailbox.AnchorLimits.
@@ -433,6 +440,11 @@ type Runtime struct {
 	knownUp           atomic.Pointer[chat.KnownDir] // the directory of chatDirectory, once built
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
+	mailOut           *chat.MailboxMail         // how letters go to the queues of others; nil without mail
+	singleHops        atomic.Uint64             // letters stored by the mailbox relay with no forwarder
+	secondForwarderAt atomic.Int64              // when another forwarder was last looked for, unix nanoseconds
+	forwarderKick     chan struct{}             // a letter took a single hop: look for a forwarder now
+	forwarderConns    map[[32]byte]mailbox.Conn // the streams that hold the sessions to forwarders; under mu
 	mailRecv          *mailbox.Receiver
 	mailWake          chan struct{} // ends the pause of the mailbox fetch loop (WakeMailbox)
 	mailboxClientOpts func([32]byte) DialOpt
@@ -558,22 +570,23 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	r := &Runtime{
-		mailWake:     make(chan struct{}, 1),
-		anchorKick:   make(chan struct{}, 1),
-		egress:       egress,
-		cfg:          cfg,
-		log:          log,
-		events:       events,
-		http:         httpClient,
-		carrierClock: carrierClock,
-		services:     service.NewRegistry(),
-		handlers:     map[[2]uint64]Handler{},
-		binder:       mux.NewBinder(),
-		pathPairs:    map[pathKey]boundPair{},
-		deadPaths:    map[pathKey]struct{}{},
-		live:         map[*mux.Session]struct{}{},
-		repairing:    map[[16]byte]bool{},
-		background:   cfg.Profile.Background,
+		mailWake:      make(chan struct{}, 1),
+		anchorKick:    make(chan struct{}, 1),
+		forwarderKick: make(chan struct{}, 1),
+		egress:        egress,
+		cfg:           cfg,
+		log:           log,
+		events:        events,
+		http:          httpClient,
+		carrierClock:  carrierClock,
+		services:      service.NewRegistry(),
+		handlers:      map[[2]uint64]Handler{},
+		binder:        mux.NewBinder(),
+		pathPairs:     map[pathKey]boundPair{},
+		deadPaths:     map[pathKey]struct{}{},
+		live:          map[*mux.Session]struct{}{},
+		repairing:     map[[16]byte]bool{},
+		background:    cfg.Profile.Background,
 	}
 	r.policy = session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock, Online: r.hasNetwork})
 	r.freeze = routepolicy.NewFreezeTracker(carrierClock.Now)
