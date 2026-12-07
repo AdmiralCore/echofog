@@ -890,8 +890,9 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 		return err
 	}
 	// newest says that this is not older than what the device has said before: only that goes to disk
-	newest := addresses && d.noteDevice(account, pk.DeviceID, got)
 	old, ok := d.Introduced(account)
+	// a link names a queue its maker chose: it moves no device of an account that has spoken itself
+	newest := addresses && !(ok && got.Recovery == nil && old.Recovery != nil) && d.noteDevice(account, pk.DeviceID, got)
 	if ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) {
 		// an older introduction may be that of another device of the account, whose keys are not held yet
 		if kept := d.cfg.Book.DeviceList(account); kept != nil && pk.VouchedBy(kept) {
