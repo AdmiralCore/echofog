@@ -502,7 +502,7 @@ func OwnCardSeqForTest(r *Runtime, device [32]byte) uint64 {
 // two looks; the returned func gives the rest back.
 func SetOwnDirectoryForTest(r *Runtime, d ownDirectory) func() {
 	r.own.mu.Lock()
-	r.own.dir = d
+	r.own.dir, r.own.asListed = d, true
 	r.own.published = nil
 	r.own.mu.Unlock()
 	pause := ownLookupPause

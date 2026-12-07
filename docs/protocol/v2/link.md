@@ -62,9 +62,14 @@ A card is kept only when the signature holds, the key is in the signed list `dev
   the queue named there; the main device keeps it and sends its own again if it has changed since the package.
 - A device whose queue, anchors or prekeys change, and every device once in 7 days, makes a card with a higher `seq` and
   writes it to every device it has a card of.
-- The wire of a card is `metadata = "fogd1|" ‖ base64(card)` of a chat/2 letter ([sync.md](sync.md)). A device sends its
-  own card only: one that arrives from another device key is dropped.
-- **The record in the DHT**, for when no queue leads there any more: each device with other devices on its list stores
+- **The main device passes the cards on**: it writes to every device the cards of all the others, when one is new, when
+  the card of the receiver is, and once in 7 days, with the list before the first one. So two linked devices reach each
+  other, and go on doing so while the main one is away: each sends its own new card to every device it has a card of.
+- The wire of a card is `metadata = "fogd1|" ‖ base64(card)` of a chat/2 letter ([sync.md](sync.md)). A card is taken
+  from the device that signed it or from the main device of the present list; from any other it is dropped.
+- **The record in the DHT**, for when no queue leads there any more, is left only by a node with a listener (a public
+  node, a server): a hidden node stores nothing in the DHT ([dht.md](dht.md) §7), and this way is not there for it. Such
+  a node, with other devices on its list, stores
   its card as `echofog/own-devices/1` (lifetime ≤ 30 days), **one record for each other device, sealed for that device
   alone**. The two device keys give a shared secret (X25519 over the Montgomery form of the Ed25519 keys); from it
   `HKDF-SHA256(info = "echofog/own-devices/1" ‖ 0x00 ‖ account ID ‖ key of the writer ‖ key of the reader)`, 64 bytes:
@@ -77,8 +82,6 @@ A card is kept only when the signature holds, the key is in the signed list `dev
 - **The queue changes with every removal and takeover** (a removed device knew the ones there were). The queue left behind
   is read for 30 days, for copies of letters; a device list that lies in it is not taken. The device sends its new card to
   the devices that remain, and the main device sends the list again to a device whose card names a new queue.
-- A linked device has the card of the main one and the main one has the cards of all. Two linked devices do not yet get
-  each other's cards.
 
 ## Removing a device (a lost phone)
 
