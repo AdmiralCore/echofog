@@ -68,12 +68,22 @@ func switched(p *v2Peer) *netSwitch {
 // The internet is gone and two contacts are on one network: once the direct session of the LAN is up,
 // the letter, the group message and the file that waited arrive within seconds.
 func TestWithoutInternetTheDirectSessionCarriesLettersGroupsAndFiles(t *testing.T) {
-	a, b := newV2Peer(t, "a"), newV2Peer(t, "b")
-	a.other, b.other = b, a
-	sa, sb := switched(a), switched(b)
-	a.start()
-	b.start()
+	// c is a member of the group that is not on the network of the two
+	a, b, c := newV2Peer(t, "a"), newV2Peer(t, "b"), newV2Peer(t, "c")
+	net, all := newV2Net(), []*v2Peer{a, b, c}
+	for _, p := range all {
+		p.net, p.all, p.other = net, all, a
+	}
+	a.other = b
+	sa, sb, sc := switched(a), switched(b), switched(c)
+	for _, p := range all {
+		p.start()
+		p.api.v2l.Lock()
+		net.register(p.api.v2s.rt.Status().Device, p.queue())
+		p.api.v2l.Unlock()
+	}
 	aSeesB, bSeesA := befriend(t, a, b)
+	befriend(t, a, c)
 
 	g, err := a.api.CreateGroup("Дом", "", "private")
 	require.NoError(t, err)
@@ -81,6 +91,18 @@ func TestWithoutInternetTheDirectSessionCarriesLettersGroupsAndFiles(t *testing.
 	require.NoError(t, err)
 	_, err = b.api.JoinGroup(inv.Link)
 	require.NoError(t, err)
+	inv, err = a.api.GroupInviteCreate(g.ID, GroupInviteSpec{Hours: 1})
+	require.NoError(t, err)
+	_, err = c.api.JoinGroup(inv.Link)
+	require.NoError(t, err)
+	third := func() map[string]int {
+		ms, _ := c.api.GetGroupMessages(g.ID, 50)
+		n := map[string]int{}
+		for _, m := range ms {
+			n[m.Text]++
+		}
+		return n
+	}
 
 	var mu sync.Mutex
 	incoming := map[string]dto.FileTransferDTO{}
@@ -110,12 +132,15 @@ func TestWithoutInternetTheDirectSessionCarriesLettersGroupsAndFiles(t *testing.
 	require.NoError(t, err)
 	_, err = a.api.SendGroupMessage(g.ID, "online in the group")
 	require.NoError(t, err)
-	eventually(t, "online: both arrive", func() bool { return dm()["online"] == 1 && group()["online in the group"] == 1 })
+	eventually(t, "online: all arrive", func() bool {
+		return dm()["online"] == 1 && group()["online in the group"] == 1 && third()["online in the group"] == 1
+	})
 
 	// the internet goes: every session ends, nothing is dialed, the directory is silent
 	sa.off.Store(true)
 	sb.off.Store(true)
-	for _, p := range []*v2Peer{a, b} {
+	sc.off.Store(true)
+	for _, p := range all {
 		p.pmu.Lock()
 		for _, pair := range p.pairs {
 			pair.Drop()
@@ -123,10 +148,10 @@ func TestWithoutInternetTheDirectSessionCarriesLettersGroupsAndFiles(t *testing.
 		p.pmu.Unlock()
 	}
 	eventually(t, "no session is left", func() bool {
-		for _, p := range []*v2Peer{a, b} {
+		for _, p := range all {
 			_ = p.rt.NetworkChanged(context.Background(), v2node.DialOpt{}) // drops the sessions without a path
 		}
-		return a.rt.LiveCount() == 0 && b.rt.LiveCount() == 0
+		return a.rt.LiveCount() == 0 && b.rt.LiveCount() == 0 && c.rt.LiveCount() == 0
 	})
 
 	_, err = a.api.ChatSend(ChatRef{Kind: "dm", ID: aSeesB}, SendRequest{Text: "offline"})
@@ -177,10 +202,23 @@ func TestWithoutInternetTheDirectSessionCarriesLettersGroupsAndFiles(t *testing.
 	require.NoError(t, err)
 	require.Equal(t, body, got)
 
-	// the internet returns: nothing arrives a second time
+	require.Zero(t, third()["offline in the group"], "the member outside has no way yet")
+
+	// the internet returns: the member outside gets it once, nothing arrives a second time
 	sa.off.Store(false)
 	sb.off.Store(false)
+	sc.off.Store(false)
+	c.api.v2l.Lock()
+	cdev := c.api.v2s.rt.Status().Device
+	c.api.v2l.Unlock()
+	back := v2MemDialer{rt: a.rt, peer: func() *v2Queue { return c.queue() }, onPair: a.trackPair}
+	bctx, bcancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer bcancel()
+	_, _, err = back.Session(bctx, cdev, v2node.DialOpt{})
+	require.NoError(t, err)
+	eventually(t, "the member outside gets it", func() bool { return third()["offline in the group"] > 0 })
 	time.Sleep(3 * time.Second)
+	require.Equal(t, 1, third()["offline in the group"])
 	require.Equal(t, 1, dm()["offline"])
 	require.Equal(t, 1, group()["offline in the group"])
 }

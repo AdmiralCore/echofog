@@ -49,6 +49,9 @@ type LAN struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 	once   sync.Once
+	// near is where the devices on this network answered from (lan_takeover.go).
+	nearMu sync.Mutex
+	near   map[DeviceID]*lanNear
 }
 
 // lanKeys exposes the device's Noise static key to the feature without handing out its bytes.
@@ -146,12 +149,14 @@ func (r *Runtime) StartLAN(opt LANOptions) (*LAN, error) {
 			if pe, ok := lan.ToPublic(ev); ok && opt.Sink != nil {
 				opt.Sink(pe)
 			}
+			l.note(ev)
 			if ev.Kind == lan.EventDial {
 				go r.lanDial(ctx, ev, l.dialAllowed(opt.Settings))
 			}
 		},
 	})
 	go l.loop(ctx)
+	go l.takeOver(ctx, l.dialAllowed(opt.Settings))
 	return l, nil
 }
 
@@ -235,7 +240,7 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool
 	if !allowed() {
 		return
 	}
-	if r.liveMainSession(peer) != nil {
+	if r.hasPath(peer) {
 		return // already connected, over any path
 	}
 	card := r.cards.Peer(peer)
@@ -265,13 +270,14 @@ func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.C
 		}
 		a := &pb.Addr{Suite: base.GetSuite(), Host: host, Port: uint32(p.Port), Mask: base.GetMask(), Params: base.GetParams(), Flags: base.GetFlags()}
 		dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, _, err := r.Session(dctx, peer, DialOpt{
+		// a session that lost every path is replaced, not taken for the way to the peer
+		_, _, err := r.establishedReplacing(dctx, peer, DialOpt{
 			Card:     card,
 			Attempts: []carrier.Attempt{{Kind: carrier.AttemptCarrier, Suite: objects.SuiteNoise3, Addr: a}},
 			// The address answered with a valid ack on the node's own link: it is not "foreign", and a node
 			// without internet has no country at all, so the country policy must not cut it (auto-lan.md §5.2).
 			Explicit: true,
-		})
+		}, r.liveMainSession(peer))
 		cancel()
 		if err == nil {
 			return

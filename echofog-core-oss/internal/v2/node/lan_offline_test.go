@@ -114,6 +114,9 @@ func TestTheLANTakesOverWhenTheInternetSessionDies(t *testing.T) {
 		return la.Stats().AcksAccepted > 0 && lb.Stats().AcksAccepted > 0
 	})
 
+	// the dials the first beacons asked for are over: the device with the higher ID waits 5 s with its own
+	time.Sleep(6 * time.Second)
+
 	internet.Drop()
 	send("offline")
 	waitFor(t, 8*time.Second, "the letter over the LAN", has("offline"))
