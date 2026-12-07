@@ -470,7 +470,7 @@ type Runtime struct {
 	reachRemoteHook netip.AddrPort
 	reachDialHook   func(netip.AddrPort) DialOpt
 	onDirectDial    func(*objects.Card) // test seam: every attempt to dial a card itself, whatever comes of it
-	onCircuit       func(wantAddr bool)   // test seam: every circuit about to be asked of a relay
+	onCircuit       func(wantAddr bool) // test seam: every circuit about to be asked of a relay
 	reachSignHook   func([]byte) ([]byte, error)
 	anchorBook      anchorBook
 	anchorKick      chan struct{} // a new anchor list: its cards are asked for at once
