@@ -117,6 +117,8 @@ type ServiceConfig struct {
 	// OwnPeers reaches the other devices of this account by the cards they gave, never by the directory
 	// (owndev.go); nil: they are looked up like anybody.
 	OwnPeers OwnPeers
+	// OwnCarry adds to a wire for the own devices what they need to take it; may be nil.
+	OwnCarry func(*chatpb.PersonalMessageProto) *chatpb.PersonalMessageProto
 	// Introducing, when set, is told of a letter whose introduction held, before it is handed over.
 	Introducing func(from [32]byte, envelope []byte)
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used

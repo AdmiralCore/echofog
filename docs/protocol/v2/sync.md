@@ -22,10 +22,14 @@ of the signed list `devices/2` ([objects.md](objects.md) §6), at most 3 of them
 
 ## Copy of an outgoing message
 
-`metadata = "fogself1:" ‖ hex(node ID of the contact)`, `conv_event` = the event of the direct chat exactly as it was sent to
+`metadata = "fogself1:" ‖ hex(node ID of the contact) [‖ "|" ‖ base64(the contact's devices/2)]`, `conv_event` = the event of the direct chat exactly as it was sent to
 the contact (message, edit, delete, reaction). The receiving device takes it into its log of the chat of the account with that
 contact; the log checks the signature and the chat id, so a copy can bring nothing the chat could not. Groups are not copied.
 Term: 24 hours.
+
+The list is there when the sender knows it: it names the contact's key, and a linked device may have no other way to it
+(a contact that is in no directory). The receiving node keeps it by its signature, only if it is the list of the node named,
+and takes it off the wire before the application sees the copy.
 
 ## State
 

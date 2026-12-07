@@ -380,11 +380,53 @@ func (r *Runtime) takeDeviceList(raw []byte) error {
 	return nil
 }
 
+// copyPrefix starts the wire of a copy of a direct chat (sync.md); the node ID of the contact follows, and after "|"
+// the contact's signed device list: a linked device may have no other way to the contact's key.
+const copyPrefix = "fogself1:"
+
+func (r *Runtime) carryContactList(m *chatpb.PersonalMessageProto) *chatpb.PersonalMessageProto {
+	id, ok := strings.CutPrefix(m.GetMetadata(), copyPrefix)
+	b, err := hex.DecodeString(id)
+	if !ok || err != nil || len(b) != 32 || r.cardBook == nil {
+		return m
+	}
+	dl := r.cardBook.DeviceList([32]byte(b))
+	if dl == nil {
+		return m
+	}
+	out := proto.Clone(m).(*chatpb.PersonalMessageProto)
+	out.Metadata += "|" + base64.StdEncoding.EncodeToString(dl.Env.Raw)
+	return out
+}
+
+// takeContactList keeps the list a copy brought and takes it off the wire.
+func (r *Runtime) takeContactList(m *chatpb.PersonalMessageProto) *chatpb.PersonalMessageProto {
+	meta, list, found := strings.Cut(m.GetMetadata(), "|")
+	if !found || !strings.HasPrefix(meta, copyPrefix) {
+		return m
+	}
+	out := proto.Clone(m).(*chatpb.PersonalMessageProto)
+	out.Metadata = meta
+	raw, err := base64.StdEncoding.DecodeString(list)
+	if err != nil || r.cardBook == nil {
+		return out
+	}
+	dl, err := objects.VerifyDeviceList(raw, r.clock.Now())
+	if err == nil && meta == copyPrefix+hex.EncodeToString(dl.NodeID[:]) && dl.NodeID != [32]byte(r.identity.NodeID) {
+		_ = r.cardBook.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
+	}
+	return out
+}
+
 // ownWires takes the cards and lists of the other devices out of what chat/2 delivers; the rest goes to next.
 func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) error {
 	return func(in chat.Incoming) error {
 		meta := in.Message.GetMetadata()
-		if in.From != [32]byte(r.identity.NodeID) || !strings.HasPrefix(meta, "fogd1") {
+		own := in.From == [32]byte(r.identity.NodeID)
+		if own {
+			in.Message = r.takeContactList(in.Message)
+		}
+		if !own || !strings.HasPrefix(meta, "fogd1") {
 			if next == nil {
 				return nil
 			}

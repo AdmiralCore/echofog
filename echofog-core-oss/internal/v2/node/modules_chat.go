@@ -193,6 +193,7 @@ func (r *Runtime) registerChat() {
 		Now:      r.clock.Now,
 		Events:   r.cfg.ChatEvents,
 		OwnPeers: ownPeers{r},
+		OwnCarry: r.carryContactList,
 		OwnDevices: func() (out [][32]byte) {
 			for _, d := range r.AccountDevices() {
 				if k, err := keys.Parse(d.Key); err == nil && !d.This {

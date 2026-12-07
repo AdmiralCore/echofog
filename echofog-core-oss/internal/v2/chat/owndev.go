@@ -128,6 +128,9 @@ func (s *Service) SendOwn(m *chatpb.PersonalMessageProto, life time.Duration) in
 	if m == nil || m.GetMetadata() == "" || life <= 0 {
 		return 0
 	}
+	if s.cfg.OwnCarry != nil {
+		m = s.cfg.OwnCarry(m)
+	}
 	n := 0
 	for _, dev := range s.otherDevices() {
 		if _, err := s.putTo(s.cfg.Self.Node, dev, life, m, false, false, false); err == nil {
