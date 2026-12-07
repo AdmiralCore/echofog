@@ -47,7 +47,6 @@ func (d *outageDialer) setDown(down bool) *memcarrier.Pair {
 // An anchor of the node that was gone for ten minutes is reached again within a minute of its
 // return: the pause of its carrier pair stays short, and the journal says what the tries met.
 func TestAnAnchorThatComesBackIsReachedWithinAMinute(t *testing.T) {
-	t.Parallel()
 	raw := &fakeRaw{now: time.Now()}
 	clock := func(c *node.Config) { c.CarrierClock = fakeCarrierClock{raw: raw} }
 	advance := func(d time.Duration) {
