@@ -828,13 +828,11 @@ func TestReportSaysWhenTheAnchorsShareANetwork(t *testing.T) {
 	_ = r.a.Start(context.Background())
 	rep := r.a.Report()
 	if !strings.Contains(rep, "mail anchors: not diverse") || ipv4.MatchString(rep) {
-		t.Fatalf("report:
-%s", rep)
+		t.Fatalf("report:\n%s", rep)
 	}
 	r.rt.status.AnchorsNotDiverse = false
 	if rep := r.a.Report(); strings.Contains(rep, "mail anchors") {
-		t.Fatalf("report:
-%s", rep)
+		t.Fatalf("report:\n%s", rep)
 	}
 }
 
