@@ -80,7 +80,8 @@ type ownChannel struct {
 	dir       ownDirectory           // tests; nil: the DHT
 	asListed  bool                   // tests: leave records as a node with a listener does
 
-	contactWires atomic.Int64 // wires about contacts sent to own devices
+	contacts     sync.Mutex // orders what is shared of contacts against what is taken (owncontacts.go)
+	contactWires atomic.Int64
 }
 
 // keptCard is the card of another device with the list that named it when it came: a removed device is still written
@@ -473,6 +474,7 @@ func (r *Runtime) OwnDevicesTick() {
 	if r.DeviceRole().Primary {
 		r.passCardsOn(svc, kv, others)
 	}
+	r.shareContacts(svc, kv, others)
 }
 
 // sendOwnCard gives the card of this device to each device it has a card of and that has not seen this one.
@@ -831,6 +833,8 @@ func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) e
 			if err == nil {
 				err = r.takeOwnCard(c, raw)
 			}
+		} else if b, ok := strings.CutPrefix(meta, devlink.ContactPrefix); ok {
+			err = r.takeContact([]byte(b))
 		} else if b, ok := strings.CutPrefix(meta, devlink.ListPrefix); ok {
 			var raw []byte
 			if r.fromEarlierQueue(in.Envelope) {

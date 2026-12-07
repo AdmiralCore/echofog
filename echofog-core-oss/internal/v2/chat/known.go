@@ -945,6 +945,28 @@ func (d *KnownDir) Introduced(account [32]byte) (Introduction, bool) {
 	return i.got, true
 }
 
+// IntroducedAccounts names the accounts an introduction is kept of.
+func (d *KnownDir) IntroducedAccounts() [][32]byte {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([][32]byte, 0, len(d.intros))
+	for id := range d.intros {
+		out = append(out, id)
+	}
+	return out
+}
+
+// IntroductionBytes is the introduction of an account as it is kept, or nil: what another device of this account
+// needs to write to it (sync.md, "contacts").
+func (d *KnownDir) IntroductionBytes(account [32]byte) []byte {
+	v, err := d.cfg.KV.Get(introKey(account))
+	var r introRec
+	if err != nil || len(v) < 2 || v[0] != knownVersion || json.Unmarshal(v[1:], &r) != nil {
+		return nil
+	}
+	return r.Intro
+}
+
 // trimIntroductions drops the introductions of accounts that are not contacts: those older than
 // unverifiedLife, and the oldest above maxUnverified. What the directory kept of them goes too. keep
 // is never dropped.

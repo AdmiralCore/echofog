@@ -20,6 +20,8 @@ const (
 	CardPrefix = "fogd1|"
 	// ListPrefix starts the wire that carries a signed device list of the account; base64 of the list follows.
 	ListPrefix = "fogd1list|"
+	// ContactPrefix starts the wire that carries what a device knows of a contact; the record follows as JSON (sync.md).
+	ContactPrefix = "fogd1contact|"
 	// MaxDeviceCard bounds a card.
 	MaxDeviceCard = 4096
 

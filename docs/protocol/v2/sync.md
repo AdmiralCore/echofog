@@ -20,6 +20,31 @@ of the signed list `devices/2` ([objects.md](objects.md) §6), at most 3 of them
 `metadata = "fogd1|" ‖ base64(device card)` and `metadata = "fogd1list|" ‖ base64(devices/2)`; term 30 days. See
 [link.md](link.md). They are taken by the node and never reach the application.
 
+## Contacts
+
+What a device knows of a contact goes to the other devices of the account: a hidden contact is in no directory, so a linked
+device has no other way to write to it. `metadata = "fogd1contact|" ‖ JSON`, at most 28 KiB, term 30 days; byte strings are
+base64.
+
+| field | content |
+|---|---|
+| `a` | node ID of the contact (32 bytes) |
+| `l` | the contact's `devices/2` |
+| `i` | the contact's introduction as it is kept (`Intro`, [services.md](services.md) §4.2.1): prekeys, mail anchors, queues, meeting secret |
+| `c` | cards of the contact's devices, at most 8 |
+| `p` | passes the contact gave, at most 8: `d` device ID, `s` secret (16 bytes), `t` end (unix seconds), `h` others hold it too |
+
+A record that does not fit goes without `l` (when `i` is there), then with fewer cards.
+
+- **Sent** for the contacts the user keeps, never for strangers or blocked accounts: all of them to a device that has just
+  been linked (once its card is there), then a record that changed (the term of a pass counts by the day).
+- **Taken** from a listed device only. Lists, cards and the introduction are checked against `a` as if they had come from
+  the contact. A pass replaces the one kept for the device only when it lasts longer, or replaces a shared one with one that
+  is not; its term is bound as that of `PASS_GRANT`. What came this way is not sent on.
+- **A pass is a bearer secret:** it travels in this channel only (sealed for one device) and is never logged.
+- **Removal:** a removed device is sent nothing more and keeps what it had. The contact refuses it by its identity
+  (`device-revoked`), not by the pass.
+
 ## Copy of an outgoing message
 
 `metadata = "fogself1:" ‖ hex(node ID of the contact) [‖ "|" ‖ base64(the contact's devices/2)]`, `conv_event` = the event of the direct chat exactly as it was sent to

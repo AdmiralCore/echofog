@@ -138,9 +138,8 @@ func (s *reachStore) get(device [32]byte, now time.Time) (reachEntry, bool) {
 	return e, true
 }
 
-// forgetNode drops every entry of an account.
-func (s *reachStore) forgetNode(node [32]byte) error {
-	var keys [][]byte
+// each calls f for every entry kept.
+func (s *reachStore) each(f func(key []byte, e reachEntry)) error {
 	var start []byte
 	for {
 		page, err := s.kv.ScanFrom([]byte("d/"), start, store.MaxScanLimit)
@@ -148,14 +147,26 @@ func (s *reachStore) forgetNode(node [32]byte) error {
 			return err
 		}
 		for _, p := range page {
-			if e, ok := decodeReach(p.Value); ok && e.node == node {
-				keys = append(keys, p.Key)
+			if e, ok := decodeReach(p.Value); ok {
+				f(p.Key, e)
 			}
 		}
 		if len(page) < store.MaxScanLimit {
-			break
+			return nil
 		}
 		start = page[len(page)-1].Key
+	}
+}
+
+// forgetNode drops every entry of an account.
+func (s *reachStore) forgetNode(node [32]byte) error {
+	var keys [][]byte
+	if err := s.each(func(k []byte, e reachEntry) {
+		if e.node == node {
+			keys = append(keys, k)
+		}
+	}); err != nil {
+		return err
 	}
 	var errs []error
 	for _, k := range keys {
