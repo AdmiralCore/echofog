@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +27,10 @@ type ways struct {
 	urgent        int    // the sends that were marked urgent
 	marks         []byte // of each send, in order: 'p' a page, 'l' any other
 	noPages       bool   // catch-up gets no turn: nothing of it is written
+	// holdNext keeps back the next envelope that is sent, and holding every one kept back so far; lie delivers and
+	// answers that it was refused.
+	holdNext, holding, lie bool
+	held                   [][]byte
 }
 
 // markLocked notes how a send was marked. l.mu is held.
@@ -55,6 +60,10 @@ func (l *ways) wait(ctx context.Context, ch chan struct{}) error {
 func (l *ways) DeliverOpen(ctx context.Context, device [32]byte, env []byte) (uint32, error) {
 	l.mu.Lock()
 	open, hang, broken := l.open[device], l.hang[device], l.broken
+	if l.keptLocked(env) {
+		l.mu.Unlock()
+		return 0, ErrNotConnected
+	}
 	if l.noPages && classOf(ctx) == classBulk {
 		l.mu.Unlock()
 		return 0, ErrNotConnected
@@ -79,12 +88,16 @@ func (l *ways) DeliverOpen(ctx context.Context, device [32]byte, env []byte) (ui
 	if answer != nil {
 		return *answer, nil
 	}
-	return l.linkFake.Deliver(ctx, device, env)
+	return l.carry(ctx, device, env)
 }
 
 func (l *ways) Deliver(ctx context.Context, device [32]byte, env []byte) (uint32, error) {
 	l.mu.Lock()
 	gate := l.gate[device]
+	if l.keptLocked(env) {
+		l.mu.Unlock()
+		return 0, ErrNotConnected
+	}
 	if l.noPages && classOf(ctx) == classBulk {
 		l.mu.Unlock()
 		return 0, ErrPaceFull
@@ -95,7 +108,27 @@ func (l *ways) Deliver(ctx context.Context, device [32]byte, env []byte) (uint32
 	if err := l.wait(ctx, gate); err != nil {
 		return 0, err
 	}
-	return l.linkFake.Deliver(ctx, device, env)
+	return l.carry(ctx, device, env)
+}
+
+// keptLocked says whether env is kept back. l.mu is held.
+func (l *ways) keptLocked(env []byte) bool {
+	kept := slices.ContainsFunc(l.held, func(h []byte) bool { return bytes.Equal(h, env) })
+	if l.holdNext && !kept {
+		l.holdNext, kept = false, true
+		l.held = append(l.held, bytes.Clone(env))
+	}
+	return l.holding && kept
+}
+
+func (l *ways) carry(ctx context.Context, device [32]byte, env []byte) (uint32, error) {
+	st, err := l.linkFake.Deliver(ctx, device, env)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.lie && err == nil {
+		return chatpb.StatusRefused, nil
+	}
+	return st, err
 }
 
 func (l *ways) urgentSends() int {

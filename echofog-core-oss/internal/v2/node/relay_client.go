@@ -140,6 +140,13 @@ func (c *relayClient) holds(id [32]byte) bool {
 	return false
 }
 
+// registeredAt says whether the relay of this session took a registration of this node.
+func (c *relayClient) registeredAt(sess *mux.Session) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.held[sess]) > 0
+}
+
 // registeredChanged is closed at the next change of what the relays hold.
 func (c *relayClient) registeredChanged() <-chan struct{} {
 	c.mu.Lock()

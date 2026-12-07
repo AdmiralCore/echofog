@@ -174,9 +174,8 @@
   const ownProfile = publisher(App, () => $profile);
   async function refresh() {
     try { net = await App.GetNetworkStatus(); netStatus.set(net); } catch (_) { /* keep last */ }
-    if (!online) {
-      try { entries = await App.GetBootstrapNodes(); } catch (_) { /* node not started */ }
-    }
+    // asked when connected too: the connection may stand on a remembered node
+    try { entries = await App.GetBootstrapNodes(); } catch (_) { /* node not started */ }
     ownProfile.tick(netState(net) === 'connected' && net?.peerCount > 0);
   }
 
@@ -409,6 +408,12 @@
           <span>{$t('lan.banner.text')}</span>
         </div>
         <button class="icon off-x" title={$t('boot.dismiss')} aria-label={$t('boot.dismiss')} on:click={() => (lanHidden = true)}><Icon name="close" size={15} /></button>
+      </div>
+    {/if}
+    {#if entries?.viaRemembered && $view !== 'settings'}
+      <div class="banner offline" role="status" transition:slide={{ duration: 200 }}>
+        <span class="off-ic"><Icon name="globe" size={17} /></span>
+        <div class="grow off-text"><span>{$t('boot.viaRemembered')}</span></div>
       </div>
     {/if}
     {#if entryState === 'connecting'}
