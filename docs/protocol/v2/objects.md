@@ -577,3 +577,42 @@ Lifecycle:
 
 Because unredeemed invitations have their own masking keys, a leaked link stops working at L0 as soon
 as it is revoked.
+
+### 10.4 Short link
+
+A contact link with `i` is longer than one message of some messengers and does not fit a QR code, so
+the link handed out is a pointer to it:
+
+```
+echofog://join?v=2&k=<akey64>&p=<pointer64>&h=<sum64>[&s=<secret64>][&n=<entry64>]
+
+akey64    = base64url-nopad( the 32-byte Ed25519 account key of the owner )
+pointer64 = base64url-nopad( anchor node ID (32) ‖ token (16) )
+sum64     = base64url-nopad( SHA-256(full)[:8] )
+```
+
+`full` is the link of §10.1 without `s` and `n`, as text. `s` and `n` keep their meaning and stay in
+the short link: the anchor is not told the access secret. A link is short when it has `k`; it then
+carries no `card`. A reader of the long form only refuses it.
+
+**Where `full` lies.** In a *kept* queue ([services.md](services.md) §5.2) on a mail anchor of the
+owner, one item per version of the link:
+
+```
+queue = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-queue", L = 16)
+seed  = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-auth",  L = 32)
+auth_key = the Ed25519 public key of seed
+```
+
+The queue lives 14 days. The owner takes a new token when the queue is 7 days old, so a link handed
+out opens for at least 7 days, and puts a new version of `full` into the same queue. Revoking the link
+acknowledges every item; an anchor that does not answer then is emptied later, and what the link led
+to (the link queue, the pass) is closed at once without it.
+
+**Reading.** The reader finds the public card of the anchor by its node ID (held, or from the DHT),
+reaches it through a relay where it has one (directly only when its route does not insist on relays
+and it does not hide its address), fetches the queue and takes the item whose sum is `h`. It MUST
+refuse the link unless the sum fits and `full` parses and carries a card of the account `k`;
+everything of §10.1 is then checked as for a link received whole. No item: the link is revoked or has
+ended. An anchor that cannot be reached: the long link is the way, and a client offers it beside the
+short one.

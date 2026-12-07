@@ -329,7 +329,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	}
 	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log,
 		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry,
-		EntryNeedsConsent: cfg.EntryNeedsConsent, Intros: rt}
+		EntryNeedsConsent: cfg.EntryNeedsConsent, Intros: rt, LinkCards: rt}
 	if mgr != nil {
 		lcfg.Inviter = mgr
 	}

@@ -225,6 +225,7 @@ func (a *App) RevokePublicLink(ctx context.Context) error {
 	if err := rt.CloseLinkQueue(links.ContactQueue); err != nil {
 		return err
 	}
+	a.dropLinkCard(ctx, links.ContactQueue)
 	if err := a.RevokeContactLink(ctx); !errors.Is(err, ErrLinkNotRevocable) {
 		return err
 	}

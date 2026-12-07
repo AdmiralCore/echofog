@@ -142,7 +142,7 @@ func (b *NetBackend) GetContactLink() (ContactLinkView, error) {
 	if err != nil {
 		return ContactLinkView{}, Err(err)
 	}
-	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix()}, nil
+	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix(), FullLink: l.Full, FullWebLink: l.FullWeb}, nil
 }
 
 func (b *NetBackend) RevokeContactLink() error {
