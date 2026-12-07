@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/storage"
 )
@@ -11,6 +12,30 @@ import (
 // remembered unlock, the recovery phrase of the wallet — open it for their own time, one after the other.
 
 var errProfileClosed = errors.New("the profile database is not open")
+
+// profileStopWait bounds the wait of a stop for an operation on the database: a change of the password derives keys
+// twice and writes to a disk that may be slow, and the shell does not wait for a stop without end.
+const profileStopWait = 10 * time.Second
+
+// awaitProfile waits until no operation has the database open, and reports false if one still has after the limit.
+func (n *Node) awaitProfile() bool {
+	limit := n.profileWait
+	if limit == 0 {
+		limit = profileStopWait
+	}
+	free := make(chan struct{})
+	go func() {
+		n.profileMu.Lock()
+		defer n.profileMu.Unlock()
+		close(free)
+	}()
+	select {
+	case <-free:
+		return true
+	case <-time.After(limit):
+		return false
+	}
+}
 
 // useProfile opens the database for one operation, if the node does not keep it open, and returns what closes it again.
 // Operations take turns: the second waits for the first.
