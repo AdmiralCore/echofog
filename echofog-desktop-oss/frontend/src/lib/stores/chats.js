@@ -219,7 +219,7 @@ function rowOf(d) {
     avatar: avatarSrc(d.avatar),
     description: group ? d.description || '' : '',
     can, readOnly: !can.send,
-    last: d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: (d.unread || 0) + (group ? 0 : unseen(get(missedBook), d.ref.id)),
+    last: d.restoring ? tr('chats.restoring') : d.last ? preview(norm(d.last)) : '', lastId: d.last ? d.last.id : '', ts: d.lastTs || 0, unread: (d.unread || 0) + (group ? 0 : unseen(get(missedBook), d.ref.id)),
     upgraded: !!d.upgraded,
     pending: d.pending || '', pendingExpired: !!d.pendingExpired, requests: d.requests || 0, ended: d.ended || '',
     closed: !!d.closed,

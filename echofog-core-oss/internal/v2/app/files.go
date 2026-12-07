@@ -279,12 +279,11 @@ func (a *App) load() {
 	s.inbox = voice.NewInbox(maxVoiceClips)
 	var start []byte
 	for len(s.m) < 2*a.limits().MaxTransfers {
-		page, err := a.cfg.Store.ScanFrom([]byte(transferPrefix), start, store.MaxScanLimit)
-		if err != nil || len(page) == 0 {
+		page, next, err := store.ScanReadable(a.cfg.Store, []byte(transferPrefix), start, store.MaxScanLimit)
+		if err != nil {
 			break
 		}
 		for _, e := range page {
-			start = e.Key
 			var r xferRec
 			if json.Unmarshal(e.Value, &r) != nil {
 				continue
@@ -305,6 +304,10 @@ func (a *App) load() {
 			}
 			s.m[r.ID] = x
 		}
+		if next == nil {
+			break
+		}
+		start = next
 	}
 }
 

@@ -143,21 +143,27 @@ func (am *AccountManager) KEMPreKey() ([]byte, error) {
 	// the current key is due, or its public half is not kept (stored by an older build, or lost
 	// to a crash right after a new key was made)
 	name := []byte(kemCurrentKey)
-	if data, err := am.storage.Get(name); err == nil {
+	data, err := am.storage.Get(name)
+	if err != nil && am.storage.Exists(name) {
+		return nil, damagedKey(name, err)
+	}
+	if err == nil {
 		plain, err := am.open(name, data, -1)
-		if err == nil && (len(plain) == kemSealedLen || len(plain) == kemSeedLen) {
-			pub, id, ok := am.currentKEMLocked(plain)
-			created := createdAt(plain)
-			switch {
-			case ok && now.Sub(created) < KEMPreKeyTTL:
-				memguard.WipeBytes(plain)
-				return pub, nil
-			case ok:
-				// retire it: still needed for sessions started from bundles that name it
-				oldName := append([]byte(kemOldPrefix), id[:]...)
-				if sealed, err := am.seal(oldName, timedSeed(now, plain[8:kemSeedLen])); err == nil {
-					_ = am.storage.Set(oldName, sealed)
-				}
+		if err != nil || (len(plain) != kemSealedLen && len(plain) != kemSeedLen) {
+			memguard.WipeBytes(plain)
+			return nil, damagedKey(name, err)
+		}
+		pub, id, ok := am.currentKEMLocked(plain)
+		created := createdAt(plain)
+		switch {
+		case ok && now.Sub(created) < KEMPreKeyTTL:
+			memguard.WipeBytes(plain)
+			return pub, nil
+		case ok:
+			// retire it: still needed for sessions started from bundles that name it
+			oldName := append([]byte(kemOldPrefix), id[:]...)
+			if sealed, err := am.seal(oldName, timedSeed(now, plain[8:kemSeedLen])); err == nil {
+				_ = am.storage.Set(oldName, sealed)
 			}
 		}
 		memguard.WipeBytes(plain)

@@ -100,6 +100,7 @@ type Log struct {
 	// upgraded notes the conversations already checked for views of an older build
 	upgraded map[string]bool
 	healed   map[string]bool // conversations looked at for copies an older build kept (heal)
+	mended   sync.Map        // blinded conversation id -> looked over for damaged records (mend)
 	// dueAt is, by blinded conversation id, when the first event kept back for its date may count (Meta.FutureDue):
 	// a read looks here, so it costs nothing while nothing waits
 	dueAt sync.Map
@@ -320,6 +321,7 @@ func (l *Log) loadMeta(bc string, c Conv) *Meta {
 
 // Open makes sure the conversation exists (so it shows in the list before its first message).
 func (l *Log) Open(c Conv) error {
+	l.mend(c)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
@@ -329,6 +331,11 @@ func (l *Log) Open(c Conv) error {
 	raw, err := json.Marshal(newMeta(c))
 	if err != nil {
 		return err
+	}
+	if e, ok := l.whoEntry(c, bc); ok {
+		if err := l.st.Set(e.Key, e.Value); err != nil {
+			return err
+		}
 	}
 	return l.st.Set(metaKey(bc), raw)
 }
@@ -397,6 +404,9 @@ func (t *txn) commit(marker []byte, id string) error {
 		return err
 	}
 	sets = append(sets, storage.Entry{Key: metaKey(t.bc), Value: meta})
+	if e, ok := t.l.whoEntry(t.c, t.bc); ok {
+		sets = append(sets, e)
+	}
 	return storage.WriteBatch(t.l.st, sets, t.dels)
 }
 
@@ -1552,23 +1562,33 @@ func (l *Log) page(bc, conv string, prefix []byte, cursor string, limit int) ([]
 	return out, next, nil
 }
 
+// pageOf is page under the lock of the views. A damaged record met on the way is put right and the page read again.
+func (l *Log) pageOf(c Conv, prefix []byte, cursor string, limit int) ([]Message, string, error) {
+	read := func() ([]Message, string, error) {
+		l.views.RLock()
+		defer l.views.RUnlock()
+		return l.page(l.bc(c.ID), c.ID.String(), prefix, cursor, limit)
+	}
+	seen := l.damageSeen()
+	msgs, next, err := read()
+	if l.damageSeen() != seen {
+		l.mend(c)
+		msgs, next, err = read()
+	}
+	return msgs, next, err
+}
+
 // History returns a page of a conversation, newest message first; pass the returned cursor to
 // get the page before it ("" when there is none). Thread messages are not in it (see Thread).
 func (l *Log) History(c Conv, cursor string, limit int) ([]Message, string, error) {
 	l.releaseDue(c)
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), orderPrefix(bc), cursor, limit)
+	return l.pageOf(c, orderPrefix(l.bc(c.ID)), cursor, limit)
 }
 
 // Thread returns a page of the thread under root, oldest first.
 func (l *Log) Thread(c Conv, root EventID, cursor string, limit int) ([]Message, string, error) {
 	l.releaseDue(c)
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), threadPrefix(bc, root.String()), cursor, limit)
+	return l.pageOf(c, threadPrefix(l.bc(c.ID), root.String()), cursor, limit)
 }
 
 // Pins returns the pinned messages, most recently pinned first.
@@ -1616,11 +1636,21 @@ func (l *Log) Conversations() ([]Meta, error) {
 	if err != nil {
 		return nil, err
 	}
+	if st, ok := l.st.(storage.Salvager); ok {
+		// the read above has met any damaged one
+		if unclean, seen := st.Damage(); unclean || seen > 0 {
+			l.mendList()
+			if entries, err = l.st.FindValues([]byte(pfxMeta), 0); err != nil {
+				return nil, err
+			}
+		}
+	}
 	out := make([]Meta, 0, len(entries))
 	for _, e := range entries {
 		var m Meta
 		if json.Unmarshal(e.Value, &m) == nil {
 			out = append(out, m)
+			l.noteWho(m)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -1694,7 +1724,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1706,6 +1736,7 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	_ = l.st.Delete(soundKey(bc))
+	_ = l.st.Delete(whoKey(bc))
 	_ = l.st.Delete(groupMetaKey(bc))
 	_ = l.st.Delete(groupLookKey(bc))
 	delete(l.upgraded, bc)
@@ -1802,6 +1833,7 @@ func (l *Log) Kept(c Conv) int {
 
 // releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
 func (l *Log) releaseDue(c Conv) {
+	l.mend(c)
 	v, ok := l.dueAt.Load(l.bc(c.ID))
 	if !ok || l.now().UnixMilli() < v.(int64) {
 		return
