@@ -493,6 +493,10 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 			return slices.ContainsFunc(opt.Anchors, func(a objects.Anchor) bool { return a.Node == h.Node })
 		})
 	}
+	if opt.hidden {
+		theirs := func(h relay.Hop) bool { return h.Node == card.NodeID }
+		anchors, hops = slices.DeleteFunc(anchors, theirs), slices.DeleteFunc(hops, theirs)
+	}
 	if opt.oneRelay {
 		anchors = anchors[:min(len(anchors), 1)]
 		hops = hops[:min(len(hops), 1-len(anchors))]
@@ -506,9 +510,9 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	// Whether UDP may go to this peer is decided when PEER_ADDR is known (allowed): before that
 	// there is no destination to ask the country policy about. Asking for addresses depends on the
 	// conditions that are this node's own (services.md §6.4).
-	punching := r.punchEnabled()
+	punching := r.punchEnabled() && !opt.hidden
 	co := route.opt
-	co.WantAddr = !opt.space && !opt.sharedSecret && !meet && r.directOwn() && r.mayAskAddress(card, local.AccessSecret, len(opt.AccessSecret) > 0)
+	co.WantAddr = !opt.hidden && !opt.space && !opt.sharedSecret && !meet && r.directOwn() && r.mayAskAddress(card, local.AccessSecret, len(opt.AccessSecret) > 0)
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)
@@ -551,6 +555,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	c.offerDatagrams(est, circ, hop, target, route.opt)
 	r.noteRoute(card.DeviceID, dec, dest, keep != nil)
 	switch {
+	case opt.hidden:
 	case !punching:
 		r.noteNoDirect(est.Peer.NodeID, r.directOwnRefusal())
 	case !est.Session.HasFeature(frame.FeaturePathMigration):

@@ -37,12 +37,19 @@ type JoinedPeer struct {
 // ContactLinkView is the permanent contact link of the "Me" screen. Link is a bearer secret for a
 // node without a listener: it is never logged.
 type ContactLinkView struct {
-	// Link is echofog://join?v=2&card=…[&s=…].
+	// Link is the short form echofog://join?v=2&k=…&p=…&h=… (objects.md §10.4), or the long one
+	// echofog://join?v=2&card=…[&s=…] while there is no short one.
 	Link string `json:"link"`
 	// WebLink is the same link as an https page ("" when there is none).
 	WebLink string `json:"webLink"`
 	// ExpiresAt is the unix time the link stops opening; asking again later gives a fresh one.
 	ExpiresAt int64 `json:"expiresAt"`
+	// FullLink and FullWebLink are the long form beside a short Link, for a reader that cannot
+	// fetch it; "" when Link is the long one.
+	FullLink    string `json:"fullLink"`
+	FullWebLink string `json:"fullWebLink"`
+	// ShortPending says that Link is the long one because the short one is not to be had yet.
+	ShortPending bool `json:"shortPending"`
 }
 
 // InviteInfo is what an invitation link says, for the app to show before connecting.

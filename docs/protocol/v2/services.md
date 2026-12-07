@@ -386,7 +386,7 @@ Store-and-forward with two hops: the sender's **forwarding relay** F is not the 
 
 | Type | Frame | Body | Max |
 |---|---|---|---|
-| 0x40 | QUEUE_CREATE | `{ uint64 req = 1; bytes queue = 2; bytes auth_key = 3; uint32 ttl = 4; bool public = 5; uint32 pow_bits = 6; }` | 128 |
+| 0x40 | QUEUE_CREATE | `{ uint64 req = 1; bytes queue = 2; bytes auth_key = 3; uint32 ttl = 4; bool public = 5; uint32 pow_bits = 6; bool kept = 7; }` | 128 |
 | 0x41 | QUEUE_OK | `{ uint64 req = 1; uint64 expires = 2; }` | 32 |
 | 0x42 | DEPOSIT | `{ uint64 req = 1; bytes queue = 2; bytes blob = 3; uint64 pow = 4; }` blob ≤ 65536 | 65664 |
 | 0x43 | DEPOSITED | `{ uint64 req = 1; uint32 status = 2; bytes item = 3; }` 0 stored, 1 unknown-queue, 2 full, 3 too-large, 4 refused, 5 relay-unreachable, 6 pow-required | 48 |
@@ -449,6 +449,11 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
 - `auth` of FETCH and ACK: Ed25519 signature by the queue's `auth_key` over
   `"echofog/mailbox2/fetch-auth" ‖ sid(16) ‖ u8(op: 1 FETCH, 2 ACK) ‖ queue(16) ‖ u64(req)`. It is
   bound to the session, so it cannot be replayed elsewhere.
+- **Kept queues** (`kept = true`) hold the full form of a short link ([objects.md](objects.md)
+  §10.4). Only the node that created the queue deposits into it (anybody else is answered `refused`)
+  and acknowledges (anybody else is refused as with a bad `auth`); whoever has the `auth_key` fetches.
+  A relay that does not know the field makes an ordinary queue, where a holder of the link could also
+  remove the card.
 - **Public queues** accept a deposit only with proof of work:
   `SHA-256("echofog/mailbox2/pow" ‖ queue(16) ‖ SHA-256(blob) ‖ u64(pow))` with at least `pow_bits`
   leading zero bits (default 20, at most 26; the hint shows it). The sender computes it; M checks it.
