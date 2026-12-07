@@ -331,6 +331,12 @@ signer knows it issued (none on a new or restored profile). Receivers keep the l
 `seq` (§3.2), so the time of issue is what places the list of a restored account above the lost
 device's; a counter that starts again does not.
 
+**A removed device.** A receiver that holds a list of the account, not older than the one a card or a member's
+letter of that account carries, and finds the device missing from it, takes nothing from the device: no session
+(it refuses after message 3, ends a live one with `GOAWAY` `device-revoked` and dials none), no letter and no
+ratchet message. Without a held list nobody is refused. Queues of the account that the removed device knows are
+not closed by this: whoever holds them still reads what is put there.
+
 ## 6a. Anchors (`echofog/anchors/1`)
 
 The mailbox relays (anchors) an account receives mail on.

@@ -462,6 +462,7 @@ message 1 for either key. Initiators always use `hs_key`.
   decision uses the raw clock (§7).
 - As a `REJECT` frame on stream 0 before Noise (public nodes only): `suite`, `overloaded`.
 - As a `REJECT` frame after message 3: `banned`, `rate-limited`, `card-invalid`, `policy`.
+  `policy` with `detail` `device-revoked`: the account of the initiator removed its device (objects.md §6).
 
 ## 9. After the handshake
 
