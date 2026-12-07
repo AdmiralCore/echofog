@@ -1,0 +1,119 @@
+package names
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/keys"
+)
+
+// fakeInvites hands out one link until it is revoked.
+type fakeInvites struct {
+	link          string
+	ends          time.Time
+	made, revoked int
+}
+
+func (f *fakeInvites) Reach(context.Context) (string, time.Time, error) {
+	f.made++
+	return f.link, f.ends, nil
+}
+
+func (f *fakeInvites) Revoke(context.Context) error { f.revoked++; return nil }
+
+func newKeeperWorld(t *testing.T) (*world, *fakeNet, *fakeInvites, *Keeper) {
+	t.Helper()
+	w, net, c := newClientWorld(t)
+	account, err := identity.FromMnemonic(mnemonicA, "")
+	require.NoError(t, err)
+	inv := &fakeInvites{link: reachLink(t, account, w.now), ends: w.now.Add(20 * 24 * time.Hour)}
+	k := NewKeeper(KeeperConfig{Client: c, Invites: inv, Account: func(use func(*keys.Signer) error) error {
+		return account.WithSigner(use)
+	}})
+	return w, net, inv, k
+}
+
+func TestKeeperRegistersWithTheSwitchOffUnlessAsked(t *testing.T) {
+	w, _, inv, k := newKeeperWorld(t)
+	ctx := context.Background()
+	got, err := k.Claim(ctx, "Alice", false)
+	require.NoError(t, err)
+	require.Equal(t, "ok", got.Status)
+	st := k.State()
+	assert.Equal(t, "alice", st.Name)
+	assert.False(t, st.Findable)
+	assert.Equal(t, w.now.Unix(), st.Renewed.Unix())
+	assert.Equal(t, w.now.Add(renameGap).Unix(), st.RenameFrom.Unix())
+	assert.Nil(t, st.Pending)
+	assert.Zero(t, inv.made, "no link is made for a name nobody can find")
+
+	got, err = k.SetFindable(ctx, true)
+	require.NoError(t, err)
+	require.Equal(t, "ok", got.Status)
+	assert.True(t, k.State().Findable)
+	person, err := k.cfg.Client.Lookup(ctx, "alice")
+	require.NoError(t, err)
+	assert.Equal(t, inv.link, person.Reach)
+}
+
+// The link stops working when the user says so, whether the server hears of it or not.
+func TestKeeperRevokesTheLinkAtOnceAndSendsTheWishLater(t *testing.T) {
+	w, net, inv, k := newKeeperWorld(t)
+	ctx := context.Background()
+	_, err := k.Claim(ctx, "alice", true)
+	require.NoError(t, err)
+
+	net.down[w.device] = true
+	got, err := k.SetFindable(ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, "unavailable", got.Status)
+	assert.Equal(t, 1, inv.revoked)
+	require.NotNil(t, k.State().Pending)
+
+	net.down[w.device] = false
+	w.pass(time.Hour)
+	require.NoError(t, k.Tick(ctx))
+	assert.Nil(t, k.State().Pending)
+	assert.False(t, k.State().Findable)
+}
+
+func TestKeeperDropsARefusedWish(t *testing.T) {
+	_, _, _, k := newKeeperWorld(t)
+	got, err := k.Claim(context.Background(), "admin", false)
+	require.NoError(t, err)
+	assert.Equal(t, "reserved", got.Status)
+	assert.Nil(t, k.State().Pending)
+	assert.Empty(t, k.State().Name)
+}
+
+func TestKeeperRenewsByItself(t *testing.T) {
+	w, net, _, k := newKeeperWorld(t)
+	ctx := context.Background()
+	_, err := k.Claim(ctx, "alice", false)
+	require.NoError(t, err)
+	sent := len(net.claims)
+	w.pass(24 * time.Hour)
+	require.NoError(t, k.Tick(ctx))
+	require.Len(t, net.claims, sent, "nothing is due after a day")
+	w.pass(renewAfter)
+	require.NoError(t, k.Tick(ctx))
+	require.Len(t, net.claims, sent+1)
+	assert.Equal(t, w.now.Unix(), k.State().Renewed.Unix())
+}
+
+func TestKeeperRelease(t *testing.T) {
+	_, _, inv, k := newKeeperWorld(t)
+	ctx := context.Background()
+	_, err := k.Claim(ctx, "alice", true)
+	require.NoError(t, err)
+	got, err := k.Release(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", got.Status)
+	assert.Empty(t, k.State().Name)
+	assert.Equal(t, 1, inv.revoked)
+}
