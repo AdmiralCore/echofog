@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -78,6 +79,8 @@ type ownChannel struct {
 	fetched   map[[32]byte]string    // envelope hash -> the own queue it lay in
 	dir       ownDirectory           // tests; nil: the DHT
 	asListed  bool                   // tests: leave records as a node with a listener does
+
+	contactWires atomic.Int64 // wires about contacts sent to own devices
 }
 
 // keptCard is the card of another device with the list that named it when it came: a removed device is still written

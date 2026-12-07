@@ -588,3 +588,14 @@ func (r *Runtime) HeldListForTest(account NodeID) []byte {
 	}
 	return nil
 }
+
+// PutReachForTest keeps a pass of a device, as one of its grants would.
+func PutReachForTest(r *Runtime, account, device [32]byte, secret []byte, until time.Time) error {
+	return r.reach.store.put(reachEntry{secret: secret, notAfter: until, node: account, device: device})
+}
+
+// ReachSecretForTest is the pass kept of a device, or nil.
+func ReachSecretForTest(r *Runtime, device [32]byte) []byte { return r.reachSecret(device) }
+
+// ContactWiresForTest counts the wires about contacts this device sent to its own devices.
+func ContactWiresForTest(r *Runtime) int { return int(r.own.contactWires.Load()) }
