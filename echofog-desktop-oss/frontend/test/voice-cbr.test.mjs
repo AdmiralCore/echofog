@@ -19,12 +19,13 @@ const offerWith = (micFmtp) => ['v=0\r\ns=-', audio(0, micFmtp), video(1), video
 const offer = offerWith('minptime=10;useinbandfec=1;cbr=0');
 
 const given = [];
-const core = { JoinRoom: async () => offer, RestartCallBridge: async () => offer, SubmitCallAnswer: async () => {}, LeaveRoom: async () => {}, SetVADState: () => {} };
+const answered = [];
+const core = { JoinRoom: async () => offer, RestartCallBridge: async () => offer, SubmitCallAnswer: async (sdp) => { answered.push(sdp); }, LeaveRoom: async () => {}, SetVADState: () => {} };
 window.go = { main: { App: core } };
 globalThis.RTCPeerConnection = class {
   constructor() { this.iceGatheringState = 'complete'; this.lines = Array.from({ length: 28 }, () => ({ sender: { replaceTrack: async () => {} }, setCodecPreferences() {} })); }
   async setRemoteDescription(d) { given.push(d.sdp); }
-  async createAnswer() { return { type: 'answer', sdp: '' }; }
+  async createAnswer() { return { type: 'answer', sdp: offerWith('minptime=10;useinbandfec=1') }; }
   async setLocalDescription(d) { this.localDescription = d; }
   getTransceivers() { return this.lines; }
   addEventListener() {}
@@ -85,6 +86,22 @@ test('a call is joined and its link restarted with a constant bitrate by default
   await callService.restartLink(callService.pc);
   micIsConstant(given.at(-1), 'restart');
   await callService.leaveCall();
+});
+
+// the core reads from the answer whether the voice is constant: it then pads a whisper's silence and sends the
+// speaking indicator on a timer
+test('the answer says the same of the microphone', async () => {
+  answered.length = 0;
+  assert.equal(await callService.joinCall('c3', 'k'), true);
+  micIsConstant(answered.at(-1), 'answer of the join');
+  await callService.restartLink(callService.pc);
+  micIsConstant(answered.at(-1), 'answer of the restart');
+  await callService.leaveCall();
+  voiceSaveTraffic.set(true);
+  assert.equal(await callService.joinCall('c4', 'k'), true);
+  assert.equal(fmtp(sections(answered.at(-1))[0], 111).cbr, undefined);
+  await callService.leaveCall();
+  voiceSaveTraffic.set(false);
 });
 
 test('with saving traffic on, the call keeps the offer of the microphone', async () => {
