@@ -115,7 +115,7 @@ func main() {
 		// the window goes at once: the stop that follows may take seconds (app_quit.go)
 		OnBeforeClose: app.beforeClose,
 		// close the database properly: a process killed while it writes leaves a broken table
-		OnShutdown:    app.shutdown,
+		OnShutdown: app.shutdown,
 		Bind: []interface{}{
 			app,
 		},
