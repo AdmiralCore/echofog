@@ -126,6 +126,16 @@ type Host interface {
 	DialBootstrap(ctx context.Context, t node.BootstrapTarget, opt node.DialOpt) (*node.BootstrapResult, error)
 }
 
+// addressGate is the part of a Host that bars direct dials of addresses named by others.
+type addressGate interface{ NamedAddressBarred() bool }
+
+// barred says that e is not dialed: nobody signed a node from a link, so with a relay-only route it
+// waits for the user's consent.
+func (s *Service) barred(e Entry) bool {
+	g, ok := s.host.(addressGate)
+	return e.FromLink && !e.Consented && ok && g.NamedAddressBarred()
+}
+
 // Parse parses a bootstrap list at now. An error names the line.
 func Parse(text string, now time.Time) ([]Entry, error) {
 	if len(text) > MaxListBytes {
@@ -335,6 +345,9 @@ func (s *Service) logOutcome(e Entry, candidate, joined bool) {
 
 // Check dials one entry and reports whether it answered. It writes no address to the log.
 func (s *Service) Check(ctx context.Context, e Entry) bool {
+	if s.barred(e) {
+		return false
+	}
 	ectx, cancel := context.WithTimeout(ctx, entryTimeout)
 	defer cancel()
 	switch e.Kind {
@@ -367,6 +380,10 @@ func (s *Service) Check(ctx context.Context, e Entry) bool {
 // authenticated session. The error of a failed dial is classified in the log and never swallowed
 // silently: "no route", "policy", "timeout" and "no-answer" are different problems.
 func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined bool) {
+	if s.barred(e) {
+		s.logRefusal(e, node.ErrRelayRequired)
+		return nil, false
+	}
 	switch e.Kind {
 	case KindCard:
 		if err := s.join(ctx, e.Card, userDial(e.own())); err != nil {

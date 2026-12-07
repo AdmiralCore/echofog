@@ -51,7 +51,9 @@ var (
 var (
 	listKey = []byte("list")
 	linkKey = []byte("linked")
-	offKey  = []byte("off")
+	// consentKey keeps the lines of linked that the user agreed to dial directly
+	consentKey = []byte("linked-consent")
+	offKey     = []byte("off")
 )
 
 // SignedList is a verified signed list: the official entry nodes of a release.

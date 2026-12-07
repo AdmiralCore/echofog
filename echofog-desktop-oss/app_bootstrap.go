@@ -18,3 +18,13 @@ func (a *App) CheckBootstrapNode(entry string) (bool, error) {
 	}
 	return nodeAPI.CheckBootstrapNode(entry)
 }
+
+// AllowLinkEntry is the answer "connect" to entry-needs-consent: the entry node of the link may be
+// dialed directly from now on.
+func (a *App) AllowLinkEntry(link string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	return nodeAPI.AllowLinkEntry(link)
+}

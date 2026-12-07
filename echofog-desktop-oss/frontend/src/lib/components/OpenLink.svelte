@@ -2,6 +2,7 @@
   // "Open an EchoFog link": takes any link the app knows (see lib/links.js), says what it is and
   // offers what can be done with it. Opened with Ctrl+L, by pasting a link anywhere outside a text
   // field, from the menus, or by a clicked echofog:// link that started or reached the app.
+  import { withEntryConsent } from '../stores/entryconsent.js';
   import { onPhone } from '../platform.js';
   import { backLayer } from '../back.js';
   import { tick, onDestroy } from 'svelte';
@@ -82,8 +83,8 @@
     }
   }
   // the link as read, not the text around it: the core takes the bare link
-  const useAsExit = () => act('exit', () => App.StartVPNVia(link.text), () => { view.set('proxy'); close(); });
-  const joinHidden = () => act('join', () => App.JoinInvite(link.text), () => (done = $t('links.joined')));
+  const useAsExit = () => act('exit', () => withEntryConsent(link.text, () => App.StartVPNVia(link.text)), () => { view.set('proxy'); close(); });
+  const joinHidden = () => act('join', () => withEntryConsent(link.text, () => App.JoinInvite(link.text)), () => (done = $t('links.joined')));
   // adding a relay is a v1 action: on protocol 2 the button is absent and a stale click does nothing
   const addRelay = () => ($showPaid ? act('relay', () => App.AddRelay(link.text), () => (done = $t('links.relayAdded'))) : undefined);
   const addBootstrap = () => act('boot', () => App.AddBootstrapNode(link.text), () => (done = $t('links.bootAdded')));

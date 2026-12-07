@@ -208,6 +208,10 @@ func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
 
 // namedAddressBarred says that an address the other side named (its anchors) is not to be dialed: the route is
 // relay-only and nothing hides this node's address.
+// NamedAddressBarred says that an address named by someone else is not dialed directly now: the route is relay only
+// and no proxy hides this node.
+func (r *Runtime) NamedAddressBarred() bool { return r.namedAddressBarred() }
+
 func (r *Runtime) namedAddressBarred() bool { return r.CallRoute() == route.Relay && r.egress == nil }
 
 // ownMailServer says that the device is one this node was set to keep or hand over its mail at.
