@@ -36,13 +36,25 @@ func TestAClosedEndFreesThePlaceOfThePair(t *testing.T) {
 	if got := w.srv.ActiveCircuits(); got != 3 {
 		t.Fatalf("circuits: %d, want 3", got)
 	}
-	_ = open[1].Close()
-	waitFor(t, func() bool { return places() == 1 })
-	call()
-	// Two are closing already: a third closed end keeps its place.
-	_ = open[2].Close()
-	_ = open[3].Close()
-	if got := w.srv.ActiveCircuits(); got != 4 || places() != 2 {
-		t.Fatalf("circuits %d, places %d, want 4 and 2", got, places())
+}
+
+// Of the circuits that gave up their places a pair holds no more than its limit: closing one end
+// and calling again does not open circuits without bound.
+func TestNoMoreCircuitsGiveUpTheirPlaceThanTheLimit(t *testing.T) {
+	w := boundWorld(t)
+	limit := w.srv.cfg.Limits.PerPair
+	var a, b Peer
+	a.Node[0], b.Node[0] = 1, 2
+	pair := pairKey{a.Node, b.Node}
+	for range limit + 1 {
+		w.srv.mu.Lock()
+		w.srv.perPair[pair]++
+		w.srv.mu.Unlock()
+		w.srv.leavePair(&circuit{a: end{peer: a}, b: end{peer: b}})
+	}
+	w.srv.mu.Lock()
+	defer w.srv.mu.Unlock()
+	if w.srv.closing[pair] != limit || w.srv.perPair[pair] != 1 {
+		t.Fatalf("closing %d, places %d, want %d and 1", w.srv.closing[pair], w.srv.perPair[pair], limit)
 	}
 }
