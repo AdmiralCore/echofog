@@ -257,7 +257,7 @@ func TestEnvelopeVectorBytes(t *testing.T) {
 	if got := mustMarshal(t, in); !bytes.Equal(got, h("inner")) {
 		t.Fatalf("Inner re-encodes differently: %x", got)
 	}
-	env := &SealedEnvelope{To: h("to"), Eph: h("eph_pub"), Box: h("box")}
+	env := &SealedEnvelope{To: h("to"), Eph: h("eph_pub"), Box: h("box"), Kem: h("kem")}
 	if got := mustMarshal(t, env); !bytes.Equal(got, h("SealedEnvelope")) {
 		t.Fatalf("SealedEnvelope differs from the vector: %x", got)
 	}
