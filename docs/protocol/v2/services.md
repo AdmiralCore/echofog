@@ -127,6 +127,7 @@ message Inner {
     bytes ratchet = 5;    // SecureMessage (v1 message)
   }
   Intro intro = 7;        // §4.2.1
+  bytes pad = 15;         // §4.2.3
 }
 ```
 
@@ -193,6 +194,7 @@ message MemberLetter {
   bytes device = 2;       // akey of the sending device key, named by that list
   bytes content = 3;      // what the letter carries; its meaning is defined by the delivery of space mail
   bytes sig = 4;          // Ed25519 by the device key
+  bytes pad = 15;         // §4.2.3; not under the signature
 }
 sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) ‖ to(32) ‖ eph(32)
          ‖ SHA-256(kem)(32) ‖ content          // account: the signer of `devices`
@@ -220,6 +222,18 @@ carries, a room announcement included.
 `timestamp` beside it. Anything else is refused whole. An announcement is taken only from a member of a
 space by the receiver's own log, with the checks of call-events.md; the member is the account that signed
 the letter.
+
+#### 4.2.3 Lengths of letters
+
+What an anchor or a relay can see of a letter is its length, so a letter has one of a few lengths. The
+sender fills `pad = 15` with zeros; a receiver ignores what is in it.
+
+- **`Inner`** (a letter inside a ratchet or an init) is serialised to the next of **480, 1248, 4320,
+  16608 or 57568** bytes. An `Inner` above the last class is sent as it is.
+- **`MemberLetter`** is serialised to the next of the same classes from **1248** up: a letter to a member
+  never has the smallest class.
+- The `content` of a letter to a member is padded as a plaintext (§4.3), except that its last step is
+  49152, the limit of `content`; a content that does not fit even that is not padded.
 
 ### 4.3 Plaintext
 
@@ -287,6 +301,10 @@ and cannot be answered, whether or not a `CANCEL` arrived.
   apply (every circuit comes from the relay); other relayed sessions are refused
   ([drafts/reach-card.md](drafts/reach-card.md) §2.1).
 - Delivery when the recipient is offline: mailbox/2 (§5).
+- **Delivery receipts wait.** A receipt that left the moment a letter came would tie the two accounts
+  together for whoever carries both. The receiver holds the IDs for a random 1–3 s and sends them to an
+  account in one `delivered` control (at once when 256 are held). A receipt lost with the process is made
+  again when the sender repeats its letter.
 - Later: SPQR (`spqr`), encrypted ratchet headers (`sealed-header`), per-device fan-out, MLS groups
   (`mls`). Group logs keep travelling inside chat/2 plaintexts as in v1.
 

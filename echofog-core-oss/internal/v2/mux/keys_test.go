@@ -150,14 +150,24 @@ func TestSealedRecordVector(t *testing.T) {
 	if !bytes.Equal(out.Bytes(), hx(t, v.Sealed.Record)) {
 		t.Fatalf("record %x", out.Bytes())
 	}
-	// The RecordConn produces the same bytes.
+	// The RecordConn seals the same record around the data with its length and padding.
 	var rcOut bytes.Buffer
 	snd2, _ := NewSealer(ik)
 	w := NewRecordConn(nopCloser{&rcOut})
 	w.StartSealing(snd2, 0, 0)
 	w.Write(hx(t, v.Sealed.Plaintext))
-	if !bytes.Equal(rcOut.Bytes(), hx(t, v.Sealed.Record)) {
-		t.Fatalf("RecordConn record %x", rcOut.Bytes())
+	padKind, padBody, err := readRecord(bytes.NewReader(rcOut.Bytes()), nil)
+	if err != nil || padKind != RecordSealed || rcOut.Len() != recordClasses[0] {
+		t.Fatalf("RecordConn record: kind %d, %d bytes, %v", padKind, rcOut.Len(), err)
+	}
+	rcv2, _ := NewSealer(rk)
+	var padState PipeState
+	padded, err := rcv2.OpenRecord(nil, padBody, 0, 0, &padState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := unpadRecord(padded); err != nil || !bytes.Equal(data, hx(t, v.Sealed.Plaintext)) {
+		t.Fatalf("RecordConn plaintext %x %v", data, err)
 	}
 	// The responder opens it, and only as a record of path 0, pipe 0.
 	rcv, _ := NewSealer(rk)

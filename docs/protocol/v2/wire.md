@@ -841,7 +841,13 @@ record  = u16(1 + len(body)) ‖ kind(u8) ‖ body
           kind 0: body = plaintext frames      (only before the handshake completes, only HS_* frames)
           kind 1: body = sealed
           other kinds: reserved; a record with an unknown kind ends the path
+plaintext of an ordered record (class 1) = u16(len(data)) ‖ data(len ≤ 16384) ‖ zeros
 ```
+
+- **Lengths of ordered records.** The zeros fill the record, its 2-byte length prefix included, to the
+  next of **1248, 4320 or 16450** bytes (16450 is the largest record). Relays see only these three
+  lengths. A receiver ignores the content of the padding; a plaintext shorter than 2 bytes, or with
+  `len` above what follows it, ends the path. `SEALED` datagrams are not padded this way.
 
 - **One counter `n` per direction per session**, shared by all paths, all pipes, records and
   datagrams alike. A sender never reuses a value (with two relay paths and per-path counters the same
@@ -854,8 +860,8 @@ record  = u16(1 + len(body)) ‖ kind(u8) ‖ body
 - **Replay protection for datagrams.** `SEALED` datagrams (on relay datagram circuits and in sealed
   mode) use a sliding window of 4096 values per direction per session, over the datagram `n` values
   only.
-- **Stream circuits** carry records; the plaintext of a sealed record is a sequence of connection-level
-  mux frames (§5.2). The `u16` length value (`1 + len(body)`, the kind byte and the body, without the
+- **Stream circuits** carry records; the `data` of the sealed records of a pipe, put together, is a
+  sequence of connection-level mux frames (§5.2). The `u16` length value (`1 + len(body)`, the kind byte and the body, without the
   2-byte prefix itself) is at most 16384 + 64. The switch from kind 0 to kind 1 is explicit: the first
   record after the handshake has kind 1, and a kind-0 record after that ends the path.
 - A `SEALED` datagram whose plaintext is again a `SEALED` datagram, a `SEALED` datagram on a path that

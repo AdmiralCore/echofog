@@ -420,8 +420,8 @@ func (s *Service) SendMember(ctx context.Context, to MemberAddress, m *chatpb.Pe
 	return err
 }
 
-// memberPlain is the content of a letter that carries m: with an ID of its own, padded to its bucket
-// when the bucket is within the content of a letter.
+// memberPlain is the content of a letter that carries m: with an ID of its own, padded to its bucket, or to
+// the limit of a letter's content where the bucket is above it.
 func memberPlain(m *chatpb.PersonalMessageProto) ([]byte, error) {
 	c := proto.Clone(m).(*chatpb.PersonalMessageProto)
 	var id [chatpb.MessageID]byte
@@ -429,8 +429,5 @@ func memberPlain(m *chatpb.PersonalMessageProto) ([]byte, error) {
 		return nil, err
 	}
 	c.Id, c.Pad = hex.EncodeToString(id[:]), nil
-	if padded, err := chatpb.PadPersonal(c); err == nil && len(padded) <= chatpb.MaxLetterContent {
-		return padded, nil
-	}
-	return objects.Marshal(c)
+	return chatpb.PadContent(c)
 }

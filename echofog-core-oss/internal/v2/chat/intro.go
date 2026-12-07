@@ -63,7 +63,7 @@ func toldKey(node [32]byte) []byte { return []byte(toldPrefix + hex.EncodeToStri
 // letter is delivered.
 func (s *Service) marshalInner(node [32]byte, in *chatpb.Inner, carry bool) (raw, told []byte, err error) {
 	plain := func() ([]byte, []byte, error) {
-		raw, err := objects.Marshal(in)
+		raw, err := chatpb.PadInner(in)
 		return raw, nil, err
 	}
 	own := s.ownIntro()
@@ -90,6 +90,9 @@ func (s *Service) marshalInner(node [32]byte, in *chatpb.Inner, carry bool) (raw
 	if _, err := chatpb.ParseInner(raw); err != nil {
 		in.Intro = nil
 		return plain()
+	}
+	if raw, err = chatpb.PadInner(in); err != nil {
+		return nil, nil, err
 	}
 	return raw, hash, nil
 }

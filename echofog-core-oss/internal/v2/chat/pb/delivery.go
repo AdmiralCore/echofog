@@ -12,6 +12,13 @@ import (
 // these sizes. A message that does not fit the last one is sent as a file (files/2).
 var Buckets = []int{256, 1024, 4096, 16384, 57344}
 
+// InnerClasses are the lengths a serialised Inner or MemberLetter is padded to (services.md 4.2.3): the
+// plaintext buckets and what goes around them.
+var InnerClasses = []int{480, 1248, 4320, 16608, 57568}
+
+// MemberLetterFloor is the smallest class of a letter to a member of a space.
+const MemberLetterFloor = 1248
+
 // MaxEnvelope is the largest SealedEnvelope (services.md 4.1: DELIVER carries at most 61440 bytes).
 const MaxEnvelope = 61440
 
@@ -31,21 +38,52 @@ const MaxReceiptIDs = 256
 // PadPersonal serialises m canonically with its pad field filled so that the result is exactly one
 // bucket long. Any pad already in m is replaced.
 func PadPersonal(m *PersonalMessageProto) ([]byte, error) {
+	return padPersonalTo(m, Buckets)
+}
+
+// PadContent is PadPersonal for the content of a letter to a member: a message whose bucket is above what a
+// letter carries is padded to that limit, and one above the limit is left as it is.
+func PadContent(m *PersonalMessageProto) ([]byte, error) {
+	steps := append(append([]int(nil), Buckets[:len(Buckets)-1]...), MaxLetterContent)
+	out, err := padPersonalTo(m, steps)
+	if errors.Is(err, ErrTooLarge) {
+		return objects.Marshal(m)
+	}
+	return out, err
+}
+
+func padPersonalTo(m *PersonalMessageProto, steps []int) ([]byte, error) {
 	base := proto.Clone(m).(*PersonalMessageProto)
 	base.Pad = nil
-	plain, err := objects.Marshal(base)
+	return padTo(base, func(p []byte) { base.Pad = p }, steps)
+}
+
+// PadInner serialises in with its pad filled to its length class. One above the last class goes as it is.
+func PadInner(in *Inner) ([]byte, error) {
+	base := proto.Clone(in).(*Inner)
+	base.Pad = nil
+	out, err := padTo(base, func(p []byte) { base.Pad = p }, InnerClasses)
+	if errors.Is(err, ErrTooLarge) {
+		return objects.Marshal(base)
+	}
+	return out, err
+}
+
+// padTo serialises m, which has no pad, with the pad that set puts in making it as long as a step.
+func padTo(m proto.Message, set func([]byte), steps []int) ([]byte, error) {
+	plain, err := objects.Marshal(m)
 	if err != nil {
 		return nil, err
 	}
-	size, pad, ok := bucketOf(len(plain))
+	size, pad, ok := bucketOf(len(plain), steps)
 	if !ok {
 		return nil, ErrTooLarge
 	}
 	if pad == 0 {
 		return plain, nil
 	}
-	base.Pad = make([]byte, pad)
-	out, err := objects.Marshal(base)
+	set(make([]byte, pad))
+	out, err := objects.Marshal(m)
 	if err != nil {
 		return nil, err
 	}
@@ -55,10 +93,10 @@ func PadPersonal(m *PersonalMessageProto) ([]byte, error) {
 	return out, nil
 }
 
-// bucketOf is the bucket a serialised message of n bytes without a pad is brought to, and the
-// length of the pad that does it (0: the message is the bucket already).
-func bucketOf(n int) (size, pad int, ok bool) {
-	for _, size := range Buckets {
+// bucketOf is the step a serialised message of n bytes without a pad is brought to, and the
+// length of the pad that does it (0: the message is that long already). The pad is field 15 or below.
+func bucketOf(n int, steps []int) (size, pad int, ok bool) {
+	for _, size := range steps {
 		room := size - n
 		switch {
 		case room < 0:
