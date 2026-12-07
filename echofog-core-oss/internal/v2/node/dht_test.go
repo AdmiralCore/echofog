@@ -76,6 +76,7 @@ func cameFrom(c mux.Carrier, from string) mux.Carrier {
 // An accepted session puts its node into the table only when the card names the address the connection really
 // came from: the card is the dialer's own word, and one machine can sign any number of them.
 func TestInboundSessionFromAnotherAddressIsNotAdmitted(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
 	b.start(t)

@@ -15,6 +15,7 @@ import (
 // Both ends keep calls on relays only, the DHT holds nothing about either, and a session through a relay is open
 // by the contact link: the first message goes over that session, whoever of the two writes it.
 func TestTheFirstMessageUnderARelayOnlyRouteGoesOverTheRelayedSession(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}

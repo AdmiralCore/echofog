@@ -263,6 +263,7 @@ func TestDirectAskOnALiveSession(t *testing.T) {
 
 // T4: the circuit that repairs the session brings the addresses.
 func TestDirectAskWithTheRepairOfACircuit(t *testing.T) {
+	t.Parallel()
 	w := newAskWorld(t, askOpts{})
 	w.link(t)
 	time.Sleep(300 * time.Millisecond)

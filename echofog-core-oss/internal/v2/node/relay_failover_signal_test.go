@@ -14,6 +14,7 @@ import (
 // The relay goes silent in a call: the call's signals move to the new path with the media, both ways, and
 // none sent during the move is lost. A signal gap of seconds makes the other side take a new coordinator.
 func TestCallSignalsMoveWithTheMediaWhenTheRelayGoesSilent(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}
