@@ -424,6 +424,9 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
   among its users; F applies its own per-sender quotas so that one sender cannot exhaust it.
   An anchor (a server that holds mail) takes 50 000 items and 512 MiB per node ID and day by default,
   and 1 000 000 items and 2 GiB in total; its operator may set other numbers.
+- **A key costs nothing**, so the diversity-unit count holds on every path where M or F knows the peer's
+  address. All sessions without a known address (those that came through a relay) together have the count of
+  one unit. A listed anchor without a known address is not counted there: it cannot be made up.
 - Codes: 0x100 `pow-invalid`.
 - Later: paid or token-gated deposits (rendezvous tokens, relay payment) in addition to proof of work,
   push notifications.
@@ -706,7 +709,8 @@ every noise3 path.
 ### 6.5 Limits
 
 Relay side: 16 circuits per session, 32 per source IP, 200 in total; idle 5 minutes; 4 GiB per
-circuit; 16 GiB per peer per day; 50 Mbit/s per peer; 256 registered rendezvous IDs per node.
+circuit; 16 GiB per peer per day, and three times that per source address (IPv6: /64) whatever keys come
+from it, all ends without a known address together; 50 Mbit/s per peer; 256 registered rendezvous IDs per node.
 An anchor (a server that relays) takes 256 circuits per session and 2048 in total by default, since a
 node that many write to is reached through it by all of them at once and still takes at most an
 eighth; its operator may set other numbers.
