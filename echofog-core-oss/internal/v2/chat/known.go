@@ -865,9 +865,8 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 	if err != nil {
 		return err
 	}
-	if addresses {
-		d.noteDevice(account, pk.DeviceID, got)
-	}
+	// newest says that this is not older than what the device has said before: only that goes to disk
+	newest := addresses && d.noteDevice(account, pk.DeviceID, got)
 	old, ok := d.Introduced(account)
 	if ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) {
 		// an older introduction may be that of another device of the account, whose keys are not held yet
@@ -875,7 +874,7 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 			if kd, _ := d.keptFor(account, pk.DeviceID, kept, now); kd == nil {
 				d.keep(account, pk, in.GetPrekeys(), false)
 			}
-			if addresses {
+			if newest {
 				d.saveDevice(account, pk.DeviceID, in, now)
 			}
 		}
@@ -888,7 +887,7 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 	if !d.keep(account, pk, in.GetPrekeys(), false) {
 		return fmt.Errorf("%w: prekeys older than the kept ones, or another identity key", ErrBadIntro)
 	}
-	if addresses {
+	if newest {
 		d.saveDevice(account, pk.DeviceID, in, now)
 	}
 	if !addresses {
@@ -1033,12 +1032,7 @@ func (d *KnownDir) saveDevice(account, device [32]byte, in *chatpb.Intro, now ti
 	if err != nil {
 		return
 	}
-	d.mu.Lock()
-	_, held := d.byDevice[account][device] // within the limits noteDevice sets
-	d.mu.Unlock()
-	if held {
-		_ = d.cfg.KV.Put(deviceRecordKey(account, device), append([]byte{knownVersion}, val...))
-	}
+	_ = d.cfg.KV.Put(deviceRecordKey(account, device), append([]byte{knownVersion}, val...))
 }
 
 // loadDevices restores what the devices of the introduced accounts said; the rest is removed.
@@ -1120,23 +1114,25 @@ func (d *KnownDir) IntroducedBy(account, device [32]byte) (Introduction, bool) {
 	return got, true
 }
 
-// noteDevice remembers what a device introduced itself with, unless something newer of it is held.
-func (d *KnownDir) noteDevice(account, device [32]byte, got Introduction) {
+// noteDevice remembers what a device introduced itself with, unless something newer of it is held,
+// and says whether it did.
+func (d *KnownDir) noteDevice(account, device [32]byte, got Introduction) bool {
 	if got.Private == nil {
-		return
+		return false
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	m := d.byDevice[account]
 	if m == nil {
 		if len(d.byDevice) >= maxUnverified+len(d.intros) {
-			return
+			return false
 		}
 		m = map[[32]byte]Introduction{}
 		d.byDevice[account] = m
 	}
 	if old, ok := m[device]; ok && got.Seq < old.Seq || !ok && len(m) >= MaxKnownDevices {
-		return
+		return false
 	}
 	m[device] = got
+	return true
 }
