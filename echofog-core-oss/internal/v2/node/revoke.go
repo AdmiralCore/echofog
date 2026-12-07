@@ -135,6 +135,7 @@ func (r *Runtime) RevokeDevice(key []byte) error {
 	if err := r.removeDevice(k); err != nil {
 		return err
 	}
+	r.tellDeviceList(k) // into its queue: it need not be found anywhere
 	if cl := r.DHT(); cl != nil && r.listed() {
 		cl.PublishNow()
 	}

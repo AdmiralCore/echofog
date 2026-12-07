@@ -33,6 +33,7 @@ type linkSeed struct {
 	Device []byte `json:"device"`
 	List   []byte `json:"list"`
 	Copy   []byte `json:"copy,omitempty"`
+	Card   []byte `json:"card,omitempty"`
 }
 
 func guestApp() (*app.App, error) {
@@ -153,7 +154,7 @@ func LinkGuestCancel(guestDir string) {
 }
 
 func wipePackage(pk *app.LinkPackage) {
-	for _, b := range [][]byte{pk.Root, pk.Copy, pk.List, pk.Device} {
+	for _, b := range [][]byte{pk.Root, pk.Copy, pk.List, pk.Device, pk.Card} {
 		for i := range b {
 			b[i] = 0
 		}
@@ -168,7 +169,7 @@ func makeLinkedProfile(dataDir string, pk *app.LinkPackage, ss SecretStore) erro
 	if err := CreateLinkedAccount(dataDir, append([]byte(nil), pk.Root...), ss); err != nil {
 		return err
 	}
-	plain, err := json.Marshal(linkSeed{Device: pk.Device, List: pk.List, Copy: pk.Copy})
+	plain, err := json.Marshal(linkSeed{Device: pk.Device, List: pk.List, Copy: pk.Copy, Card: pk.Card})
 	if err != nil {
 		return err
 	}
@@ -219,6 +220,11 @@ func applyLinkSeed(dataDir string, ss SecretStore, st *store.Store) error {
 	}
 	if err := st.Store(node.PublishNamespace).Put([]byte(node.LinkedKey), []byte{1}); err != nil {
 		return err
+	}
+	if len(seed.Card) > 0 {
+		if err := st.Store(node.OwnDevicesNamespace).Put([]byte(node.OwnCardSeedKey), seed.Card); err != nil {
+			return err
+		}
 	}
 	if len(seed.Copy) > 0 {
 		if err := dev.Put([]byte(linkCopyKey), seed.Copy); err != nil {

@@ -65,6 +65,8 @@ type Package struct {
 	Root []byte `json:"root"`
 	Copy []byte `json:"copy,omitempty"`
 	List []byte `json:"list"`
+	// Card is the card of the main device (card.go): the new one answers with its own into the queue it names.
+	Card []byte `json:"card,omitempty"`
 }
 
 // Invitation is what the new device shows.

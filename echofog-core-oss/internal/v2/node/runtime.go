@@ -432,6 +432,7 @@ type Runtime struct {
 	// mailboxDialHook is the same for the dials of the forwarding relay F.
 	mailboxDialHook func(*objects.Card) DialOpt
 	card            cardState // the account card (card.go)
+	own             ownChannel
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
 	// anchorDialTerm replaces ownAnchorDialTerm in tests; 0: the built one.

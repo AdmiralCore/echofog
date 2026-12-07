@@ -3,6 +3,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"errors"
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -13,9 +14,79 @@ import (
 
 // Copies for the other devices of one account (MULTIDEVICE-SPEC-1 step 4): what a device says to its own account (a
 // copy of an outgoing message, a mark that something was read, a call that was answered here) is sealed for each other
-// device of the account alone and goes to it over a session, never into the mailbox of the account: the first device
-// that fetched it would take what another one is meant to open. A device that cannot be reached is waited for until
-// the term of the copy is over.
+// device of the account alone and goes to it over an open session or into the queue its card names, never into the
+// mailbox of the account: the first device that fetched it would take what another one is meant to open. A device
+// without a card is waited for until the term of the copy is over.
+
+// OwnPeers is what the cards of the other devices of this account say (link.md, "cards").
+type OwnPeers interface {
+	// Peer is the keys letters to a device are sealed with and the queues it reads; false: it gave no card.
+	Peer(device [32]byte) (*dht.Resolved, []MailTarget, bool)
+	// Writer is the keys of a device that writes its first letter here, from the prekeys the letter carries.
+	Writer(device [32]byte, prekeys []byte) (*dht.Resolved, bool)
+}
+
+// noCardPause is how long an item for a device without a card rests; a card ends the rest at once.
+const noCardPause = time.Hour
+
+// SendOwnTo queues the wire m for one device of this account, listed or just removed (it is told that it was).
+func (s *Service) SendOwnTo(device [32]byte, m *chatpb.PersonalMessageProto, life time.Duration) error {
+	if m == nil || m.GetMetadata() == "" || life <= 0 || device == s.cfg.Self.Device {
+		return errors.New("chat: not a wire for another device of this account")
+	}
+	_, err := s.putTo(s.cfg.Self.Node, device, life, m, false, false, false)
+	return err
+}
+
+// ForgetOwnDevices drops the kept list of the other devices: the account's list changed.
+func (s *Service) ForgetOwnDevices() {
+	s.mu.Lock()
+	s.ownAt, s.ownDevs = time.Time{}, nil
+	s.mu.Unlock()
+}
+
+// sendToOwn sends what is sealed for another device of this account: over an open session, otherwise into the queue of
+// its card. What the queue took is done with: no receipt comes from an own device. behind: the letter that starts the
+// session has not gone yet, and this one must not get there first.
+func (s *Service) sendToOwn(ctx context.Context, it *item, device [32]byte, env []byte, queues []MailTarget, behind bool) {
+	if behind {
+		s.set(it, s.keepState(it), s.cfg.Now().Add(time.Second))
+		return
+	}
+	if open, ok := s.cfg.Link.(OpenLink); ok {
+		dctx, cancel, err := s.inTime(ctx, it)
+		var status uint32
+		if err == nil {
+			status, err = open.DeliverOpen(dctx, device, env)
+		}
+		cancel()
+		if s.sent(it, device, env, status, err) {
+			return
+		}
+	}
+	qm, ok := s.cfg.Mail.(QueueMail)
+	if !ok {
+		status, err := s.deliver(ctx, it, device, env)
+		if !s.sent(it, device, env, status, err) {
+			s.retry(it, StateWaiting)
+		}
+		return
+	}
+	for _, t := range live(queues, s.cfg.Now()) {
+		dctx, cancel, err := s.inTime(ctx, it)
+		if err == nil {
+			err = s.dlDeposit(it, qm.DepositTo(dctx, t, env))
+		}
+		cancel()
+		if err == nil {
+			s.dlOut(it, "mailbox", "mailbox", "own-device-queue")
+			s.set(it, StateDelivered, time.Time{})
+			return
+		}
+		s.why(it, err.Error())
+	}
+	s.retry(it, StateWaiting)
+}
 
 const (
 	// maxOwnCopies is how many other devices are written to: the first version of the list is short.

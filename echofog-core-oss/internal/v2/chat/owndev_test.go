@@ -7,6 +7,7 @@ import (
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/dht"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/secret"
@@ -130,4 +131,31 @@ func TestAnOwnCopyOfALoneDeviceGoesNowhere(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	_ = context.Background
+}
+
+type noCards struct{}
+
+func (noCards) Peer([32]byte) (*dht.Resolved, []MailTarget, bool) { return nil, nil, false }
+func (noCards) Writer([32]byte, []byte) (*dht.Resolved, bool)     { return nil, false }
+
+// A device that gave no card is not looked for elsewhere and not tried again and again.
+func TestADeviceWithoutACardIsWaitedForNotHunted(t *testing.T) {
+	w := newWorld(t)
+	a := w.newPeer()
+	a2 := w.newSibling(a)
+	a.svc.cfg.OwnPeers = noCards{}
+	if n := a.svc.SendOwn(ownCopy("mine"), 2*time.Hour); n != 1 {
+		t.Fatalf("%d devices queued, want 1", n)
+	}
+	w.tick(a)
+	if got := a2.texts(); len(got) != 0 {
+		t.Fatalf("it went without a card: %v", got)
+	}
+	a.svc.mu.Lock()
+	defer a.svc.mu.Unlock()
+	for _, it := range a.svc.items {
+		if rest := time.Unix(0, it.Next).Sub(a.svc.cfg.Now()); len(it.Only) == 32 && rest < 30*time.Minute {
+			t.Fatalf("tried again in %s", rest)
+		}
+	}
 }

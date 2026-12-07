@@ -9,6 +9,7 @@ import (
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 
 	"github.com/echofog/echofog-core/internal/v2/devlink"
+	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
 // Linking a new device (LINK, MULTIDEVICE-2-LINK), the main device's side: the person pastes or scans the text the new
@@ -25,6 +26,11 @@ var (
 // deviceLinkRuntime is what of the runtime linking needs: the primary device adds the device to the list and holds the account secret.
 type deviceLinkRuntime interface {
 	AddLinkedDevice(key []byte) ([]byte, error)
+}
+
+// ownCardRuntime gives the card of this device for the new one (link.md, "cards").
+type ownCardRuntime interface {
+	OwnCardFor(key []byte) ([]byte, error)
 }
 
 type linkState struct {
@@ -114,6 +120,14 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 		return retry(err)
 	}
 	pk := &devlink.Package{Root: root, Copy: copyBytes, List: list}
+	if oc, ok := a.cfg.Runtime.(ownCardRuntime); ok {
+		// without it the two devices could not write to each other: "yes" is said again when there is a queue. A
+		// channel of the host (no guest node) may link a device on a node that keeps no mail at all.
+		_, overMail := ch.(*devlink.Outbox)
+		if pk.Card, err = oc.OwnCardFor(ap.Device()); err != nil && (overMail || !errors.Is(err, node.ErrNoCard)) {
+			return retry(err)
+		}
+	}
 	err = ap.Send(ch, pk, true, a.cfg.Clock.Now())
 	if errors.Is(err, devlink.ErrTooLarge) {
 		// a copy too big for letters is left out: the new device gets the account and the list, and its spaces come by their own sync

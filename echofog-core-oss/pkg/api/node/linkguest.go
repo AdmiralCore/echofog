@@ -179,6 +179,11 @@ func (n *NodeApi) SeedLinked(pk *app.LinkPackage) error {
 	if err := st.Store(v2node.PublishNamespace).Put([]byte(v2node.LinkedKey), []byte{1}); err != nil {
 		return err
 	}
+	if len(pk.Card) > 0 {
+		if err := st.Store(v2node.OwnDevicesNamespace).Put([]byte(v2node.OwnCardSeedKey), pk.Card); err != nil {
+			return err
+		}
+	}
 	if len(pk.Copy) > 0 {
 		return dev.Put([]byte(linkCopyKey), pk.Copy)
 	}

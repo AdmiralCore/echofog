@@ -349,6 +349,7 @@ func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
 	if cl := r.DHT(); cl != nil && r.listed() {
 		cl.PublishNow()
 	}
+	r.tellDeviceList() // the devices linked before learn of the new one
 	return raw, nil
 }
 

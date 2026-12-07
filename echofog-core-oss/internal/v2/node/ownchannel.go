@@ -1,0 +1,417 @@
+package node
+
+// The channel between the devices of one account (MULTIDEVICE-OWN-CHANNEL, link.md "cards"). They share the node ID and
+// a device that only reads is in no directory, so each gives the others a card (devlink.DeviceCard) with its own queue
+// and prekeys. What goes to an own device is sealed by its card and put into that queue.
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/devlink"
+	"github.com/echofog/echofog-core/internal/v2/dht"
+	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+)
+
+const (
+	// ownDevNamespace is the store namespace of the cards: the others' and what was given to whom.
+	ownDevNamespace = "v2/owndev"
+	// OwnDevicesNamespace and OwnCardSeedKey are where the host of a linked profile puts the card of the main device
+	// that came in the package, for the first start.
+	OwnDevicesNamespace = ownDevNamespace
+	OwnCardSeedKey      = "seed"
+	// ownQueueSlot names the queue the other devices write into; no space has such a name. It is a slot of the
+	// space kind because such a queue is renewed for as long as it is open.
+	ownQueueSlot = "own-devices"
+	// ownWireLife is how long a card or a list is tried.
+	ownWireLife = 30 * 24 * time.Hour
+	// ownDevicesTick is how often it is looked whether a device is owed a newer card.
+	ownDevicesTick = 5 * time.Second
+)
+
+var (
+	// ErrStrangeCard is a card of a device the account's list does not name (or of this device itself).
+	ErrStrangeCard = errors.New("node: a card of a device that is not of this account")
+	// ErrOldCard is a card no newer than the one kept.
+	ErrOldCard = errors.New("node: the card is not newer than the one kept")
+)
+
+type ownChannel struct{ mu sync.Mutex }
+
+// keptCard is the card of another device with the list that named it when it came: a removed device is still written
+// to once, to be told, and its letter is sealed by the list it knows itself in.
+type keptCard struct {
+	Card []byte `json:"card"`
+	List []byte `json:"list"`
+}
+
+type myOwnCard struct {
+	Mark []byte `json:"mark"`
+	Seq  uint64 `json:"seq"`
+	Card []byte `json:"card"`
+}
+
+func cardKey(dev [32]byte) []byte { return []byte("card:" + hex.EncodeToString(dev[:])) }
+func sentKey(dev [32]byte) []byte { return []byte("sent:" + hex.EncodeToString(dev[:])) }
+
+func (r *Runtime) ownKV() KV {
+	if r.cfg.Store == nil {
+		return nil
+	}
+	return r.cfg.Store.Store(ownDevNamespace)
+}
+
+func (r *Runtime) ownDeviceList() (*objects.DeviceList, error) {
+	now := r.clock.Now()
+	raw, err := r.currentDeviceList(now)
+	if err != nil {
+		return nil, err
+	}
+	return objects.VerifyDeviceList(raw, now)
+}
+
+// ownCard is the card of this device: the kept one while it says the same, otherwise one with a higher seq.
+// ErrNoCard: there is no queue yet; wait: a queue asked for just now is waited for, a few seconds at most.
+func (r *Runtime) ownCard(wait bool) ([]byte, uint64, error) {
+	recv, kv := r.mailReceiver(), r.ownKV()
+	if recv == nil || kv == nil {
+		return nil, 0, ErrNoCard
+	}
+	if len(recv.Current(mailbox.RoleSpace, ownQueueSlot)) == 0 {
+		if err := recv.Open(mailbox.Slot{Role: mailbox.RoleSpace, Name: ownQueueSlot}); err != nil {
+			return nil, 0, err
+		}
+	}
+	devices, prekeys, anchors, list, err := r.cardParts()
+	if err != nil {
+		return nil, 0, err
+	}
+	var q *chatpb.QueueRef
+	if wait {
+		q = r.awaitQueue(mailbox.RoleSpace, ownQueueSlot, list)
+	} else {
+		q = r.queueRef(mailbox.RoleSpace, ownQueueSlot, list)
+	}
+	if q == nil {
+		return nil, 0, ErrNoCard
+	}
+	q.Role = chatpb.QueueRole_QUEUE_ROLE_LINK // what a link intro names
+	h := sha256.New()
+	for _, p := range [][]byte{prekeys, anchors, q.GetQueue()} {
+		_ = binary.Write(h, binary.BigEndian, uint32(len(p)))
+		h.Write(p)
+	}
+	mark := h.Sum(nil)
+
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	var kept myOwnCard
+	if raw, err := kv.Get([]byte("mine")); err == nil && json.Unmarshal(raw, &kept) == nil && slices.Equal(kept.Mark, mark) {
+		return kept.Card, kept.Seq, nil
+	}
+	intro, err := proto.Marshal(&chatpb.LinkIntro{Devices: devices, Prekeys: prekeys, Anchors: anchors, Queue: q})
+	if err != nil {
+		return nil, 0, err
+	}
+	seq := max(uint64(r.clock.Now().Unix()), kept.Seq+1)
+	card, err := devlink.SealDeviceCard(r.cfg.Device.Sign, r.cfg.Device.Public(), seq, intro)
+	if err != nil {
+		return nil, 0, err
+	}
+	raw, err := json.Marshal(myOwnCard{Mark: mark, Seq: seq, Card: card})
+	if err != nil {
+		return nil, 0, err
+	}
+	return card, seq, kv.Put([]byte("mine"), raw)
+}
+
+// OwnCardFor is the card of this device to hand to the device key (the package of a link): it counts as given.
+func (r *Runtime) OwnCardFor(key []byte) ([]byte, error) {
+	k, err := keys.Parse(key)
+	if err != nil {
+		return nil, err
+	}
+	card, seq, err := r.ownCard(true)
+	if err != nil {
+		return nil, err
+	}
+	return card, r.ownKV().Put(sentKey(k.ID()), binary.BigEndian.AppendUint64(nil, seq))
+}
+
+// TakeOwnCard keeps the card of another device of the account; what waits for it goes then.
+func (r *Runtime) TakeOwnCard(raw []byte) error {
+	c, err := devlink.OpenDeviceCard(raw)
+	if err != nil {
+		return err
+	}
+	return r.takeOwnCard(c, raw)
+}
+
+func (r *Runtime) takeOwnCard(c *devlink.DeviceCard, raw []byte) error {
+	kv := r.ownKV()
+	if kv == nil {
+		return ErrNoCard
+	}
+	dl, err := r.ownDeviceList()
+	if err != nil {
+		return err
+	}
+	if r.Revoked() || !dl.Contains(c.Device) || c.Device.Equal(r.cfg.Device.Public()) {
+		return ErrStrangeCard
+	}
+	if _, _, _, err := r.readCard(c, dl); err != nil {
+		return err
+	}
+	dev := c.Device.ID()
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	if _, old, ok := r.keptCardOf(dev); ok && c.Seq <= old.Seq {
+		return ErrOldCard
+	}
+	rec, err := json.Marshal(keptCard{Card: raw, List: dl.Env.Raw})
+	if err != nil {
+		return err
+	}
+	if err := kv.Put(cardKey(dev), rec); err != nil {
+		return err
+	}
+	self := r.identity.NodeID
+	r.RetryChat(&self)
+	return nil
+}
+
+// readCard checks what a card says against the account: its anchors are signed by the account and its prekeys are of
+// the device that signed the card.
+func (r *Runtime) readCard(c *devlink.DeviceCard, dl *objects.DeviceList) (*chatpb.LinkIntro, *objects.Anchors, *objects.Prekeys, error) {
+	li, err := chatpb.ParseLinkIntro(c.Intro)
+	if err != nil {
+		return nil, nil, nil, devlink.ErrCard
+	}
+	now := r.clock.Now()
+	an, err := objects.VerifyAnchors(li.GetAnchors(), now, 0)
+	if err != nil || an.NodeID != [32]byte(r.identity.NodeID) {
+		return nil, nil, nil, devlink.ErrCard
+	}
+	pk, err := objects.VerifyPrekeys(li.GetPrekeys(), now)
+	if err != nil || pk.DeviceID != c.Device.ID() || !pk.VouchedBy(dl) {
+		return nil, nil, nil, devlink.ErrCard
+	}
+	return li, an, pk, nil
+}
+
+func (r *Runtime) keptCardOf(dev [32]byte) (keptCard, *devlink.DeviceCard, bool) {
+	var rec keptCard
+	kv := r.ownKV()
+	if kv == nil {
+		return rec, nil, false
+	}
+	raw, err := kv.Get(cardKey(dev))
+	if err != nil || json.Unmarshal(raw, &rec) != nil {
+		return rec, nil, false
+	}
+	c, err := devlink.OpenDeviceCard(rec.Card)
+	return rec, c, err == nil
+}
+
+// HasOwnCard says whether the card of the device key is kept.
+func (r *Runtime) HasOwnCard(key []byte) bool {
+	k, err := keys.Parse(key)
+	if err != nil {
+		return false
+	}
+	_, _, ok := r.keptCardOf(k.ID())
+	return ok
+}
+
+// ownPeers is chat.OwnPeers over the kept cards.
+type ownPeers struct{ r *Runtime }
+
+// Peer implements chat.OwnPeers.
+func (o ownPeers) Peer(device [32]byte) (*dht.Resolved, []chat.MailTarget, bool) {
+	rec, c, ok := o.r.keptCardOf(device)
+	if !ok {
+		return nil, nil, false
+	}
+	dl, err := o.r.ownDeviceList()
+	if err != nil || !dl.Contains(c.Device) { // removed: it is told so under the list it knows
+		if dl, err = objects.VerifyDeviceList(rec.List, o.r.clock.Now()); err != nil {
+			return nil, nil, false
+		}
+	}
+	li, an, pk, err := o.r.readCard(c, dl)
+	if err != nil {
+		return nil, nil, false
+	}
+	return &dht.Resolved{Devices: dl, Prekeys: []*objects.Prekeys{pk}}, o.r.targets(li.GetQueue(), an.List), true
+}
+
+// Writer implements chat.OwnPeers.
+func (o ownPeers) Writer(device [32]byte, prekeys []byte) (*dht.Resolved, bool) {
+	dl, err := o.r.ownDeviceList()
+	if err != nil {
+		return nil, false
+	}
+	pk, err := objects.VerifyPrekeys(prekeys, o.r.clock.Now())
+	if err == nil && pk.DeviceID == device && pk.VouchedBy(dl) {
+		return &dht.Resolved{Devices: dl, Prekeys: []*objects.Prekeys{pk}}, true
+	}
+	res, _, ok := o.Peer(device)
+	return res, ok
+}
+
+// takeCardSeed takes in the card the host left (OwnCardSeedKey), once.
+func (r *Runtime) takeCardSeed(kv KV) {
+	raw, err := kv.Get([]byte(OwnCardSeedKey))
+	if err != nil || len(raw) == 0 {
+		return
+	}
+	err = r.TakeOwnCard(raw)
+	if err == nil || errors.Is(err, devlink.ErrCard) || errors.Is(err, ErrOldCard) || errors.Is(err, ErrStrangeCard) {
+		_ = kv.Delete([]byte(OwnCardSeedKey))
+	}
+	if err != nil {
+		r.log.Debug("node: the card of the link", "err", err)
+	}
+}
+
+// OwnDevicesTick gives each other device with a card the card of this one, if it has not seen the present one.
+func (r *Runtime) OwnDevicesTick() {
+	svc, kv := r.Chat(), r.ownKV()
+	if svc == nil || kv == nil || r.Revoked() {
+		return
+	}
+	r.takeCardSeed(kv)
+	var others [][32]byte
+	linked := false
+	for _, d := range r.AccountDevices() {
+		if k, err := keys.Parse(d.Key); err == nil && !d.This {
+			others = append(others, k.ID())
+		}
+	}
+	for _, dev := range others {
+		_, _, ok := r.keptCardOf(dev)
+		linked = linked || ok
+	}
+	if !linked {
+		return // nobody to give it to: no queue is made for a single device
+	}
+	card, seq, err := r.ownCard(false)
+	if err != nil {
+		return
+	}
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	for _, dev := range others {
+		if _, _, ok := r.keptCardOf(dev); !ok {
+			continue
+		}
+		if v, err := kv.Get(sentKey(dev)); err == nil && len(v) == 8 && binary.BigEndian.Uint64(v) >= seq {
+			continue
+		}
+		m := &chatpb.PersonalMessageProto{Metadata: devlink.CardPrefix + base64.StdEncoding.EncodeToString(card)}
+		if err := svc.SendOwnTo(dev, m, ownWireLife); err != nil {
+			r.log.Debug("node: card for an own device", "err", err)
+			continue
+		}
+		_ = kv.Put(sentKey(dev), binary.BigEndian.AppendUint64(nil, seq))
+	}
+}
+
+// tellDeviceList puts the present list of the account into the queue of every other device, and of removed (the one
+// taken off it).
+func (r *Runtime) tellDeviceList(removed ...keys.AKey) {
+	svc := r.Chat()
+	if svc == nil {
+		return
+	}
+	svc.ForgetOwnDevices()
+	dl, err := r.ownDeviceList()
+	if err != nil {
+		return
+	}
+	to := slices.Clone(removed)
+	for _, d := range r.AccountDevices() {
+		if !d.This {
+			to = append(to, d.Key)
+		}
+	}
+	m := &chatpb.PersonalMessageProto{Metadata: devlink.ListPrefix + base64.StdEncoding.EncodeToString(dl.Env.Raw)}
+	for _, key := range to {
+		k, err := keys.Parse(key)
+		if err != nil {
+			continue
+		}
+		if err := svc.SendOwnTo(k.ID(), m, ownWireLife); err != nil {
+			r.log.Debug("node: device list for an own device", "err", err)
+		}
+	}
+}
+
+// takeDeviceList takes a list another device of the account sent: it holds by its signature.
+func (r *Runtime) takeDeviceList(raw []byte) error {
+	now := r.clock.Now()
+	dl, err := objects.VerifyDeviceList(raw, now)
+	if err != nil || dl.NodeID != [32]byte(r.identity.NodeID) || r.cardBook == nil {
+		return errors.New("node: not a list of this account")
+	}
+	if err := r.cardBook.AddDeviceList(dl); err != nil && !errors.Is(err, objects.ErrEquivocation) {
+		return err
+	}
+	if _, err := r.currentDeviceList(now); err != nil && !errors.Is(err, ErrRevoked) {
+		return err
+	}
+	if svc := r.Chat(); svc != nil {
+		svc.ForgetOwnDevices()
+	}
+	return nil
+}
+
+// ownWires takes the cards and lists of the other devices out of what chat/2 delivers; the rest goes to next.
+func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) error {
+	return func(in chat.Incoming) error {
+		meta := in.Message.GetMetadata()
+		if in.From != [32]byte(r.identity.NodeID) || !strings.HasPrefix(meta, "fogd1") {
+			if next == nil {
+				return nil
+			}
+			return next(in)
+		}
+		var err error
+		if b, ok := strings.CutPrefix(meta, devlink.CardPrefix); ok {
+			var raw []byte
+			var c *devlink.DeviceCard
+			if raw, err = base64.StdEncoding.DecodeString(b); err == nil {
+				c, err = devlink.OpenDeviceCard(raw)
+			}
+			if err == nil && c.Device.ID() != in.Device {
+				err = ErrStrangeCard // a device gives its own card only
+			}
+			if err == nil {
+				err = r.takeOwnCard(c, raw)
+			}
+		} else if b, ok := strings.CutPrefix(meta, devlink.ListPrefix); ok {
+			var raw []byte
+			if raw, err = base64.StdEncoding.DecodeString(b); err == nil {
+				err = r.takeDeviceList(raw)
+			}
+		}
+		if err != nil && !errors.Is(err, ErrOldCard) {
+			r.log.Debug("node: wire of an own device", "err", err)
+		}
+		return nil
+	}
+}

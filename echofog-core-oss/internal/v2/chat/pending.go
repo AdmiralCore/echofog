@@ -217,7 +217,9 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 		return nil, chatpb.StatusDuplicate, false, false
 	}
 
-	if status, transient := s.introduceKeys(l.Node, in.Intro); status != chatpb.StatusOK {
+	// What another device of this account says of its addresses is no address of the account: its card is (owndev.go).
+	ownLetter := l.Node == s.cfg.Self.Node && s.cfg.OwnPeers != nil
+	if status, transient := s.introduceOthers(ownLetter, l.Node, in.Intro); status != chatpb.StatusOK {
 		return nil, status, transient, false
 	}
 
@@ -260,7 +262,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 		return nil, chatpb.StatusRefused, true, false
 	}
 	// the letter opened: it is of this account, and so is what it says of its addresses
-	if in.Intro != nil {
+	if in.Intro != nil && !ownLetter {
 		if status, _ := s.introduce(l.Node, in.Intro); status == chatpb.StatusOK {
 			s.rememberIntro(envelope)
 			l.came = envelope
@@ -268,6 +270,14 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	}
 	keep = true
 	return l, chatpb.StatusOK, false, false
+}
+
+// introduceOthers is introduceKeys for a letter of somebody else.
+func (s *Service) introduceOthers(own bool, node [32]byte, in *chatpb.Intro) (uint32, bool) {
+	if own {
+		return chatpb.StatusOK, false
+	}
+	return s.introduceKeys(node, in)
 }
 
 // introduce hands the intro of a letter to the directory, before anything else of the letter is
@@ -332,7 +342,12 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	// interested in (ЧМ-2).
 	var res *dht.Resolved
 	var err error
-	if node == s.cfg.Self.Node {
+	if node == s.cfg.Self.Node && s.cfg.OwnPeers != nil {
+		var ok bool
+		if res, ok = s.cfg.OwnPeers.Writer(device, in.GetIntro().GetPrekeys()); !ok {
+			return nil, chatpb.StatusRefused, true
+		}
+	} else if node == s.cfg.Self.Node {
 		// another device of this account: the directory answers for one device at a time, ask for the one that writes
 		if !s.takeResolveSlot() {
 			return nil, chatpb.StatusRefused, true

@@ -114,6 +114,9 @@ type ServiceConfig struct {
 	CardHash func() []byte
 	// OwnDevices lists the other devices of this account (owndev.go); nil: the directory is asked.
 	OwnDevices func() [][32]byte
+	// OwnPeers reaches the other devices of this account by the cards they gave, never by the directory
+	// (owndev.go); nil: they are looked up like anybody.
+	OwnPeers OwnPeers
 	// Introducing, when set, is told of a letter whose introduction held, before it is handed over.
 	Introducing func(from [32]byte, envelope []byte)
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
@@ -678,7 +681,19 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		delete(lookups, lk) // looked up again, for a new start
 	}
 	s.mu.Unlock()
+	own := len(it.Only) == 32 && s.cfg.OwnPeers != nil
+	var queues []MailTarget
 	l, ok := lookups[lk]
+	if own {
+		// no card, no way: the item rests until a card comes (RetryNow) or its term ends
+		res, targets, has := s.cfg.OwnPeers.Peer([32]byte(it.Only))
+		if !has {
+			s.dlOut(it, "not-sent", "", "no-own-device-card")
+			s.set(it, s.keepState(it), s.cfg.Now().Add(noCardPause))
+			return
+		}
+		l, ok, queues = lookup{res: res}, true, targets
+	}
 	if !ok {
 		s.mu.Lock()
 		forced := it.ForceInit || s.fresh[it.To]
@@ -715,6 +730,10 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		firstBoxed, firstNext = first.State == StateMailbox, first.Next
 	}
 	s.mu.Unlock()
+	if own {
+		s.sendToOwn(ctx, it, device, env, queues, first != nil)
+		return
+	}
 	if it.Recovery {
 		s.ask(ctx, it, to, env)
 		return

@@ -186,12 +186,13 @@ func (r *Runtime) registerChat() {
 			Account:   r.cfg.Account.Public(),
 			DeviceKey: r.cfg.Device.Public(),
 		},
-		Crypto: cr,
-		Dir:    r.chatDirectory(),
-		Link:   r.chatLink(),
-		Store:  r.cfg.Store.Store(ChatNamespace),
-		Now:    r.clock.Now,
-		Events: r.cfg.ChatEvents,
+		Crypto:   cr,
+		Dir:      r.chatDirectory(),
+		Link:     r.chatLink(),
+		Store:    r.cfg.Store.Store(ChatNamespace),
+		Now:      r.clock.Now,
+		Events:   r.cfg.ChatEvents,
+		OwnPeers: ownPeers{r},
 		OwnDevices: func() (out [][32]byte) {
 			for _, d := range r.AccountDevices() {
 				if k, err := keys.Parse(d.Key); err == nil && !d.This {
@@ -223,6 +224,7 @@ func (r *Runtime) registerChat() {
 			cfg.Mail = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now}
 		}
 	}
+	cfg.Events.Message = r.ownWires(cfg.Events.Message)   // cards and lists of the own devices (ownchannel.go)
 	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)
 	cfg.Introducing = r.linkIntroduced
 	if kd, ok := cfg.Dir.(*chat.KnownDir); ok && mailDir != nil {
@@ -314,10 +316,16 @@ func (r *Runtime) registerChat() {
 		defer func() { svc.Wait(); cr.Close(); ids.Close() }()
 		t := time.NewTicker(chatTick)
 		defer t.Stop()
+		own := time.NewTicker(ownDevicesTick)
+		defer own.Stop()
 		for {
 			select {
 			case <-r.ctx.Done():
 				return
+			case <-own.C:
+				if r.Background() != BackgroundSuspended {
+					r.OwnDevicesTick()
+				}
 			case <-t.C:
 				svc.Dispatch(r.ctx) // the timer does not wait: nobody stands behind those who are away
 			case <-svc.Woken():
