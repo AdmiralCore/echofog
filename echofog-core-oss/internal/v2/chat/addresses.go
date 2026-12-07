@@ -65,6 +65,7 @@ const (
 	whyRefused   = "the recipient refused it"
 	whyTooLarge  = "the message is too large"
 	whyStale     = "the address of the recipient is stale"
+	whyFull      = "the mailbox of the recipient is full"
 )
 
 // directoryAddresses is the Addresses over a MailDirectory: the one queue a contact announced.
@@ -143,6 +144,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		}
 		order = append(order, i)
 	}
+	full := len(order) > 0 // every mailbox asked has answered that it has no room
 	if it.Call || len(order) < 2 {
 		for _, i := range order {
 			t := targets[i]
@@ -164,10 +166,11 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 			if errors.Is(err, ErrNoQueue) {
 				gone = append(gone, t.Queue)
 			}
+			full = full && errors.Is(err, ErrQueueFull)
 			why = err.Error()
 		}
 	} else {
-		stored, why, gone = s.depositHedged(ctx, qm, it, targets, order, env, gone)
+		stored, why, gone, full = s.depositHedged(ctx, qm, it, targets, order, env, gone)
 	}
 	allGone := len(targets) > 0
 	for _, t := range targets {
@@ -177,16 +180,26 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	it.Gone = gone
 	// a letter told as stale that lies in a queue again; one that was elsewhere is told when it moves
 	cleared := stored >= 0 && it.Stale && it.State == StateMailbox && it.active()
+	// a call is not kept for later, and a letter that lies in a mailbox is not undelivered by a repeat
+	told := false
 	switch {
 	case stored < 0:
+		was := it.Full
+		it.Full = full && !it.Call && !it.Stale && it.State != StateMailbox
+		told = it.Full && !was && it.active()
 		it.Why = why
+		if it.Full {
+			it.Why = whyFull
+		}
 		if it.Stale {
 			it.Why = whyStale
 		}
 	case fresh:
+		it.Full = false
 		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0 || it.Call, envMark(env)
 		it.Stale, it.Why = false, ""
 	default:
+		it.Full = false
 		it.Second = true
 		it.Stale, it.Why = false, ""
 	}
@@ -197,6 +210,9 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	s.mu.Unlock()
 	if cleared {
 		s.emitStatus(it.ID, StateMailbox)
+	}
+	if told {
+		s.emitStatus(it.ID, StateStale)
 	}
 	if allGone && !recovery {
 		s.markStale(to) // whether or not the address may be asked for now
@@ -214,7 +230,7 @@ var DepositHedge = 2 * time.Second
 // depositHedged deposits env in the first of order and, when it has not answered in DepositHedge or
 // has failed, in the next beside it, until one is stored. It returns the index of the first stored
 // target (-1 when none), the last reason of failure and gone with the queues that are no more.
-func (s *Service) depositHedged(ctx context.Context, qm QueueMail, it *item, targets []MailTarget, order []int, env []byte, gone [][16]byte) (int, string, [][16]byte) {
+func (s *Service) depositHedged(ctx context.Context, qm QueueMail, it *item, targets []MailTarget, order []int, env []byte, gone [][16]byte) (int, string, [][16]byte, bool) {
 	type result struct {
 		i   int
 		err error
@@ -233,6 +249,7 @@ func (s *Service) depositHedged(ctx context.Context, qm QueueMail, it *item, tar
 		}()
 	}
 	why := whyNoAddress
+	full := true
 	next, pending := 1, 1
 	launch(order[0])
 	hedge := time.NewTimer(DepositHedge)
@@ -243,11 +260,12 @@ func (s *Service) depositHedged(ctx context.Context, qm QueueMail, it *item, tar
 			pending--
 			if r.err == nil {
 				s.dlOut(it, "mailbox", "mailbox", "deposited")
-				return r.i, why, gone
+				return r.i, why, gone, false
 			}
 			if errors.Is(r.err, ErrNoQueue) {
 				gone = append(gone, targets[r.i].Queue)
 			}
+			full = full && errors.Is(r.err, ErrQueueFull)
 			why = r.err.Error()
 			if next < len(order) {
 				launch(order[next])
@@ -262,7 +280,7 @@ func (s *Service) depositHedged(ctx context.Context, qm QueueMail, it *item, tar
 			}
 		}
 	}
-	return -1, why, gone
+	return -1, why, gone, full
 }
 
 // nextDue is when a letter that lies in a queue is looked at next: after pause, or sooner when a
@@ -414,7 +432,7 @@ func (s *Service) markStale(to [32]byte) {
 func (s *Service) why(it *item, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if it.Stale || it.Why == reason {
+	if it.Stale || it.Full || it.Why == reason {
 		return
 	}
 	it.Why = reason
@@ -425,7 +443,7 @@ func (s *Service) why(it *item, reason string) {
 
 // shownLocked is the state of an item as it is told outside. s.mu is held.
 func shownLocked(it *item) State {
-	if it.Stale && it.active() {
+	if (it.Stale || it.Full) && it.active() {
 		return StateStale
 	}
 	return it.State
