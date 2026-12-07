@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { checkName, skeleton, searchQuery, claimOutcome, retryLater, canRegister, markLine, MAX_FOUND } from '../src/lib/names.js';
+import { checkName, skeleton, searchQuery, claimOutcome, retryLater, canRegister, markLine, searchNote, MAX_FOUND } from '../src/lib/names.js';
 import texts from '../src/lib/i18n/ns/names.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
@@ -42,7 +42,7 @@ test('an exact @name is looked up, three letters or more are searched', () => {
 
 // A refusal says what happened; a busy or silent server says nothing about the name.
 test('every answer of a claim has its words', () => {
-  for (const status of ['taken', 'reserved', 'bad-name', 'too-soon', 'puzzle', 'rate', 'stale', 'invalid', 'queued', 'unavailable', 'no-relay']) {
+  for (const status of ['taken', 'reserved', 'bad-name', 'too-soon', 'puzzle', 'rate', 'stale', 'invalid', 'queued', 'unavailable', 'no-relay', 'too-hard']) {
     const { key } = claimOutcome({ status });
     for (const l of ['en', 'ru']) assert.ok(texts[l][key], `${l} ${key}`);
   }
@@ -53,6 +53,24 @@ test('every answer of a claim has its words', () => {
   assert.equal(claimOutcome({ status: 'something new' }).key, 'names.err.other');
   assert.equal(retryLater('rate'), true);
   assert.equal(retryLater('not-found'), false);
+});
+
+// An error of a search or of an addition is never shown as "nothing found"
+test('only not-found says that nobody was found', () => {
+  assert.equal(searchNote('ok'), '');
+  assert.equal(searchNote('not-found'), 'names.search.none');
+  for (const status of ['rate', 'stale', 'invalid', 'puzzle', 'unavailable', 'no-relay', 'too-hard', 'something new', undefined]) {
+    const key = searchNote(status);
+    assert.notEqual(key, 'names.search.none', String(status));
+    for (const l of ['en', 'ru']) assert.ok(texts[l][key], `${l} ${key}`);
+  }
+});
+
+test('a new key under a known name is added only after a yes', () => {
+  const src = read('../src/lib/components/NameSearch.svelte');
+  assert.match(src, /'key-changed'/);
+  assert.match(src, /NamesAdd\(name, consent, newKey\)/);
+  assert.match(src, /names\.movedAdd/);
 });
 
 test('registration needs a good name and an explicit choice of being found', () => {
@@ -76,6 +94,8 @@ test('the texts are the same set in both languages and follow the specification'
   assert.equal(texts.en['names.findable'], 'People can find me by name');
   assert.equal(texts.ru['names.card.check'], 'Проверить имя');
   assert.equal(texts.ru['names.card.weekly'], 'Проверять имена контактов раз в неделю');
+  assert.equal(texts.ru['names.movedTitle'], 'Ключ под этим именем сменился');
+  assert.equal(texts.en['names.movedKept'], 'The contact and the chat stay on the old key.');
 });
 
 test('the screens are in the window', () => {
