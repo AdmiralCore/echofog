@@ -53,6 +53,7 @@ type netBackend interface {
 	DeletePass(id string) error
 	ExtendPass(id string, r PassRequest) (PassView, error)
 	ForgetInvite(peerID string) error
+	ForgetRemembered(id string) error
 	GetAccessStatus() (AccessStatus, error)
 	GetAnonymity() (AnonymityStatus, error)
 	GetBootstrapNodes() (BootstrapStatus, error)
@@ -237,6 +238,7 @@ type callBackend interface {
 	GetCallRoster() dto.CallRosterDTO
 	GetCallSlots() []dto.CallMediaSlotDTO
 	InviteToCall(pubKeyHex string) (CallInvite, error)
+	DeclineCall(callID string) error
 	JoinCall(callID string, coordPeerID string) (string, error)
 	KeepGroupCallAlive(groupID, callID, coordinator string) error
 	KeepRoomCallAlive(groupID, room, callID, coordinator string) error

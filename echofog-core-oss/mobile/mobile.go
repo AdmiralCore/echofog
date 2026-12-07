@@ -477,7 +477,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	kv := i.store.Store(mobileNS)
 	i.privacy = openPrivacy(kv)
 	a.SetMessagePolicy(i.privacy.writers)
-	i.boot = openEntries(kv, c.Runtime.Clock().Now)
+	i.boot = openEntries(kv, i.store.Store("v2/bootstrap"), c.Runtime.Clock().Now)
 	i.entry = v2api.NewEntry(v2api.EntryConfig{Runtime: c.Runtime, Boot: i.boot, Host: phoneHost{kv}})
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),

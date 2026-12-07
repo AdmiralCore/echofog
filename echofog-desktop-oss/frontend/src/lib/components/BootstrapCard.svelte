@@ -86,6 +86,14 @@
     return n.link || (n.addr + '/' + n.peerId);
   }
 
+  const roles = { entry: 'boot.roleEntry', relay: 'boot.roleRelay', mailbox: 'boot.roleMailbox' };
+
+  // '' forgets every remembered node
+  async function forget(id) {
+    error = '';
+    try { await App.ForgetRemembered(id); await load(); } catch (err) { error = bootError(err); }
+  }
+
   async function remove(n) {
     error = '';
     try { await App.RemoveBootstrapNode(removeEntry(n)); await load(); } catch (err) { error = bootError(err); }
@@ -208,6 +216,21 @@
     </div>
   {:else}
     <p class="small faint">{$t('boot.noBuiltIn')}</p>
+  {/if}
+
+  {#if v2 && st.remembered?.length}
+    <div class="eyebrow">{$t('boot.remembered')}</div>
+    <p class="small faint">{$t('boot.rememberedHint')}</p>
+    <div class="nodes">
+      {#each st.remembered as n (n.id)}
+        <div class="node">
+          <Badge variant="neutral">{$t(roles[n.role] || 'boot.roleEntry')}</Badge>
+          <span class="grow addr"><span class="mono">{short(n.id, 4)}</span> <span class="small faint">{$t('boot.lastOk', { when: when(n.lastOk) })}</span></span>
+          <Button size="sm" variant="ghost" on:click={() => forget(n.id)}>{$t('boot.forget')}</Button>
+        </div>
+      {/each}
+    </div>
+    <div><Button size="sm" variant="ghost" on:click={() => forget('')}>{$t('boot.forgetAll')}</Button></div>
   {/if}
 
   {#if v2}

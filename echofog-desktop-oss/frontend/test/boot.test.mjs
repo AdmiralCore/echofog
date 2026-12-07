@@ -1,6 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import boot from '../src/lib/i18n/ns/boot.js';
+import { readFileSync } from 'node:fs';
+
+const source = (p) => readFileSync(new URL(`../src/lib/${p}`, import.meta.url), 'utf8');
+
+// the nodes remembered for the days the entry nodes are silent
+test('the window says that it connects through remembered nodes, lists them and forgets them', () => {
+  assert.equal(boot.ru['boot.viaRemembered'], 'Узлы входа не отвечают — подключение через запомненные узлы');
+  const shell = source('views/Shell.svelte');
+  assert.match(shell, /entries\?\.viaRemembered/);
+  assert.match(shell, /\$t\('boot\.viaRemembered'\)/);
+  assert.doesNotMatch(shell, /if \(!online\) \{\s*try \{ entries/, 'the status is read when connected too');
+  const card = source('components/BootstrapCard.svelte');
+  assert.match(card, /st\.remembered/);
+  assert.match(card, /forget\(n\.id\)/);
+  assert.match(card, /forget\(''\)/);
+  assert.match(card, /App\.ForgetRemembered\(id\)/);
+  for (const role of ['Entry', 'Relay', 'Mailbox']) assert.ok(boot.ru[`boot.role${role}`] && boot.en[`boot.role${role}`], role);
+});
 
 // T5.6: the entry-nodes screen has every text in both languages, and the v2 format hint names the
 // forms a user can paste.

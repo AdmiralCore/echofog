@@ -12,7 +12,7 @@ import (
 // One link of a space is posted for many people: ten newcomers without a listener join by it, one
 // after the other, while those before them stay connected. Every one gets in, sees the history and
 // the author sees it; at the end everybody sees everybody. Then the nodes stop one by one, each
-// within its bound, whoever has left before it.
+// within its bounds, whoever has left before it.
 func TestV2ReachSpaceLinkTenNewcomers(t *testing.T) {
 	const newcomers = 10
 	entry := newV2Entry(t)
@@ -64,14 +64,11 @@ func TestV2ReachSpaceLinkTenNewcomers(t *testing.T) {
 	require.Truef(t, ok, "not everybody sees all %d members: %v", newcomers+1, behind)
 	t.Logf("everybody sees all %d members %s after the last one came in", newcomers+1, time.Since(started).Round(time.Second))
 
+	// no stop waits for those who have left (stopWithinBounds)
 	var stops []string
-	var longest time.Duration
 	for _, p := range all {
-		began := time.Now()
-		p.api.StopNode()
-		took := time.Since(began)
-		stops, longest = append(stops, took.Round(10*time.Millisecond).String()), max(longest, took)
+		took := stopWithinBounds(t, p)
+		stops = append(stops, fmt.Sprintf("%s (store %s)", took.Round(10*time.Millisecond), p.api.v2storeClose.Round(10*time.Millisecond)))
 	}
-	t.Logf("stops, the author first: %s", strings.Join(stops, " "))
-	require.LessOrEqual(t, longest, stopBound, "no stop waits for those who have left")
+	t.Logf("stops, the author first: %s", strings.Join(stops, ", "))
 }

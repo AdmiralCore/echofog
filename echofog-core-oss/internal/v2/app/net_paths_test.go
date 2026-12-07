@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
 
@@ -20,5 +21,12 @@ func TestTheReportNamesThePathKindsWithoutAddressesOrKeys(t *testing.T) {
 	want := "paths now: lan 1  direct 1  relay 1\nsession 1: LAN (own network)\nsession 2: relay\nsession 3: direct\n"
 	if b.String() != want {
 		t.Fatalf("got:\n%s", b.String())
+	}
+}
+
+// A session that started through a relay and moved to the own network is not counted as a relayed one.
+func TestTheSessionCountGoesByThePathInUse(t *testing.T) {
+	if relayed(node.SessionStatus{Path: mux.PathRelay, Via: node.ViaLAN}) || !relayed(node.SessionStatus{Path: mux.PathDirect, Via: node.ViaRelay}) {
+		t.Fatal("counted by the path of the start")
 	}
 }

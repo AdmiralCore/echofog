@@ -299,7 +299,7 @@ The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
 ```
 message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; bool hides_presence = 4; }
 enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
-message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
+message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; bytes answered_by = 4; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
 message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
 message DevicesAsk { bytes want = 1; uint64 has = 2; }    // Control.devices = 8, only in a letter to a member
@@ -331,6 +331,12 @@ message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 account turns the older ringing one into a missed call) and for 60 s at most: after that the call is missed
 and cannot be answered, whether or not a `CANCEL` arrived.
 
+**Several devices.** A call signal goes to every device of the account's device list, each with its own copy, under one
+`call_id`. The caller goes on with the device whose `ACCEPT` or `DECLINE` arrives first (the device that sent the
+envelope), and sends the account a `CANCEL` whose `answered_by` is that device's ID (32 bytes; allowed in a `CANCEL`
+only). The device named ignores it; any other stops ringing, or leaves the call if it answered too late, and does not
+count the call as missed. The devices also tell each other directly (sync.md, `call` and `ring`).
+
 ### 4.4 Rules
 
 - **Sender.** In this section a *sender* is an **authenticated** sender: either the authenticated
@@ -358,6 +364,15 @@ and cannot be answered, whether or not a `CANCEL` arrived.
   together for whoever carries both. The receiver holds the IDs for a random 1–3 s and sends them to an
   account in one `delivered` control (at once when 256 are held). A receipt lost with the process is made
   again when the sender repeats its letter.
+- A recipient reached through a mailbox does not say that an envelope did not open, and a ratchet keeps skipped keys
+  of four chains only. A sender therefore MAY seal a message that waits in a mailbox anew, under the same `id`, when
+  the same device has confirmed a message sent after it and 10 minutes have passed without a receipt for this one; or,
+  failing that, when the envelope is a day old and something from that device has opened since it was made. Limits: 8
+  times per message (shared with a refusal on a session), 32 per recipient account per hour. A session start,
+  controls, receipts and call signals are never sealed anew, nor is what goes to the sender's own account. A new
+  envelope does not renew the term of the message: it counts from the first deposit, and past it (7 days) nothing is
+  sealed anew, so that the recipient still remembers what it took. Nothing is added on the wire: the recipient shows a
+  message once by device and `id`.
 - Later: SPQR (`spqr`), encrypted ratchet headers (`sealed-header`), per-device fan-out, MLS groups
   (`mls`). Group logs keep travelling inside chat/2 plaintexts as in v1.
 
@@ -500,6 +515,9 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
   among its users; F applies its own per-sender quotas so that one sender cannot exhaust it.
   An anchor (a server that holds mail) takes 50 000 items and 512 MiB per node ID and day by default,
   and 1 000 000 items and 2 GiB in total; its operator may set other numbers.
+- **A key costs nothing**, so the diversity-unit count holds on every path where M or F knows the peer's
+  address. All sessions without a known address (those that came through a relay) together have the count of
+  one unit. A listed anchor without a known address is not counted there: it cannot be made up.
 - Codes: 0x100 `pow-invalid`.
 - Later: paid or token-gated deposits (rendezvous tokens, relay payment) in addition to proof of work,
   push notifications.
@@ -782,7 +800,8 @@ every noise3 path.
 ### 6.5 Limits
 
 Relay side: 16 circuits per session, 32 per source IP, 200 in total; idle 5 minutes; 4 GiB per
-circuit; 16 GiB per peer per day; 50 Mbit/s per peer; 256 registered rendezvous IDs per node.
+circuit; 16 GiB per peer per day, and three times that per source address (IPv6: /64) whatever keys come
+from it, all ends without a known address together; 50 Mbit/s per peer; 256 registered rendezvous IDs per node.
 An anchor (a server that relays) takes 256 circuits per session and 2048 in total by default, since a
 node that many write to is reached through it by all of them at once and still takes at most an
 eighth; its operator may set other numbers.

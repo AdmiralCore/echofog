@@ -135,6 +135,17 @@ type BootstrapStatus struct {
 	// Source is where the signed list comes from and how the last update went, v2 only. Nil when
 	// the build and the profile have no release keys: the manager is off, as in an OSS build.
 	Source *ReleaseSource `json:"source,omitempty"`
+	// Remembered are the nodes kept for the days the entry nodes are silent; ViaRemembered says that the
+	// connection stands on one of them now.
+	Remembered    []RememberedNode `json:"remembered,omitempty"`
+	ViaRemembered bool             `json:"viaRemembered,omitempty"`
+}
+
+// RememberedNode is one remembered node as the screen shows it: no address.
+type RememberedNode struct {
+	ID     string `json:"id"`
+	Role   string `json:"role"`   // entry, relay or mailbox
+	LastOK int64  `json:"lastOk"` // Unix seconds
 }
 
 // ReleaseSource is the state of the entry-list update source (SURV-4) for the settings screen: the

@@ -496,3 +496,8 @@ func LANRemember(r *Runtime, d DeviceID, addr netip.Addr) {
 func (r *Runtime) LinkCardConn(ctx context.Context, card *objects.Card) (mailbox.Conn, error) {
 	return r.linkCardConn(ctx, card)
 }
+
+// LANOnOwnNetwork is the rule behind ViaLAN.
+func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
+	return r.lanFeature.Load().onOwnNetwork(d, at)
+}

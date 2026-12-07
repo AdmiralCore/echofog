@@ -386,8 +386,8 @@ func (s *Server) hideOwners() error {
 				continue
 			}
 			rec, err := s.queueFrom(e.Value)
-			if err != nil {
-				continue
+			if err != nil || rec.AuthSealed == ([authKeySealedSize]byte{}) && rec.legacyAuthKey == ([32]byte{}) {
+				continue // damaged: no key to seal, and it must not stop the start
 			}
 			if err := s.putQueueLocked(e.Key[len(prefix):], rec, s.now()); err != nil {
 				return fmt.Errorf("mailbox: rewriting a queue: %w", err)
@@ -1874,8 +1874,14 @@ func quotaKey(tag string, opaque []byte, day uint64) []byte {
 	return binary.BigEndian.AppendUint64(b, day)
 }
 
+// noAddress is the one unit of every session whose address the relay cannot see (a session that came through
+// a relay). It has the quota of one network: several honest senders do not starve each other, and all the
+// keys anybody can make get no more there than from one subnet.
+const noAddress = "no address"
+
+// diversityUnit is the network of the peer's address, on whatever path the address is known.
 func diversityUnit(p Peer) string {
-	if p.Path != mux.PathDirect || !p.Remote.IsValid() {
+	if !p.Remote.IsValid() {
 		return ""
 	}
 	addr := p.Remote.Addr().Unmap()
@@ -1891,7 +1897,13 @@ func diversityUnit(p Peer) string {
 
 func (s *Server) quotaKeys(p Peer, day uint64) (node, unit []byte) {
 	node = quotaKey("u", s.opaque("mailbox-node", p.Node[:]), day)
-	if u := diversityUnit(p); u != "" {
+	// A key costs nothing, so a second count goes by where the peer is. A listed anchor cannot be made up:
+	// without an address it stays out of the shared wallet, which it would otherwise empty for everybody.
+	u := diversityUnit(p)
+	if u == "" && (s.cfg.IsKnownAnchor == nil || !s.cfg.IsKnownAnchor(p.Node)) {
+		u = noAddress
+	}
+	if u != "" {
 		unit = quotaKey("v", s.opaque("mailbox-network", []byte(u)), day)
 	}
 	return node, unit

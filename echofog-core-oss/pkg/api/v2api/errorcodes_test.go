@@ -35,7 +35,7 @@ func TestTheErrorCodesAreStable(t *testing.T) {
 		bad-call-route proxy-silent tor-first anonymity-values selftest-later selftest-failed
 		selftest-no-network volunteer-disk volunteer-traffic whole-always-on tunnel-lost whole-failed
 		no-exit-open-link entries-not-newer entries-bad-signature entries-expired entry-unreadable
-		restart-failed access-mode-v2 old-contact-link lan-v2-only lan-values contact-link-v2
+		restart-failed access-mode-v2 old-contact-link lan-v2-only lan-values lan-unnamed-network contact-link-v2
 		sound-unreadable picture-unreadable voice-v2 album-v2 exit-free bad-country v2-no-own-proxy
 		network-class hidden-needs-address mention-unknown calls-off call-already call-join-failed
 		call-action-failed file-not-prepared one-profile alias-needed entry-check-added-only privacy-value`)

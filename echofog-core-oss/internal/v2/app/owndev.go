@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -36,7 +37,7 @@ const (
 )
 
 type syncMsg struct {
-	K     string `json:"k"` // "read", "mute", "rule", "call" or "hist"
+	K     string `json:"k"` // "read", "mute", "rule", "call", "ring" or "hist"
 	Kind  string `json:"t,omitempty"`
 	ID    string `json:"i,omitempty"`
 	Ch    string `json:"c,omitempty"`
@@ -217,6 +218,12 @@ func (a *App) applySync(ctx context.Context, m syncMsg) {
 		if a.ring != nil && len(m.Call) > 0 && len(m.Call) <= 128 {
 			a.ring.Elsewhere(m.Call)
 		}
+	case "ring":
+		// the invitation another device got: ID the caller, Event the coordinator, Until when it was stored
+		from, ok := nodeBytes(m.ID)
+		if a.ring != nil && ok && chatpb.ValidCallID(m.Call) && len(m.Event) == 64 && m.Until > 0 {
+			a.ring.Forwarded(from, m.Call, m.Event, time.Unix(m.Until, 0))
+		}
 	}
 }
 
@@ -237,6 +244,11 @@ func (a *App) TakeFromOwnDevice(ctx context.Context, in chat.Incoming) (bool, er
 
 // ownNode reports whether node is this account's own.
 func (a *App) ownNode(node [32]byte) bool { return node == a.cfg.Self && a.cfg.Self != [32]byte{} }
+
+// sayRinging passes an invitation on to the other devices: a caller with an old device list reaches one of them.
+func (a *App) sayRinging(from [32]byte, callID, coordinator string, stored time.Time) {
+	a.sayOwn(syncMsg{K: "ring", ID: hex.EncodeToString(from[:]), Call: callID, Event: coordinator, Until: stored.Unix()}, syncCallLife)
+}
 
 // sayAnswered tells the other devices that the call was answered or refused here.
 func (a *App) sayAnswered(callID string) { a.sayOwn(syncMsg{K: "call", Call: callID}, syncCallLife) }

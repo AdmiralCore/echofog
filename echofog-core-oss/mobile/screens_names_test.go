@@ -42,7 +42,7 @@ var screenNames = map[string]int{
 	"GetReadReceipts": 0, "SetReadReceipts": 1,
 	// the way into the network
 	"GetCountry": 0, "SetCountry": 1, "GetBootstrapNodes": 0, "AddBootstrapNode": 1, "RemoveBootstrapNode": 1,
-	"CheckBootstrapNode": 1,
+	"CheckBootstrapNode": 1, "ForgetRemembered": 1,
 	// spaces (E19-2f)
 	"ListGroups": 0, "CreateGroup": 3, "InspectGroupInvite": 1, "JoinGroup": 1, "RetryPendingJoins": 0, "LeaveGroup": 1,
 	"ForgetGroup": 1, "ListGroupMembers": 1, "AddGroupMember": 2, "SetGroupRole": 3, "TransferGroupOwnership": 2,
@@ -68,7 +68,7 @@ var screenNames = map[string]int{
 	// forwarding, drafts, who may write (E19-PHONE-E29-1)
 	"ChatForward": 3, "ChatDraftPut": 1, "ChatDrafts": 0, "GetPrivacy": 0, "SetPrivacy": 1,
 	// calls of two (E19-CALL-CORE-1)
-	"InviteToCall": 1, "CallTag": 1, "JoinRoom": 2, "SubmitCallAnswer": 1, "LeaveRoom": 0, "GetCallSlots": 0, "GetCallRoster": 0,
+	"InviteToCall": 1, "DeclineCall": 1, "CallTag": 1, "JoinRoom": 2, "SubmitCallAnswer": 1, "LeaveRoom": 0, "GetCallSlots": 0, "GetCallRoster": 0,
 	"RequestCallKeyframe": 1, "RestartCallBridge": 0, "RebuildCallBridge": 0,
 	// calls of groups and voice rooms (PHONE-GROUP-CALL-1)
 	"StartGroupCall": 1, "StartRoomCall": 2, "ActiveGroupCall": 1, "KeepGroupCallAlive": 3, "KeepRoomCallAlive": 4,

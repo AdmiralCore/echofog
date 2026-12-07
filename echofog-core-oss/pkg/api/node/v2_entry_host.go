@@ -2,6 +2,8 @@ package node
 
 import (
 	"errors"
+
+	"github.com/echofog/echofog-core/internal/v2/entrymem"
 	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
@@ -23,9 +25,19 @@ func (h v2FileHost) KeepCountry(choice string) error {
 	return updateV2Settings(h.dir, func(s *v2Settings) { s.Country = choice })
 }
 
+// memory is the one memory of reached nodes of this stack.
+func (s *v2Stack) memory() *entrymem.Memory {
+	s.memOnce.Do(func() {
+		if s.rt != nil {
+			s.mem = v2api.OpenEntryMemory(s.rt)
+		}
+	})
+	return s.mem
+}
+
 // entry is the entry service of this stack, over its runtime, list and profile directory.
 func (s *v2Stack) entry() *v2Entry {
-	return v2api.NewEntry(v2api.EntryConfig{Runtime: s.rt, Boot: s.boot, Log: s.log, Host: v2FileHost{dir: s.dir}, Dir: s.dir, Deliver: &s.bootMu})
+	return v2api.NewEntry(v2api.EntryConfig{Runtime: s.rt, Boot: s.boot, Log: s.log, Host: v2FileHost{dir: s.dir}, Dir: s.dir, Deliver: &s.bootMu, Memory: s.memory()})
 }
 
 // entry is the entry service of the running stack; before the stack runs it is the profile's settings

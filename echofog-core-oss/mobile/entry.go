@@ -70,14 +70,18 @@ func (h phoneHost) KeepCountry(choice string) error {
 
 var _ v2api.EntryHost = phoneHost{}
 
-// openEntries is the list of the user's entry nodes, kept in the sealed store as the lines the user
-// named. The phone has no official list: an OSS build carries none.
-func openEntries(kv store.KV, now func() time.Time) *bootstrap.Manager {
+// officialList is the signed list the build embeds, empty in an OSS build.
+var officialList = bootstrap.BuiltinRaw
+
+// openEntries is the entry list of the phone: the lines the user named, kept in the sealed store, and
+// the signed list of the build, with its updates and the built-in entries turned off in official.
+func openEntries(kv, official store.KV, now func() time.Time) *bootstrap.Manager {
 	var saved []string
 	if raw, err := kv.Get([]byte(entriesKey)); err == nil {
 		_ = json.Unmarshal(raw, &saved)
 	}
 	return bootstrap.OpenManager(bootstrap.ManagerConfig{
+		Builtin: officialList(), Keys: bootstrap.ListKeys, ReleaseKeys: bootstrap.ReleaseKeys, KV: official,
 		Custom: saved, Now: now,
 		SaveCustom: func(lines []string) error {
 			raw, err := json.Marshal(lines)

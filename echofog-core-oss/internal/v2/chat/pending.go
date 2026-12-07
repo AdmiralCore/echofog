@@ -407,6 +407,9 @@ func (s *Service) taken(l *letter) {
 		_ = s.cfg.Store.PutTTL(receiptKey(l.hash), l.Node[:], seenFor+24*time.Hour)
 	}
 	s.rememberSeen(l.Device, l.ID[:])
+	s.mu.Lock()
+	s.wordLocked(l.Device)
+	s.mu.Unlock()
 	if confirm && !l.Handed {
 		s.receipt(l.Node, l.ID)
 	}

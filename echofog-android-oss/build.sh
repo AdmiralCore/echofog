@@ -5,6 +5,7 @@
 #
 #   ABIS=android/arm64,android/amd64   what to build (amd64 is for the emulator)
 #   SKIP_CORE=1                        reuse build/core.aar
+#   ENTRY_LIST, ENTRY_LIST_KEY         a signed entry list for the core (scripts/entry-list.sh there)
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -40,12 +41,13 @@ mkdir -p "$out/outputs"
 echo "== core: gomobile bind ($ABIS)"
 if [ -z "${SKIP_CORE:-}" ]; then
   (
+    source "$core/scripts/entry-list.sh"
     cd "$core"
     export GOWORK=off GOTOOLCHAIN="go$(sed -n 's/^go \([0-9.]*\)$/\1/p' go.mod)"
     # gomobile and gobind of the version go.mod pins, as CI builds them
     GOBIN="$(w "$out/bin")" go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
     PATH="$out/bin:$PATH" "$out/bin/gomobile$EXE" bind -target="$ABIS" -androidapi $API_MIN \
-      -ldflags="-s -w" -o "$(w "$out/core.aar")" ./mobile
+      -ldflags="-s -w${ENTRY_LDFLAGS:+ $ENTRY_LDFLAGS}" ${ENTRY_OVERLAY:+-overlay="$ENTRY_OVERLAY"} -o "$(w "$out/core.aar")" ./mobile
   )
 fi
 rm -rf "$out/aar"
