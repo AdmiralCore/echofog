@@ -308,6 +308,9 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 		out.Ended = info.Ended
 		if info.Pending {
 			out.Pending, out.PendingUntil, out.PendingExpired = "admission", info.PendingUntil, info.PendingExpired
+			if info.PendingNobody {
+				out.Pending = "nobody" // no member who may let us in is there
+			}
 		} else if r, err := b.app.GroupRights(e.Ref.ID, ""); err == nil {
 			rights, have = r, true
 			if until, err := b.app.GroupTimeoutUntil(e.Ref.ID); err == nil {

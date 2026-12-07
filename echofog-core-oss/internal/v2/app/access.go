@@ -80,7 +80,11 @@ func (a *App) ContactLink(ctx context.Context) (*links.Link, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &links.Link{URL: url, Expires: expires}, nil
+		l := &links.Link{URL: url, Expires: expires}
+		if s, ok := a.cfg.Links.(linkShortener); ok {
+			s.Shorten(ctx, links.ReachCard, l)
+		}
+		return l, nil
 	}
 	return a.cfg.Links.ContactLink(ctx)
 }
@@ -89,9 +93,31 @@ func (a *App) ContactLink(ctx context.Context) (*links.Link, error) {
 // cannot come in any more, contacts stay. The next ContactLink is a new one.
 func (a *App) RevokeContactLink(ctx context.Context) error {
 	if rt, ok := a.cfg.Runtime.(reachRuntime); ok && rt.ReachOnly() {
-		return rt.RevokeReachLink(ctx)
+		if err := rt.RevokeReachLink(ctx); err != nil {
+			return err
+		}
+		a.dropLinkCard(ctx, links.ReachCard)
+		return nil
 	}
 	return ErrLinkNotRevocable
+}
+
+// linkShortener is the optional part of Links that keeps full links on an anchor (objects.md §10.4).
+type linkShortener interface {
+	Shorten(ctx context.Context, name string, l *links.Link)
+	Expand(ctx context.Context, text string) (string, error)
+}
+
+// dropLinkCard takes the full link of a revoked one off its anchor; what cannot be taken now is
+// taken later, and the revocation holds without it.
+func (a *App) dropLinkCard(ctx context.Context, name string) {
+	rt, ok := a.cfg.Runtime.(interface {
+		DropLinkCard(context.Context, string) error
+	})
+	if !ok {
+		return
+	}
+	_ = rt.DropLinkCard(ctx, name)
 }
 
 // AccessStatus reports the access screen. A hidden node has no standing link: people come in by

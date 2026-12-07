@@ -28,6 +28,8 @@ type LANStatus struct {
 	Locked string `json:"locked,omitempty"`
 	// Nearby lists the contacts (hex node IDs) whose device answered on this network now.
 	Nearby []string `json:"nearby"`
+	// OverLAN lists the contacts with a live session that goes over this network now. Seen nearby is not enough.
+	OverLAN []string `json:"overLan"`
 	// Network says whether the network this computer is on is marked as the user's own: "own", "other", or ""
 	// when it cannot be told apart from other networks and so cannot be marked.
 	Network string `json:"network,omitempty"`
@@ -202,7 +204,7 @@ func lanUserError(err error) error {
 // GetLANDiscovery reports the switch of nearby contacts.
 func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 	if n.node == nil || n.node.Cfg == nil || !n.node.Cfg.IsV2() {
-		return LANStatus{Mode: "auto", State: "unavailable", Nearby: []string{}}, nil
+		return LANStatus{Mode: "auto", State: "unavailable", Nearby: []string{}, OverLAN: []string{}}, nil
 	}
 	return LANStatus(n.nearby().Status()), nil
 }

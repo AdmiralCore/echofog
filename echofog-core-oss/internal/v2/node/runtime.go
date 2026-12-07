@@ -469,6 +469,7 @@ type Runtime struct {
 	reachSeen       reachMemo
 	reachRemoteHook netip.AddrPort
 	reachDialHook   func(netip.AddrPort) DialOpt
+	onDirectDial    func(*objects.Card) // test seam: every attempt to dial a card itself, whatever comes of it
 	reachSignHook   func([]byte) ([]byte, error)
 	anchorBook      anchorBook
 	anchorKick      chan struct{} // a new anchor list: its cards are asked for at once
@@ -1028,6 +1029,8 @@ func (r *Runtime) Stop(ctx context.Context) error {
 	if !started {
 		return nil
 	}
+	steps := NewStopSteps()
+	defer steps.Log(r.log, "node: stopped")
 	if cancel != nil {
 		cancel()
 	}
@@ -1037,6 +1040,7 @@ func (r *Runtime) Stop(ctx context.Context) error {
 	}
 	// the router forgets the forwarded ports now, not when their lifetime runs out
 	_ = r.pm.Close(ctx)
+	steps.Done("ports")
 	if dhtTable != nil {
 		// Stop saves as well; the explicit save keeps the runtime contract visible and is
 		// idempotent.
@@ -1045,19 +1049,24 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		}
 		dhtTable.Stop()
 	}
+	steps.Done("dht")
 	if table != nil {
 		_ = table.Close()
 	}
+	steps.Done("table")
 	// the GOAWAY above lets a session drain for up to 15 s; a stopping runtime gives it a moment and then ends it
 	r.closeLiveSessions(ctx)
+	steps.Done("sessions")
 	r.stopAccess()
 	r.dgrams.close()
+	steps.Done("access")
 
 	done := make(chan struct{})
 	go func() {
 		r.wg.Wait()
 		close(done)
 	}()
+	defer steps.Done("goroutines") // runs before the Log deferred above
 	select {
 	case <-done:
 		r.destroyExitIdentities()

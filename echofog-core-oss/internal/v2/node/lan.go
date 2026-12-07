@@ -59,6 +59,8 @@ type LAN struct {
 	// near is where the devices on this network answered from (lan_takeover.go).
 	nearMu sync.Mutex
 	near   map[DeviceID]*lanNear
+	// ownNets are the prefixes of the marked networks as of the last tick (via.go), under nearMu.
+	ownNets []netip.Prefix
 
 	opt      LANOptions
 	settings func() lan.Settings

@@ -115,7 +115,7 @@ func observedTalk(t *testing.T, via func(w *mailboxWorld) [][32]byte) (w *mailbo
 			Now:    time.Now,
 		}
 		for range letters {
-			env, err := chatcrypto.SealEnvelope([32]byte(b.id.NodeID), ik, bytes.Repeat([]byte{1}, 300))
+			env, err := chatcrypto.SealEnvelope([32]byte(b.id.NodeID), ik, aSealKEM(t), bytes.Repeat([]byte{1}, 300))
 			if err != nil {
 				t.Fatal(err)
 			}

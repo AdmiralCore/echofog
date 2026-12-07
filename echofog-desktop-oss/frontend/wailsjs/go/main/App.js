@@ -254,6 +254,10 @@ export function CreateGroup(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreateGroup'](arg1, arg2, arg3);
 }
 
+export function DeclineCall(arg1) {
+  return window['go']['main']['App']['DeclineCall'](arg1);
+}
+
 export function DeclineFile(arg1) {
   return window['go']['main']['App']['DeclineFile'](arg1);
 }

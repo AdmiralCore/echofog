@@ -43,6 +43,8 @@ type LANStatus struct {
 	Locked string `json:"locked,omitempty"`
 	// Nearby lists the contacts (hex node IDs) whose device answered on this network now.
 	Nearby []string `json:"nearby"`
+	// OverLAN lists the contacts with a live session that goes over this network now. Seen nearby is not enough.
+	OverLAN []string `json:"overLan"`
 	// Network is "own", "other", or "" when the network cannot be marked.
 	Network string `json:"network,omitempty"`
 	// Outside counts the live sessions to devices that are not on this network.
@@ -71,7 +73,9 @@ type LANHost struct {
 	State func() (string, bool)
 	Poke  func()
 	// Peers lists the device ID prefixes of the live sessions; false when they cannot be told.
-	Peers    func() ([]string, bool)
+	Peers func() ([]string, bool)
+	// Sessions are the live sessions with the path each one sends on.
+	Sessions func() []v2rt.SessionStatus
 	Contacts func() ([]app.Contact, error)
 	Devices  func(ctx context.Context, node v2rt.NodeID) []v2rt.DeviceID
 	Emit     func(device string, on bool)
@@ -221,7 +225,7 @@ func (n *Nearby) SetMode(mode string) error {
 // Status reports the switch and what it does now.
 func (n *Nearby) Status() LANStatus {
 	s := n.saved()
-	st := LANStatus{Mode: s.Mode, State: "off", Nearby: []string{}}
+	st := LANStatus{Mode: s.Mode, State: "off", Nearby: []string{}, OverLAN: []string{}}
 	if n.host.State != nil {
 		if state, ok := n.host.State(); ok {
 			st.State = state
@@ -310,6 +314,11 @@ func (n *Nearby) nearbyNodes() []string {
 	})
 	sort.Strings(out)
 	return out
+}
+
+// lanSessionDevices lists the devices (hex) whose session sends over a marked network now.
+func lanSessionDevices(sessions []v2rt.SessionStatus) map[string]bool {
+	return nil
 }
 
 // outside counts the live sessions to devices that are not seen on this network. A session with a friend nearby

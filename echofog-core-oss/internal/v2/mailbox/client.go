@@ -217,6 +217,9 @@ const (
 	// there, the anchor is asked every holdPause instead of long-polling.
 	holdRetry = 30 * time.Second
 	holdPause = 2 * time.Second
+	// Every round downloads what was left once more: past holdCheap bytes of it the anchor is read again only
+	// after holdRetry, whatever else came.
+	holdCheap = 64 << 10
 )
 
 // reconnectPause is the pause before the next try to reach an anchor after attempt failed ones:
@@ -769,7 +772,7 @@ func (r *Receiver) queuesOn(anchor [32]byte) []QueueAuth {
 }
 
 // roundResult counts the blobs taken and left, and the queues the anchor turned out not to serve.
-type roundResult struct{ taken, left, lost int }
+type roundResult struct{ taken, left, leftBytes, lost int }
 
 func index(chunk []QueueAuth) map[string]*QueueAuth {
 	byID := map[string]*QueueAuth{}
@@ -881,6 +884,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 				key := string(it.Queue) + string(it.ID)
 				if held != nil && r.cfg.Now().Before(held[key]) {
 					res.left++
+					res.leftBytes += len(it.Blob)
 					continue
 				}
 				batch = append(batch, fetched{q, it.ID, key})
@@ -900,6 +904,7 @@ func (r *Receiver) round(ctx, pctx context.Context, anchor [32]byte, conn Conn, 
 					continue
 				}
 				res.left++
+				res.leftBytes += len(blobs[i])
 				if held != nil {
 					held[f.key] = r.cfg.Now().Add(holdRetry)
 				}
@@ -1081,6 +1086,8 @@ func (r *Receiver) poll(ctx context.Context, anchor [32]byte) {
 			case r.limited():
 				drop()
 				pause(limitedPause, woke)
+			case res.leftBytes > holdCheap:
+				pause(holdRetry, woke)
 			case res.taken == 0 && res.left > 0:
 				pause(holdPause, woke)
 			case res.taken == 0 && wait > 0 && r.cfg.Now().Sub(started) < time.Second && !interrupted:

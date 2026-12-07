@@ -492,7 +492,15 @@ func LANRemember(r *Runtime, d DeviceID, addr netip.Addr) {
 		Ports: []lan.PortSuite{{Suite: uint16(objects.SuiteNoise3), Port: 4101}}})
 }
 
+// LinkCardConn is the way the card of a short link is asked for.
+func (r *Runtime) LinkCardConn(ctx context.Context, card *objects.Card) (mailbox.Conn, error) {
+	return r.linkCardConn(ctx, card)
+}
+
 // LANOnOwnNetwork is the rule behind ViaLAN.
 func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
 	return r.lanFeature.Load().onOwnNetwork(d, at)
 }
+
+// OnDirectDialForTest is told every attempt to dial a card itself.
+func (r *Runtime) OnDirectDialForTest(f func(*objects.Card)) { r.onDirectDial = f }

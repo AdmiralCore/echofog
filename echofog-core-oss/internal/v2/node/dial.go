@@ -266,6 +266,9 @@ func hasDirectAttempt(attempts []carrier.Attempt) bool {
 func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.LocalIdentity, opt DialOpt, extra []session.DialOption) (*session.Established, error) {
 	// a failure counts against a pair only while the network the dial began on is still there
 	epoch := r.policy.Epoch()
+	if r.onDirectDial != nil && card != nil && opt.Carrier == nil && opt.CarrierFunc == nil {
+		r.onDirectDial(card)
+	}
 	attempts := opt.Attempts
 	// A bootstrap dial has no card: the carrier gets a shell that holds only the masking key of
 	// the list, and the handshake runs XX (T5.5).

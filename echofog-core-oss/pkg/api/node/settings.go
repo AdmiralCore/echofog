@@ -58,6 +58,9 @@ type persistedSettings struct {
 	// AccessMode is who may reach this node from its next start: "public" or "hidden" (see
 	// config.AccessConfig). Empty: what the configuration says.
 	AccessMode string `json:"accessMode,omitempty"`
+	// V2AccessChoice is the mode chosen on the welcome screen of protocol 2, before the runtime and its store exist;
+	// the first start moves it into the store.
+	V2AccessChoice string `json:"v2AccessChoice,omitempty"`
 	// GuardMode is how this node enters the network: "auto" (the default), "on" or "off" (see
 	// config.AntiDPIConfig.GuardMode). Empty: what the configuration says.
 	GuardMode string `json:"guardMode,omitempty"`

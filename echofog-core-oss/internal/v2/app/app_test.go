@@ -184,6 +184,9 @@ type fakeLinks struct {
 	redeemed     []string
 	redeemErr    error
 	peer         node.Peer
+	full         string
+	expandErr    error
+	expanded     []string
 }
 
 func (f *fakeLinks) ContactLink(context.Context) (*links.Link, error) {

@@ -189,7 +189,12 @@ func (n *NodeApi) RotateAccessSecret() (string, error) {
 }
 
 func (n *NodeApi) SetAccessMode(mode string) error {
-	return n.netDomain().SetAccessMode(mode)
+	d := n.netDomain()
+	// protocol 2 before its first start: the welcome screen asks then, and there is no backend yet
+	if _, notYet := d.(v2PendingBackend); notYet && n.node != nil && n.node.Cfg != nil {
+		return n.chooseV2Access(mode)
+	}
+	return d.SetAccessMode(mode)
 }
 
 func (n *NodeApi) SetAnonymity(mode string, walletDirect bool) error {

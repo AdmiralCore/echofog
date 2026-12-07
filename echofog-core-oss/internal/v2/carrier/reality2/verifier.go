@@ -28,10 +28,11 @@ func verifyHello(masks []maskEntry, addrs []string, replay *Replay, now time.Tim
 			if key == nil {
 				continue
 			}
-			if _, err := OpenToken(key, aad, hello.Token, now); err != nil {
+			ts, err := OpenToken(key, aad, hello.Token, now)
+			if err != nil {
 				continue
 			}
-			return !replay.SeenOrAdd(m.id, hello.Token)
+			return !replay.predates(ts) && !replay.SeenOrAdd(m.id, hello.Token)
 		}
 	}
 	return false

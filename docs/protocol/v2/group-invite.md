@@ -108,10 +108,12 @@ A newcomer who holds a link asks to be let in with one chat/2 personal message
 
 at most 2048 bytes. It is not shown as a chat message.
 
-**To whom.** To the maker of the invitation (`i`). For a link with approval (`a`) also to the creator of
-the group (`genesis.creator_pub`) when that is another account: either may be the one who can decide.
-The nonce of a link without approval lets in whoever holds it, and the creator may have left the group
-or been removed since, so such a message goes to the maker alone.
+**To whom.** To every account the link names: the maker of the invitation (`i`) and the creator of the
+group (`genesis.creator_pub`) when that is another account. Whichever of them is there answers; the
+invitation is an event of the group's log, so any member can check it. A creator who has left the group
+or was removed since learns the nonce this way; it does not answer, and a ban or the revocation of the
+link keeps it out. A link names nobody else: while both are away the newcomer waits, and when no copy
+has arrived after 8 s the node says that nobody who may let it in is there.
 
 **When.** At once when the newcomer joins. The one exception is a node that holds the history and the
 invitation already (it was in the group before) and joins by a link without approval: it writes its join
@@ -152,7 +154,7 @@ which everything above holds except that `p` is banned sends `p` one chat/2 mess
 `"fogjoinno2:" || {"v":1,"g":"<group_id>","n":"<nonce>"}`, at most 2048 bytes, once in 10 minutes for one
 group and key (the table is bounded). It names no ban, no moderator and no reason; the sender is
 authenticated by chat/2 like every message. The newcomer takes it only from the maker of the invitation it
-holds (or the creator, for a link with approval), for the invitation it holds, and while it is not in the
+holds or the creator, for the invitation it holds, and while it is not in the
 group; then it stops repeating the join message and shows the wait as refused, until the person removes
 the line. Any other message of that prefix is dropped without an answer. A request that waits for approval,
 or is dropped for any other reason, still gets no answer (AD20); that a banned key learns of its ban is

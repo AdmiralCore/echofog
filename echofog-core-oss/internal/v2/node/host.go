@@ -127,6 +127,9 @@ type DialOpt struct {
 	// relayHop marks the dial of a relay to go through, dhtNode that of a node the node's own DHT found.
 	relayHop bool
 	dhtNode  bool
+	// hidden marks a relayed dial that must not tie this node to the peer: no addresses are asked
+	// or punched, and the peer's node is not the relay.
+	hidden bool
 }
 
 // PeerStore is Host.Peers(): the new/tried candidate table of pex/2 (services.md §3). A candidate

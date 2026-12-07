@@ -107,6 +107,8 @@ type QueueCreate struct {
 	TTL     uint32
 	Public  bool
 	PowBits uint32
+	// Kept: only the creator deposits and acknowledges; whoever has the auth key fetches.
+	Kept bool
 }
 
 func (m QueueCreate) Append(b []byte) []byte {
@@ -115,7 +117,8 @@ func (m QueueCreate) Append(b []byte) []byte {
 	b = pbBytes(b, 3, m.AuthKey)
 	b = pbUint(b, 4, uint64(m.TTL))
 	b = pbUint(b, 5, pbBool(m.Public))
-	return pbUint(b, 6, uint64(m.PowBits))
+	b = pbUint(b, 6, uint64(m.PowBits))
+	return pbUint(b, 7, pbBool(m.Kept))
 }
 
 func ParseQueueCreate(p []byte) (QueueCreate, error) {
@@ -153,6 +156,12 @@ func ParseQueueCreate(p []byte) (QueueCreate, error) {
 				return malformed("queue-create.pow_bits")
 			}
 			m.PowBits = uint32(v)
+		case 7:
+			b, ok := parseBool(typ, v)
+			if !ok {
+				return malformed("queue-create.kept")
+			}
+			m.Kept = b
 		}
 		return nil
 	})
