@@ -37,9 +37,12 @@ const stubs = {
   '../api.js': { App: new Proxy(core, { get: (t, k) => t[k] ?? (k === 'then' ? undefined : async () => null) }), on: () => () => {}, errText: String },
   '../door.js': { isDoorCall: () => false },
 };
+// the real one beside the stand-ins: it is what is tested
+const cbr = await import('../src/lib/voicecbr.js');
+stubs['../voicecbr.js'] = { opusVoice: cbr.opusVoice, voiceSaveTraffic: cbr.voiceSaveTraffic };
 globalThis.__stub = (spec) => moduleOf(spec, stubs[spec] || {});
 const { callService } = await import('../src/lib/services/call.service.js?stubbed');
-const { opusVoice, voiceSaveTraffic } = await import('../src/lib/voicecbr.js');
+const { opusVoice, voiceSaveTraffic } = cbr;
 for (const f of ['ensureEvents', 'ensureAudioContext', 'watchConnection', 'preferH264', 'startLevelMonitor', 'startStatsLog', 'refreshDevices', 'loadQualities', 'checkNativeScreen', 'syncFromCore']) callService[f] = () => {};
 callService.logStats = async () => {};
 callService.openMic = async () => {
@@ -68,12 +71,8 @@ test('the microphone line asks for a constant bitrate and no DTX, other lines ar
   assert.deepEqual(sections(out).slice(1), sections(offer).slice(1));
   assert.equal(out.endsWith('\r\n'), true);
   // a line with no parameters yet gets them
-  micIsConstantWithout(opusVoice(offerWith(''), [0], false));
+  assert.equal(fmtp(sections(opusVoice(offerWith(''), [0], false))[0], 111).cbr, '1');
 });
-
-function micIsConstantWithout(sdp) {
-  assert.equal(fmtp(sections(sdp)[0], 111).cbr, '1');
-}
 
 test('saving traffic leaves the offer as it came', () => {
   assert.equal(opusVoice(offer, [0], true), offer);

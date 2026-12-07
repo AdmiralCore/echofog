@@ -12,6 +12,7 @@ import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
 import { createLinkKeeper } from '../medialink.js';
+import { opusVoice, voiceSaveTraffic } from '../voicecbr.js';
 import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, readInbound } from '../bridgewatch.js';
 import { rememberCallPeople } from '../stores/callnodes.js';
 
@@ -183,7 +184,7 @@ class CallService {
       if (!app().JoinRoom) throw new Error(tr('call.err.unavailable'));
       const offer = await app().JoinRoom(callId, coordPeerId);
       // ask the browser to send the screen's sound in stereo (the bridge forwards it untouched)
-      await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      await pc.setRemoteDescription({ type: 'offer', sdp: bridgeOffer(offer) });
 
       const t = pc.getTransceivers();
       if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
@@ -239,7 +240,7 @@ class CallService {
    *  the call stay. The answer lines are the ones of joinCall. */
   async restartLink(pc) {
     const offer = await app().RestartCallBridge();
-    await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+    await pc.setRemoteDescription({ type: 'offer', sdp: bridgeOffer(offer) });
     const answer = await pc.createAnswer();
     const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
     const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
@@ -305,7 +306,7 @@ class CallService {
       this.pc = pc;
       pc.ontrack = (ev) => this.onTrack(ev);
       this.watchConnection(pc);
-      await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      await pc.setRemoteDescription({ type: 'offer', sdp: bridgeOffer(offer) });
       if (this.callGen !== gen) throw new CallEnded();
       const t = pc.getTransceivers();
       if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
@@ -1686,6 +1687,11 @@ async function applyAudioBitrate(sender, kbps) {
   } catch (e) {
     log.warn('call', 'could not set the audio bitrate', errAttrs(e, { kbps }));
   }
+}
+
+// The bridge's offer as the window takes it: the screen's sound in stereo, the microphone at a constant bitrate.
+function bridgeOffer(sdp) {
+  return opusVoice(opusStereo(sdp, [LOCAL.screenAudio]), [LOCAL.mic], get(voiceSaveTraffic));
 }
 
 // opusStereo marks Opus as stereo with a music bitrate on the given m-lines (0-based): in an
