@@ -7,6 +7,11 @@
 export const MAX_LISTENER_FACES = 24;
 
 /** The view of the node (StageDTO) is a stage that is running. */
+/** In a big call that is not a stage the one who can start it is told so: every microphone there goes to everyone. */
+export function suggestStage(view, members) {
+  return !!view?.host && !stageOn(view) && (members?.length ?? 0) > 8;
+}
+
 export function stageOn(view) {
   return !!view && view.mode === 'stage';
 }

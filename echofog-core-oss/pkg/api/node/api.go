@@ -555,6 +555,13 @@ func (n *v1CallBackend) UnwatchStream(streamID string) error {
 	return n.node.CallManager.UnwatchStream(streamID)
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (n *v1CallBackend) SetMicMuted(muted bool) {
+	if n.node != nil && n.node.CallManager != nil {
+		n.node.CallManager.SetMicMuted(muted)
+	}
+}
+
 // SetVADState broadcasts voice activity detection status to the call room.
 func (n *v1CallBackend) SetVADState(speaking bool, audioDb float64) {
 	if n.node == nil || n.node.CallManager == nil {

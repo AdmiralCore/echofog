@@ -33,6 +33,33 @@ export function regionHint(locales) {
   return '';
 }
 
+/** askPreselect(st, locales): what the question "Which country are you in?" starts with: the country the
+ *  node suggests from the address peers see (st.suggested), else the region of the system language.
+ *  from says which of the two it is ('core', 'system', or '' when neither names a country on the list).
+ *  It is only a start: the person confirms it, and the choice is saved as their own. */
+export function askPreselect(st, locales) {
+  const cc = String((st && st.suggested) || '').toUpperCase();
+  if (cc && COUNTRY_CODES.includes(cc)) return { value: cc, from: 'core' };
+  const sys = regionHint(locales);
+  return sys ? { value: sys, from: 'system' } : { value: '', from: '' };
+}
+
+/** createAsk(locales): the state of the question. update(st) gives { value, from } for the status the node
+ *  answered last, until the person picks a country: pick(cc) keeps it, and a later status (the shell asks
+ *  again every 30 s) does not take it back. */
+export function createAsk(locales) {
+  let picked = '';
+  return {
+    update(st) {
+      return picked ? { value: picked, from: '' } : askPreselect(st, locales);
+    },
+    pick(cc) {
+      picked = cc || '';
+      return { value: picked, from: '' };
+    },
+  };
+}
+
 /** countryLines(st): what the country card says, the automatic result and the person's choice apart:
  *  { auto: 'UA' | '' (not determined), chosen: 'UA' | 'none' | '' }. */
 export function countryLines(st) {

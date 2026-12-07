@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
 	"github.com/echofog/echofog-core/internal/v2/carrier/reality2"
@@ -252,6 +253,7 @@ func openApp(ctx context.Context, dataDir string, listeners []listenSpec, log *s
 		return nil, fmt.Errorf("node: %w", err)
 	}
 	a.rt = rt
+	applyAnchors(rt, bootstrap.ReleaseKeys, clk.Now(), bootstrap.BuiltinAnchorsRaw(), nf.AnchorList, log)
 	registerEcho(rt)
 	cleanup = false
 	return a, nil

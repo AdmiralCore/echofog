@@ -105,7 +105,7 @@ func (p *ordinaryPC) lanMask(t *testing.T) bool {
 }
 
 // pair makes two ordinary computers contacts over a relay, which then goes away.
-func pairOverRelay(t *testing.T, a, b *ordinaryPC) {
+func pairOverRelay(t *testing.T, a, b *ordinaryPC, whileUp ...func()) {
 	t.Helper()
 	relay := newReachRelay(t, nil)
 	a.join(t, relay)
@@ -123,6 +123,9 @@ func pairOverRelay(t *testing.T, a, b *ordinaryPC) {
 	waitFor(t, 10*time.Second, "the cards of both", func() bool {
 		return node.LANBound(a.rt, b.id.DeviceID) && node.LANBound(b.rt, a.id.DeviceID)
 	})
+	for _, f := range whileUp {
+		f()
+	}
 	_ = relay.rt.Stop(ctx)
 	for _, n := range []*ordinaryPC{a, b} {
 		for _, est := range node.TableSessions(n.rt) {
@@ -153,6 +156,38 @@ func TestLANTwoOrdinaryComputersConnectOnAMarkedNetwork(t *testing.T) {
 	// leaving the network closes the listener
 	a.marked.Store(false)
 	waitFor(t, 60*time.Second, "the listener closed", func() bool { return a.closed.Load() > 0 })
+}
+
+// Two people who added each other by link hold, of each other, an invitation card newer than the peer card, and only
+// the peer card carries the LAN key (found by the live run: they saw each other nearby and never connected).
+func TestLANConnectsWhenBothHoldANewerInvitationCard(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a.dialer.target, b.dialer.target = b.queue, a.queue
+	a.marked.Store(true)
+	b.marked.Store(true)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "both cards carry the LAN key", func() bool { return a.lanMask(t) && b.lanMask(t) })
+	pairOverRelay(t, a, b, func() {
+		time.Sleep(1100 * time.Millisecond) // a card's seq is its second of issue
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		for _, p := range [][2]*ordinaryPC{{a, b}, {b, a}} {
+			link, _, err := p[1].rt.ReachLink(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			card, _ := openLink(t, link)
+			node.LearnCard(p[0].rt, card)
+			if got := node.LatestScope(p[0].rt, p[1].id.DeviceID); got != objects.ScopeInvite {
+				t.Fatalf("the newest card held is of scope %v, want the invitation", got)
+			}
+		}
+	})
+	waitFor(t, 60*time.Second, "a session over the local network", func() bool {
+		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
+	})
 }
 
 // Nothing of it on a network nobody marked, nor with a relay-only route: no key in the card, no socket, no dial.

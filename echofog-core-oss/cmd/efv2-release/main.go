@@ -52,7 +52,7 @@ func main() {
 
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("a command is required: keygen, assemble, cosign, sign, verify, bootstrap-sign, bootstrap-verify, bootstrap-overlay, install-stamp, install-fingerprint, install-record or install-rotation")
+		return errors.New("a command is required: keygen, assemble, cosign, sign, verify, bootstrap-sign, bootstrap-verify, bootstrap-overlay, anchors, install-stamp, install-fingerprint, install-record or install-rotation")
 	}
 	switch args[0] {
 	case "keygen":
@@ -71,6 +71,8 @@ func run(args []string, stdout io.Writer) error {
 		return cmdBootstrapVerify(args[1:], stdout)
 	case "bootstrap-overlay":
 		return cmdBootstrapOverlay(args[1:], stdout)
+	case "anchors":
+		return cmdAnchors(args[1:], stdout)
 	case "install-stamp":
 		return cmdInstallStamp(args[1:], stdout)
 	case "install-fingerprint":
@@ -175,9 +177,14 @@ func loadSigner(path string) (*keys.Signer, error) {
 	if err != nil {
 		return nil, err
 	}
-	seed, err := hex.DecodeString(strings.TrimSpace(string(raw)))
+	return signerFromHex(string(raw))
+}
+
+// signerFromHex makes the signer of a hex seed.
+func signerFromHex(text string) (*keys.Signer, error) {
+	seed, err := hex.DecodeString(strings.TrimSpace(text))
 	if err != nil {
-		return nil, errors.New("key file is not a hex seed")
+		return nil, errors.New("the key is not a hex seed")
 	}
 	defer func() {
 		for i := range seed {

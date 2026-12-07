@@ -608,9 +608,10 @@ const impl = {
   GetLogs: () => logsMock(),
   ConnectionReport: () => ({
     version: 'v0.1.0', country: 'UA', provider: 'Kyivstar',
+    full: 'EchoFog connection report — full, NOT for publication (mock)',
     text: `EchoFog connection report — no addresses, IDs, links or contacts
 app: v0.1.0  protocol: 102  os: windows/amd64
-country: UA  provider: Kyivstar
+country: UA
 nat: cone  port mapped: no  reachable from outside: no (nomap)
 transport: auto  QUIC (UDP) gets through here: yes
 links: 6 (quic-reality 2, quic 3, tcp 1)
@@ -650,7 +651,9 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     const q = (new URLSearchParams(location.search).get('country') || 'RU').toUpperCase();
     const found = q === 'NONE' ? '' : q;
     if (this.countryChoice) return { protocol: 2, code: this.countryChoice, source: this.countryChoice === 'none' ? 'unknown' : 'set', detected: this.countryChoice === 'none' ? '' : this.countryChoice, auto: found };
-    return { protocol: 2, code: '', source: found ? 'auto' : 'unknown', detected: found, auto: found };
+    // ?country=none&suggested=DE: one network reports an address, the node only suggests its country (the question)
+    const suggested = found ? '' : (new URLSearchParams(location.search).get('suggested') || '').toUpperCase();
+    return { protocol: 2, code: '', source: found ? 'auto' : 'unknown', detected: found, auto: found, suggested };
   },
   SetCountry(c) { this.countryChoice = c || ''; },
   volunteerMock: { protocol: 2, enabled: false, alwaysOn: false, checked: false, offer: false, failed: [], diskMB: 200, trafficMB: 1024, published: false, drainUntil: 0 },
@@ -1133,6 +1136,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   NativeScreenStats: () => nativeStats(),
   UpdateStreamQuality: () => null,
   SetVADState: () => null,
+  SetMicMuted: () => null,
   SetWhisperLine: () => null, StartWhisper: () => null, StopWhisper: () => null, WhisperActive: () => false, WhisperAvailable: () => true, SetWhisperReceiveState: () => null,
   LeaveRoom: () => leave(),
   ReportCallMember: (peer) => {
@@ -2117,7 +2121,7 @@ if (BRIDGE) {
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
     'InviteToCall', 'CallTag', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
-    'UpdateStreamQuality', 'StopScreenShare', 'WatchStream', 'UnwatchStream', 'SetUploadCapacity', 'SetVADState', 'SetCallBackdrop'];
+    'UpdateStreamQuality', 'StopScreenShare', 'WatchStream', 'UnwatchStream', 'SetUploadCapacity', 'SetVADState', 'SetMicMuted', 'SetCallBackdrop'];
   for (const name of BRIDGED) {
     impl[name] = async (...args) => {
       const r = await fetch(`${base}/call/${name}`, { method: 'POST', body: JSON.stringify(args) });

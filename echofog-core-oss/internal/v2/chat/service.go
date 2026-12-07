@@ -352,6 +352,8 @@ type item struct {
 	// Low: a wire that takes the room of catch-up; Dir: a record of a contact, which has room of its own
 	Low bool `json:",omitempty"`
 	Dir bool `json:",omitempty"`
+	// News: it was queued as news of a space, and stays catch-up of one whatever way it takes.
+	News bool `json:"news,omitempty"`
 	// Until, unix nanoseconds, bounds a call signal and an announcement of a room; zero: unbounded.
 	Until int64 `json:"until,omitempty"`
 }
@@ -500,7 +502,7 @@ func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.Persona
 	}
 	now := s.cfg.Now()
 	it := &item{ID: id, To: to, Plain: plain, State: StateWaiting, Next: now.UnixNano(), ForceInit: forceInit,
-		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
+		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, News: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
 	if only != ([32]byte{}) {
 		it.Only = only[:]
 	}
