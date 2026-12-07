@@ -216,10 +216,13 @@ sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) 
 that it holds the list of that `devices_seq`; afterwards a letter names the list by hash only and stays in a
 small class. A receiver keeps the lists it was sent for 30 days and confirms one that came in a letter with a
 letter of its own, `control.devices { has: <seq> }`, at most once in 10 minutes per seq. A confirmation counts
-for 7 days. A receiver that is named a list it does not hold leaves the letter unacknowledged with its anchor
+for 7 days. A receiver that is named a list it does not hold checks the signature and the membership first (a letter that
+fails them is refused), then leaves the letter unacknowledged with its anchor
 and asks: `control.devices { want: <hash> }`. The sender then forgets the confirmation of that member and
-answers with `control.devices {}`. The request and the answer carry their sender's list whole. A list is
-asked for at most 3 times in 24 hours: at once, again when a letter of the sender lies down on the anchor after
+answers with `control.devices {}`. The request and the answer carry their sender's list whole. At most 8 letters of one
+sender and 32 in all are left so; a further one is acknowledged and dropped (`need-devices-list`), what it
+carried coming again by the comparisons. A sender is
+asked at most 3 times in 24 hours, whatever hashes its letters name: at once, again when a letter of the sender lies down on the anchor after
 the last request (not sooner than 10 minutes), and after 8 hours in any case. A member answers one member at
 most once in 20 s. The letter is held for 2 minutes and then left with the anchor (`need-devices-list` in the
 journal); it is taken when the list has come and the anchor offers it again, and it dies with the item's

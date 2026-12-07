@@ -99,6 +99,14 @@ func OpenMemberLetter(b []byte, to, eph [32]byte, kem []byte, now time.Time, hel
 	if err != nil || len(m.GetDevicesHash()) != sha256.Size {
 		return nil, invalid("member letter without its account or the hash of its list")
 	}
+	device, err := keys.ParseKind(m.GetDevice(), keys.Ed25519)
+	if err != nil {
+		return nil, invalid("member letter without the key of its device")
+	}
+	// all that can be checked without the list is checked first: a letter that is not signed never waits for one
+	if err := keys.Verify(device, letterSigned(account, device, to, eph, kem, m.GetContent()), m.GetSig()); err != nil {
+		return nil, invalid("member letter signature")
+	}
 	list := m.GetDevices()
 	if len(list) == 0 {
 		if held != nil {
@@ -115,12 +123,8 @@ func OpenMemberLetter(b []byte, to, eph [32]byte, kem []byte, now time.Time, hel
 	if err != nil || !bytes.Equal(dl.Account, account) {
 		return nil, invalid("member letter: its device list: %v", err)
 	}
-	device, err := keys.ParseKind(m.GetDevice(), keys.Ed25519)
-	if err != nil || !dl.Contains(device) {
+	if !dl.Contains(device) {
 		return nil, invalid("member letter from a device the list does not name")
-	}
-	if err := keys.Verify(device, letterSigned(dl.Account, device, to, eph, kem, m.GetContent()), m.GetSig()); err != nil {
-		return nil, invalid("member letter signature")
 	}
 	if member == nil || !member(dl) {
 		return nil, invalid("member letter of an account that is not a member")

@@ -262,7 +262,7 @@ func (b *MemberInbox) takeLocked(ctx context.Context, envelope []byte) (mine, ac
 		return b.Handler.Member(pub)
 	})
 	if missing := (*chatpb.MissingList)(nil); errors.As(err, &missing) {
-		return true, b.await(ctx, envelope, missing)
+		return true, b.await(ctx, envelope, sum, missing)
 	}
 	if err != nil {
 		return true, true
