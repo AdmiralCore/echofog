@@ -334,6 +334,8 @@ type Runtime struct {
 
 	anchorLost    sync.Map    // own anchor that does not answer -> what the last try met (anchors.go)
 	anchorsShared atomic.Bool // two of the mail anchors share a network or provider (anchors.go)
+	seenMu        sync.Mutex
+	seenNets      map[[32]byte]string // the network a dialed session of a device went to (anchors.go)
 
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
@@ -1538,10 +1540,15 @@ func handshakeServices(offers []service.Offer) []handshake.ServiceOffer {
 	return out
 }
 
-// samplePeer gives the clock the time of the peer of a session this node dialed. Incoming sessions
+// samplePeer takes in what a session this node dialed shows of the peer: the network it is in and, for the
+// clock, its time. Incoming sessions
 // never call it: anyone can open one (handshake.md section 7).
 func (r *Runtime) samplePeer(est *session.Established) {
-	if est == nil || est.Peer == nil || est.PeerTime == 0 {
+	if est == nil || est.Peer == nil {
+		return
+	}
+	r.noteSeenNet(est)
+	if est.PeerTime == 0 {
 		return
 	}
 	r.clock.AddOutgoingSample(est.Remote.Addr(), time.Unix(int64(est.PeerTime), 0))
