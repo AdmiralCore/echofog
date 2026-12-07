@@ -2,6 +2,7 @@ package keymanager
 
 import (
 	"crypto/rand"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -155,5 +156,61 @@ func TestBundleRequestsReuseTheKeys(t *testing.T) {
 	}
 	if st.prekeyReads == 0 {
 		t.Fatal("the bundle keys are gathered again once old")
+	}
+}
+
+// A flood of requests cannot push out the prekeys of honest peers: those younger than JITMinAge stay, and
+// when only they fill the table nothing more is handed out (PREKEY-EXHAUST-1).
+func TestFreshHandedOutPrekeysAreNotEvicted(t *testing.T) {
+	acc, st := testAccount(t)
+	start := time.Now().Add(-time.Minute)
+	var first [32]byte
+	for i := 0; i < MaxJITOPKs; i++ {
+		p := storeAgedJIT(t, acc, start.Add(time.Duration(i)*time.Millisecond))
+		if i == 0 {
+			first = p
+		}
+	}
+	if _, err := acc.CreateJITBundle(); !errors.Is(err, ErrJITExhausted) {
+		t.Fatalf("a full table of fresh prekeys: %v, want ErrJITExhausted", err)
+	}
+	if n := countPrefix(st, jitOPKPrefix); n != MaxJITOPKs {
+		t.Fatalf("%d prekeys stored, want all %d kept", n, MaxJITOPKs)
+	}
+	if _, err := acc.OpenOPK(first); err != nil {
+		t.Fatal("a fresh prekey was evicted")
+	}
+}
+
+// A thousand grabs leave the room an honest peer needs.
+func TestAThousandGrabsLeaveRoomForAnHonestPeer(t *testing.T) {
+	acc, _ := testAccount(t)
+	for i := 0; i < 1000; i++ {
+		storeAgedJIT(t, acc, time.Now().Add(-time.Duration(i)*time.Second))
+	}
+	b, err := acc.CreateJITBundle()
+	if err != nil || len(b.OneTimeKeys) != 1 {
+		t.Fatalf("an honest peer after 1000 grabs: %v", err)
+	}
+	if _, err := acc.OpenOPK(b.OneTimeKeys[0]); err != nil {
+		t.Fatal("the honest peer's prekey is not usable")
+	}
+}
+
+// With less than a quarter of the room left, the prekeys nobody used within JITMinAge are cleared down to half the
+// table before it is full: room is made in good time, not by a refusal at the last moment.
+func TestTheTableIsRefilledBeforeItIsFull(t *testing.T) {
+	acc, st := testAccount(t)
+	acc.StoredJITOPKs() // the count is known: the sweep is not the first one
+	old := time.Now().Add(-2 * time.Hour)
+	for i := 0; i < MaxJITOPKs*8/10; i++ {
+		storeAgedJIT(t, acc, old.Add(time.Duration(i)*time.Second))
+	}
+	acc.jitCount = MaxJITOPKs * 8 / 10 // what the table held when the count was kept
+	if _, err := acc.CreateJITBundle(); err != nil {
+		t.Fatal(err)
+	}
+	if n := countPrefix(st, jitOPKPrefix); n > MaxJITOPKs/2+1 {
+		t.Fatalf("%d handed-out prekeys stored at 80 %% fill, want at most half the table", n)
 	}
 }

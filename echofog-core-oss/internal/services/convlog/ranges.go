@@ -49,13 +49,14 @@ func (r authorRange) size() int {
 	return n
 }
 
-// haveOf is what a Want says of one author; nil for one that cannot be named.
-func haveOf(meta *Meta, tips map[string]*authorTips, author string) *Have {
+// haveOf is what a Want says of one author; nil for one that cannot be named. floors (Meta.bareFloors) makes it ask
+// again from below a tombstone that nothing has confirmed.
+func haveOf(meta *Meta, tips map[string]*authorTips, floors map[string]uint64, author string) *Have {
 	b, err := hex.DecodeString(author)
 	if err != nil {
 		return nil
 	}
-	have := &Have{Author: b, Seq: meta.VV[author], State: tips[author].state()}
+	have := &Have{Author: b, Seq: haveSeq(meta, floors, author), State: tips[author].state()}
 	var gaps []chainHash
 	if t := tips[author]; t != nil {
 		gaps = t.gaps
@@ -75,7 +76,7 @@ func haveSize(h *Have) int { return protowire.SizeTag(2) + protowire.SizeBytes(p
 func large(meta *Meta, tips map[string]*authorTips) bool {
 	n := 0
 	for _, author := range authorsOf(meta, tips) {
-		if h := haveOf(meta, tips, author); h != nil {
+		if h := haveOf(meta, tips, nil, author); h != nil {
 			if n += haveSize(h); n > wantPart {
 				return true
 			}
@@ -85,7 +86,7 @@ func large(meta *Meta, tips map[string]*authorTips) bool {
 }
 
 // wantParts asks for the authors of r, in as many Wants as it takes; together their ranges make r.
-func wantParts(c Conv, meta *Meta, tips map[string]*authorTips, r authorRange) []*Sync {
+func wantParts(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64, r authorRange) []*Sync {
 	var out []*Sync
 	part := &Want{Conv: append([]byte(nil), c.ID[:]...), From: r.from}
 	size := 0
@@ -96,7 +97,7 @@ func wantParts(c Conv, meta *Meta, tips map[string]*authorTips, r authorRange) [
 		size = 0
 	}
 	for _, author := range authorsOf(meta, tips) {
-		h := haveOf(meta, tips, author)
+		h := haveOf(meta, tips, floors, author)
 		if h == nil || !r.has(h.Author) {
 			continue
 		}
@@ -114,6 +115,8 @@ func wantParts(c Conv, meta *Meta, tips map[string]*authorTips, r authorRange) [
 // bucketDigests is the digest of each bucket of authors, one after the other; a bucket with none is zeros.
 func bucketDigests(meta *Meta, tips map[string]*authorTips) []byte {
 	var hs [buckets][]byte
+	// as in digestOf: a bucket with an unconfirmed tombstone differs from a full copy
+	floors := meta.bareFloors()
 	for _, a := range authorsOf(meta, tips) { // ascending, so each bucket is hashed in order
 		b, err := hex.DecodeString(a)
 		if err != nil || len(b) == 0 {
@@ -123,6 +126,9 @@ func bucketDigests(meta *Meta, tips map[string]*authorTips) []byte {
 		hs[i] = append(hs[i], a...)
 		hs[i] = binary.BigEndian.AppendUint64(hs[i], meta.VV[a])
 		hs[i] = append(hs[i], tips[a].state()...)
+		if f, ok := floors[a]; ok {
+			hs[i] = binary.BigEndian.AppendUint64(append(hs[i], '?'), f)
+		}
 	}
 	out := make([]byte, bucketsBytes)
 	for i, h := range hs {
@@ -172,7 +178,7 @@ func helloOf(it *HelloItem) *Sync {
 // answerHello is what a Hello about c is answered with. The other side's buckets say what to ask it for; with none, a
 // small log asks for the whole and a large one asks the other side for its buckets. It is not called back and forth: a
 // Hello sent in return never asks for another.
-func answerHello(c Conv, meta *Meta, tips map[string]*authorTips, it *HelloItem) []*Sync {
+func answerHello(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64, it *HelloItem) []*Sync {
 	same := bytes.Equal(digestOf(meta, tips), it.Digest)
 	var out []*Sync
 	if it.Reply {
@@ -187,10 +193,10 @@ func answerHello(c Conv, meta *Meta, tips map[string]*authorTips, it *HelloItem)
 	switch {
 	case len(it.Buckets) == bucketsBytes:
 		for _, r := range differing(bucketDigests(meta, tips), it.Buckets) {
-			out = append(out, wantParts(c, meta, tips, r)...)
+			out = append(out, wantParts(c, meta, tips, floors, r)...)
 		}
 	case !large(meta, tips):
-		out = append(out, wantOf(c, meta, tips))
+		out = append(out, wantOf(c, meta, tips, floors))
 	case !it.Reply:
 		out = append(out, helloOf(helloItem(c, meta, tips, true)))
 	}
@@ -199,11 +205,11 @@ func answerHello(c Conv, meta *Meta, tips map[string]*authorTips, it *HelloItem)
 
 // askFor is how a node learns what it lacks in c: a Want of the whole, or for a large log its Hello, to be answered
 // with the other side's buckets.
-func askFor(c Conv, meta *Meta, tips map[string]*authorTips) *Sync {
+func askFor(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64) *Sync {
 	if large(meta, tips) {
 		return helloOf(helloItem(c, meta, tips, true))
 	}
-	return wantOf(c, meta, tips)
+	return wantOf(c, meta, tips, floors)
 }
 
 // Ask is what a node sends to learn what it lacks in c.
@@ -212,7 +218,8 @@ func (l *Log) Ask(c Conv) *Sync {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	return askFor(c, l.loadMeta(bc, c), l.tips(bc))
+	meta := l.loadMeta(bc, c)
+	return askFor(c, meta, l.tips(bc), meta.bareFloors())
 }
 
 // Large says whether c has more authors than one Want names.

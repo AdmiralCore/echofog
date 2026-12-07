@@ -4,6 +4,7 @@ const MARKS = {
   waiting: { icon: 'clock', key: 'chats.dlv.queued' },
   offline: { icon: 'clock', key: 'chats.dlv.queued' },
   keys: { icon: 'clock', key: 'chats.st.keys', note: 'chats.note.keys' },
+  awaiting: { icon: 'clock', key: 'chats.st.awaiting', note: 'chats.note.awaiting' },
   noroute: { icon: 'clock', key: 'chats.st.noroute' },
   relayed: { icon: 'check', key: 'chats.dlv.server' },
   sent: { icon: 'check', key: 'chats.st.sent', note: 'chats.note.sent' },
@@ -32,7 +33,7 @@ export function deliveryView(state, reason = '') {
 
 // How far a message of mine got. A state never goes back: the events can cross (a retry that went
 // out as the confirmation came in, or ChatSend's answer arriving after the confirmation).
-const REACHED = { keys: 1, offline: 1, relayed: 2, stale: 2, sent: 3, delivered: 4, read: 5, expired: 6 };
+const REACHED = { keys: 1, awaiting: 1, offline: 1, relayed: 2, stale: 2, sent: 3, delivered: 4, read: 5, expired: 6 };
 
 /** The state a message of ours has after the report of another one. */
 export function nextState(cur, next) {

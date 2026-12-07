@@ -55,7 +55,9 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 	}
 	kems := e.log.MemberKEMKeys(c)
 	now := e.now()
-	for pub, r := range e.log.Reaches(c) {
+	reaches := e.log.Reaches(c)
+	cards := neighbourCards(reaches)
+	for pub, r := range reaches {
 		q := r.Queue
 		if q == nil || len(r.SealKey) == 0 || len(kems[pub]) == 0 || len(q.Anchor) != 32 || len(q.Queue) != 16 || int64(q.NotAfter) <= now.Unix() {
 			continue
@@ -64,7 +66,7 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 		first := chat.MailTarget{Relay: [32]byte(q.Anchor), Queue: [16]byte(q.Queue), NotAfter: unixTime(q.NotAfter)}
 		for _, m := range r.Anchors {
 			if bytes.Equal(m.Node, q.Anchor) {
-				first.HS, first.Offered = m.HS, m.Card
+				first.HS, first.Offered = m.HS, offeredCard(m, cards)
 			}
 		}
 		a.Queues = []chat.MailTarget{first}
@@ -72,7 +74,7 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 		for _, m := range r.Anchors {
 			if len(m.Node) == 32 && [32]byte(m.Node) != first.Relay {
 				second := first
-				second.Relay, second.HS, second.Offered = [32]byte(m.Node), m.HS, m.Card
+				second.Relay, second.HS, second.Offered = [32]byte(m.Node), m.HS, offeredCard(m, cards)
 				a.Queues = append(a.Queues, second)
 			}
 		}
@@ -132,11 +134,16 @@ func (e *Engine) runAside(f func()) {
 	}
 }
 
-// sendLetter writes pm into the queue of a member; what is not taken is written to the journal.
-func (e *Engine) sendLetter(to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
+// sendLetter writes pm into the queue of a member. A letter to a member whose anchor has no card here waits (see
+// waiting.go); what is not taken otherwise is written to the journal.
+func (e *Engine) sendLetter(c convlog.Conv, to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
 	ctx, cancel := context.WithTimeout(context.Background(), letterTimeout)
 	defer cancel()
 	if err := e.cfg.Letters.SendMember(ctx, to, pm); err != nil {
+		if errors.Is(err, chat.ErrAnchorUnknown) && e.park(c, to.Node, pm, unsent) {
+			e.askCards(c, to)
+			return
+		}
 		LogUnsent(to.Node, pm, err)
 		if unsent != nil {
 			unsent()
@@ -145,8 +152,8 @@ func (e *Engine) sendLetter(to chat.MemberAddress, pm *chatpb.PersonalMessagePro
 }
 
 // letter sends pm to the queue of a member, aside.
-func (e *Engine) letter(to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
-	e.spawn(func() { e.sendLetter(to, pm, unsent) })
+func (e *Engine) letter(c convlog.Conv, to chat.MemberAddress, pm *chatpb.PersonalMessageProto, unsent func()) {
+	e.spawn(func() { e.sendLetter(c, to, pm, unsent) })
 }
 
 // route sends a message about the group c to the account behind node: over its session while it has
@@ -156,7 +163,7 @@ func (e *Engine) route(ctx context.Context, c convlog.Conv, node [32]byte, pm *c
 	if c.Kind == convlog.KindGroup && e.cfg.Letters != nil && !e.live(node) {
 		if pub, ok := e.pubOf(ctx, node); ok {
 			if to, ok := e.addresses(c)[pub]; ok {
-				e.letter(to, pm, unsent)
+				e.letter(c, to, pm, unsent)
 				return nil
 			}
 		}
@@ -170,7 +177,7 @@ func (e *Engine) writeAway(c convlog.Conv, members [][32]byte, pm *chatpb.Person
 	var rest [][32]byte
 	for _, pub := range members {
 		if to, ok := book[pub]; ok && !e.live(to.Node) {
-			if !e.later(func() { e.sendLetter(to, pm, nil) }) {
+			if !e.later(func() { e.sendLetter(c, to, pm, nil) }) {
 				LogUnsent(to.Node, pm, errLettersWait)
 			}
 		} else {
@@ -220,6 +227,10 @@ func convsOf(m *convlog.Sync) [][]byte {
 		return [][]byte{m.GetEvents().GetConv()}
 	case m.GetIhave() != nil:
 		return [][]byte{m.GetIhave().GetConv()}
+	case m.GetCardAsk() != nil:
+		return [][]byte{m.GetCardAsk().GetConv()}
+	case m.GetCardAnswer() != nil:
+		return [][]byte{m.GetCardAnswer().GetConv()}
 	}
 	return nil
 }
@@ -246,6 +257,9 @@ func (e *Engine) Admits(pub [32]byte, m *chatpb.PersonalMessageProto) bool {
 		s, err := convlog.DecodeSync(raw)
 		if err != nil {
 			return false
+		}
+		if s.GetCardAsk() != nil || s.GetCardAnswer() != nil {
+			return false // a card is asked of a neighbour over a session, never in a letter
 		}
 		ids = convsOf(s)
 	}
@@ -285,7 +299,7 @@ func (e *Engine) Reach(ctx context.Context, node [32]byte) {
 		if to, ok := e.addresses(c)[pub]; ok && !asked {
 			nonce := make([]byte, chatpb.AddressNonceLen)
 			_, _ = rand.Read(nonce) // crypto/rand does not fail
-			e.letter(to, &chatpb.PersonalMessageProto{Control: &chatpb.Control{
+			e.letter(c, to, &chatpb.PersonalMessageProto{Control: &chatpb.Control{
 				Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: nonce}}}}, nil)
 			asked = true
 		}

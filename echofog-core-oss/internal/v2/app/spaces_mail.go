@@ -66,6 +66,13 @@ func (l SpaceLetters) TakeMember(ctx context.Context, pub [32]byte, pm *chatpb.P
 	return err
 }
 
+// RetryLetters sends the letters that wait for the card of an anchor: the node calls it when one comes.
+func (l SpaceLetters) RetryLetters() {
+	if m, ok := l.a.cfg.Convs.(interface{ RetryLetters() }); ok {
+		m.RetryLetters()
+	}
+}
+
 // Reach looks for a newer address of an account in the spaces shared with it (chat.Reacher).
 func (l SpaceLetters) Reach(ctx context.Context, node [32]byte) {
 	if m, ok := l.a.spaceMail(); ok {

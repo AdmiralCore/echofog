@@ -34,6 +34,10 @@ const (
 	// prekeys of published bundles are kept apart and never evicted for these.
 	MaxJITOPKs = 2048
 
+	// JITMinAge: a handed-out one-time prekey younger than this is never evicted to make room; a peer that
+	// asked for it is about to use it. When only such prekeys fill the table, no more are handed out.
+	JITMinAge = time.Hour
+
 	spkCurrentKey = "spk:current"
 	spkOldPrefix  = "spk:old:"
 	opkPrefix     = "opk:"
@@ -190,13 +194,30 @@ func (am *AccountManager) DeleteOPK(pub [32]byte) error {
 	return am.storage.Delete(append([]byte(opkPrefix), pub[:]...))
 }
 
+// jitSweepGap is the least time between two sweeps that a request for a prekey starts.
+const jitSweepGap = 5 * time.Second
+
+// ErrJITExhausted: MaxJITOPKs handed-out prekeys are stored and none may be evicted yet.
+var ErrJITExhausted = errors.New("keymanager: handed-out one-time prekeys exhausted")
+
 // newJITOPK makes and stores a one-time prekey for a bundle handed out on request, making room
 // first when MaxJITOPKs are stored.
 func (am *AccountManager) newJITOPK() ([32]byte, error) {
 	am.opkMu.Lock()
 	defer am.opkMu.Unlock()
-	if !am.jitCounted || am.jitCount >= MaxJITOPKs {
-		am.sweepJITLocked(time.Now())
+	now := time.Now()
+	if !am.jitCounted || (am.jitCount*4 >= MaxJITOPKs*3 && now.Sub(am.jitSweptAt) >= jitSweepGap) {
+		// less than a quarter of the room is left: it is made in good time (and a table that is full is
+		// looked at again no oftener than jitSweepGap, so asking over and over does not cost a scan each time)
+		am.sweepJITLocked(now)
+		am.jitSweptAt = now
+	}
+	if am.jitCount >= MaxJITOPKs {
+		if now.Sub(am.jitExhaustedAt) >= time.Minute {
+			am.jitExhaustedAt = now
+			slog.Info("delivery: prekeys exhausted", "stored", am.jitCount, "max", MaxJITOPKs)
+		}
+		return [32]byte{}, ErrJITExhausted
 	}
 	pub, privEnc, err := GenerateSingleOPK()
 	if err != nil {
@@ -262,11 +283,14 @@ func (am *AccountManager) sweepJITLocked(now time.Time) {
 		}
 		kept = append(kept, aged{e.Key, created})
 	}
-	if len(kept) >= MaxJITOPKs {
+	if len(kept)*4 >= MaxJITOPKs*3 {
+		// down to half the table, oldest first, and only what nobody asked for within JITMinAge: a prekey
+		// handed to an honest peer a moment ago is not given up to make room for a flood
 		sort.Slice(kept, func(i, j int) bool { return kept[i].created.Before(kept[j].created) })
-		drop := len(kept) - MaxJITOPKs*3/4
-		for _, k := range kept[:drop] {
-			_ = am.storage.Delete(k.key)
+		drop := 0
+		for drop < len(kept)-MaxJITOPKs/2 && now.Sub(kept[drop].created) >= JITMinAge {
+			_ = am.storage.Delete(kept[drop].key)
+			drop++
 		}
 		kept = kept[drop:]
 	}

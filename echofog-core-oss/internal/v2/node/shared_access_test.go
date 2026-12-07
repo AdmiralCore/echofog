@@ -468,3 +468,73 @@ func TestSharedSocketDropsARevokedKey(t *testing.T) {
 		t.Fatalf("keys after revoke: %d", len(mem.installed()))
 	}
 }
+
+// One socket, two kinds of first frame: junk datagrams before and between them neither close the
+// socket nor hide it from a newcomer by invitation, nor from a contact who holds the peer card.
+func TestSharedSocketSurvivesJunkFirstFrames(t *testing.T) {
+	port := loopbackPort(t)
+	server, mgr, _, _ := newSharedAccessNode(t, port, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	junk := func() {
+		c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		for _, n := range []int{0, 1, 31, 32, 33, 64, 200, 1200, 1400} {
+			b := make([]byte, n)
+			for i := range b {
+				b[i] = byte(i*7 + n)
+			}
+			_, _ = c.Write(b)
+		}
+	}
+	junk()
+	m, err := server.rt.MintInvitation(ctx, access.MintOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := objects.VerifyCard(m.Card, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {
+		c.Features = []uint32{uint32(frame.FeatureCardPush)}
+		lab := func(netip.Addr) (string, bool) { return "lab", true }
+		c.Country, c.LocalInfo = lab, carrier.LocalInfo{CountryOf: lab, Addrs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
+	})
+	client.start(t)
+	junk()
+	_, sess, err := client.rt.Session(ctx, server.id.DeviceID, node.DialOpt{Card: card, AccessSecret: m.Secret})
+	if err != nil {
+		t.Fatalf("a newcomer by invitation after junk: %v", err)
+	}
+	var peer *objects.Card
+	var personal *access.Info
+	waitFor(t, 10*time.Second, "peer card and personal pass", func() bool {
+		peer = client.rt.Cards().Peer(server.id.DeviceID)
+		list, _ := mgr.List(ctx)
+		for i := range list {
+			if list[i].Kind == access.Personal && list[i].State == access.Active {
+				personal = &list[i]
+			}
+		}
+		return peer != nil && personal != nil
+	})
+	// a live session would be reused: end it, so the next dial is a fresh first frame
+	end, _ := client.rt.SessionEnd(server.id.DeviceID)
+	_ = sess.Close()
+	if end != nil {
+		select {
+		case <-end:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the first session did not end")
+		}
+	}
+	junk()
+	// the same node again, now as a contact: the contacts key of the peer card, no invitation secret
+	if _, _, err := client.rt.Session(ctx, server.id.DeviceID, node.DialOpt{Card: peer, AccessSecret: personal.Secret}); err != nil {
+		t.Fatalf("a contact on the same socket after junk: %v", err)
+	}
+}

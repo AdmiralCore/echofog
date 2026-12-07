@@ -96,4 +96,9 @@
     <string name="export_failed">Не удалось подготовить файл.</string>
     <string name="file_gone">Файла больше нет на устройстве.</string>
     <string name="voice_recording">Идёт запись голосового сообщения</string>
+    <string name="notice_reply">Ответить</string>
+    <string name="notice_read">Прочитано</string>
+    <string name="notice_me">Я</string>
+    <string name="notice_send_later">Отправка после запуска</string>
+    <string name="notice_not_sent">Не отправлено</string>
 </resources>

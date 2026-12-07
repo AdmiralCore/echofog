@@ -85,7 +85,8 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 			}
 			l.mu.Lock()
 			bc := l.bc(c.ID)
-			out = append(out, answerHello(c, l.loadMeta(bc, c), l.tips(bc), it)...)
+			meta, tips := l.loadMeta(bc, c), l.tips(bc)
+			out = append(out, answerHello(c, meta, tips, meta.bareFloors(), it)...)
 			l.mu.Unlock()
 		}
 		return out
@@ -127,10 +128,12 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 		// more pages, or an event just taken names one we lack. A page that held nothing we could
 		// take would only come again.
 		if progressed && (x.Events.GetMore() || hasGaps(tips)) {
-			if r := (authorRange{x.Events.GetFrom(), x.Events.GetTo()}); !r.whole() {
-				want = wantParts(c, meta, tips, r)
+			// the next page goes on from what is held (no floors): asking again from below a tombstone would only
+			// repeat the page. A log grown large on a whole answer compares buckets, unless it has such tombstones.
+			if r := (authorRange{x.Events.GetFrom(), x.Events.GetTo()}); r.whole() && large(meta, tips) && len(meta.Bare) == 0 {
+				want = []*Sync{askFor(c, meta, tips, nil)}
 			} else {
-				want = []*Sync{askFor(c, meta, tips)}
+				want = wantParts(c, meta, tips, nil, r)
 			}
 		}
 		l.mu.Unlock()
@@ -145,13 +148,14 @@ func (l *Log) Want(c Conv) *Sync {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	return wantOf(c, l.loadMeta(bc, c), l.tips(bc))
+	meta := l.loadMeta(bc, c)
+	return wantOf(c, meta, l.tips(bc), meta.bareFloors())
 }
 
-func wantOf(c Conv, meta *Meta, tips map[string]*authorTips) *Sync {
+func wantOf(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64) *Sync {
 	w := &Want{Conv: append([]byte(nil), c.ID[:]...)}
 	for _, author := range authorsOf(meta, tips) {
-		if have := haveOf(meta, tips, author); have != nil {
+		if have := haveOf(meta, tips, floors, author); have != nil {
 			w.Have = append(w.Have, have)
 		}
 	}
@@ -345,11 +349,12 @@ func (l *Log) Behind(c Conv, have []*Have) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	meta := l.loadMeta(l.bc(c.ID), c)
+	floors := meta.bareFloors()
 	for _, h := range have {
 		if len(h.GetAuthor()) != len(types.PeerID{}) {
 			continue
 		}
-		if meta.VV[hex.EncodeToString(h.GetAuthor())] < h.GetSeq() {
+		if haveSeq(meta, floors, hex.EncodeToString(h.GetAuthor())) < h.GetSeq() {
 			return true
 		}
 	}

@@ -121,5 +121,5 @@ func TestAFetchByCallBringsWhatWaitedInTheMailbox(t *testing.T) {
 	if !onPhone(waiting) {
 		t.Fatal("the fetch returned without the letter that waited in the mailbox")
 	}
-	eventually(t, "the app is told of a new message", func() bool { return slices.Contains(cb.all(), newMessageEvent) })
+	eventually(t, "the app is told of a new message", func() bool { return slices.ContainsFunc(cb.all(), isNewMessage) })
 }

@@ -33,7 +33,7 @@ func TestFetchManyFrame(t *testing.T) {
 	bad := map[string]func(m *FetchManyFrame){
 		"65 queues":      func(m *FetchManyFrame) { m.Queues = manyFrame(MaxManyQueues + 1).Queues },
 		"no queue":       func(m *FetchManyFrame) { m.Queues = nil },
-		"wait of 31 s":   func(m *FetchManyFrame) { m.Wait = 31 },
+		"wait of 121 s":  func(m *FetchManyFrame) { m.Wait = 121 },
 		"short queue":    func(m *FetchManyFrame) { m.Queues[0].Queue = m.Queues[0].Queue[:15] },
 		"no proof":       func(m *FetchManyFrame) { m.Queues[0].Auth = nil },
 		"long proof":     func(m *FetchManyFrame) { m.Queues[0].Auth = make([]byte, 129) },

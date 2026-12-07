@@ -3,6 +3,7 @@ package mux
 import (
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	mrand "math/rand/v2"
@@ -66,6 +67,10 @@ type Timers struct {
 	// PONG stays max(PongMin, 3 × RTT).
 	CallProbe time.Duration
 	CallTick  time.Duration
+	// RelayCallProbe is the same for the active relay path datagrams go on: a relay that hangs
+	// closes nothing, and a call must be on another one within three seconds (1 s). It is longer
+	// than CallProbe: here a mistake costs a new circuit.
+	RelayCallProbe time.Duration
 }
 
 // Idle-padding quiet windows (wire.md §6.4, §9). A padding train every half a second for hours is
@@ -104,6 +109,7 @@ func (t *Timers) fill() {
 	def(&t.LocalProbe, 1500*time.Millisecond)
 	def(&t.CallProbe, 500*time.Millisecond)
 	def(&t.CallTick, 200*time.Millisecond)
+	def(&t.RelayCallProbe, time.Second)
 }
 
 // Config configures a session.
@@ -221,11 +227,12 @@ type path struct {
 	dead     atomic.Bool
 
 	// guarded by Session.mu
-	streams   map[*Stream]struct{}
-	rtt       time.Duration
-	minRTT    time.Duration // the lowest rtt measured on the path
-	keepalive time.Duration
-	pings     map[[8]byte]*pingWait
+	streams     map[*Stream]struct{}
+	rtt         time.Duration
+	minRTT      time.Duration // the lowest rtt measured on the path
+	keepalive   time.Duration
+	toldStandby bool // the peer was told on this path that we are in the background
+	pings       map[[8]byte]*pingWait
 	// failing: the path was the active path and missed a PONG or went silent with traffic
 	// outstanding; it stays a standby path until it recovers or dies (wire.md §8.3).
 	failing      bool
@@ -287,6 +294,12 @@ type Session struct {
 	// and the instant the next padding-only frame is due.
 	idlePadGap time.Duration
 	idlePadAt  time.Time
+	// the background (SetBackgroundKeepalive): adaptive keepalive, no idle padding
+	bgOn bool
+	// peerQuiet is set by the peer's STANDBY: it pings at most this far apart, and wants no PING of ours.
+	peerQuiet time.Duration
+	pingsOut  atomic.Int64 // PINGs this side sent
+	bgKA      bgKeepalive
 	// The quiet window of the padding train: while the session carries no data, padding stops
 	// for a random while, then resumes (wire.md §6.4, §9).
 	idlePadPauseUntil time.Time
@@ -466,7 +479,7 @@ func (s *Session) attachPath(id uint64, kind PathKind, g *Guard, control RawStre
 	// native streams (QUIC) seals each stream as its own pipe (wire.md §8.5).
 	rc, carrierSeals := g.c.(interface{ StartSealing(*Sealer, uint64) })
 	p.pipeSeal = p.sealed && !carrierSeals
-	p.keepalive = s.drawKeepalive()
+	p.keepalive = s.drawKeepalive() // the background interval is taken at the first tick
 	p.touchRecv()
 	p.ctrl = s.newStream(p, control, true, true)
 	p.ctrl.wmu.Lock()
@@ -545,6 +558,15 @@ func (s *Session) trimStandby() {
 			return
 		}
 	}
+}
+
+// keepaliveGapLocked (s.mu held) is the idle gap of the next keepalive PING: the adaptive one in
+// the background, else a draw of the spec range.
+func (s *Session) keepaliveGapLocked() time.Duration {
+	if s.bgOn {
+		return s.bgKA.next()
+	}
+	return s.drawKeepalive()
 }
 
 func (s *Session) drawKeepalive() time.Duration {
@@ -753,6 +775,11 @@ func (s *Session) handleControl(p *path, f frame.Frame) bool {
 		if w != nil {
 			close(w.ch)
 		}
+	case frame.TypeStandby:
+		if len(f.Payload) != 2 {
+			return bad(frame.ErrMalformed)
+		}
+		s.setPeerQuiet(time.Duration(binary.BigEndian.Uint16(f.Payload)) * time.Second)
 	case frame.TypeGoAway:
 		g, err := frame.ParseGoAway(f.Payload)
 		if err != nil {
@@ -949,6 +976,7 @@ func (s *Session) ping(ctx context.Context, p *path) (time.Duration, error) {
 		delete(p.pings, v)
 		s.mu.Unlock()
 	}()
+	s.pingsOut.Add(1)
 	if err := p.ctrl.WriteFrame(frame.TypePing, 0, v[:]); err != nil {
 		return 0, err
 	}
@@ -1374,11 +1402,18 @@ func (s *Session) callOnDirectLocked(p *path, now time.Time) bool {
 	return p.kind == PathDirect && !p.isDead() && now.Sub(time.Unix(0, p.lastDgram.Load())) < callMedia && s.healthyRelayLocked()
 }
 
-func (s *Session) callOnDirect(now time.Time) bool {
+// callOnRelayLocked says whether p is the active path, through a relay, and datagrams go on it now.
+// s.mu is held.
+func (s *Session) callOnRelayLocked(p *path, now time.Time) bool {
+	return p.kind == PathRelay && p == s.active && !p.isDead() && now.Sub(time.Unix(0, p.lastDgram.Load())) < callMedia
+}
+
+// callGoing says whether a call is on a path whose death has to be noticed soon.
+func (s *Session) callGoing(now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, p := range s.paths {
-		if s.callOnDirectLocked(p, now) {
+		if s.callOnDirectLocked(p, now) || s.callOnRelayLocked(p, now) {
 			return true
 		}
 	}
@@ -1396,7 +1431,7 @@ func (s *Session) tickLoop() {
 		}
 		s.tick(time.Now())
 		every := s.cfg.Timers.Tick
-		if s.callOnDirect(time.Now()) {
+		if s.callGoing(time.Now()) {
 			every = min(every, s.cfg.Timers.CallTick)
 		}
 		t.Reset(jitterTick(every))
@@ -1435,18 +1470,25 @@ func (s *Session) tick(now time.Time) {
 	for _, p := range paths {
 		last := p.lastReceive()
 		silent := now.Sub(last)
-		if silent >= tm.PathDead {
+		s.mu.Lock()
+		dead := s.pathDeadLocked(p)
+		s.mu.Unlock()
+		if silent >= dead {
 			// Dead: abandoned (PATH_ABANDON on another path when there is one).
 			if s.AbandonPath(p.id, frame.CodeTimeout) != nil {
-				s.failPath(p, fmt.Errorf("%w: %w: no authenticated traffic for %v", ErrPathFailed, ErrPathSilent, tm.PathDead))
+				s.failPath(p, fmt.Errorf("%w: %w: no authenticated traffic for %v", ErrPathFailed, ErrPathSilent, dead))
 			}
 			continue
 		}
 		if s.proofStep(p, now) {
 			continue // an unproven path does nothing but wait for its proof
 		}
+		s.tellStandby(p)
 		lastSend := time.Unix(0, p.lastSend.Load())
 		s.mu.Lock()
+		// In the background, on either side, silence is meant: no PING for what was sent last, and a path is
+		// given up by pathDeadLocked only.
+		quiet := (s.bgOn || s.peerQuiet > 0) && !s.callOnDirectLocked(p, now)
 		// A local-network path with a relay path beside it is asked sooner: a call hears the
 		// difference, and falling back by mistake costs little (wire.md §8.6).
 		probeAfter := tm.FailSilence / 2
@@ -1456,6 +1498,9 @@ func (s *Session) tick(now time.Time) {
 		calling := s.callOnDirectLocked(p, now)
 		if calling {
 			probeAfter = min(probeAfter, tm.CallProbe)
+		}
+		if s.callOnRelayLocked(p, now) {
+			probeAfter = min(probeAfter, tm.RelayCallProbe)
 		}
 		pongDeadline := max(tm.PongMin, 3*p.rtt)
 		overdue, pinging := false, len(p.pings) > 0
@@ -1469,7 +1514,7 @@ func (s *Session) tick(now time.Time) {
 		var report *PathFailure
 		var note *PathNote
 		switch {
-		case (p == active || calling) && !p.failing && (overdue || (outstanding && silent >= tm.FailSilence)):
+		case !quiet && (p == active || calling) && !p.failing && (overdue || (outstanding && silent >= tm.FailSilence)):
 			p.failing, p.failingSince = true, now
 			note = &PathNote{SID: s.sid, Kind: p.kind, Failing: true, Trigger: "silence", Silent: silent, Threshold: tm.FailSilence, RTT: p.rtt}
 			if overdue {
@@ -1490,7 +1535,7 @@ func (s *Session) tick(now time.Time) {
 		case p.failing && last.After(p.failingSince):
 			p.failing = false // recovered; it stays a standby path
 			note = &PathNote{SID: s.sid, Kind: p.kind, RTT: p.rtt, After: now.Sub(p.failingSince)}
-		case (p == active || calling) && lastSend.After(last) && !pinging && silent >= probeAfter:
+		case !quiet && (p == active || calling) && lastSend.After(last) && !pinging && silent >= probeAfter:
 			// The mux has no acknowledgements: data outstanding is checked with a PING, whose
 			// PONG deadline then decides.
 			probe = true
@@ -1499,8 +1544,16 @@ func (s *Session) tick(now time.Time) {
 		if ls := now.Sub(lastSend); ls < idle {
 			idle = ls
 		}
-		if idle >= p.keepalive {
-			p.keepalive = s.drawKeepalive()
+		bgGap := time.Duration(0) // the idle gap of a keepalive PING in the background: what it teaches
+		every := p.keepalive
+		if s.bgOn && !calling {
+			every = s.bgKA.next() // the interval learns while the path waits
+		}
+		if idle >= every && (s.peerQuiet == 0 || calling) {
+			if s.bgOn && !calling {
+				bgGap = every
+			}
+			p.keepalive = s.keepaliveGapLocked()
 			probe = true
 		}
 		s.mu.Unlock()
@@ -1518,7 +1571,10 @@ func (s *Session) tick(now time.Time) {
 			go func(p *path) {
 				ctx, cancel := context.WithTimeout(context.Background(), tm.PathDead)
 				defer cancel()
-				s.ping(ctx, p)
+				_, err := s.ping(ctx, p)
+				if bgGap > 0 {
+					s.bgLearn(bgGap, err == nil)
+				}
 			}(p)
 		}
 	}
@@ -1535,7 +1591,7 @@ func (s *Session) tick(now time.Time) {
 func (s *Session) idlePaddingDue(now time.Time) (bool, *path, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.goingAway || s.cfg.IdlePad == nil ||
+	if s.closed || s.goingAway || s.cfg.IdlePad == nil || s.bgOn || s.peerQuiet > 0 ||
 		!s.features[frame.FeatureIdlePadding] || s.active == nil {
 		return false, nil, 0
 	}

@@ -314,7 +314,8 @@ Timeouts: QUEUE_CREATE 10 s, DEPOSIT 10 s, FORWARD 20 s, FETCH and FETCH_MANY `w
 **30** s; a waiting request wakes on an item in any of its queues. `auth` of each queue is the FETCH
 signature of that queue (§5.2, op 1) with the request number of the frame. A frame is malformed with 0
 or more than 64 queues, the same queue twice, a queue ID that is not 16 bytes, no proof or one above
-128 bytes, a cursor above 16 bytes, or `wait` above 30.
+128 bytes, a cursor above 16 bytes, or `wait` above 120. A `wait` above 30 is for a reader in standby (wire.md 7.4):
+the server holds it for up to 120 s.
 
 **Unknown queues.** `repeated bytes unknown = 4` of ITEMS names every queue of the request that the
 relay does not serve: it does not exist, has ended, or its proof does not verify (one answer for all
@@ -1493,6 +1494,17 @@ as in §9.4.5–9.4.6, and a node that cannot do any part of it **neither relays
 - **Cost.** The v1 manifest grows by at most 64 seats × 40 bytes plus the journals; it stays within the
   frame the flood already carries (to be confirmed in the code task).
 
+**After a removal.** A group has no shared content key: the log travels in the end-to-end messages of
+each pair, so a removed account reads nothing that was not sent to it. Members send it nothing new, and a
+banned account is not even asked for what it pushes (the question names what the asker holds). It keeps the
+invite of a call of the group, so the coordinator of such a call without a door reads the group at every
+join (a refusal like any other) and again whenever the group changes, and takes out whoever is no longer a
+member or may no longer speak in the room; the media key rotates as on a kick. A device whose account is
+not known is refused. A coordinator that is out of the group by a member's log is not heard by that member:
+nothing it signs is taken, it claims no lead, and the member elects a successor among those who are in,
+without waiting for silence. A coordinator that takes the call over reads the group at once. Nothing on
+the wire changes.
+
 ## 10. Conversation log: removals and copies
 
 The events of a conversation log are signed by their authors and travel in chat/2 and in log sync;
@@ -1601,7 +1613,7 @@ without its body: a later kind that is to travel stripped needs a build that kno
 ## 11. Conversation sync (`conv_sync`)
 
 `PersonalMessageProto.conv_sync` (field 10) carries one `Sync` message: `hello`, `want`, `events`
-(§10, "The fingerprint") or `ihave`. It travels inside the chat/2 plaintext (§4.3), so it is sealed to
+(§10, "The fingerprint"), `ihave`, or `card_ask` / `card_answer` (§11.3). It travels inside the chat/2 plaintext (§4.3), so it is sealed to
 the one member it goes to, like an event. A node answers only a participant of the conversation named
 and says nothing to anybody else.
 
@@ -1654,6 +1666,34 @@ it.
 itself would have told. The check tells one member at a time that the node is online and has the group
 open; it goes only over a session that is already up. No presence is published to anybody else.
 
+### 11.3 Asking the neighbours for the card of an anchor
+
+A record of a member (§4.2.1) may name its anchor by node ID and handshake key without the card, and
+the sender of a letter may hold none. The sender looks in its card book, in the records of the other
+members of the space that name the same node ID and key, and in the DHT. While the letter waits it
+also asks neighbours.
+
+`Sync.card_ask` (5) is `CardAsk{conv (1): the space, 16 bytes; node (2): the anchor's node ID; hs (3):
+its handshake key}`. `Sync.card_answer` (6) is `CardAnswer{conv (1); node (2); hs (3); card (4): the
+card envelope as its owner signed it, at most 1536 bytes}`.
+
+- **Asking.** Only members of the space with whom a session is up, at most 3 at a time, never the
+  member the letter is for, and at most one question per anchor in 60 s. The 3 are chosen at random
+  among those not yet asked about this anchor; once all were asked, the turn starts again. No session is opened and
+  nothing is put in a mailbox for a question; neither message is carried by a letter to a member.
+- **Answering.** Only to a participant of the space, only about an anchor (node ID and key) that some
+  record of that space names, and only with the public card of a server that keeps mail which the node
+  holds. In every other case nothing is sent: having none is silence, not "no". A node takes at most
+  10 questions a minute from one peer and drops the rest.
+- **Taking an answer.** Only from a peer asked about that anchor in the last 2 minutes, once. The
+  card is verified like any card: signature, term, node ID and handshake key as asked, a server that
+  keeps mail. A card that fails is dropped and the letter goes on waiting; a card that holds is kept
+  and the waiting letters are sent.
+- A build that does not know fields 5 and 6 sees an empty `Sync` and does nothing.
+
+**What this shows.** The question tells up to three members of the space that the sender is trying to
+reach someone whose anchor it is. They already hold the records that name the anchor.
+
 ### 11.4 A log with many authors: ranges and buckets
 
 A `Want` names every author the asker holds, some 56 bytes each. A log whose authors take more than
@@ -1668,6 +1708,9 @@ A `Want` names every author the asker holds, some 56 bytes each. A log whose aut
 - **Buckets.** An author belongs to bucket `first byte >> 2` (64 buckets). `buckets` is 64 digests of
   16 bytes in order: SHA-256 over the same fields as the digest of §10, for the authors of the bucket,
   cut to 16 bytes; a bucket with no author is zeros. A large log puts `buckets` into its `Hello`.
+- **Unconfirmed tombstones** count as in a small log: the bucket of their author differs, and a ranged
+  `Want` asks that author from below the oldest of them. The rest of a paged answer is asked for from
+  what is held.
 - **Asking.** To learn what it lacks, a node with a large log sends its `Hello` with `reply` set
   instead of a `Want`. The other side answers with its own `Hello` with `buckets` and without `reply`,
   and, since the digests differ, with `Want`s for the buckets that differ. The asker does the same

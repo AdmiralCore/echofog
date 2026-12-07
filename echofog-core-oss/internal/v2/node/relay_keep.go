@@ -242,6 +242,7 @@ func (r *Runtime) relayPathLost(f mux.PathFailure) {
 	if est == nil || est.Role != session.RoleInitiator || est.Kind != mux.PathRelay || est.Session.Healthy() {
 		return
 	}
+	r.relayc.markRelayDead(est.Peer.DeviceID)
 	r.startRepair(est)
 }
 

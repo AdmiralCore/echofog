@@ -96,4 +96,9 @@
     <string name="export_failed">The file could not be made.</string>
     <string name="file_gone">The file is no longer on this device.</string>
     <string name="voice_recording">Recording a voice message</string>
+    <string name="notice_reply">Reply</string>
+    <string name="notice_read">Read</string>
+    <string name="notice_me">Me</string>
+    <string name="notice_send_later">Will be sent when the app starts</string>
+    <string name="notice_not_sent">Not sent</string>
 </resources>

@@ -37,6 +37,10 @@ const (
 	// BackgroundLimited keeps one session to a guard or mailbox relay, closes the others, and
 	// relies on mailbox/2 FETCH with wait (T7.4).
 	BackgroundLimited Background = "limited"
+	// BackgroundStandby is a phone that stays reachable with the screen off (a foreground service): the
+	// sessions to mailbox relays stay with their long poll and an adaptive keepalive, a session that
+	// carries a call stays as it is, the others are closed; no idle padding. Nothing else wakes the radio.
+	BackgroundStandby Background = "standby"
 	// BackgroundSuspended closes every session with GOAWAY; on resume the app fetches from
 	// mailboxes.
 	BackgroundSuspended Background = "suspended"

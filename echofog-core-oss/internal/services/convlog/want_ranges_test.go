@@ -222,3 +222,21 @@ func TestAWantAboutARangeIsAnsweredWithinIt(t *testing.T) {
 		t.Fatal("nothing of the range")
 	}
 }
+
+// an unconfirmed tombstone is asked for again in a large log too: its bucket differs, and only the full copy ends it
+func TestABareTombstoneIsAskedForAgainInALargeLog(t *testing.T) {
+	s := newSpace(t, 600, 600)
+	for _, two := range s.second {
+		ingest(t, s.behind, s.c, two)
+	}
+	msg, id := mustF(t)(s.full.AppendMessage(s.c, "hello", 0, "", EventID{}, EventID{}))
+	edit, _ := mustF(t)(s.full.AppendEdit(s.c, id, "other"))
+	ingest(t, s.behind, s.c, msg, tombstoneOf(t, edit))
+	if !s.behind.Large(s.c) || s.caughtUp() {
+		t.Fatalf("large %v, caught up %v", s.behind.Large(s.c), s.caughtUp())
+	}
+	s.exchange(t, s.behind, s.full)
+	if m, _ := s.behind.Meta(s.c); len(m.Bare) != 0 || !s.caughtUp() {
+		t.Fatalf("marks %v, caught up %v", m.Bare, s.caughtUp())
+	}
+}
