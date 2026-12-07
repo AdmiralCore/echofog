@@ -76,3 +76,73 @@ test('a check that was not made leaves the name as it was', async () => {
   await settle();
   assert.match(text(card), /@bob[\s\S]*names\.card\.noAnswer/);
 });
+
+// ---- each state of the screens (the computer and the phone show the same ones) ----
+
+const mine = { available: true, name: 'bob', findable: false, renewed: 1_800_000_000, renameFrom: 4_000_000_000, weekly: false };
+const withState = async (state, run) => { names.set(state); try { await run(); } finally { names.set({ available: true }); } };
+const button = (n, label) => byTag(n, 'button').find((b) => text(b).trim() === label);
+
+test('without a core for names no screen of them shows anything', async () => {
+  await withState({ available: false }, async () => {
+    backend = { NamesOfContact: () => ({ name: 'bob', checked: 1 }) };
+    for (const [name, props] of [['NamesCard'], ['NameSearch'], ['ContactName', { peerId: 'aa' }]]) {
+      assert.equal(text(await load(name, props)).trim(), '', name);
+    }
+  });
+});
+
+test('an own name: not findable stays off, renewal is shown, a change waits for its date', async () => {
+  await withState(mine, async () => {
+    const card = await load('NamesCard');
+    assert.match(text(card), /names\.mine[\s\S]*names\.renewed[\s\S]*names\.renameFrom/);
+    const [findable] = byTag(card, 'input');
+    assert.equal(!!findable.checked, false);
+    assert.equal(!!button(card, 'names.rename').disabled, true);
+    assert.equal(!!button(card, 'names.release').disabled, false);
+  });
+});
+
+test('releasing a name needs a yes', async () => {
+  await withState(mine, async () => {
+    const card = await load('NamesCard');
+    fire(button(card, 'names.release'), 'click');
+    await settle();
+    assert.deepEqual(calls.filter((c) => c[0] === 'NamesRelease'), []);
+    answer = true;
+    fire(button(card, 'names.release'), 'click');
+    await settle();
+    assert.equal(calls.filter((c) => c[0] === 'NamesRelease').length, 1);
+  });
+});
+
+test('a change that waits is said to wait', async () => {
+  await withState({ available: true, pending: { name: 'bob', status: 'queued' } }, async () => {
+    assert.match(text(await load('NamesCard')), /@bob: names\.pending[\s\S]*names\.err\.queued/);
+  });
+});
+
+test('a search shows at most twenty names and says there are more', async () => {
+  backend = { NamesSearch: () => ({ status: 'ok', names: Array.from({ length: 25 }, (_, i) => 'bob' + i), more: true }) };
+  const form = await search('bob');
+  assert.equal(byTag(form, 'button').filter((b) => text(b).trim() === 'names.search.add').length, 20);
+  assert.match(text(form), /names\.search\.more/);
+});
+
+test('a search that found nobody says so; two letters are not sent', async () => {
+  backend = { NamesSearch: () => ({ status: 'ok', names: [] }) };
+  assert.match(text(await search('bob')), /names\.search\.none/);
+  unmountAll(); calls.length = 0;
+  assert.match(text(await search('bo')), /names\.search\.short/);
+  assert.deepEqual(calls, []);
+});
+
+test('a contact name: confirmed, or moved to another key', async () => {
+  backend = { NamesOfContact: () => ({ name: 'bob', checked: 1_800_000_000 }) };
+  assert.match(text(await load('ContactName', { peerId: 'aa' })), /names\.card\.confirmed[\s\S]*names\.card\.confirmedHint[\s\S]*names\.card\.check/);
+  unmountAll();
+  backend = { NamesOfContact: () => ({ name: 'bob', checked: 1_800_000_000, moved: true }) };
+  const moved = text(await load('ContactName', { peerId: 'aa' }));
+  assert.match(moved, /names\.movedTitle[\s\S]*names\.card\.moved[\s\S]*names\.movedKept/);
+  assert.doesNotMatch(moved, /names\.card\.confirmed/);
+});

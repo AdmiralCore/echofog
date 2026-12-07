@@ -65,6 +65,9 @@ var screenNames = map[string]int{
 	"AcceptFile": 1, "DeclineFile": 1, "CancelFile": 1, "ListFileTransfers": 1, "IsRiskyFile": 1,
 	// saved messages (PHONE-SAVED-ALBUM-1)
 	"ListSavedMessages": 0, "SaveMessage": 1, "UnsaveMessage": 1,
+	// user names (names.md): stubs until the core has them
+	"NamesState": 0, "NamesClaim": 2, "NamesSetFindable": 1, "NamesRelease": 0, "NamesSearch": 1, "NamesAdd": 3,
+	"NamesOfContact": 1, "NamesCheckContact": 1, "NamesSetWeekly": 1,
 	// forwarding, drafts, who may write (E19-PHONE-E29-1)
 	"ChatForward": 3, "ChatDraftPut": 1, "ChatDrafts": 0, "GetPrivacy": 0, "SetPrivacy": 1,
 	// calls of two (E19-CALL-CORE-1)
