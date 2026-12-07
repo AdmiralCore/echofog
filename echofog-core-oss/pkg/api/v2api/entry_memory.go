@@ -83,7 +83,7 @@ func (e *Entry) linkedOnly() map[[32]byte]bool {
 }
 
 // rememberedEntries reads the remembered lines one by one, so that one that does not read costs only
-// itself. They get no exemption of the user's own entries.
+// itself. They get no exemption of the user's own entries (bootstrap.Entry.Remembered).
 func rememberedEntries(lines []entrymem.Line, now time.Time) []bootstrap.Entry {
 	var out []bootstrap.Entry
 	for _, l := range lines {
@@ -92,7 +92,7 @@ func rememberedEntries(lines []entrymem.Line, now time.Time) []bootstrap.Entry {
 			continue
 		}
 		for _, en := range es {
-			en.FromLink = true
+			en.Remembered = true
 			out = append(out, en)
 		}
 	}

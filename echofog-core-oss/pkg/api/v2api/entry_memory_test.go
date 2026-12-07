@@ -188,5 +188,6 @@ func TestABadRememberedLineDoesNotStopTheOthers(t *testing.T) {
 	good := "noise3://192.0.2.11:4430?mask=" + strings.Repeat("02", 32) + "&device=" + strings.Repeat("01", 32)
 	es := rememberedEntries([]entrymem.Line{{Text: "garbage"}, {Text: good}}, time.Now())
 	require.Len(t, es, 1)
-	require.True(t, es[0].FromLink, "no exemption of the user's own entries")
+	require.True(t, es[0].Remembered, "no exemption of the user's own entries")
+	require.False(t, es[0].FromLink, "a remembered node asks for no consent")
 }
