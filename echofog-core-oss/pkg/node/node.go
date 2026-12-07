@@ -67,6 +67,8 @@ type Node struct {
 	// (profilestore.go)
 	profileMu sync.Mutex
 	held      atomic.Pointer[heldStore]
+	// profileWait is how long a stop waits for such an operation; zero is profileStopWait.
+	profileWait time.Duration
 
 	userKey *memguard.Enclave
 

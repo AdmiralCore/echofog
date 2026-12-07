@@ -4,6 +4,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/stretchr/testify/require"
@@ -64,5 +65,39 @@ func TestOperationsOnTheDatabaseTakeTurns(t *testing.T) {
 	close(errs)
 	for err := range errs {
 		require.NoError(t, err)
+	}
+}
+
+// A stop lets the operation that has the database open finish: the end of the process would cut its writes off.
+func TestStopWaitsForTheOperationOnTheDatabase(t *testing.T) {
+	n := newModeNode(t, config.ProtocolV2)
+	require.NoError(t, n.Start())
+	done, err := n.useProfile()
+	require.NoError(t, err)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); n.Stop() }()
+	select {
+	case <-stopped:
+		t.Error("the node stopped with its database open under an operation")
+	case <-time.After(time.Second):
+	}
+	done()
+	<-stopped
+}
+
+// It does not wait without end.
+func TestStopGivesUpOnAnOperationThatHangs(t *testing.T) {
+	n := newModeNode(t, config.ProtocolV2)
+	require.NoError(t, n.Start())
+	n.profileWait = 100 * time.Millisecond
+	done, err := n.useProfile()
+	require.NoError(t, err)
+	defer done()
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); n.Stop() }()
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the stop hangs on the operation")
 	}
 }
