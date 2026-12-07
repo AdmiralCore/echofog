@@ -17,7 +17,7 @@ func TestDiskFullRefusesWrites(t *testing.T) {
 	var free atomic.Uint64
 	free.Store(1 << 40)
 	st, err := Open(Options{Dir: filepath.Join(t.TempDir(), "v2"), Key: key,
-		FreeSpace: func(string) (uint64, error) { return free.Load(), nil }, SpaceEvery: time.Nanosecond})
+		FreeSpace: func(string) (uint64, error) { return free.Load(), nil }, SpaceEvery: -1})
 	if err != nil {
 		t.Fatal(err)
 	}

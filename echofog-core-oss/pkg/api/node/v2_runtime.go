@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/network"
+	"github.com/echofog/echofog-core/internal/services/filexfer"
 	"github.com/echofog/echofog-core/internal/v2/access"
 	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -545,7 +546,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 	if v2PublishVolunteers && set.Volunteer != nil && set.Volunteer.On {
 		cardFlags |= objects.FlagMailbox
 	}
-	s.st, err = store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger})
+	s.st, err = store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger, FreeSpace: filexfer.FreeSpace})
 	if err != nil {
 		return nil, fmt.Errorf("open the v2 store: %w", err)
 	}
@@ -724,7 +725,7 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		Log:       n.Logger,
 		App: app.Config{
 			Store: appKV, Mode: s.mode, Version: v2Version, CallPeer: types.PeerID(s.device.ID()),
-			FileDir: downloads,
+			FileDir: downloads, DiskDir: s.st.Dir(),
 			// the Storage screen: the conversation log lives inside the database folder
 			StorageDirs: []app.StorageDir{{Kind: app.StorageDB, Path: s.st.Dir()}},
 			HistoryKV:   s.st.Store("v2/app/convs"),

@@ -101,7 +101,7 @@ func (w *world) newPeer() *peer {
 
 func (p *peer) open() {
 	t := p.w.t
-	st, err := store.Open(store.Options{Dir: filepath.Join(p.dir, "v2"), Key: p.key, SpaceEvery: time.Nanosecond,
+	st, err := store.Open(store.Options{Dir: filepath.Join(p.dir, "v2"), Key: p.key, SpaceEvery: -1,
 		FreeSpace: func(string) (uint64, error) {
 			if p.full.Load() {
 				return 0, nil
