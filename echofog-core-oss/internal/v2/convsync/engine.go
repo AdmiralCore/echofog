@@ -115,12 +115,13 @@ type Engine struct {
 	passed  map[string]bool           // events already passed on, bounded
 	greeted map[[32]byte]time.Time    // the last comparison a session with the account started
 	news    newsState                 // announcements and the check of active groups
-	rounds  roundState                // the comparisons by the clock (rounds.go)
-	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
-	waiting []func()                  // letters that wait for a place there
-	stopped bool                      // Stop was called: nothing is checked or repeated
-	cardq   cardAsks                  // the questions to the neighbours for a card (cardask.go)
-	parked  parkedLetters             // letters that wait for the card of the anchor of their member (waiting.go)
+	jitter  func(time.Duration) time.Duration
+	rounds  roundState    // the comparisons by the clock (rounds.go)
+	aside   chan struct{} // bounds the letters being sent aside (letters.go)
+	waiting []func()      // letters that wait for a place there
+	stopped bool          // Stop was called: nothing is checked or repeated
+	cardq   cardAsks      // the questions to the neighbours for a card (cardask.go)
+	parked  parkedLetters // letters that wait for the card of the anchor of their member (waiting.go)
 }
 
 // New opens the log.

@@ -31,8 +31,9 @@ type entryTry struct {
 // entryRetrier keeps the pauses of the entries that have no session. A refused handshake is a
 // failed try like any other: it never switches an entry off.
 type entryRetrier struct {
-	mu sync.Mutex
-	st map[string]*entryTry
+	mu     sync.Mutex
+	jitter func(time.Duration) time.Duration // draws a pause apart; nil: the pause as it is
+	st     map[string]*entryTry
 }
 
 // due says whether the entry key is to be dialed now. An entry with a session is forgotten; one seen
@@ -74,6 +75,8 @@ func (r *entryRetrier) done(key string, ok bool, now time.Time) {
 	t.fails++
 	t.next = now.Add(entryRetryPause(t.fails))
 }
+
+func (r *entryRetrier) returned(now time.Time, spread func(time.Duration) time.Duration) {}
 
 // keep forgets the entries that are no longer listed.
 func (r *entryRetrier) keep(keys map[string]bool) {

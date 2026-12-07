@@ -66,6 +66,7 @@ type peerKey struct {
 type peerRound struct {
 	answered, asked time.Time
 	silent          int // requests without an answer since the last one
+	wait            time.Duration
 	// theirs is the digest of the space the member holds, as far as it told: in a comparison, or by
 	// answering that nothing is new; asking is ours at the last request to it
 	theirs, asking []byte
@@ -331,6 +332,10 @@ func pause(silent int) time.Duration {
 	}
 	return 6 * time.Hour
 }
+
+func (e *Engine) NetworkReturned() {}
+
+func (e *Engine) waitFor(silent int) time.Duration { return 0 }
 
 // mayAsk says whether a request for a comparison of c may go to a member now, and notes it as waiting
 // for an answer; beyond lets it past the requests of the day. undo takes the note back when the

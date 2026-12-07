@@ -175,6 +175,8 @@ func (c *Client) WithdrawAll() {
 	clear(c.pubs)
 }
 
+func (c *Client) NetworkReturned() {}
+
 // PublishNow makes every registered record due at the next Step, also after a failed attempt
 // that is waiting for its retry (for example when the routing table was empty at start-up).
 func (c *Client) PublishNow() {

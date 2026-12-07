@@ -204,6 +204,7 @@ func v2IfaceFingerprint(in v2Iface) string {
 // KeeperConfig is the wiring of the connection keeper. Every clock, probe and dial is injected,
 // so a test drives it with fake snapshots and no network.
 type KeeperConfig struct {
+	returnSpread    func(time.Duration) time.Duration // storm
 	log             *slog.Logger
 	now             func() time.Time
 	probe           NetProbe
