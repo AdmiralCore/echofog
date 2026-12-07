@@ -75,9 +75,10 @@ type View struct {
 
 	Replies     int   `json:"replies,omitempty"`       // messages in its thread
 	LastReplyTS int64 `json:"last_reply_ts,omitempty"` // ms
-	// ThreadTitle names the thread under the message (last writer wins).
-	ThreadTitle *Reg `json:"thread_title,omitempty"`
-	Stripped    bool `json:"stripped,omitempty"` // its event no longer carries the body
+	// ThreadTitles are the names given to the thread under the message, the newest of each writer; those written
+	// with a moderator's right apart (Mod). A name may come before its message, so whose counts is decided when shown.
+	ThreadTitles map[string]Reg `json:"thread_titles,omitempty"`
+	Stripped     bool           `json:"stripped,omitempty"` // its event no longer carries the body
 	// Att is the file the message carries (T11.3e).
 	Att *AttView `json:"att,omitempty"`
 	// Silent marks a service message (the media of the group's look): it counts nowhere.
@@ -326,9 +327,7 @@ func (v *View) Render(conv, self string) Message {
 		ReplyTo: v.ReplyTo, Thread: v.Thread, Channel: v.Channel, Replies: v.Replies, LastReplyAt: v.LastReplyTS,
 		Legacy: v.Legacy, Withheld: v.Withheld, Silent: v.Silent, Reactions: []Reaction{},
 	}
-	if v.ThreadTitle != nil {
-		m.ThreadTitle = v.ThreadTitle.Text
-	}
+	m.ThreadTitle = v.threadTitle()
 	m.Mentions, m.MentionsAll, m.Mentioned = v.Mentions, v.MentionsAll, !m.Mine && v.names(self)
 	m.Kind = "text"
 	switch {
