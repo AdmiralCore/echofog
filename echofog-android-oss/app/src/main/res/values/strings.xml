@@ -119,4 +119,9 @@
     <string name="export_failed">The file could not be made.</string>
     <string name="file_gone">The file is no longer on this device.</string>
     <string name="voice_recording">Recording a voice message</string>
+    <string name="link_owner_title">Confirm it is you</string>
+    <string name="link_owner_why">The new device gets full access to the account</string>
+    <string name="link_owner_no_lock">This phone has no screen lock. Anyone holding the phone can link a device to the account. Continue?</string>
+    <string name="link_owner_continue">Continue</string>
+    <string name="link_owner_refused">Not confirmed: nothing was sent</string>
 </resources>

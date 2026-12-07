@@ -225,6 +225,8 @@ func UserMessage(err error) string {
 		return "Это не приглашение для привязки устройства"
 	case errors.Is(err, ErrNotPrimaryDevice):
 		return "Привязывать устройства можно только с основного устройства"
+	case errors.Is(err, ErrLinkOwner):
+		return "Нужно подтвердить, что это вы"
 	case errors.Is(err, ErrLinkPassword):
 		return "Неверный пароль приложения"
 	case errors.Is(err, ErrLinkLocked):
