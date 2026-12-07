@@ -998,6 +998,9 @@ func (n *Node) EnsureConnected(ctx context.Context, peer types.PeerID) error {
 
 func (n *Node) Stop() { n.shutdown(true) }
 
+// StopKeepingLog is Stop for a caller that has more to write about it; it closes the log itself (logging.Close).
+func (n *Node) StopKeepingLog() { n.shutdown(true) }
+
 // shutdown stops everything the node started. closeLog also releases the shared log file; a failed
 // start keeps it, since the app goes on logging.
 func (n *Node) shutdown(closeLog bool) {
