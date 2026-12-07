@@ -57,6 +57,12 @@ func (s *Service) Tick(ctx context.Context) error {
 func (s *Service) Dispatch(ctx context.Context) {
 	s.replay(ctx)
 	s.sendDueReceipts()
+	s.sendListMail(ctx)
+	s.tails.Add(1)
+	go func() {
+		defer s.tails.Done()
+		s.sendListMail(ctx)
+	}()
 	normal, short := s.pick()
 	s.startFree(ctx, short, s.spaces, s.serveSpace)
 	s.startFree(ctx, normal, s.places, s.serve)

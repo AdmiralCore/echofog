@@ -2,14 +2,31 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
 	"testing"
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/keys"
 )
 
 // A letter to a member names its sender's device list by hash (services.md 4.2.2); who has not got the list
 // asks for it.
+
+// newStrangePair is a pair whose receiver has not got the sender's list.
+func newStrangePair(t *testing.T) *memberPair {
+	t.Helper()
+	p := newMemberPair(t)
+	list, err := p.self.Devices(p.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(list)
+	if err := p.inbox.Seen.Delete([]byte(memberListKey + listID(keys.New(keys.Ed25519, p.pub[:]).ID(), sum[:]))); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
 
 func page() *chatpb.PersonalMessageProto {
 	return &chatpb.PersonalMessageProto{ConvSync: []byte("page")}
@@ -27,7 +44,7 @@ func (p *memberPair) listLetter(t *testing.T, want []byte) []byte {
 }
 
 func TestALetterOfAnUnknownListWaitsForTheListAndIsThenTaken(t *testing.T) {
-	p := newMemberPair(t)
+	p := newStrangePair(t)
 	env := p.letter(t, page())
 	if mine, ack := p.inbox.Take(context.Background(), env); !mine || ack || len(p.sink.got) != 0 {
 		t.Fatalf("a letter whose list is unknown: mine %v ack %v, handed over %d", mine, ack, len(p.sink.got))
@@ -52,7 +69,7 @@ func TestALetterOfAnUnknownListWaitsForTheListAndIsThenTaken(t *testing.T) {
 }
 
 func TestAListIsAskedThreeTimesAndTheLetterRefusedAfterTwoMinutes(t *testing.T) {
-	p := newMemberPair(t)
+	p := newStrangePair(t)
 	env := p.letter(t, page())
 	p.inbox.Take(context.Background(), env)
 	start, asked := p.now, 0
@@ -76,7 +93,7 @@ func TestAListIsAskedThreeTimesAndTheLetterRefusedAfterTwoMinutes(t *testing.T) 
 }
 
 func TestNobodyAsksForTheListOfAStranger(t *testing.T) {
-	p := newMemberPair(t)
+	p := newStrangePair(t)
 	p.sink.member = false
 	if mine, ack := p.inbox.Take(context.Background(), p.letter(t, page())); !mine || !ack {
 		t.Fatalf("mine %v ack %v", mine, ack)

@@ -65,10 +65,13 @@ message SealedEnvelope {
 
 // MemberLetter is what the box of a letter to a member of a space holds (services.md 4.2.2).
 message MemberLetter {
-  bytes devices = 1; // devices/2 envelope of the sender's account
+  bytes devices = 1; // devices/2 envelope of the sender's account, only in a request for a list and its answer
   bytes device = 2;  // akey of the sending device key, listed there
   bytes content = 3; // not parsed before the signature and the membership are checked
   bytes sig = 4;     // by the device key
+  bytes account = 5; // akey of the sender's account
+  bytes devices_hash = 6; // SHA-256 of the devices/2 envelope
+  uint64 devices_seq = 7; // its seq
   bytes pad = 15;    // fills the letter to its length class, not under sig
 }
 
@@ -162,7 +165,14 @@ message Control {
     MailboxQueue mailbox = 5; // one queue; kept to read older senders
     MailboxQueues mailboxes = 6;
     AddressRequest address_request = 7;
+    DevicesAsk devices = 8; // only in a letter to a member
   }
+}
+
+// DevicesAsk asks a member for the device list with the hash want; with no want it is the answer. The letter
+// that carries either has its sender's list whole.
+message DevicesAsk {
+  bytes want = 1; // 32 bytes, or absent
 }
 
 // AddressRequest asks a contact for its current address, through its recovery queue, when its private

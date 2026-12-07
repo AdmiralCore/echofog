@@ -157,15 +157,25 @@ func sealMemberBox(to MemberAddress, letter func(eph [32]byte, kem []byte) ([]by
 	return env, err
 }
 
-// SealMember puts content, a serialised PersonalMessageProto, into a letter for to.
+// SealMember puts content, a serialised PersonalMessageProto, into a letter for to that names the sender's
+// device list by hash.
 func SealMember(self MemberSelf, to MemberAddress, content []byte, now time.Time) ([]byte, error) {
+	return sealMember(self, to, content, now, false)
+}
+
+// SealMemberWithList is SealMember with the list whole: for a request for a list and its answer.
+func SealMemberWithList(self MemberSelf, to MemberAddress, content []byte, now time.Time) ([]byte, error) {
+	return sealMember(self, to, content, now, true)
+}
+
+func sealMember(self MemberSelf, to MemberAddress, content []byte, now time.Time, whole bool) ([]byte, error) {
 	devices, err := self.Devices(now)
 	if err != nil {
 		return nil, err
 	}
 	return sealMemberBox(to, func(eph [32]byte, kemText []byte) (letter []byte, err error) {
 		err = self.Device.WithSigner(func(s *keys.Signer) error {
-			letter, err = chatpb.SignMemberLetter(s, devices, to.Node, eph, kemText, content)
+			letter, err = chatpb.SignMemberLetter(s, devices, whole, to.Node, eph, kemText, content)
 			return err
 		})
 		return letter, err
@@ -184,7 +194,13 @@ type MemberInbox struct {
 	// Control takes a control message of a letter; nil: none is taken.
 	Control func(from [32]byte, c *chatpb.Control)
 
-	mu sync.Mutex // one letter at a time: two copies of a box must not both be taken
+	// Wake says that Due has something; nil: nobody waits.
+	Wake func()
+
+	mu       sync.Mutex // one letter at a time: two copies of a box must not both be taken
+	waits    map[string]*listWait
+	answers  []ListMail
+	answered map[[32]byte]time.Time
 }
 
 func (b *MemberInbox) open(m *chatpb.SealedEnvelope) ([]byte, error) {
@@ -206,6 +222,12 @@ func (b *MemberInbox) open(m *chatpb.SealedEnvelope) ([]byte, error) {
 // Take handles a blob of a mailbox queue. mine says it was a letter to a member; ack says it may be
 // acknowledged: true once it was taken or never can be.
 func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.takeLocked(ctx, envelope)
+}
+
+func (b *MemberInbox) takeLocked(ctx context.Context, envelope []byte) (mine, ack bool) {
 	m, err := chatpb.ParseSealedEnvelope(envelope)
 	if err != nil || len(m.GetKem()) == 0 {
 		return false, false
@@ -215,8 +237,6 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 	}
 	sum := sha256.Sum256(m.GetBox())
 	seen := []byte(memberSeen + hex.EncodeToString(sum[:]))
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	had, err := b.Seen.Has(seen)
 	if err != nil {
 		return true, false
@@ -230,10 +250,13 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 	}
 	var pub [32]byte
 	// the list, the device, the signature and the membership; nothing of the content before them
-	letter, err := chatpb.OpenMemberLetter(plain, b.Self, [32]byte(m.GetEph()), m.GetKem(), b.Now(), func(dl *objects.DeviceList) bool {
+	letter, err := chatpb.OpenMemberLetter(plain, b.Self, [32]byte(m.GetEph()), m.GetKem(), b.Now(), b.heldList, func(dl *objects.DeviceList) bool {
 		copy(pub[:], dl.Account.Key())
 		return b.Handler.Member(pub)
 	})
+	if missing := (*chatpb.MissingList)(nil); errors.As(err, &missing) {
+		return true, b.await(ctx, envelope, missing)
+	}
 	if err != nil {
 		return true, true
 	}
@@ -247,7 +270,11 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 	if err != nil || !spaceMail(pm) {
 		return true, true
 	}
-	if c := pm.GetControl(); c != nil {
+	if c := pm.GetControl(); c.GetDevices() != nil {
+		if len(c.GetDevices().GetWant()) > 0 {
+			b.askedFor(node, pub)
+		}
+	} else if c != nil {
 		if b.Control != nil {
 			b.Control(node, c)
 		}
@@ -256,6 +283,9 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 	}
 	// should this not be written, the letter may be taken again, which the log makes harmless
 	_ = b.Seen.PutTTL(seen, []byte{1}, memberSeenFor)
+	if letter.List != nil {
+		b.gotList(node, letter.List)
+	}
 	return true, true
 }
 
@@ -302,7 +332,7 @@ func spaceMail(m *chatpb.PersonalMessageProto) bool {
 		parts++
 	}
 	if c := m.GetControl(); c != nil {
-		if c.GetAddressRequest() == nil {
+		if c.GetAddressRequest() == nil && c.GetDevices() == nil {
 			return false
 		}
 		parts++
@@ -351,7 +381,7 @@ func (s *Service) SetMembers(self MemberSelf, h MemberHandler) error {
 		return err
 	}
 	s.members.Store(&memberSide{self: self, inbox: &MemberInbox{
-		Self: s.cfg.Self.Node, Keys: k, Seen: s.cfg.Store, Now: s.cfg.Now, Handler: h,
+		Self: s.cfg.Self.Node, Keys: k, Seen: s.cfg.Store, Now: s.cfg.Now, Handler: h, Wake: s.notify,
 		Newer: func(node [32]byte) *objects.DeviceList {
 			if res, _, ok := s.cachedResolve(node); ok && res != nil {
 				return res.Devices

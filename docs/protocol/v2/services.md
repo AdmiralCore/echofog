@@ -190,22 +190,36 @@ anchor that holds the envelope learns nothing of the sender from it.
 
 ```
 message MemberLetter {
-  bytes devices = 1;      // devices/2 envelope of the sender's account (objects.md §6)
+  bytes devices = 1;      // devices/2 envelope of the sender's account (objects.md §6); usually absent
   bytes device = 2;       // akey of the sending device key, named by that list
   bytes content = 3;      // what the letter carries; its meaning is defined by the delivery of space mail
   bytes sig = 4;          // Ed25519 by the device key
+  bytes account = 5;      // akey of the sender's account
+  bytes devices_hash = 6; // SHA-256 of the devices/2 envelope the letter is of
+  uint64 devices_seq = 7; // its seq
   bytes pad = 15;         // §4.2.3; not under the signature
 }
 sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) ‖ to(32) ‖ eph(32)
-         ‖ SHA-256(kem)(32) ‖ content          // account: the signer of `devices`
+         ‖ SHA-256(kem)(32) ‖ content          // account: field 5, the signer of the list
 ```
 
 | Field | Limit | A letter that breaks it |
 |---|---|---|
-| `devices` | a valid, unexpired devices/2 object, ≤ 6144 bytes | is refused whole |
+| `account` | an Ed25519 akey, the signer of the list | is refused whole |
+| `devices_hash` | 32 bytes, SHA-256 of the list | is refused whole |
+| `devices` | absent, or a valid, unexpired devices/2 object, ≤ 6144 bytes, with that hash | is refused whole |
 | `device` | an Ed25519 akey that the list names | is refused whole |
 | `content` | 1..49152 bytes | is refused whole |
 | `sig` | verifies over the bytes above | is refused whole |
+
+**The list by its hash.** A letter names the list and does not carry it, so a letter to a member stays in a
+small class. A receiver that holds no list of that hash (it keeps those it was sent for 30 days) holds the
+letter unacknowledged and asks the sender: a letter to its space queue whose content is
+`control.devices { want: <hash> }`. The sender answers with `control.devices {}`. Both of these letters, and
+only they, carry the sender's list whole. A member asks at most 3 times, 40 s apart, and answers one member at
+most once in 20 s. A letter whose list did not come within 2 minutes is acknowledged and dropped, and the
+refusal is written to the journal with its reason; what it carried comes again by the comparisons of the space.
+Nobody is asked for the list of an account that is not a member of a space.
 
 A receiver checks the list, the device, the signature and then the membership, and reads nothing of
 `content` before all four pass. The letter is taken only if the account of the list is a member of the
@@ -216,7 +230,7 @@ that lists the same device. This signature is what authenticates the sender of w
 carries, a room announcement included.
 
 `content` is a `PersonalMessageProto` that, besides `id` and `pad`, has exactly one of: `conv_event`;
-`conv_sync`; `control` with `address_request`; or the announcement of a voice room: `metadata` that is
+`conv_sync`; `control` with `address_request` or `devices`; or the announcement of a voice room: `metadata` that is
 `fogcall2:` and a JSON object of at most 1024 bytes whose `k` is `call`, `alive` or `enter` and whose
 `r` is not empty ([call-events.md](call-events.md) §2), the keys written exactly so, with at most a
 `timestamp` beside it. Anything else is refused whole. An announcement is taken only from a member of a
@@ -252,6 +266,7 @@ enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE
 message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
 message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
+message DevicesAsk { bytes want = 1; }                    // Control.devices = 8, only in a letter to a member
 ```
 
 | Field | Limit |
@@ -266,6 +281,7 @@ message AddressRequest { bytes nonce = 1; }               // Control.address_req
 | `call.coordinator` | the device ID of the media coordinator, 32 bytes; absent only in kinds other than invite |
 | `control.mailboxes` | 1..8 `QueueRef` (§4.2.1), each with a role 1..4 |
 | `control.address_request.nonce` | exactly 8 bytes, random |
+| `control.devices.want` | absent or 32 bytes (§4.2.2) |
 
 At most one of `control`, `profile` and `call` is set. A plaintext that breaks a rule is refused whole.
 `Control.mailbox = 5` (one queue) is still read.

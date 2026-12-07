@@ -79,6 +79,7 @@ func newMemberPair(t *testing.T) *memberPair {
 	}
 	p.to = MemberAddress{Node: [32]byte{7}, SealKey: seal, KEM: kem}
 	p.inbox = &MemberInbox{Self: p.to.Node, Keys: mk, Seen: st.Store("v2/chat/member-seen"), Now: func() time.Time { return p.now }, Handler: p.sink}
+	p.knows(t)
 	return p
 }
 
@@ -99,6 +100,20 @@ func (p *memberPair) letter(t *testing.T, m *chatpb.PersonalMessageProto) []byte
 		t.Fatal(err)
 	}
 	return env
+}
+
+// knows gives the inbox the list of the sender, as a request for it and its answer would.
+func (p *memberPair) knows(t *testing.T) {
+	t.Helper()
+	list, err := p.self.Devices(p.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var account [32]byte = p.pub
+	p.inbox.mu.Lock()
+	defer p.inbox.mu.Unlock()
+	p.inbox.gotList(keys.New(keys.Ed25519, account[:]).ID(), list)
+	p.self.Devices = func(time.Time) ([]byte, error) { return list, nil }
 }
 
 func TestAMemberLetterIsTakenOnce(t *testing.T) {
@@ -132,7 +147,7 @@ func TestALetterWithAnotherSignatureIsRefused(t *testing.T) {
 		var raw []byte
 		err = p.self.Device.WithSigner(func(s *keys.Signer) error {
 			var err error
-			raw, err = chatpb.SignMemberLetter(s, devices, p.to.Node, eph, kem, content)
+			raw, err = chatpb.SignMemberLetter(s, devices, true, p.to.Node, eph, kem, content)
 			return err
 		})
 		if err != nil {
