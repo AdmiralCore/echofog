@@ -50,5 +50,13 @@ func (a *App) Safety(node string) (code string, verified bool, err error) {
 // SetVerified keeps or takes away the user's mark that the safety code of the contact was compared. The mark is
 // this device's own.
 func (a *App) SetVerified(node string, on bool) error {
-	return a.update(node, func(r *contactRec) { r.Verified = on })
+	marked := false
+	err := a.update(node, func(r *contactRec) {
+		marked = on && !r.Verified
+		r.Verified = on
+	})
+	if err != nil || !marked {
+		return err
+	}
+	return a.AddLocalNotice(node, LocalCodeVerified)
 }

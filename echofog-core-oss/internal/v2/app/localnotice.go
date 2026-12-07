@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
@@ -27,6 +28,7 @@ const NoticeLocalLine NoticeKind = "local-line"
 const (
 	localPrefix     = "localline/"
 	maxLocalNotices = 50 // of one chat; the oldest go first
+	resetQuiet      = 10 * time.Minute
 )
 
 // LocalNotice is one line: its code and the time it was made, in milliseconds.
@@ -124,5 +126,34 @@ func (a *App) contactGotDevice(account [32]byte) {
 	}
 }
 
-// DeviceTurnedOff writes into each chat that this device was taken out of the account.
-func (a *App) DeviceTurnedOff() error { return nil }
+// SessionRenewed writes the line of a session with a contact set up anew, whichever side asked for it.
+// One line stands for the attempts of resetQuiet: the other side may ask again and again.
+func (a *App) SessionRenewed(account [32]byte) {
+	peer := hex.EncodeToString(account[:])
+	if r, err := a.loadContact(peer); err != nil || r.Blocked {
+		return
+	}
+	held, err := a.LocalNotices(peer)
+	if n := len(held); err == nil && n > 0 && held[n-1].Code == LocalSessionReset &&
+		a.cfg.Clock.Now().UnixMilli()-held[n-1].At < resetQuiet.Milliseconds() {
+		return
+	}
+	if err := a.AddLocalNotice(peer, LocalSessionReset); err != nil {
+		slog.Warn("app: the line of a new session was not written", "err", err)
+	}
+}
+
+// DeviceTurnedOff writes into the chat of each contact that this device was taken out of the account.
+// Whoever learns of that calls it.
+func (a *App) DeviceTurnedOff() error {
+	contacts, err := a.Contacts()
+	if err != nil {
+		return err
+	}
+	for _, c := range contacts {
+		if err := a.AddLocalNotice(c.Node, LocalDeviceOff); err != nil {
+			return err
+		}
+	}
+	return nil
+}
