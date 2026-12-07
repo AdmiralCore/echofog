@@ -73,22 +73,16 @@ func TestAListIsAskedThreeTimesAndTheLetterStaysWithItsAnchor(t *testing.T) {
 	env := p.letter(t, page())
 	p.inbox.Take(context.Background(), env)
 	start, asked := p.now, 0
-	for s := 0; s < 120; s += 5 {
-		p.now = start.Add(time.Duration(s) * time.Second)
-		asked += len(p.inbox.Due(p.now))
+	// the anchor offers the letter over and over for a day
+	for m := 0; m < 24*60; m++ {
+		p.now = start.Add(time.Duration(m) * time.Minute)
 		if _, ack := p.inbox.Take(context.Background(), env); ack {
-			t.Fatalf("given up after %d s", s)
+			t.Fatalf("given up after %d min", m)
 		}
+		asked += len(p.inbox.Due(p.now))
 	}
 	if asked != 3 {
-		t.Errorf("asked %d times, want 3", asked)
-	}
-	p.now = start.Add(121 * time.Second)
-	if n := len(p.inbox.Due(p.now)); n != 0 {
-		t.Errorf("asked again after two minutes: %d", n)
-	}
-	if mine, ack := p.inbox.Take(context.Background(), env); !mine || ack || len(p.inbox.Due(p.now)) != 0 {
-		t.Errorf("after two minutes: mine %v ack %v", mine, ack)
+		t.Errorf("asked %d times in a day, want 3", asked)
 	}
 	// the list comes at last, and the anchor offers the letter again
 	p.inbox.Take(context.Background(), p.listLetter(t, nil))

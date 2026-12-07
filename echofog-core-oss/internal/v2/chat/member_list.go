@@ -10,6 +10,7 @@ import (
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 )
 
 // The device lists of the members (services.md 4.2.2): a sender puts its list into every letter to a member
@@ -26,12 +27,15 @@ const (
 	memberHasFor = 7 * 24 * time.Hour
 	// listConfirmEvery is the least time between two confirmations of one seq to one account.
 	listConfirmEvery = 10 * time.Minute
-	// listAskAgain is the pause after a list was asked for in vain.
-	listAskAgain = time.Hour
-	// A letter waits here for its list for listHold; the list is asked for listAsks times, listAskEvery apart.
-	listHold     = 2 * time.Minute
-	listAskEvery = 40 * time.Second
+	// A letter waits here for its list for listHold; after that it stays with its anchor.
+	listHold = 2 * time.Minute
+	// A list is asked for at most listAsks times in listAskDay: again once the sender has written since the
+	// last request (not sooner than listAskGap), and after listAskEvery in any case.
+	memberAskKey = "mlask:"
 	listAsks     = 3
+	listAskDay   = 24 * time.Hour
+	listAskGap   = 10 * time.Minute
+	listAskEvery = 8 * time.Hour
 	// listAnswerEvery is the least time between two answers to one account.
 	listAnswerEvery = 20 * time.Second
 	// What waits is bounded; a letter over it stays with its anchor and comes again.
@@ -64,11 +68,12 @@ type waitingLetter struct {
 }
 
 type listWait struct {
-	pub          [32]byte
-	hash         []byte
-	since, asked time.Time
-	asks         int
-	letters      []waitingLetter
+	pub     [32]byte
+	hash    []byte
+	since   time.Time
+	wrote   time.Time // when the newest of the letters lay down on the anchor
+	asked   bool
+	letters []waitingLetter
 }
 
 func listID(node [32]byte, hash []byte) string {
@@ -94,9 +99,6 @@ func (b *MemberInbox) await(ctx context.Context, envelope []byte, missing *chatp
 	key := listID(missing.Account.ID(), missing.Hash)
 	w := b.waits[key]
 	if w == nil {
-		if at, ok := b.gaveUp[key]; ok && b.Now().Sub(at) < listAskAgain {
-			return false
-		}
 		if len(b.waits) >= maxListWaits {
 			return false
 		}
@@ -108,6 +110,9 @@ func (b *MemberInbox) await(ctx context.Context, envelope []byte, missing *chatp
 		if b.Wake != nil {
 			b.Wake()
 		}
+	}
+	if at, ok := mailbox.StoredAt(ctx, envelope); ok && at.After(w.wrote) {
+		w.wrote = at
 	}
 	for _, l := range w.letters {
 		if string(l.envelope) == string(envelope) {
@@ -127,7 +132,7 @@ func (b *MemberInbox) gotList(node [32]byte, list []byte) {
 	if err := b.Seen.PutTTL([]byte(memberListKey+key), list, memberListFor); err != nil {
 		return
 	}
-	delete(b.gaveUp, key)
+	_ = b.Seen.Delete([]byte(memberAskKey + key))
 	w := b.waits[key]
 	if w == nil {
 		return
@@ -206,6 +211,29 @@ func (b *MemberInbox) unconfirmed(node [32]byte) func(seq uint64) bool {
 	}
 }
 
+// mayAsk says whether the list is to be asked for now, and counts the request. The count is kept in the store:
+// a node that restarts does not start over.
+func (b *MemberInbox) mayAsk(key string, wrote, now time.Time) bool {
+	k := []byte(memberAskKey + key)
+	var first, last time.Time
+	var n byte
+	if v, err := b.Seen.Get(k); err == nil && len(v) == 17 {
+		first = time.Unix(0, int64(binary.BigEndian.Uint64(v)))
+		last, n = time.Unix(0, int64(binary.BigEndian.Uint64(v[8:]))), v[16]
+	}
+	switch {
+	case n == 0 || now.Sub(first) >= listAskDay:
+		first, n = now, 0
+	case n >= listAsks:
+		return false
+	case now.Sub(last) < listAskGap || !wrote.After(last) && now.Sub(last) < listAskEvery:
+		return false
+	}
+	v := binary.BigEndian.AppendUint64(nil, uint64(first.UnixNano()))
+	v = append(binary.BigEndian.AppendUint64(v, uint64(now.UnixNano())), n+1)
+	return b.Seen.PutTTL(k, v, listAskDay) == nil
+}
+
 // Due returns the letters about device lists that are to be sent now, and stops waiting here for the lists
 // that did not come: their letters stay with the anchor and are offered again.
 func (b *MemberInbox) Due(now time.Time) []ListMail {
@@ -216,22 +244,16 @@ func (b *MemberInbox) Due(now time.Time) []ListMail {
 		out = append(out, *r)
 	}
 	b.replies = nil
-	for key, at := range b.gaveUp {
-		if now.Sub(at) >= listAskAgain {
-			delete(b.gaveUp, key)
-		}
-	}
 	for key, w := range b.waits {
-		switch {
-		case now.Sub(w.since) >= listHold:
+		if now.Sub(w.since) >= listHold {
 			delete(b.waits, key)
-			if b.gaveUp == nil {
-				b.gaveUp = map[string]time.Time{}
+			if w.asked {
+				slog.Warn("delivery: letters of a member not taken", "reason", "need-devices-list", "member", hex.EncodeToString(w.pub[:4]), "letters", len(w.letters))
 			}
-			b.gaveUp[key] = now
-			slog.Warn("delivery: letters of a member not taken", "reason", "need-devices-list", "member", hex.EncodeToString(w.pub[:4]), "letters", len(w.letters), "asked", w.asks)
-		case w.asks < listAsks && (w.asks == 0 || now.Sub(w.asked) >= listAskEvery):
-			w.asks, w.asked = w.asks+1, now
+			continue
+		}
+		if b.mayAsk(key, w.wrote, now) {
+			w.asked = true
 			out = append(out, ListMail{Pub: w.pub, Want: w.hash})
 		}
 	}

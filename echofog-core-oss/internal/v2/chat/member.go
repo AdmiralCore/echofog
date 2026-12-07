@@ -205,7 +205,6 @@ type MemberInbox struct {
 
 	mu        sync.Mutex // one letter at a time: two copies of a box must not both be taken
 	waits     map[string]*listWait
-	gaveUp    map[string]time.Time
 	replies   map[[32]byte]*ListMail
 	answered  map[[32]byte]time.Time
 	confirmed map[[32]byte]sentConfirm

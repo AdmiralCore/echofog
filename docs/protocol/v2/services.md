@@ -218,11 +218,14 @@ small class. A receiver keeps the lists it was sent for 30 days and confirms one
 letter of its own, `control.devices { has: <seq> }`, at most once in 10 minutes per seq. A confirmation counts
 for 7 days. A receiver that is named a list it does not hold leaves the letter unacknowledged with its anchor
 and asks: `control.devices { want: <hash> }`. The sender then forgets the confirmation of that member and
-answers with `control.devices {}`. The request and the answer carry their sender's list whole. A member asks
-at most 3 times, 40 s apart, and answers one member at most once in 20 s; after 2 minutes without the list it
-writes `need-devices-list` to its journal, asks nothing more for an hour, and takes the letter when the list
-has come and the anchor offers the letter again. Nobody is asked for the list of an account that is not a
-member of a space.
+answers with `control.devices {}`. The request and the answer carry their sender's list whole. A list is
+asked for at most 3 times in 24 hours: at once, again when a letter of the sender lies down on the anchor after
+the last request (not sooner than 10 minutes), and after 8 hours in any case. A member answers one member at
+most once in 20 s. The letter is held for 2 minutes and then left with the anchor (`need-devices-list` in the
+journal); it is taken when the list has come and the anchor offers it again, and it dies with the item's
+lifetime on the anchor (§5.3), counting in the queue's limits until then. It hides no other letter: a reader
+goes past what it does not acknowledge. Nobody is asked for the list of an account that is not a member of a
+space.
 
 A receiver checks the list, the device, the signature and then the membership, and reads nothing of
 `content` before all four pass. The letter is taken only if the account of the list is a member of the
