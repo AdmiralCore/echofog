@@ -12,6 +12,8 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
@@ -26,6 +28,9 @@ const (
 	admitGrace = 3 * time.Second
 	// admitTerm bounds the fetch of one way.
 	admitTerm = 20 * time.Second
+	// admitWait is how long a pass of the spaces waits for the queues of this node: an anchor that
+	// answers later gets its pointer into the record of the next pass.
+	admitWait = 300 * time.Millisecond
 )
 
 // inviteQueue is one entry of q: the account of an admitter (hex), its anchor and token, and the sum of
@@ -74,12 +79,33 @@ func (a *App) mayAdmit(c convlog.Conv, pub [32]byte) bool {
 	return false
 }
 
-// refreshAdmit looks at the admission queues of this node: one in every space it may let in to.
+// refreshAdmit looks at the admission queues of this node, one look at a time. The anchors are asked
+// behind the pass, which waits admitWait at most.
 func (a *App) refreshAdmit(ctx context.Context, spaces []convlog.Conv, self [32]byte) {
 	rt, ok := a.cfg.Runtime.(admitRuntime)
-	if !ok {
+	if !ok || !a.spc.admitting.CompareAndSwap(false, true) {
 		return
 	}
+	done := make(chan struct{})
+	a.spc.admits.Add(1)
+	go func() {
+		defer a.spc.admits.Done()
+		defer close(done)
+		defer a.spc.admitting.Store(false)
+		a.lookAtAdmits(ctx, rt, spaces, self)
+	}()
+	wait := time.NewTimer(admitWait)
+	defer wait.Stop()
+	select {
+	case <-done:
+	case <-wait.C:
+	case <-ctx.Done():
+	}
+}
+
+// lookAtAdmits makes the queue of this node in every space it may let in to, and closes those of the
+// spaces it may not any more.
+func (a *App) lookAtAdmits(ctx context.Context, rt admitRuntime, spaces []convlog.Conv, self [32]byte) {
 	for _, c := range spaces {
 		if ctx.Err() != nil {
 			return
@@ -97,17 +123,22 @@ func (a *App) refreshAdmit(ctx context.Context, spaces []convlog.Conv, self [32]
 			chat.Journal(nil, "admission queue not ready", "space", chat.ShortID(c.ID[:]), "err", err)
 			continue // what the log holds stays
 		}
-		a.setAdmit(c.Group, &convlog.AdmitPointer{Anchor: anchor[:], Token: token[:], Sum: sum[:]})
+		if a.setAdmit(c.Group, &convlog.AdmitPointer{Anchor: anchor[:], Token: token[:], Sum: sum[:]}) {
+			a.kickSpaces() // a new pointer goes into the record
+		}
 	}
 }
 
-func (a *App) setAdmit(group string, p *convlog.AdmitPointer) {
+// setAdmit keeps the pointer of a space and says whether it is another one.
+func (a *App) setAdmit(group string, p *convlog.AdmitPointer) bool {
 	a.spc.mu.Lock()
 	defer a.spc.mu.Unlock()
 	if a.spc.admit == nil {
 		a.spc.admit = map[string]*convlog.AdmitPointer{}
 	}
+	old, known := a.spc.admit[group]
 	a.spc.admit[group] = p
+	return !known || !proto.Equal(old, p)
 }
 
 func (a *App) closeAdmit(ctx context.Context, group string) {

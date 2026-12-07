@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -88,6 +89,9 @@ type spaceState struct {
 
 	// admit is the admission pointer of this node by space, once it was looked at; nil: none
 	admit map[string]*convlog.AdmitPointer
+	// admitting: one look at the admission queues at a time; admits waits for the work on them
+	admitting atomic.Bool
+	admits    sync.WaitGroup
 }
 
 // spaceMemory is kept in the store of the app, so that a removal seen before a restart still
@@ -226,6 +230,7 @@ func (a *App) stopSpaces() {
 	}
 	a.spc.stop()
 	<-a.spc.done
+	a.spc.admits.Wait()
 	a.spc.stop, a.spc.done = nil, nil
 }
 
@@ -653,9 +658,13 @@ func (a *App) spaceMemberGone(group string, member [32]byte) {
 		if m, ok := rt.(spaceMailRuntime); ok {
 			_ = m.CloseSpaceQueue(group)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
-		defer cancel()
-		a.closeAdmit(ctx, group)
+		a.spc.admits.Add(1)
+		go func() { // it asks anchors: the pass does not wait
+			defer a.spc.admits.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+			defer cancel()
+			a.closeAdmit(ctx, group)
+		}()
 		return
 	}
 	account := node.NodeID(convsync.NodeOf(member))
