@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -229,7 +230,10 @@ func (n *Nearby) Status() LANStatus {
 	if n.host.State != nil {
 		if state, ok := n.host.State(); ok {
 			st.State = state
-			st.Nearby = n.nearbyNodes()
+			st.Nearby = n.contactsOf(n.seen())
+			if n.host.Sessions != nil {
+				st.OverLAN = n.contactsOf(lanSessionDevices(n.host.Sessions()))
+			}
 		}
 	}
 	st.Outside = n.outside()
@@ -250,7 +254,7 @@ func (n *Nearby) Status() LANStatus {
 		st.State, st.Locked = "locked", "relay"
 	}
 	if st.Locked != "" {
-		st.Nearby = []string{}
+		st.Nearby, st.OverLAN = []string{}, []string{}
 	}
 	return st
 }
@@ -269,14 +273,10 @@ func (n *Nearby) Sink(ev lan.PublicEvent) {
 	}
 }
 
-func (n *Nearby) seen() []string {
+func (n *Nearby) seen() map[string]bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	out := make([]string, 0, len(n.near))
-	for d := range n.near {
-		out = append(out, d)
-	}
-	return out
+	return maps.Clone(n.near)
 }
 
 // devicesOf are the contacts with their devices.
@@ -297,16 +297,15 @@ func (n *Nearby) devicesOf(each func(c app.Contact, ds []v2rt.DeviceID)) {
 	}
 }
 
-// nearbyNodes maps the devices seen nearby to the contacts they belong to.
-func (n *Nearby) nearbyNodes() []string {
+// contactsOf maps devices (hex) to the contacts they belong to.
+func (n *Nearby) contactsOf(devices map[string]bool) []string {
 	out := []string{}
-	near := n.seen()
-	if len(near) == 0 {
+	if len(devices) == 0 {
 		return out
 	}
 	n.devicesOf(func(c app.Contact, ds []v2rt.DeviceID) {
 		for _, d := range ds {
-			if slices.Contains(near, hex.EncodeToString(d[:])) {
+			if devices[hex.EncodeToString(d[:])] {
 				out = append(out, c.Node)
 				return
 			}
@@ -318,7 +317,13 @@ func (n *Nearby) nearbyNodes() []string {
 
 // lanSessionDevices lists the devices (hex) whose session sends over a marked network now.
 func lanSessionDevices(sessions []v2rt.SessionStatus) map[string]bool {
-	return nil
+	out := map[string]bool{}
+	for _, s := range sessions {
+		if s.Via == v2rt.ViaLAN {
+			out[hex.EncodeToString(s.Device[:])] = true
+		}
+	}
+	return out
 }
 
 // outside counts the live sessions to devices that are not seen on this network. A session with a friend nearby
@@ -331,7 +336,7 @@ func (n *Nearby) outside() int {
 	if !ok {
 		return 0
 	}
-	near, out := n.seen(), 0
+	near, out := slices.Collect(maps.Keys(n.seen())), 0
 	for _, p := range peers {
 		if p == "" || !slices.ContainsFunc(near, func(d string) bool { return strings.HasPrefix(d, p) }) {
 			out++

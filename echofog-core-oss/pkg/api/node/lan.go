@@ -81,6 +81,12 @@ func (n *NodeApi) nearby() *v2api.Nearby {
 				}
 				return out, ok
 			},
+			Sessions: func() []v2rt.SessionStatus {
+				if s := n.lan.stack.Load(); s != nil && s.rt != nil {
+					return s.rt.Status().Sessions
+				}
+				return nil
+			},
 			Contacts: func() ([]app.Contact, error) {
 				if s := n.lan.stack.Load(); s != nil && s.ap != nil {
 					return s.ap.Contacts()
