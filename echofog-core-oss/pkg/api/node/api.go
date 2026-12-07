@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"sync"
@@ -176,6 +177,7 @@ func (n *NodeApi) StartNode() error {
 }
 
 func (n *NodeApi) StopNode() {
+	steps := v2node.NewStopSteps()
 	// leaving on purpose: take whole-computer mode down, or the kill switch would hold the
 	// computer's traffic as it does after a crash
 	if n.tun.ctl.Running() {
@@ -185,10 +187,14 @@ func (n *NodeApi) StopNode() {
 	if b := n.v2vpn(); b != nil {
 		b.stopForExit()
 	}
+	steps.Done("vpn")
 	n.stopV2()
+	steps.Done("v2")
 	if n.node != nil {
 		n.node.Stop()
 	}
+	steps.Done("node")
+	steps.Log(n.Logger, "node: all stopped")
 	n.clearPrivateTemp() // clips and booth pictures nobody sent or exported
 }
 

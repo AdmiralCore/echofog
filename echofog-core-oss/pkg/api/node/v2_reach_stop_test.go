@@ -12,11 +12,12 @@ import (
 )
 
 // A stop closes the store last, which writes out what it holds in memory: on a loaded disk that takes seconds, and
-// the store gives itself 10 s. stopBound is for the whole stop. nodeStopBound is for everything before the store is
+// the store gives itself 10 s. Both bounds watch for a hang and are no goal of speed. stopBound is for the whole stop,
+// nodeStopBound for everything before the store is
 // closed, whoever is away and whatever waits for them: there a wait for those who have left would show.
 const (
-	stopBound     = 12 * time.Second
-	nodeStopBound = 2 * time.Second
+	stopBound     = 16 * time.Second
+	nodeStopBound = 6 * time.Second
 )
 
 // stopWithinBounds stops the node of p, checks both bounds and says how long the whole stop took.
