@@ -171,6 +171,7 @@ type Stats struct {
 	PerPeer map[[32]byte]int
 	Bytes   int
 	Seen    int
+	Held    int // delivery receipts that still wait before they enter the outbox (receipts.go)
 }
 
 // Service is the delivery side of chat/2: outbox, receiving, deduplication and recovery.
