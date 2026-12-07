@@ -377,6 +377,18 @@ func (b *CardBuilder) ClearFlags(flags uint32) error {
 	return b.applyConfig(cfg, false)
 }
 
+// SetDevices takes the device list the cards carry from now on; it must list the signer of the cards.
+func (b *CardBuilder) SetDevices(list []byte) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if bytes.Equal(b.cfg.Devices, list) {
+		return nil
+	}
+	cfg := cloneConfig(b.cfg)
+	cfg.Devices = clone(list)
+	return b.applyConfig(cfg, false)
+}
+
 // Visibility returns the configured visibility of the node (objects.md §3.2, wire.md §2.1).
 func (b *CardBuilder) Visibility() Visibility {
 	b.mu.Lock()
