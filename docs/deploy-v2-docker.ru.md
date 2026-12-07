@@ -53,7 +53,11 @@ docker compose -f deploy/v2/docker-compose.yml --env-file deploy/v2/.env ps     
 
 Образ берётся из `ECHOFOG_IMAGE` (по умолчанию `ghcr.io/admiralcore/echofog-node:v2-dev`). Нужна своя сборка — из
 `echofog-core-oss`: `docker build -f deploy/v2/Dockerfile -t echofog-node:v2-local .` и `ECHOFOG_IMAGE=echofog-node:v2-local`.
-Ниже `$DC` — это команда `docker compose -f deploy/v2/docker-compose.yml --env-file deploy/v2/.env`.
+Для команд ниже задайте в этой же оболочке (из `echofog-core-oss`):
+
+```sh
+DC="docker compose -f deploy/v2/docker-compose.yml --env-file deploy/v2/.env"
+```
 
 ## Логи и состояние
 
@@ -63,7 +67,7 @@ $DC exec node echofog-node v2 status --data /data --plain
 $DC exec node echofog-node v2 doctor --data /data
 ```
 
-Подробные причины отказов входящих сессий видны при `ECHOFOG_LOG_LEVEL=debug` (затем перезапуск). Фраза восстановления в журнал
+Подробные причины отказов входящих сессий видны при `ECHOFOG_LOG_LEVEL=debug` (затем `$DC up -d`: `restart` не перечитывает `.env`). Фраза восстановления в журнал
 контейнера не пишется: она уходит в файл в томе.
 
 ## Где ключи и как их сохранить

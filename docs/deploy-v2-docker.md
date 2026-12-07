@@ -54,7 +54,11 @@ docker compose -f deploy/v2/docker-compose.yml --env-file deploy/v2/.env ps     
 
 The image comes from `ECHOFOG_IMAGE` (default `ghcr.io/admiralcore/echofog-node:v2-dev`). For your own build, from
 `echofog-core-oss`: `docker build -f deploy/v2/Dockerfile -t echofog-node:v2-local .` and `ECHOFOG_IMAGE=echofog-node:v2-local`.
-Below, `$DC` is `docker compose -f deploy/v2/docker-compose.yml --env-file deploy/v2/.env`.
+For the commands below, set in the same shell (from `echofog-core-oss`):
+
+```sh
+DC="docker compose -f deploy/v2/docker-compose.yml --env-file deploy/v2/.env"
+```
 
 ## Logs and state
 
@@ -64,7 +68,7 @@ $DC exec node echofog-node v2 status --data /data --plain
 $DC exec node echofog-node v2 doctor --data /data
 ```
 
-Detailed reasons of refused incoming sessions show with `ECHOFOG_LOG_LEVEL=debug` (then restart). The recovery
+Detailed reasons of refused incoming sessions show with `ECHOFOG_LOG_LEVEL=debug` (then `$DC up -d`: `restart` does not re-read `.env`). The recovery
 phrase is not written to the container log: it goes to a file in the volume.
 
 ## Where the keys are and how to keep them
