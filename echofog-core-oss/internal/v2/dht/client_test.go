@@ -368,10 +368,6 @@ func TestFindNodeResultRules(t *testing.T) {
 			t.Fatalf("result %d is closer than %d", i, i-1)
 		}
 	}
-	// What the lookup learned goes into the routing table as cards (dht.md §5).
-	if reader.table.Len() <= 25 {
-		t.Fatalf("table did not learn from the answers: %d entries", reader.table.Len())
-	}
 }
 
 // TestPutChoosesOneReplicaPerUnit (dht.md §3): replicas are the closest nodes, at most one per

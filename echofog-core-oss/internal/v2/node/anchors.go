@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +21,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/session"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
@@ -117,6 +120,9 @@ type AnchorCandidate struct {
 	Provider string
 	// Owner names who runs it and Net24 the /24 of its address; empty: not known.
 	Owner, Net24 string
+	// Nets are the /16 (IPv4) and /32 (IPv6) of its public addresses; empty: not known. Separated by
+	// spaces.
+	Nets string
 }
 
 // AnchorChooserConfig configures an AnchorChooser.
@@ -129,10 +135,12 @@ type AnchorChooserConfig struct {
 	Now        func() time.Time
 	// KV keeps the choice over a restart; nil: it is not kept.
 	KV store.KV
+	// Diversity is told when the choice stops being, or becomes again, one of different networks; nil: nobody.
+	Diversity func(diverse bool)
 }
 
 // AnchorChooser keeps the choice of the account's anchors: by rendezvous hashing of the account and
-// the anchor, of different providers, at most one of them voluntary (two while ours are gone), and kept until an anchor leaves
+// the anchor, of different providers and networks while there are such, at most one of them voluntary (two while ours are gone), and kept until an anchor leaves
 // the list or is out of reach for AnchorHysteresis.
 type AnchorChooser struct {
 	cfg AnchorChooserConfig
@@ -148,6 +156,8 @@ type AnchorChooser struct {
 	// oursSilent (one failed and none answered since), and none of ours is known since noOurs.
 	volunteers         map[[32]byte]bool
 	oursSilent, noOurs time.Time
+	// shared: two of the last choice are of one network or provider.
+	shared bool
 }
 
 var chosenKey, listKey = []byte("chosen"), []byte("list")
@@ -189,6 +199,15 @@ func (c *AnchorChooser) Report(id [32]byte, ok bool) {
 
 // Choose returns the anchors in force, the preferred one first.
 func (c *AnchorChooser) Choose() [][32]byte {
+	was := c.Diverse()
+	ids := c.choose()
+	if now := c.Diverse(); now != was && c.cfg.Diversity != nil {
+		c.cfg.Diversity(now)
+	}
+	return ids
+}
+
+func (c *AnchorChooser) choose() [][32]byte {
 	var listed []AnchorCandidate
 	if c.cfg.Pool != nil {
 		listed = c.cfg.Pool()
@@ -299,6 +318,10 @@ func (c *AnchorChooser) Choose() [][32]byte {
 			next = append(next, a)
 		}
 	}
+	c.shared = false
+	for i, a := range next {
+		c.shared = c.shared || slices.ContainsFunc(next[i+1:], func(b AnchorCandidate) bool { return together(a, b) })
+	}
 	ids := make([][32]byte, len(next))
 	for i, a := range next {
 		ids[i] = a.ID
@@ -312,8 +335,46 @@ func (c *AnchorChooser) Choose() [][32]byte {
 	return slices.Clone(ids)
 }
 
+// Diverse reports whether no two anchors of the last choice share a network or a provider.
+func (c *AnchorChooser) Diverse() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return !c.shared
+}
+
+// anchorNets are the /16 (IPv4) and /32 (IPv6) of the public addresses of a card, each once, sorted.
+func anchorNets(card *objects.Card) string {
+	var nets []string
+	for _, a := range card.Body.GetAddrs() {
+		ip, err := netip.ParseAddr(a.GetHost())
+		if err != nil || !relay.PublicAddr(ip) {
+			continue
+		}
+		ip, bits := ip.Unmap(), 16
+		if ip.Is6() {
+			bits = 32
+		}
+		nets = append(nets, netip.PrefixFrom(ip, bits).Masked().String())
+	}
+	slices.Sort(nets)
+	return strings.Join(slices.Compact(nets), " ")
+}
+
+// together says whether two anchors are of one provider or of one network, so that one outage or one operator may
+// take both. The provider of a volunteer is its network.
+func together(x, y AnchorCandidate) bool {
+	if x.Provider != "" && x.Provider == y.Provider {
+		return true
+	}
+	nets := func(a AnchorCandidate) []string {
+		return slices.DeleteFunc(strings.Fields(a.Nets+" "+a.Provider), func(n string) bool { return !strings.Contains(n, "/") })
+	}
+	of := nets(y)
+	return slices.ContainsFunc(nets(x), func(n string) bool { return slices.Contains(of, n) })
+}
+
 // fits says whether a may join chosen: not there yet and, unless anyProvider, no second anchor of
-// one provider. An anchor that is SecondOnly is the first only while ours are gone
+// one provider or network. An anchor that is SecondOnly is the first only while ours are gone
 // (twoVolunteers). With a voluntary one among the two they share no owner, provider or /24, and both
 // are voluntary only with twoVolunteers.
 func fits(chosen []AnchorCandidate, a AnchorCandidate, anyProvider, twoVolunteers bool) bool {
@@ -322,7 +383,7 @@ func fits(chosen []AnchorCandidate, a AnchorCandidate, anyProvider, twoVolunteer
 		return false
 	}
 	for _, c := range chosen {
-		if c.ID == a.ID || !anyProvider && same(c.Provider, a.Provider) {
+		if c.ID == a.ID || !anyProvider && together(c, a) {
 			return false
 		}
 		if !c.Volunteer && !a.Volunteer {
@@ -367,6 +428,12 @@ func (r *Runtime) anchorChooser() *AnchorChooser {
 		Pool:    r.anchorPool(configuredAnchors(r.cfg.MailboxRelays, r.clock.Now)),
 		Now:     r.clock.Now,
 		KV:      r.cfg.Store.Store(AnchorNamespace),
+		Diversity: func(diverse bool) {
+			r.anchorsShared.Store(!diverse)
+			if !diverse {
+				r.log.Info("anchors-not-diverse")
+			}
+		},
 	}
 	if r.cfg.NoVolunteerAnchors {
 		return NewAnchorChooser(cfg)
@@ -503,7 +570,7 @@ func (r *Runtime) anchorPool(configured func() []AnchorCandidate) func() []Ancho
 		cs := r.cardBook.LatestCards(0)
 		for _, a := range r.signedList().Anchors {
 			if c := cardOfListed(cs, a); c != nil {
-				out = append(out, AnchorCandidate{ID: c.DeviceID, Provider: fmt.Sprintf("as%d", a.ASN)})
+				out = append(out, AnchorCandidate{ID: c.DeviceID, Provider: fmt.Sprintf("as%d", a.ASN), Nets: anchorNets(c)})
 			}
 		}
 		if len(out) >= AnchorCount {
@@ -514,6 +581,9 @@ func (r *Runtime) anchorPool(configured func() []AnchorCandidate) func() []Ancho
 				continue // chosen from by the rules of volunteers only
 			}
 			if !slices.ContainsFunc(out, func(a AnchorCandidate) bool { return a.ID == o.ID }) {
+				if i := slices.IndexFunc(cs, func(c *objects.Card) bool { return c.DeviceID == o.ID }); i >= 0 {
+					o.Nets = anchorNets(cs[i])
+				}
 				out = append(out, o)
 			}
 		}

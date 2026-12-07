@@ -262,6 +262,7 @@ func echoTarget(t *testing.T) string {
 // opens a session, exchanges a message on a service stream, and opens an exit stream that reaches
 // a target and carries bytes back (T2.6e item 6 and "Готово": session, message, exit stream).
 func TestCarriersEndToEnd(t *testing.T) {
+	t.Parallel()
 	target := echoTarget(t)
 	for _, suite := range []string{"reality2-quic", "reality2-tcp", "ws2"} {
 		t.Run(suite, func(t *testing.T) {

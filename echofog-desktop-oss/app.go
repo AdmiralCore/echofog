@@ -511,6 +511,9 @@ func (a *App) GetNetworkStatus() map[string]interface{} {
 	}
 }
 
+// CallTag is what the window's log holds of a call: its ID is a secret.
+func (a *App) CallTag(callID string) string { return api.CallTag(callID) }
+
 // JoinRoom enters a call room and returns the SDP Offer for local WebRTC loopback.
 func (a *App) JoinRoom(callID string, coordPeerID string) (string, error) {
 	nodeAPI := a.getAPI()

@@ -8,6 +8,7 @@ import (
 // The byte budget of a probe counts the bytes that moved: a read into a large buffer that returns 40 bytes spends 40,
 // not the size of the buffer (SURV-6b: a carrier that reads many small records must not spend a budget it never used).
 func TestBudgetConnCountsMovedBytesNotTheBuffer(t *testing.T) {
+	t.Parallel()
 	a, b := net.Pipe()
 	defer a.Close()
 	defer b.Close()

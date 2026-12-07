@@ -547,7 +547,7 @@ not learn which condition failed.
    receipt of PUNCH_SYNC.
 4. A, the noise3 initiator, sends fresh Init datagrams (wire.md §2.4) to each target using the `mask`
    of B's offer with the default shape profile; without `mask`, the noise3 key of B's peer card (a node
-   that punches from its listener). B sends 3–6 junk datagrams of `uniform(32, 256)` bytes, `uniform(10, 40)` ms
+   that punches from its listener). B sends 3–6 junk datagrams shaped as STUN Binding Requests (about 90–110 bytes), `uniform(10, 40)` ms
    apart, to each of A's targets to open its NAT mapping, and accepts A's Inits on its punch socket or, if it
    punches from its listener, on its noise3 listener.
    A sends at most 24 datagrams per attempt.
@@ -640,7 +640,7 @@ side is symmetric. mutual: neither side has a stable address, and the end with t
 is the noise3 initiator (it sends Init), the other answers; if it lacks the other's noise3 key the
 mode is none.
 
-**Datagrams.** Every punching datagram is a junk datagram of step 4 (`uniform(32, 256)` bytes of
+**Datagrams.** Every punching datagram is a junk datagram (`uniform(32, 256)` bytes of
 random content) until a flow is found; then the usual Init (≤ 24, step 4) follows. Nothing else is
 ever sent and no fixed-size or fixed-content packet appears.
 
@@ -1531,6 +1531,14 @@ bodyless copy, and the message is not deleted, it takes the stored one's place a
 as if it had come first: rights to post, to comment, to attach files, to post links and to name
 everybody, the channel, timeouts and cut-offs. A bodyless edit of a message that is not deleted
 changes nothing: it neither empties nor replaces the text.
+
+**When a copy erases a body.** The author's own deletion erases the body at once. Another's deletion
+(a moderator's) hides the message at once, and a copy that holds the body erases it 7 days after the
+date of the deletion (`ts_ms`; one dated ahead counts from when the copy took it) and never sooner
+than 24 hours after the copy took it, if the deletion still counts then. While a message is deleted a copy MUST hand its events on without the body (sync,
+passing on, history for a newcomer, a group file), also while it still holds it. A removal that
+arrives later and takes the deleter's right away (after a split of the network) shows the message
+again where the body is held, and it is handed on in full again.
 
 **The start.** A group's membership history starts at one event, and the group's id names it. The
 **start commitment** is SHA-256("echofog-group-start-v1" ‖ author key ‖ `seq` ‖ `lamport` ‖ `ts_ms` ‖

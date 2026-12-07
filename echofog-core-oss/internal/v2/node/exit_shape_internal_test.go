@@ -9,6 +9,7 @@ import (
 // З2 (T10.1 acceptance): H1 padding on the exit must come from the exit address profile and must
 // never be silently off just because the application left a field unset.
 func TestExitShapeProfile(t *testing.T) {
+	t.Parallel()
 	udp, _ := shape.Builtin(shape.IDDefaultUDP)
 	tls, _ := shape.Builtin(shape.IDDefaultTLS)
 

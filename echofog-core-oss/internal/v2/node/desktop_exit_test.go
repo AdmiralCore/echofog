@@ -233,6 +233,7 @@ func fakeProxy(t *testing.T, hand func(c net.Conn)) string {
 // A tunnel the exit closes after the handshake is a refusal, not a failure of the test: the client
 // hears the reset the proxy makes when it turns it away (fast open: the reply code is already out).
 func TestAClosedStreamAfterTheHandshakeIsARefusal(t *testing.T) {
+	t.Parallel()
 	listen := fakeProxy(t, func(c net.Conn) {
 		var req [10]byte
 		_, _ = io.ReadFull(c, req[:]) // the request reaches the proxy, the exit closes the stream
@@ -252,6 +253,7 @@ func TestAClosedStreamAfterTheHandshakeIsARefusal(t *testing.T) {
 
 // The other side of the same answer: a tunnel the exit carries is a tunnel, and the page arrives.
 func TestALiveTunnelStillReadsThePage(t *testing.T) {
+	t.Parallel()
 	listen := fakeProxy(t, func(c net.Conn) {
 		var req [10]byte
 		if _, err := io.ReadFull(c, req[:]); err != nil {
@@ -368,6 +370,7 @@ func hold(t *testing.T, listen, target string) net.Conn {
 
 // B turns the exit on and gives a link; A opens a site through it with SOCKS5 once B has confirmed it.
 func TestDesktopExitCarriesTrafficToAConfirmedClient(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info := enable(t, b)
 	listen := connect(t, a, info.Link)
@@ -388,6 +391,7 @@ func TestDesktopExitCarriesTrafficToAConfirmedClient(t *testing.T) {
 // The exit of a desktop serves the internet, not the owner's own network: with the settings the
 // product uses, a confirmed client is still refused when it asks for a loopback or LAN address.
 func TestPrivateTargetsStayClosedInTheProduct(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info, err := b.a.ExitEnable(bgx, app.ExitSettings{})
 	if err != nil {
@@ -403,6 +407,7 @@ func TestPrivateTargetsStayClosedInTheProduct(t *testing.T) {
 
 // A node that has not turned the exit on is not an exit, and a restart leaves it off.
 func TestDesktopExitIsOffUntilTurnedOn(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	cl, err := b.ln.ContactLink(bgx)
 	if err != nil {
@@ -429,6 +434,7 @@ func TestDesktopExitIsOffUntilTurnedOn(t *testing.T) {
 
 // After the exit is turned off new streams are refused and the live ones are closed.
 func TestTurningTheExitOffRefusesNewAndClosesLive(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info := enable(t, b)
 	listen := connect(t, a, info.Link)
@@ -451,6 +457,7 @@ func TestTurningTheExitOffRefusesNewAndClosesLive(t *testing.T) {
 
 // A client nobody has confirmed is refused with a policy refusal and waits; turning it down keeps it out.
 func TestAnUnknownClientGetsPolicyAndWaits(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info := enable(t, b)
 	listen := connect(t, a, info.Link)
@@ -476,6 +483,7 @@ func TestAnUnknownClientGetsPolicyAndWaits(t *testing.T) {
 
 // Taking a confirmed client back closes its streams and keeps it out.
 func TestRevokingAConfirmedClientClosesItsStreams(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info := enable(t, b)
 	listen := connect(t, a, info.Link)
@@ -496,6 +504,7 @@ func TestRevokingAConfirmedClientClosesItsStreams(t *testing.T) {
 // Anyone with the link is served only when the owner asks for it, for a time; the access can be taken
 // back, and it ends by itself. Streams it admitted are closed when it ends.
 func TestAnyoneWithTheLinkOnlyOnTheOwnersWordAndForATime(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info := enable(t, b)
 	listen := connect(t, a, info.Link)
@@ -539,6 +548,7 @@ func TestAnyoneWithTheLinkOnlyOnTheOwnersWordAndForATime(t *testing.T) {
 
 // The exit never sees the messenger identity of the client: not in the status, not in the confirmed list.
 func TestTheMessengerIdentityDoesNotReachTheExit(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info := enable(t, b)
 	listen := connect(t, a, info.Link)
@@ -567,6 +577,7 @@ func TestTheMessengerIdentityDoesNotReachTheExit(t *testing.T) {
 
 // Turning the exit off takes the offer off the cards: a link made afterwards is no exit link.
 func TestTurnedOffExitLeavesTheCards(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	enable(t, b)
 	if err := b.a.ExitDisable(); err != nil {
@@ -588,6 +599,7 @@ func TestTurnedOffExitLeavesTheCards(t *testing.T) {
 // The link of the desktop exit is whole on one line, and the support tool `v2 link check` accepts it
 // as it is: what the copy button puts on the clipboard must open.
 func TestExitLinkIsOneLineAndTheToolAcceptsIt(t *testing.T) {
+	t.Parallel()
 	_, b := newExitPair(t)
 	info := enable(t, b)
 	if strings.ContainsAny(info.Link, " \t\r\n") {
@@ -604,6 +616,7 @@ func TestExitLinkIsOneLineAndTheToolAcceptsIt(t *testing.T) {
 // The https form the sharing card copies is a link as well: the support tool accepts it and a
 // client that opens it reaches the same exit as through the echofog:// form.
 func TestTheExitWebLinkPassesTheCheckAndOpensTheExit(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	info := enable(t, b)
 	if info.Web == "" {
@@ -628,6 +641,7 @@ func TestTheExitWebLinkPassesTheCheckAndOpensTheExit(t *testing.T) {
 // Revoking the link (the sharing card's "revoke and issue a new one") closes the open access and
 // reissues the card: the link changes, and the old one no longer lets a client through.
 func TestANewExitLinkLeavesTheOldOneWithoutAccess(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	first := enable(t, b)
 	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
@@ -665,6 +679,7 @@ func TestANewExitLinkLeavesTheOldOneWithoutAccess(t *testing.T) {
 // link must still be refused. A client that has only the old link starts a session, so the refusal
 // is the exit turning its first tunnel away.
 func TestAReopenedWindowDoesNotReviveTheOldExitLink(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	first := enable(t, b)
 	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
@@ -710,6 +725,7 @@ func TestAReopenedWindowDoesNotReviveTheOldExitLink(t *testing.T) {
 // A revoke is remembered by the app's store: a new app over the same profile still refuses the old
 // link after the owner turns the exit on again.
 func TestTheOldExitLinkStaysDeadAfterAnAppRestart(t *testing.T) {
+	t.Parallel()
 	a, b := newExitPair(t)
 	first := enable(t, b)
 	if _, err := b.a.ExitAllowAny(bgx, time.Hour); err != nil {
@@ -748,6 +764,7 @@ func TestTheOldExitLinkStaysDeadAfterAnAppRestart(t *testing.T) {
 
 // The exit of a desktop starts once: a second start is a programming mistake, not a quiet restart.
 func TestAHostedExitCannotBeTurnedOnTwice(t *testing.T) {
+	t.Parallel()
 	b := newExitApp(t, nil, nil)
 	if _, err := b.a.ExitEnable(bgx, app.ExitSettings{}); err != nil {
 		t.Fatalf("ExitEnable: %v", err)
@@ -759,6 +776,7 @@ func TestAHostedExitCannotBeTurnedOnTwice(t *testing.T) {
 
 // A node whose profile is an exit cannot switch that exit: the role is part of who the node is.
 func TestAnExitOfTheProfileCannotBeTurnedOn(t *testing.T) {
+	t.Parallel()
 	n := newTestNodeWith(t, cards.Visible, false, nil, nil, func(c *node.Config) {
 		c.Profile.Roles = []node.Role{node.RoleExit}
 	})
@@ -790,6 +808,7 @@ func rawExitStream(t *testing.T, a, b *exitApp, card *objects.Card) *mux.Stream 
 // An unconfirmed client is refused the same way on every request, not only on a TCP tunnel: UDP,
 // the account frame and a voucher all meet the policy refusal.
 func TestAnUnconfirmedClientIsRefusedForUDPAccountAndVoucher(t *testing.T) {
+	t.Parallel()
 	qA, qB := newCarrierQueue(), newCarrierQueue()
 	a, b := newExitApp(t, qA, qB), newExitApp(t, qB, qA)
 	if _, err := b.a.ExitEnable(bgx, app.ExitSettings{}); err != nil {

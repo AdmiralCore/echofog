@@ -15,6 +15,7 @@ import (
 // Without a public address, an open port, a confirmation from outside or the word that the computer
 // stays on, the role is not offered.
 func TestTheVolunteerRoleIsOfferedOnlyAfterTheWholeSelfCheck(t *testing.T) {
+	t.Parallel()
 	yes := func(context.Context) error { return nil }
 	good := node.SelfCheckInput{Public: netip.MustParseAddr("203.0.114.7"), PortOpen: true, Outside: yes, AlwaysOn: true}
 	if res := node.SelfCheck(context.Background(), good); !res.Offer || len(res.Failed) != 0 {
@@ -80,6 +81,7 @@ func ids(cs []node.AnchorCandidate) (out [][32]byte) {
 // A volunteer is chosen from only after a week of its record, and while it answered at least 95 of a
 // hundred of the checks this node made itself; a restart forgets neither.
 func TestAVolunteerServesItsProbationFirst(t *testing.T) {
+	t.Parallel()
 	w := &volunteerWorld{now: time.Unix(1793664000, 0), dead: map[[32]byte]bool{}}
 	w.found = []node.AnchorCandidate{{ID: anchorID(1)}, {ID: anchorID(2)}}
 	open := w.book(t)
@@ -117,6 +119,7 @@ func volunteer(b byte, owner, asn, net string) node.AnchorCandidate {
 // Of the two anchors never two of one owner, provider or /24 when a volunteer is one of them, even
 // when that leaves one anchor.
 func TestAVolunteerSharesNoOwnerProviderOrNetworkWithTheOtherAnchor(t *testing.T) {
+	t.Parallel()
 	ours := node.AnchorCandidate{ID: anchorID(100), Owner: "us", Provider: "as1", Net24: "203.0.114.0/24"}
 	for name, v := range map[string]node.AnchorCandidate{
 		"network":  volunteer(1, "x", "as2", "203.0.114.0/24"),
@@ -141,6 +144,7 @@ func TestAVolunteerSharesNoOwnerProviderOrNetworkWithTheOtherAnchor(t *testing.T
 // Two volunteers only while our anchors have been out of reach for half an hour; one of ours takes
 // its place back as soon as it answers.
 func TestTwoVolunteersOnlyWhileOursAreGone(t *testing.T) {
+	t.Parallel()
 	ours := node.AnchorCandidate{ID: anchorID(100), Provider: "as1"}
 	w := &anchorWorld{now: time.Unix(1793664000, 0), pool: []node.AnchorCandidate{ours},
 		vols: []node.AnchorCandidate{volunteer(1, "x", "as2", "a"), volunteer(2, "y", "as3", "b")}}
@@ -173,6 +177,7 @@ func TestTwoVolunteersOnlyWhileOursAreGone(t *testing.T) {
 // With two volunteers chosen nothing polls ours: the rounds of the book ask them, so the node learns
 // that they are back.
 func TestTheRoundsOfTheBookAskOursToo(t *testing.T) {
+	t.Parallel()
 	told := map[[32]byte]bool{}
 	b := node.NewVolunteerBook(node.VolunteerBookConfig{
 		Now:    func() time.Time { return time.Unix(1793664000, 0) },

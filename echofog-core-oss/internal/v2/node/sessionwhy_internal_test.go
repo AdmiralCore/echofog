@@ -11,6 +11,7 @@ import (
 )
 
 func TestASessionEndIsGivenOneOfFiveReasons(t *testing.T) {
+	t.Parallel()
 	quiet := &mux.PathNote{Failing: true, Trigger: "no-pong", Threshold: time.Second, RTT: 80 * time.Millisecond}
 	for name, c := range map[string]struct {
 		err  error
@@ -32,6 +33,7 @@ func TestASessionEndIsGivenOneOfFiveReasons(t *testing.T) {
 }
 
 func TestAPathDeclaredNotAnsweringIsWrittenWithRTTAndThreshold(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	sid := [16]byte{1}
 	r := &Runtime{log: slog.New(slog.NewTextHandler(&out, nil)), traces: map[[16]byte]*sessionTrace{sid: {number: 7, opened: time.Now()}}}

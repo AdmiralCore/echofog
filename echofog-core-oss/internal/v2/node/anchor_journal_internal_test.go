@@ -12,6 +12,7 @@ import (
 // Tries of one anchor made at once meet different things in turn: the journal has one line when the
 // anchor is lost and one when it answers again, however the reasons alternate in between.
 func TestAnAnchorLostAndBackIsOneLineEach(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	r := &Runtime{log: slog.New(slog.NewTextHandler(&out, nil))}
 	device := [32]byte{7}

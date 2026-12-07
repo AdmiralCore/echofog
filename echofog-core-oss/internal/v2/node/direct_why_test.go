@@ -78,6 +78,7 @@ func oneRefusal(t *testing.T, l *logBuf, rt *node.Runtime, reason string) {
 // Whatever keeps a node from trying a direct path is said once, in the journal and in the status
 // (DIRECT-WHY-COUNTRY-1).
 func TestTheReasonForNoDirectPathIsSaid(t *testing.T) {
+	t.Parallel()
 	abroad := func(c *node.Config) {
 		own := c.Profile.LocalAddrs()[0]
 		c.Country = func(ip netip.Addr) (string, bool) {
@@ -134,6 +135,7 @@ func TestTheReasonForNoDirectPathIsSaid(t *testing.T) {
 
 // Nothing is said where a direct path is tried.
 func TestNoReasonWhereADirectPathIsTried(t *testing.T) {
+	t.Parallel()
 	var l logBuf
 	w := newRelayWorldWith(t, l.into(nil), nil)
 	w.openChat(t)
@@ -148,6 +150,7 @@ func TestNoReasonWhereADirectPathIsTried(t *testing.T) {
 
 // A dial by the meeting secret asks for no addresses: without one there is nothing to punch at.
 func TestTheReasonOfADialByTheMeetingSecretIsSaid(t *testing.T) {
+	t.Parallel()
 	var l logBuf
 	g := newMeetRigWith(t, l.into(func(c *node.Config) {
 		pathFeatures(c)
@@ -164,6 +167,7 @@ func TestTheReasonOfADialByTheMeetingSecretIsSaid(t *testing.T) {
 
 // A peer a direct path is tried with after all leaves the status.
 func TestTheReasonLeavesTheStatusWhenAPathIsTried(t *testing.T) {
+	t.Parallel()
 	var l logBuf
 	w := newRelayWorldWith(t, l.into(func(c *node.Config) {
 		own := c.Profile.LocalAddrs()[0]
@@ -191,6 +195,7 @@ func TestTheReasonLeavesTheStatusWhenAPathIsTried(t *testing.T) {
 // The called end says why it gives no address, though the caller, which cannot punch either, never
 // offers it anything.
 func TestTheCalledEndSaysWhyItGivesNoAddress(t *testing.T) {
+	t.Parallel()
 	var l logBuf
 	abroad := func(c *node.Config) {
 		own := c.Profile.LocalAddrs()[0]

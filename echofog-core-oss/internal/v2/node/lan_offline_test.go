@@ -34,6 +34,7 @@ func (d localOnly) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carri
 // Two contacts talk over the internet while the LAN has already found each of them. The internet goes:
 // a letter written then arrives over the LAN within seconds, not with the next beacon.
 func TestTheLANTakesOverWhenTheInternetSessionDies(t *testing.T) {
+	t.Parallel()
 	qa, qb := newCarrierQueue(), newCarrierQueue()
 	var mu sync.Mutex
 	var got []string

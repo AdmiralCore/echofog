@@ -16,6 +16,7 @@ import (
 // own dial goes through the first: it must not wait for the dial it is part of. A caller without a term gets an error (REAL-PAIR-1:
 // a node behind NAT had no session for 13 minutes after a restart).
 func TestADialThroughARelayDoesNotWaitForItself(t *testing.T) {
+	t.Parallel()
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
 		c.DialContext = func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no way out") }
 	})

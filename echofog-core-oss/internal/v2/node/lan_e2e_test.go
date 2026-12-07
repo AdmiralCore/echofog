@@ -107,6 +107,7 @@ func (d *lanDialer) hosts() []string {
 // R1/R2: two nodes with no route out and no DHT, bootstrap or relay find each other on the segment, the
 // ordinary handshake runs over the local address the ack named, and a chat stream opens both ways.
 func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
+	t.Parallel()
 	qa, qb := newCarrierQueue(), newCarrierQueue()
 	da, db := &lanDialer{target: qb}, &lanDialer{target: qa}
 	mk := func(q *carrierQueue, d *lanDialer, port uint32) *testNode {
@@ -157,10 +158,12 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 		addr := netip.MustParseAddr(ip)
 		l, err := n.rt.StartLAN(node.LANOptions{
 			Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
-			Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeOn} },
+			Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
+			// the way the app runs it: the user has marked this network as their own
+			Own: func(id string) bool { return id == "home" },
 			Transport: &segTransport{seg: seg, slot: slot, ifc: lan.IfaceInfo{
 				Iface: lan.Iface{Index: 1, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
-				Name:  "lan0", Up: true, Network: lan.NetworkPrivate}},
+				Name:  "lan0", Up: true, NetID: "home"}},
 		})
 		if err != nil {
 			t.Fatal(err)

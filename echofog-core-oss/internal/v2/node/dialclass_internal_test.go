@@ -15,6 +15,7 @@ import (
 // The refusals a redial after a drop can meet have a class of their own, so the journal does not
 // answer "other" (LINK-DROP-CLASS-1). Each error is wrapped the way the dial path wraps it.
 func TestDialFailureClassesOfARedial(t *testing.T) {
+	t.Parallel()
 	until := time.Unix(1_800_000_120, 0)
 	cases := []struct {
 		name string

@@ -85,7 +85,8 @@ func Peer(id types.PeerID) string {
 }
 
 // Call is what a log line holds of a call or room ID. The ID of a call is its secret: the line gets
-// the first eight characters of its SHA-256, the same the delivery journal and the window write.
+// the first eight characters of its SHA-256. Here it is the room ID; the delivery journal and the window
+// make the same of a call ID through its room (v2/app CallTag).
 func Call(id string) string {
 	if id == "" {
 		return ""

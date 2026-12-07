@@ -21,6 +21,7 @@ import (
 // service opens, a well-formed hop-local SIGNAL is accepted, and a malformed wrapper ends the
 // stream with CLOSE{protocol-violation} as services.md 1 requires.
 func TestCallModuleServesSignalStream(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)

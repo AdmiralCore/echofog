@@ -54,6 +54,7 @@ func watchVideoKinds(ctx context.Context, w *relayWorld, n *testNode) *kindLog {
 // the session has both. call_route decides which path call media takes; a relay path carries it
 // as SEALED datagrams (wire.md 8.4), and call_route=relay never uses the direct path.
 func TestCallMediaFollowsCallRouteOnARelayedAndPunchedSession(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorld(t, true)
 	w.openChat(t)
 	// the punched path carries media once it has proven itself (wire.md §8.6): it is then the
@@ -115,6 +116,7 @@ func TestCallMediaFollowsCallRouteOnARelayedAndPunchedSession(t *testing.T) {
 
 // Media is accepted only from the members of the room the node is in.
 func TestCallMediaAdmitsOnlyRoomMembers(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorld(t, false)
 	w.openChat(t)
 	ta, tb := w.a.rt.CallTransport(), w.b.rt.CallTransport()

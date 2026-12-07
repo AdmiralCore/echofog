@@ -37,6 +37,7 @@ func (w *relayWorld) addressesSeen() (a, b bool) {
 // The stand punches when nothing forbids it: without this, every "nothing was sent" below would
 // prove nothing.
 func TestDirectGatesStandPunchesWhenNothingForbids(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorldWith(t, nil, nil)
 	w.openChat(t)
 	waitUntil(t, 15*time.Second, "an Init dial", func() bool { d, j := w.datagrams(); return d > 0 && j > 0 })
@@ -49,6 +50,7 @@ func TestDirectGatesStandPunchesWhenNothingForbids(t *testing.T) {
 // all but the peer's country stop the address exchange too, so nothing tells the other side where
 // this node is.
 func TestDirectGates(t *testing.T) {
+	t.Parallel()
 	type gate struct {
 		name string
 		cfg  func(c *node.Config)
@@ -114,6 +116,7 @@ func TestDirectGates(t *testing.T) {
 // The own country of a direct path: what the user set, else the hint of the platform, else GeoIP of
 // a public address (wire.md §1, D21 rule 3).
 func TestDirectPathsByTheOwnCountry(t *testing.T) {
+	t.Parallel()
 	abroad := func(c *node.Config) {
 		own := c.Profile.LocalAddrs()[0]
 		c.Country = func(ip netip.Addr) (string, bool) {
@@ -159,6 +162,7 @@ func TestDirectPathsByTheOwnCountry(t *testing.T) {
 // no destination, and the row for abroad must not answer it: in a country whose rules deny UDP
 // abroad, two nodes at home got no PEER_ADDR at all.
 func TestUDPIsDecidedWhenThePeerAddressIsKnown(t *testing.T) {
+	t.Parallel()
 	iran := func(c *node.Config) { c.Country = func(netip.Addr) (string, bool) { return "IR", true } }
 	w := newRelayWorldWith(t, iran, iran)
 	w.openChat(t)
@@ -167,6 +171,7 @@ func TestUDPIsDecidedWhenThePeerAddressIsKnown(t *testing.T) {
 
 // A node sends to one target IP at most so often, for all its sessions together.
 func TestPunchingStopsAtTheLimitOfAnAddress(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorldWith(t, nil, nil)
 	for range punch.MaxAttemptsPerTarget {
 		w.a.rt.TakePunchAttempt(gateBIP)
@@ -183,6 +188,7 @@ func TestPunchingStopsAtTheLimitOfAnAddress(t *testing.T) {
 
 // No profile turns birthday punching on.
 func TestNoProfileHasBirthdayOn(t *testing.T) {
+	t.Parallel()
 	for _, p := range []node.Platform{node.PlatformDesktop, node.PlatformServer, node.PlatformAndroid, node.PlatformIOS} {
 		if node.DefaultProfile(p).Birthday {
 			t.Errorf("%v: the birthday flag is on by default", p)
@@ -194,6 +200,7 @@ func TestNoProfileHasBirthdayOn(t *testing.T) {
 // profile flag, not by a feature in its configuration, not by a punch network that brings birthday
 // sockets. The one thing that does is Config.AllowBirthday.
 func TestBirthdayNeedsTheOwnersSwitch(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		allow bool
@@ -233,6 +240,7 @@ func TestBirthdayNeedsTheOwnersSwitch(t *testing.T) {
 // A circuit that only adds a path brings PEER_ADDR too, and both ends keep it: a session whose first
 // circuit asked for no address learns the peer's from a later one.
 func TestPeerAddrOfAnAddedCircuitIsKept(t *testing.T) {
+	t.Parallel()
 	w := newRelayWorldWith(t, nil, nil)
 	for _, n := range []*testNode{w.a, w.b} {
 		n.rt.SetCallRoute(route.Relay) // the first circuit: no address asked, none given

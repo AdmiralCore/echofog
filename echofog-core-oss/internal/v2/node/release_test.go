@@ -60,6 +60,7 @@ func sealRelease(t *testing.T, ss []*keys.Signer, minSupported, recommended uint
 }
 
 func TestNoReleaseKeysNoManifest(t *testing.T) {
+	t.Parallel()
 	n := newTestNode(t, cards.Hidden, false, nil, nil)
 	if n.rt.Release() != nil {
 		t.Fatal("a manifest manager without release keys")
@@ -73,6 +74,7 @@ func TestNoReleaseKeysNoManifest(t *testing.T) {
 // release=true), the lazy pex client of the other node applies it, and the handshake admission
 // refuses a peer below min_supported but never the node's own version (never lock out).
 func TestReleaseOverPexAndAdmission(t *testing.T) {
+	t.Parallel()
 	ss := releaseSigners(t)
 	mutate := func(c *node.Config) { c.ReleaseKeys = releaseKeysOf(ss) }
 	queue := newCarrierQueue()
@@ -136,6 +138,7 @@ func TestReleaseOverPexAndAdmission(t *testing.T) {
 
 // TestReleaseCheckGuardsTheDHT: the runtime builds the DHT release check from its manager.
 func TestReleaseCheckGuardsTheDHT(t *testing.T) {
+	t.Parallel()
 	ss := releaseSigners(t)
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.ReleaseKeys = releaseKeysOf(ss) })
 	n.start(t)
@@ -159,6 +162,7 @@ func TestReleaseCheckGuardsTheDHT(t *testing.T) {
 // TestReleaseCheckKeepsTheAppliedManifest (M1): the DHT release check must vouch for the manifest
 // the node itself runs on, otherwise the node stops storing the current release.
 func TestReleaseCheckKeepsTheAppliedManifest(t *testing.T) {
+	t.Parallel()
 	ss := releaseSigners(t)
 	n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) { c.ReleaseKeys = releaseKeysOf(ss) })
 	n.start(t)
@@ -178,6 +182,7 @@ func TestReleaseCheckKeepsTheAppliedManifest(t *testing.T) {
 
 // TestLostReleaseChainIsReported (L2): an unreadable chain fails closed and the operator is told.
 func TestLostReleaseChainIsReported(t *testing.T) {
+	t.Parallel()
 	ss := releaseSigners(t)
 	var mu sync.Mutex
 	var got []node.Event

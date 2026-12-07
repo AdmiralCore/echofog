@@ -128,9 +128,7 @@ func (r *Runtime) noteSession(est *session.Established, card *objects.Card) {
 		tbl.AddFromSession(card)
 		return
 	}
-	if tbl.Has(dht.DeviceID(card.DeviceID)) || card.Body.GetFlags()&objects.FlagUnlisted != 0 {
-		tbl.AddFromCard(card)
-	}
+	tbl.Update(card)
 }
 
 // cardNames reports that one of the card's addresses is the IP the connection came from. The port is

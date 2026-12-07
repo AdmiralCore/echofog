@@ -13,6 +13,7 @@ func withDatagrams(c *node.Config) { c.Features = node.AppFeatures() }
 // Two clients that both offer relay-datagram move the media of a relayed call onto a datagram circuit:
 // the relay forwards it as RELAY_DGRAM, and the call hears it all the same.
 func TestRelayedMediaTravelsOnADatagramCircuit(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, nil, withDatagrams, withDatagrams)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -25,6 +26,7 @@ func TestRelayedMediaTravelsOnADatagramCircuit(t *testing.T) {
 // With one end that does not offer the feature, nothing changes: no datagram circuit, media on the
 // stream circuit, no refusal.
 func TestRelayedMediaStaysOnTheStreamWithoutTheFeatureAtOneEnd(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct{ caller, callee func(*node.Config) }{
 		"the callee does not offer it": {withDatagrams, nil},
 		"the caller does not offer it": {nil, withDatagrams},
@@ -45,6 +47,7 @@ func TestRelayedMediaStaysOnTheStreamWithoutTheFeatureAtOneEnd(t *testing.T) {
 // A DGRAM_ATTACH that names no circuit the node was offered, a path it has not, or a circuit again after it
 // was attached changes nothing: the media stays where it was, and nothing is held.
 func TestForgedDgramAttachChangesNothing(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, nil, withDatagrams, withDatagrams)
 	stop := make(chan struct{})
 	defer close(stop)
@@ -78,6 +81,7 @@ func TestForgedDgramAttachChangesNothing(t *testing.T) {
 
 // A node holds a datagram circuit only for a node it has a live session with that offers the feature.
 func TestDatagramCircuitIsHeldOnlyForASessionPeer(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, nil, withDatagrams, withDatagrams)
 	waitFor(t, 10*time.Second, "the session in the callee's table", func() bool {
 		return w.callee.rt.MayHoldDatagrams(w.caller.id.NodeID[:])
@@ -89,6 +93,7 @@ func TestDatagramCircuitIsHeldOnlyForASessionPeer(t *testing.T) {
 
 // The caller does not offer the feature: nothing is held for it.
 func TestDatagramCircuitIsNotHeldForAPeerWithoutTheFeature(t *testing.T) {
+	t.Parallel()
 	w := newRelayedCall(t, nil, nil, withDatagrams)
 	time.Sleep(time.Second)
 	if w.callee.rt.MayHoldDatagrams(w.caller.id.NodeID[:]) {

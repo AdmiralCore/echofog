@@ -12,6 +12,7 @@ import (
 // TestRuntimeBackgroundForegroundKeepsSessions: coming back to the front ends nothing. A phone that
 // wakes up with a live session to the mailbox keeps it, and the session still answers.
 func TestRuntimeBackgroundForegroundKeepsSessions(t *testing.T) {
+	t.Parallel()
 	q := newCarrierQueue()
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{q}, nil)
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
