@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,5 +107,91 @@ func TestALetterTheSecondAnchorMissedIsBroughtToIt(t *testing.T) {
 	w.later(a, mailboxRetry+time.Second)
 	if len(m.at(1)) != 1 || len(m.at(2)) != 1 {
 		t.Fatalf("%d and %d", len(m.at(1)), len(m.at(2)))
+	}
+}
+
+// slowAnchor is the mailbox whose first anchor, once hung, answers nothing until it is let go, as a forwarding relay
+// that cannot reach it.
+type slowAnchor struct {
+	*anchors
+	hung     atomic.Pointer[chan struct{}]
+	inflight atomic.Int32
+	most     atomic.Int32
+}
+
+func (s *slowAnchor) DepositTo(ctx context.Context, t MailTarget, env []byte) error {
+	if hold := s.hung.Load(); hold != nil && t.Queue[0] == 1 {
+		n := s.inflight.Add(1)
+		defer s.inflight.Add(-1)
+		if n > s.most.Load() {
+			s.most.Store(n)
+		}
+		select {
+		case <-*hold:
+		case <-ctx.Done():
+		}
+		return errAway
+	}
+	return s.anchors.DepositTo(ctx, t, env)
+}
+
+// What is owed to an anchor that does not answer holds nothing up: a new letter to the same account lies on the live
+// anchor at once, and the anchor is asked by one letter at a time, not by each in turn.
+func TestOwedLettersDoNotHoldANewOne(t *testing.T) {
+	w := newWorld(t)
+	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{},
+		book: PeerAddresses{Private: []MailTarget{queue(1), queue(2)}, Recovery: []MailTarget{queue(9)}}}
+	slow := &slowAnchor{anchors: m}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.Addresses, sc.Reach = slow, m, m }
+	a := w.newPeer()
+	w.tune = nil
+	b := w.newPeer()
+	w.down[b.self.Device] = true
+	m.down(1, true)
+	for range 10 {
+		w.send(a, b, "owed")
+		w.later(a, time.Second)
+	}
+	hold := make(chan struct{})
+	slow.hung.Store(&hold)
+	w.clock.Add(hintFirst + time.Minute)
+	m.down(1, false)
+	before := len(m.at(2))
+	id := w.send(a, b, "new")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.tick(a)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		close(hold)
+		<-done
+		t.Fatal("the pass waits for the anchor that does not answer")
+	}
+	for deadline := time.Now().Add(5 * time.Second); len(m.at(2)) == before && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(m.at(2)) <= before || status(a, id) != StateMailbox {
+		t.Errorf("the new letter: %v, %d new on the live anchor", status(a, id), len(m.at(2))-before)
+	}
+	close(hold)
+	a.svc.Wait()
+	if n := slow.most.Load(); n > 2 { // one debt at a time, and the first try of the new letter
+		t.Errorf("%d askings of the silent anchor at once", n)
+	}
+}
+
+// Only the letters of people owe an anchor.
+func TestACallAndAReceiptOweNothing(t *testing.T) {
+	w, a, _, _ := away(t)
+	for name, it := range map[string]*item{"call": {Call: true}, "receipt": {Receipt: true, Control: true}, "wire": {Wire: true}} {
+		a.svc.mu.Lock()
+		a.svc.oweLocked(it, []MailTarget{queue(1)}, nil, w.clock.Now())
+		a.svc.mu.Unlock()
+		if len(it.Owed) != 0 {
+			t.Errorf("a %s owes %d queues", name, len(it.Owed))
+		}
 	}
 }
