@@ -132,6 +132,9 @@ func (m *members) prevOf(author types.PeerID, h chainHash) (chainHash, bool) {
 
 func (m *members) invalidate() {
 	m.exclKnown, m.cutList = false, nil
+	for _, r := range m.records {
+		r.past = nil
+	}
 }
 
 // note tells the history about the event being applied, which is not stored yet. It matters only
@@ -140,6 +143,9 @@ func (m *members) note(k link) {
 	named := !m.exclKnown
 	for _, c := range m.cutList {
 		named = named || c.past[k.hash]
+	}
+	for _, r := range m.records {
+		named = named || r.past[k.hash]
 	}
 	if named {
 		m.cur = &k
@@ -269,7 +275,8 @@ func (l *Log) cutAway(c Conv, bc string, e *Event) bool {
 	if e.Kind == KindMember {
 		return m.excluded(rules, c)[at]
 	}
-	return m.cutOff(rules, c, AuthorID(e), signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind)
+	return e.Kind != KindDevices && m.deviceCut(AuthorID(e), hashOf(e), markOf(e)) ||
+		m.cutOff(rules, c, AuthorID(e), signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind)
 }
 
 // anyCutAway reports whether some stored event of author is taken away.
@@ -298,6 +305,12 @@ func (l *Log) completes(c Conv, bc string, e *Event) bool {
 		if k.target == author {
 			has = true
 			inPast = inPast || k.past[h]
+		}
+	}
+	for _, r := range m.records {
+		if r.author == author {
+			has = true
+			inPast = inPast || m.pastOfRecord(r)[h]
 		}
 	}
 	if !has || l.cutAway(c, bc, e) {

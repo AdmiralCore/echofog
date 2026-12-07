@@ -159,13 +159,14 @@ type memberEv struct {
 	hash   chainHash // its full hash, and the one it names as before it
 	prev   chainHash
 	origin []byte // of a roster: its start commitment (StartCommit)
+	device deviceMark
 }
 
 func (ev memberEv) signed() signedAt { return signedAt{ev.hash, ev.prev} }
 
 func newMemberEv(e *Event, id EventID, b *MemberBody) memberEv {
 	ev := memberEv{at: pos{e.Lamport, id.String()}, seq: e.Seq, ts: e.TsMs, author: AuthorID(e), body: b,
-		hash: hashOf(e), prev: prevOfEvent(e)}
+		hash: hashOf(e), prev: prevOfEvent(e), device: markOf(e)}
 	if b.Action == MemberRoster {
 		ev.origin = StartCommit(e.Author, e.Seq, e.Lamport, e.TsMs, e.Body)
 	}
@@ -193,6 +194,8 @@ type members struct {
 	links map[chainHash]link
 	load  func(types.PeerID, chainHash) (link, bool)
 	cur   *link
+	// the device records of the members (devices.go)
+	records []*deviceRecord
 }
 
 // memberState is who is in a group, and with which role, at one point of its log.

@@ -83,6 +83,8 @@ type Log struct {
 	now     func() time.Time
 	guard   atomic.Pointer[func() error]  // see SetWriteGuard
 	lane    atomic.Pointer[func() []byte] // see SetLane
+	// see SetDeviceSigner
+	deviceSign atomic.Pointer[func([]byte) ([]byte, error)]
 
 	mu sync.Mutex
 	// views is held for writing while a rebuild writes a conversation's views again. Readers
@@ -171,6 +173,15 @@ func (l *Log) membersOf(bc string) *members {
 			}
 			if b, ok := decodeMember(e); ok {
 				m.add(newMemberEv(e, id, b))
+			}
+		}
+	}
+	if entries, err := l.st.FindValues(devicePrefix(bc), 0); err == nil {
+		for _, en := range entries {
+			if e, _, err := Decode(en.Value); err == nil && e.Kind == KindDevices {
+				if r, err := readRecord(e); err == nil {
+					m.addRecord(r)
+				}
 			}
 		}
 	}
@@ -452,7 +463,7 @@ func (t *txn) strip(k []byte) {
 		return
 	}
 	var e Event
-	if proto.Unmarshal(raw, &e) != nil || Stripped(&e) {
+	if proto.Unmarshal(raw, &e) != nil || Stripped(&e) || e.Kind == KindDevices {
 		return
 	}
 	if out, err := Encode(Strip(&e)); err == nil {
@@ -547,7 +558,9 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	}
 
 	var err error
-	if e.Kind == KindMember {
+	if e.Kind == KindDevices {
+		err = l.applyDevices(t, e, idHex, raw, mode)
+	} else if e.Kind == KindMember {
 		err = l.applyMember(t, e, at, raw, mode)
 	} else {
 		rights := l.rightsAt(t.c, t.bc, authorID, e.Author, at)
@@ -558,6 +571,9 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).cutOff(rules, t.c, authorID, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind) {
 				return ErrNotParticipant // written after their removal, placed before it
 			}
+		}
+		if t.c.Kind == KindGroup && !own && l.membersOf(t.bc).deviceCut(authorID, hashOf(e), markOf(e)) {
+			return ErrNotParticipant // written by a device its account removed
 		}
 		if t.c.Kind == KindGroup && timedOutKind(e.Kind) {
 			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).timedOut(rules, t.c, authorID, e.Lane, e.Seq, e.TsMs) {
@@ -837,6 +853,14 @@ func (l *Log) keepRejected(t *txn, e *Event, id EventID, raw []byte) {
 		if b, ok := decodeMember(e); ok {
 			t.put(memberKey(t.bc, e.Lamport, id.String()), raw)
 			l.membersOf(t.bc).add(newMemberEv(e, id, b))
+		}
+	}
+	if e.Kind == KindDevices && t.c.Kind == KindGroup {
+		// like a membership event, a record counts by what it is: the admission of its author may come later
+		if r, err := readRecord(e); err == nil {
+			t.put(deviceKey(t.bc, id.String()), raw)
+			l.membersOf(t.bc).addRecord(r)
+			t.meta.Rebuild = t.meta.Rebuild || t.meta.maxOf(r.author) > 0
 		}
 	}
 	if e.Kind == KindPixel {
@@ -1409,6 +1433,14 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 		}
 		e.Body = l.withLanes(meta, body)
 	}
+	if c.Kind == KindGroup && d.Kind == KindDevices {
+		body, err := l.withHeads(c, bc, d.Body)
+		if err != nil {
+			l.mu.Unlock()
+			return nil, EventID{}, err
+		}
+		e.Body = body
+	}
 	e.Prev = l.nextPrev(c, bc, meta, lane)
 	if !d.Target.IsZero() {
 		e.Target = d.Target[:]
@@ -1418,6 +1450,10 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	}
 	if !d.Thread.IsZero() {
 		e.Thread = d.Thread[:]
+	}
+	if err := l.signByDevice(e); err != nil {
+		l.mu.Unlock()
+		return nil, EventID{}, err
 	}
 	if err := Sign(e, l.sign); err != nil {
 		l.mu.Unlock()
@@ -1758,7 +1794,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxQuarantine} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxDevice, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err

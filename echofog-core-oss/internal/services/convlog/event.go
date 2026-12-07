@@ -133,7 +133,16 @@ func appendLP(out, b []byte) []byte {
 // signedBytes is the canonical encoding the author signs: fixed order, length prefixed, the body
 // by its hash. It does not depend on protobuf's encoding.
 func signedBytes(e *Event) []byte {
-	out := make([]byte, 0, 160+len(e.Ext))
+	out := unsignedByDevice(e)
+	if len(e.DeviceSig) != 0 {
+		out = appendLP(append(out, "dev"...), e.DeviceSig)
+	}
+	return out
+}
+
+// unsignedByDevice is signedBytes without the device signature: what the device signs.
+func unsignedByDevice(e *Event) []byte {
+	out := make([]byte, 0, 240+len(e.Ext))
 	out = append(out, "echofog-ev-sig-v1"...)
 	out = appendLP(out, e.Conv)
 	out = appendLP(out, e.Author)
@@ -222,6 +231,8 @@ func check(e *Event) error {
 		return errors.New("bad previous event")
 	case len(e.Lane) != 0 && !validLane(e.Lane):
 		return errors.New("bad lane")
+	case len(e.DeviceSig) != 0 && (len(e.DeviceSig) != ed25519.SignatureSize || len(e.Lane) == 0):
+		return errors.New("bad device signature")
 	case len(e.Sig) != ed25519.SignatureSize:
 		return errors.New("bad signature size")
 	}
@@ -240,7 +251,7 @@ func check(e *Event) error {
 // KnownKind reports whether this build has a view of events of kind k.
 func KnownKind(k uint32) bool {
 	switch k {
-	case KindMsg, KindEdit, KindDelete, KindReact, KindPin, KindMember, KindChannel, KindThread, KindProfile, KindClose, KindPixel, KindAvatar, KindSound, KindReach, KindMemberKeys, KindGroupMeta, KindMemberProfile, KindGroupLook, KindPollVote, KindPollClose:
+	case KindMsg, KindEdit, KindDelete, KindReact, KindPin, KindMember, KindChannel, KindThread, KindProfile, KindClose, KindPixel, KindAvatar, KindSound, KindReach, KindMemberKeys, KindGroupMeta, KindMemberProfile, KindGroupLook, KindPollVote, KindPollClose, KindDevices:
 		return true
 	}
 	return false
