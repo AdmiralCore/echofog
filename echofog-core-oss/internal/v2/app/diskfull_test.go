@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
@@ -47,5 +48,26 @@ func TestDiskNoticeAppearsAndLeaves(t *testing.T) {
 	want := []app.NoticeKind{app.NoticeDiskLow, app.NoticeDiskFull, app.NoticeDiskOK}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
 		t.Fatalf("notices %v, want %v", got, want)
+	}
+}
+
+// The watch runs by itself once the app has started.
+func TestDiskWatchRunsOnStart(t *testing.T) {
+	_, b := pair(t, app.FileLimits{})
+	b.mu.Lock()
+	b.free = 10 << 20
+	b.mu.Unlock()
+	said := make(chan app.NoticeKind, 4)
+	defer b.app.Subscribe(func(n app.Notice) { said <- n.Kind })()
+	if err := b.app.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case k := <-said:
+		if k != app.NoticeDiskFull {
+			t.Fatalf("said %q", k)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing said")
 	}
 }

@@ -48,3 +48,22 @@ func TestDiskFullRefusesWrites(t *testing.T) {
 		t.Fatalf("after room appeared: %v", err)
 	}
 }
+
+// A store opened to be armed later takes the writes of a start whatever the room, and refuses from Arm on.
+func TestDiskFullArmedAfterStart(t *testing.T) {
+	key := secret.New(make([]byte, 32))
+	defer key.Destroy()
+	st, err := Open(Options{Dir: filepath.Join(t.TempDir(), "v2"), Key: key, ArmLater: true,
+		FreeSpace: func(string) (uint64, error) { return 0, nil }, SpaceEvery: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.Store("a").Put([]byte("start"), []byte("1")); err != nil {
+		t.Fatalf("a write of the start: %v", err)
+	}
+	st.Arm()
+	if err := st.Store("a").Put([]byte("later"), []byte("1")); !errors.Is(err, ErrDiskFull) {
+		t.Fatalf("after Arm: %v", err)
+	}
+}
