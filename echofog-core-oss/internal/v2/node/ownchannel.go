@@ -5,6 +5,7 @@ package node
 // and prekeys. What goes to an own device is sealed by its card and put into that queue.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -76,6 +77,7 @@ type ownChannel struct {
 	lost      map[[32]byte]bool      // a letter found no queue of the card
 	fetched   map[[32]byte]string    // envelope hash -> the own queue it lay in
 	dir       ownDirectory           // tests; nil: the DHT
+	asListed  bool                   // tests: leave records as a node with a listener does
 }
 
 // keptCard is the card of another device with the list that named it when it came: a removed device is still written
@@ -95,6 +97,11 @@ type myOwnCard struct {
 
 func cardKey(dev [32]byte) []byte { return []byte("card:" + hex.EncodeToString(dev[:])) }
 func sentKey(dev [32]byte) []byte { return []byte("sent:" + hex.EncodeToString(dev[:])) }
+
+// passedKey marks what the main device passed on to the device to of the card of the device of.
+func passedKey(to, of [32]byte) []byte {
+	return []byte("passed:" + hex.EncodeToString(to[:]) + ":" + hex.EncodeToString(of[:]))
+}
 
 func (r *Runtime) ownKV() KV {
 	if r.cfg.Store == nil {
@@ -459,6 +466,14 @@ func (r *Runtime) OwnDevicesTick() {
 	if dir != nil {
 		r.leaveOwnRecords(dir, kv, others, seq)
 	}
+	r.sendOwnCard(svc, kv, others, card, seq)
+	if r.DeviceRole().Primary {
+		r.passCardsOn(svc, kv, others)
+	}
+}
+
+// sendOwnCard gives the card of this device to each device it has a card of and that has not seen this one.
+func (r *Runtime) sendOwnCard(svc *chat.Service, kv KV, others []keys.AKey, card []byte, seq uint64) {
 	r.own.mu.Lock()
 	defer r.own.mu.Unlock()
 	for _, k := range others {
@@ -478,10 +493,70 @@ func (r *Runtime) OwnDevicesTick() {
 	}
 }
 
-// leaveOwnRecords puts the card of this device into the directory, once for each of the other devices.
+// passCardsOn is the main device giving every device the cards of the others: two linked devices have no other way to
+// each other. A card goes again when it is new, when the card of the receiver is (it may have moved), and once a week.
+func (r *Runtime) passCardsOn(svc *chat.Service, kv KV, others []keys.AKey) {
+	dl, err := r.ownDeviceList()
+	if err != nil {
+		return
+	}
+	now := r.clock.Now()
+	for _, to := range others {
+		target := to.ID()
+		_, theirs, ok := r.keptCardOf(target)
+		if !ok {
+			continue
+		}
+		listSent := false
+		for _, of := range others {
+			dev := of.ID()
+			rec, c, ok := r.keptCardOf(dev)
+			if !ok || dev == target {
+				continue
+			}
+			if _, _, _, err := r.readCard(c, dl); err != nil {
+				continue
+			}
+			mark := binary.BigEndian.AppendUint64(binary.BigEndian.AppendUint64(nil, c.Seq), theirs.Seq)
+			was, err := kv.Get(passedKey(target, dev))
+			if err == nil && len(was) == 24 && bytes.Equal(was[:16], mark) &&
+				now.Sub(time.Unix(int64(binary.BigEndian.Uint64(was[16:])), 0)) < ownCardRenew {
+				continue
+			}
+			if err != nil && !listSent { // a receiver that does not know the device yet would drop its card
+				r.sendDeviceList(to)
+				listSent = true
+			}
+			m := &chatpb.PersonalMessageProto{Metadata: devlink.CardPrefix + base64.StdEncoding.EncodeToString(rec.Card)}
+			if err := svc.SendOwnWire(target, m, ownWireLife); err != nil {
+				r.log.Debug("node: card passed on to an own device", "err", err)
+				continue
+			}
+			_ = kv.Put(passedKey(target, dev), binary.BigEndian.AppendUint64(mark, uint64(now.Unix())))
+		}
+	}
+}
+
+// isPrimaryDevice reports that the device is the main one of the present list.
+func (r *Runtime) isPrimaryDevice(device [32]byte) bool {
+	dl, err := r.ownDeviceList()
+	if err != nil {
+		return false
+	}
+	k, err := keys.Parse(dl.Primary())
+	return err == nil && k.ID() == device
+}
+
+// leaveOwnRecords puts the card of this device into the directory, once for each of the other devices. A node that is
+// not listed (no listener: a phone, a client) stores nothing there (dht.md §7).
 func (r *Runtime) leaveOwnRecords(dir ownDirectory, kv KV, others []keys.AKey, seq uint64) {
+	listed := r.listed()
 	r.own.mu.Lock()
 	defer r.own.mu.Unlock()
+	if !listed && !r.own.asListed {
+		r.own.published = nil // what was registered is withdrawn: left anew when the node is listed again
+		return
+	}
 	var mine myOwnCard
 	if raw, err := kv.Get([]byte("mine")); err != nil || json.Unmarshal(raw, &mine) != nil || mine.Seq != seq {
 		return
@@ -747,8 +822,8 @@ func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) e
 			if raw, err = base64.StdEncoding.DecodeString(b); err == nil {
 				c, err = devlink.OpenDeviceCard(raw)
 			}
-			if err == nil && c.Device.ID() != in.Device {
-				err = ErrStrangeCard // a device gives its own card only
+			if err == nil && c.Device.ID() != in.Device && !r.isPrimaryDevice(in.Device) {
+				err = ErrStrangeCard // a card comes from its device or from the main one
 			}
 			if err == nil {
 				err = r.takeOwnCard(c, raw)
