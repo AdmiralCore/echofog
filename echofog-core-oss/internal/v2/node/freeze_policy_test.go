@@ -41,6 +41,7 @@ func foreignDials(w *routeWorld) int {
 // A wired network in a country with no freeze rule of its own: before the mark, the client tries
 // the foreign address directly; after it, no new path does, and the first hop is the home entry.
 func TestAFrozenWiredNetworkGoesThroughTheHomeEntry(t *testing.T) {
+	t.Parallel()
 	// the control, in a world of its own (an open session is reused, and only new paths are recalculated):
 	// without the mark a wired client dials the foreign address itself
 	c := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
@@ -70,6 +71,7 @@ func TestAFrozenWiredNetworkGoesThroughTheHomeEntry(t *testing.T) {
 
 // No entry: a plain error in the connection report, fast, and no storm of retries behind it.
 func TestAFrozenNetworkWithoutAnEntryFailsPlainlyAndQuietly(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true, noEntry: true})
 	freezeNetwork(t, w.a.rt)
 	before := foreignDials(w)
@@ -105,6 +107,7 @@ func TestAFrozenNetworkWithoutAnEntryFailsPlainlyAndQuietly(t *testing.T) {
 }
 
 func TestOneStallDoesNotFreezeAndTheMarkIsAnEvent(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
 	w.a.rt.SetNetworkID("lab-wan")
 	node.NoteStall(w.a.rt, foreignIP, 16<<10)
@@ -133,6 +136,7 @@ func TestOneStallDoesNotFreezeAndTheMarkIsAnEvent(t *testing.T) {
 }
 
 func TestChangingTheNetworkResetsTheMark(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
 	freezeNetwork(t, w.a.rt)
 	w.a.rt.SetNetworkID("mobile-4g")
@@ -154,6 +158,7 @@ func TestChangingTheNetworkResetsTheMark(t *testing.T) {
 
 // The watcher wraps foreign flows only: a domestic one is returned as it is.
 func TestOnlyForeignFlowsAreWatched(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
 	w.a.rt.SetNetworkID("lab-wan")
 	a, b := net.Pipe()
@@ -170,6 +175,7 @@ func TestOnlyForeignFlowsAreWatched(t *testing.T) {
 // The watcher itself: a flow that heard 16 KiB and then nothing, while it kept writing, is the
 // freeze; the same flow left alone is a quiet connection.
 func TestTheWatcherNotesAFlowThatStoppedInTheFreezeWindow(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true, freezeStall: 50 * time.Millisecond})
 	stalled := func(heard int, keepWriting bool) {
 		t.Helper()
@@ -225,6 +231,7 @@ func TestTheWatcherNotesAFlowThatStoppedInTheFreezeWindow(t *testing.T) {
 }
 
 func TestTheWatcherLetsDataThroughUnchanged(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true})
 	a, b := net.Pipe()
 	defer a.Close()
@@ -241,6 +248,7 @@ func TestTheWatcherLetsDataThroughUnchanged(t *testing.T) {
 // DialContext it was given, as a real one does; a socket to a foreign address gives 16 KiB and goes
 // quiet once the node has written. Returning r.cfg.DialContext in dial.go and paths.go turns this red.
 func TestTheWatcherIsOnTheRealDialPathAndMarksTheNetwork(t *testing.T) {
+	t.Parallel()
 	var w *routeWorld
 	var stalledFlows atomic.Int32 // the hook runs on every dial that happy eyeballs races
 	// one direct attempt of the plan: the flow, and its repeat to the same address
@@ -310,6 +318,7 @@ func TestTheWatcherIsOnTheRealDialPathAndMarksTheNetwork(t *testing.T) {
 // M2 (a): only a flow younger than the limit counts: the handshake and the first data, not a long
 // request on an old connection.
 func TestAFlowOlderThanTheLimitIsNotTheFreeze(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true,
 		freezeStall: 50 * time.Millisecond, freezeFlowAge: 150 * time.Millisecond})
 	w.a.rt.SetNetworkID("n1")
@@ -347,6 +356,7 @@ func TestAFlowOlderThanTheLimitIsNotTheFreeze(t *testing.T) {
 // M2 (b), the hostile server: 16 KiB and silence, twice, while an honest flow to the same address is
 // being answered. No mark.
 func TestAHostileServerWithAnHonestSecondFlowDoesNotMarkTheNetwork(t *testing.T) {
+	t.Parallel()
 	w := newRouteWorld(t, routeOpts{net: rp.NetWired, rules: entryRules(t, "198.51.100.0/24"), bCover: true,
 		freezeStall: 50 * time.Millisecond})
 	w.a.rt.SetNetworkID("n1")
@@ -405,6 +415,7 @@ func TestAHostileServerWithAnHonestSecondFlowDoesNotMarkTheNetwork(t *testing.T)
 // M2 (c): with no verified entry the mark costs the direct foreign paths and buys nothing, so it
 // lasts an hour; with one, a day.
 func TestTheMarkIsAnHourWithoutAVerifiedEntryAndADayWithOne(t *testing.T) {
+	t.Parallel()
 	check := func(name string, o routeOpts, want time.Duration) {
 		t.Helper()
 		w := newRouteWorld(t, o)
@@ -424,6 +435,7 @@ func TestTheMarkIsAnHourWithoutAVerifiedEntryAndADayWithOne(t *testing.T) {
 // DialContext it was given, twice, and the sockets go quiet. Returning r.cfg.DialContext in paths.go
 // turns this red.
 func TestTheWatcherIsOnTheNewPathDialToo(t *testing.T) {
+	t.Parallel()
 	var active atomic.Bool
 	hook := func(req carrier.DialRequest) {
 		if !active.Load() {

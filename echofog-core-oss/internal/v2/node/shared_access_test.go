@@ -195,6 +195,7 @@ func addContact(t *testing.T, rt *node.Runtime, mgr *access.Manager) {
 
 // A rotated contacts key reaches the one socket; after the overlap the old key is gone.
 func TestSharedSocketFollowsTheContactsKey(t *testing.T) {
+	t.Parallel()
 	mem := &keyedListener{carrierQueue: newCarrierQueue()}
 	server, mgr, clk, device := newSharedAccessNode(t, 4430, mem)
 	ctx := t.Context()
@@ -232,6 +233,7 @@ func TestSharedSocketFollowsTheContactsKey(t *testing.T) {
 
 // Invitations never take the places of the contacts keys: the seventh shares a key.
 func TestSharedSocketKeepsPlacesForTheContactsKeys(t *testing.T) {
+	t.Parallel()
 	mem := &keyedListener{carrierQueue: newCarrierQueue()}
 	server, mgr, _, _ := newSharedAccessNode(t, 4430, mem)
 	ctx := t.Context()
@@ -283,6 +285,7 @@ func loopbackPort(t *testing.T) int {
 // On a real socket: a newcomer enters by an invitation on the node's own port; without a pass, with
 // a revoked or an expired invitation there is no answer.
 func TestSharedSocketAdmitsByInvitationOnly(t *testing.T) {
+	t.Parallel()
 	server, _, clk, _ := newSharedAccessNode(t, loopbackPort(t), nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
@@ -341,6 +344,7 @@ func TestSharedSocketAdmitsByInvitationOnly(t *testing.T) {
 
 // A set the socket refuses leaves it open with the contacts keys alone.
 func TestSharedSocketFallsBackToTheContactsKeys(t *testing.T) {
+	t.Parallel()
 	mem := &keyedListener{carrierQueue: newCarrierQueue()}
 	server, _, _, device := newSharedAccessNode(t, 4430, mem)
 	mem.refuse(func(n int) error {
@@ -360,6 +364,7 @@ func TestSharedSocketFallsBackToTheContactsKeys(t *testing.T) {
 // A key that is gone by the time its secret is read is not a fault of the socket: it stays open,
 // the update is repeated, and what still fails is installed by the next refresh.
 func TestSharedSocketSurvivesAKeyRotatedUnderIt(t *testing.T) {
+	t.Parallel()
 	for name, times := range map[string]int{"once": 1, "every time": 1 << 20} {
 		t.Run(name, func(t *testing.T) {
 			mem := &keyedListener{carrierQueue: newCarrierQueue()}
@@ -402,6 +407,7 @@ func TestSharedSocketSurvivesAKeyRotatedUnderIt(t *testing.T) {
 // After a refused set the socket holds the contacts keys alone, so a later update that wants the
 // set installed before the refusal must install it again.
 func TestSharedSocketReinstallsAfterARefusedSet(t *testing.T) {
+	t.Parallel()
 	mem := &keyedListener{carrierQueue: newCarrierQueue()}
 	server, _, _, _ := newSharedAccessNode(t, 4430, mem)
 	ctx := t.Context()
@@ -429,6 +435,7 @@ func TestSharedSocketReinstallsAfterARefusedSet(t *testing.T) {
 
 // A set of which one key cannot be read is repeated even though the contacts keys went in.
 func TestSharedSocketRepeatsASetItCouldNotRead(t *testing.T) {
+	t.Parallel()
 	first := &keyedListener{carrierQueue: newCarrierQueue()}
 	second := &keyedListener{carrierQueue: newCarrierQueue()}
 	server, mgr, _, _ := newSharedAccessNode(t, 4430, first, second)
@@ -454,6 +461,7 @@ func TestSharedSocketRepeatsASetItCouldNotRead(t *testing.T) {
 
 // A revoked invitation's key leaves the socket at once.
 func TestSharedSocketDropsARevokedKey(t *testing.T) {
+	t.Parallel()
 	mem := &keyedListener{carrierQueue: newCarrierQueue()}
 	server, _, _, device := newSharedAccessNode(t, 4430, mem)
 	ctx := t.Context()
@@ -472,6 +480,7 @@ func TestSharedSocketDropsARevokedKey(t *testing.T) {
 // One socket, two kinds of first frame: junk datagrams before and between them neither close the
 // socket nor hide it from a newcomer by invitation, nor from a contact who holds the peer card.
 func TestSharedSocketSurvivesJunkFirstFrames(t *testing.T) {
+	t.Parallel()
 	port := loopbackPort(t)
 	server, mgr, _, _ := newSharedAccessNode(t, port, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)

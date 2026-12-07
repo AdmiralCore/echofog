@@ -14,6 +14,7 @@ import (
 // unless ECHOFOG_LIVE_TOR names the SOCKS port, e.g. ECHOFOG_LIVE_TOR=127.0.0.1:9050: the node's
 // Host.HTTP() asks check.torproject.org, which answers whether the request came out of Tor.
 func TestEgressLiveThroughTor(t *testing.T) {
+	t.Parallel()
 	addr := os.Getenv("ECHOFOG_LIVE_TOR")
 	if addr == "" {
 		t.Skip("set ECHOFOG_LIVE_TOR=127.0.0.1:9050 to run against a real Tor")

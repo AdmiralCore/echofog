@@ -36,6 +36,7 @@ func testTarget(expected *node.DeviceID) node.BootstrapTarget {
 // A bare address gives an XX session under a throwaway identity; the card it returns is a
 // candidate and is nowhere in the client's tables (handshake.md section 4.2).
 func TestDialBootstrapBareAddressIsUnverified(t *testing.T) {
+	t.Parallel()
 	client, server, pair := bootstrapPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -63,6 +64,7 @@ func TestDialBootstrapBareAddressIsUnverified(t *testing.T) {
 
 // The list names the device: the handshake checks it, and the result is verified.
 func TestDialBootstrapExpectedDevice(t *testing.T) {
+	t.Parallel()
 	client, server, pair := bootstrapPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -79,6 +81,7 @@ func TestDialBootstrapExpectedDevice(t *testing.T) {
 
 // Another device answers on the address: the session fails and nothing is kept.
 func TestDialBootstrapWrongDeviceFails(t *testing.T) {
+	t.Parallel()
 	client, server, pair := bootstrapPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -94,6 +97,7 @@ func TestDialBootstrapWrongDeviceFails(t *testing.T) {
 }
 
 func TestDialBootstrapBadTarget(t *testing.T) {
+	t.Parallel()
 	client, _, pair := bootstrapPair(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

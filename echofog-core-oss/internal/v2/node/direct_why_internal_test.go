@@ -13,6 +13,7 @@ import (
 // One line a minute for each peer, however often the punching asks; the status keeps the newest
 // reason for a while, and a peer a direct path is tried with leaves it.
 func TestTheReasonIsSaidOnceAMinuteForEachPeer(t *testing.T) {
+	t.Parallel()
 	now := time.Unix(1_800_000_000, 0)
 	clk, err := clock.New(clock.Config{Now: func() time.Time { return now }})
 	if err != nil {

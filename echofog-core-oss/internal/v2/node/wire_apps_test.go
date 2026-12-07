@@ -16,6 +16,7 @@ import (
 
 // The applications list observed-addr: the node they dial tells them the address it sees them at.
 func TestAppFeaturesGetTheObservedAddress(t *testing.T) {
+	t.Parallel()
 	if got := node.AppFeatures(); !slices.Equal(got, []uint32{uint32(frame.FeatureObservedAddr), uint32(frame.FeatureRelayDatagram)}) {
 		t.Fatalf("application features %v, want observed-addr and relay-datagram", got)
 	}
@@ -48,6 +49,7 @@ func TestAppFeaturesGetTheObservedAddress(t *testing.T) {
 // No profile maps ports by default. Mapping by default is for the punch socket only, and there is none
 // yet: a listener the user set up in node.json stays as the user set it up.
 func TestNoProfileMapsListenerPortsByDefault(t *testing.T) {
+	t.Parallel()
 	for _, p := range []node.Platform{node.PlatformDesktop, node.PlatformServer} {
 		if node.DefaultProfile(p).PortMapping {
 			t.Errorf("the %v profile maps the ports of listeners", p)
@@ -57,6 +59,7 @@ func TestNoProfileMapsListenerPortsByDefault(t *testing.T) {
 
 // A listener on the loopback address is reached from this machine only: the router is not asked.
 func TestLoopbackListenerIsNotMapped(t *testing.T) {
+	t.Parallel()
 	g := &pcpRouter{}
 	ln := newUDPListener(4430)
 	ln.ip = "127.0.0.1"

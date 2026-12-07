@@ -89,6 +89,7 @@ func surv2Nodes(t *testing.T, log *surv2Log, queue *carrierQueue, tcp func(conte
 // SURV-2 point 1: the second dial to a node whose noise3 does not answer starts with the carrier
 // that won the first one.
 func TestTheSecondDialStartsWithTheCarrierThatWon(t *testing.T) {
+	t.Parallel()
 	log := &surv2Log{}
 	q := newCarrierQueue()
 	pair := memcarrier.NewQUIC()
@@ -136,6 +137,7 @@ func TestTheSecondDialStartsWithTheCarrierThatWon(t *testing.T) {
 // The cache says nothing about the new network: NetworkChanged drops it even when the local
 // addresses look the same.
 func TestCarrierMemoryDoesNotSurviveANetworkChange(t *testing.T) {
+	t.Parallel()
 	a := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
 		c.Profile.LocalAddrs = func() []netip.Addr { return []netip.Addr{netip.MustParseAddr("198.51.100.9")} }
 	})
@@ -162,6 +164,7 @@ func TestCarrierMemoryDoesNotSurviveANetworkChange(t *testing.T) {
 // keeps one Memory for the whole process. The old network must be forgotten, but the new one must
 // write and read at once instead of staying muted until the addresses change again.
 func TestCarrierMemoryWorksOnTheNewNetworkAfterANetworkChange(t *testing.T) {
+	t.Parallel()
 	addrs := []netip.Addr{netip.MustParseAddr("198.51.100.9")}
 	a := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
 		c.Profile.LocalAddrs = func() []netip.Addr { return addrs }
@@ -197,6 +200,7 @@ func TestCarrierMemoryWorksOnTheNewNetworkAfterANetworkChange(t *testing.T) {
 // generation that was left — Forget deletes what it wrote through the store's Delete, not only
 // what a lookup of the same key happens to touch.
 func TestCarrierMemoryDeletesTheOldGenerationFromTheStore(t *testing.T) {
+	t.Parallel()
 	addrs := []netip.Addr{netip.MustParseAddr("198.51.100.9")}
 	a := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
 		c.Profile.LocalAddrs = func() []netip.Addr { return addrs }
@@ -248,6 +252,7 @@ func TestCarrierMemoryDeletesTheOldGenerationFromTheStore(t *testing.T) {
 // A record the user named is dialed as named: the cache does not reorder it, and the automatic
 // UDP mark does not remove the carrier it names (the manual setting still does).
 func TestExplicitDialIsNotReorderedByTheCache(t *testing.T) {
+	t.Parallel()
 	log := &surv2Log{}
 	q := newCarrierQueue()
 	pair := memcarrier.NewQUIC()
@@ -319,6 +324,7 @@ func TestExplicitDialIsNotReorderedByTheCache(t *testing.T) {
 // SURV-2 point 2: the automatic mark and the manual flag reach the plan, the status and the
 // journal by class, with no address.
 func TestUDPBlockReachesThePlanTheStatusAndTheJournal(t *testing.T) {
+	t.Parallel()
 	var journal lockedBuffer
 	logger := slog.New(slog.NewTextHandler(&journal, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	a := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
@@ -355,6 +361,7 @@ func TestUDPBlockReachesThePlanTheStatusAndTheJournal(t *testing.T) {
 // The manual udp=blocked setting is stronger than the automatic mark: clearing the mark does not
 // re-enable UDP, and the manual flag alone blocks the plan.
 func TestTheManualUDPFlagWins(t *testing.T) {
+	t.Parallel()
 	a := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, func(c *node.Config) {
 		c.Profile.UDP = node.UDPBlocked
 	})

@@ -15,6 +15,7 @@ import (
 // An anchor keeps the number of circuits its operator set for one session; the one over it is
 // written in the journal of who asked and counted by the anchor, with no address in the line.
 func TestACircuitOverTheAnchorsLimitIsWritten(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, func(c *node.Config) {
 		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
 		c.RelayPerSession = 1

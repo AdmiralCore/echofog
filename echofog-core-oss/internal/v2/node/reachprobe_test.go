@@ -55,6 +55,7 @@ func reachWorldQ(t *testing.T, open bool) (anchor, client *testNode, probe func(
 }
 
 func TestAnAnchorReachesTheNodeBackAndSignsIt(t *testing.T) {
+	t.Parallel()
 	_, _, probe := reachWorld(t, true)
 	if err := probe("9.9.9.7:4433"); err != nil {
 		t.Fatal(err)
@@ -62,6 +63,7 @@ func TestAnAnchorReachesTheNodeBackAndSignsIt(t *testing.T) {
 }
 
 func TestAClosedPortIsNotReached(t *testing.T) {
+	t.Parallel()
 	_, _, probe := reachWorld(t, false)
 	if err := probe("9.9.9.7:4433"); !errors.Is(err, node.ErrNotReached) {
 		t.Fatalf("%v", err)
@@ -69,6 +71,7 @@ func TestAClosedPortIsNotReached(t *testing.T) {
 }
 
 func TestAPrivateAddressIsNotProbed(t *testing.T) {
+	t.Parallel()
 	_, _, probe := reachWorld(t, true)
 	if err := probe("192.168.1.7:4433"); err == nil || errors.Is(err, node.ErrNotReached) {
 		t.Fatalf("%v", err)
@@ -98,6 +101,7 @@ func selfCheck(client *testNode, alwaysOn bool) node.SelfCheckResult {
 // The check and then turning the role on, which checks again, with one anchor that probes a node
 // once in ten minutes: the signed answer it gave counts for the second check.
 func TestTheRoleIsTurnedOnAfterACheckWithOneAnchor(t *testing.T) {
+	t.Parallel()
 	anchor, client, _, qA := reachWorldQ(t, true)
 	withAddress(t, anchor, client, qA)
 	if res := selfCheck(client, false); res.Offer || !slices.Equal(res.Failed, []string{node.CheckAlwaysOn}) {
@@ -112,6 +116,7 @@ func TestTheRoleIsTurnedOnAfterACheckWithOneAnchor(t *testing.T) {
 
 // An anchor that will not probe yet says nothing about the port: the answer is when to ask again.
 func TestARefusalForTheRateIsAWaitNotAClosedPort(t *testing.T) {
+	t.Parallel()
 	anchor, client, probe, qA := reachWorldQ(t, true)
 	withAddress(t, anchor, client, qA)
 	if err := probe("9.9.9.7:4430"); err != nil {
@@ -125,6 +130,7 @@ func TestARefusalForTheRateIsAWaitNotAClosedPort(t *testing.T) {
 
 // A result signed by anyone but the anchor asked does not pass the self-check.
 func TestAForeignSignatureFailsTheSelfCheck(t *testing.T) {
+	t.Parallel()
 	anchor, _, probe := reachWorld(t, true)
 	other, err := identity.NewThrowaway()
 	if err != nil {

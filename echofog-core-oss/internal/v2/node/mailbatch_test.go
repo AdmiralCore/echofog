@@ -29,6 +29,7 @@ func (b *batchTaker) ReceiveFetched(_ context.Context, es [][]byte, stored []uin
 // A chat that takes a whole answer gets it whole, so that it can put the call signals first; one that
 // does not gets the letters one by one.
 func TestAChatThatTakesABatchGetsTheWholeAnswer(t *testing.T) {
+	t.Parallel()
 	letters := [][]byte{[]byte("later"), []byte("ring")}
 	b := &batchTaker{}
 	if ack := node.MailBatch(b)(context.Background(), letters, []uint64{5, 6}); !slices.Equal(b.stored, []uint64{5, 6}) || b.batches != 1 || len(b.items) != 0 || !slices.Equal(ack, []bool{false, true}) {

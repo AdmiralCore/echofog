@@ -16,6 +16,7 @@ import (
 
 // A volunteer found by the node itself is only ever the second of the two.
 func TestAVolunteerNeverTakesTheFirstPlace(t *testing.T) {
+	t.Parallel()
 	for account := byte(1); account < 20; account++ {
 		found := []node.AnchorCandidate{volunteer(1, "x", "a", "a1"), volunteer(2, "y", "b", "b1")}
 		found[0].SecondOnly, found[1].SecondOnly = true, true
@@ -33,6 +34,7 @@ func TestAVolunteerNeverTakesTheFirstPlace(t *testing.T) {
 
 // With the strict mode the node does not even watch the found anchors.
 func TestNoVolunteerAnchorsInTheStrictMode(t *testing.T) {
+	t.Parallel()
 	for _, strict := range []bool{false, true} {
 		n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
 			c.Chat = true
@@ -60,6 +62,7 @@ const volunteerFlags = objects.FlagMailbox | objects.FlagRelay
 
 // A volunteer is a user's node whose public card offers mail at a camouflaged address.
 func TestTheCardOfAVolunteer(t *testing.T) {
+	t.Parallel()
 	v := userServerNode(t, "198.51.100.7", objects.RoleUser, volunteerFlags)
 	got, ok := node.VolunteerCandidateOf(v.publicCard(t))
 	want := node.AnchorCandidate{ID: [32]byte(v.id.DeviceID), Volunteer: true, SecondOnly: true,
@@ -81,6 +84,7 @@ func TestTheCardOfAVolunteer(t *testing.T) {
 // A node finds the volunteers among the cards it holds, and one it is connected to is not one of
 // ours for being a configured relay.
 func TestVolunteersAreFoundAmongTheCards(t *testing.T) {
+	t.Parallel()
 	v := userServerNode(t, "198.51.100.7", objects.RoleUser, volunteerFlags)
 	n := newTestNode(t, cards.Hidden, false, nil, nil)
 	n.start(t)
@@ -97,6 +101,7 @@ func TestVolunteersAreFoundAmongTheCards(t *testing.T) {
 }
 
 func TestTheMailServerOfAVolunteer(t *testing.T) {
+	t.Parallel()
 	for _, draining := range []bool{false, true} {
 		n := newTestNodeWith(t, cards.Hidden, false, nil, nil, func(c *node.Config) {
 			c.Volunteer = &node.VolunteerRole{Disk: 100 << 20, TrafficPerDay: 7 << 20, Draining: draining}
@@ -124,6 +129,7 @@ func TestTheMailServerOfAVolunteer(t *testing.T) {
 // A node that listens nowhere and knows no public address of its own passes only the word of its
 // owner.
 func TestTheSelfCheckOfANodeWithoutAnAddress(t *testing.T) {
+	t.Parallel()
 	n := newTestNode(t, cards.Hidden, false, nil, nil)
 	n.start(t)
 	res := n.rt.VolunteerSelfCheck(context.Background(), true)

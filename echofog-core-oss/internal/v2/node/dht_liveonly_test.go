@@ -17,6 +17,7 @@ import (
 // it asks over a session that is there and dials nobody, as the lookup does. Without a session the
 // answer is "unavailable", which says nothing about the peer.
 func TestTheLivenessCheckOfAPhoneDialsNobody(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	phone := newTestNodeWith(t, cards.Visible, true, nil, nil, func(c *node.Config) {
 		c.Profile = node.DefaultProfile(node.PlatformAndroid)

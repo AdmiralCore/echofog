@@ -191,6 +191,7 @@ func coverServer(t *testing.T, tcpPort, udpPort int, site, domain string) (*node
 // TestReality2StrangerGetsCover: a TLS client without a token gets the operator's real site, not
 // a refusal (T2.6b-2, T2.6e item 1). The cover is the own-cover mode with a static certificate.
 func TestReality2StrangerGetsCover(t *testing.T) {
+	t.Parallel()
 	domain := "cover.test"
 	port := freeTCPPort(t)
 	_, _, l := coverServer(t, port, 0, coverSite(t), domain)
@@ -220,6 +221,7 @@ func TestReality2StrangerGetsCover(t *testing.T) {
 // TestReality2CarrierSessions: an efv2-shaped client reaches the server node over reality2-tcp and
 // reality2-quic, opens a service stream and gets its bytes back (T2.6e items 1 and 6).
 func TestReality2CarrierSessions(t *testing.T) {
+	t.Parallel()
 	domain := "cover.test"
 	tcpPort, udpPort := freeTCPPort(t), freeUDPPort(t)
 	_, card, _ := coverServer(t, tcpPort, udpPort, coverSite(t), domain)
@@ -272,6 +274,7 @@ func TestReality2CarrierSessions(t *testing.T) {
 // TestWS2ListenerServesCover: a plain request to the ws2 listener's non-secret path gets the
 // operator's site, not the WebSocket back end (T2.9, T2.6e item 1).
 func TestWS2ListenerServesCover(t *testing.T) {
+	t.Parallel()
 	port := freeTCPPort(t)
 	src := node.WS2Listener{
 		Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), Path: "/secret-path",

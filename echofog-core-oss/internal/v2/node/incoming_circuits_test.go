@@ -15,6 +15,7 @@ import (
 // Forty members of a space reach its author through the author's anchor in the same moment: the
 // author answers every one of them, the ones over its handshake places after a wait.
 func TestFortySendersAtOnceReachOneNodeThroughItsAnchor(t *testing.T) {
+	t.Parallel()
 	r := newReachRelay(t, func(c *node.Config) {
 		c.Profile = node.Profile{Platform: node.PlatformServer, Roles: []node.Role{node.RoleRelay}}
 	})

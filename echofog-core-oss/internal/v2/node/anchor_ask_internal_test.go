@@ -10,6 +10,7 @@ import (
 // ANCHOR-CARD-ASK: what a neighbour is answered with, and what is taken from its answer.
 
 func TestACardAskedOfNeighboursIsGivenSignedAndVerifiedWhenTaken(t *testing.T) {
+	t.Parallel()
 	r, book, card := dialedCard(t, objects.RoleServer, objects.FlagMailbox, objects.ScopePublic)
 	hs := card.HsKey.Key()
 	if got := r.AnchorCardOf(card.NodeID, hs); got != nil {
@@ -38,6 +39,7 @@ func TestACardAskedOfNeighboursIsGivenSignedAndVerifiedWhenTaken(t *testing.T) {
 
 // only the public card of a server that keeps mail travels between neighbours
 func TestACardThatIsNotAnAnchorsIsNotGiven(t *testing.T) {
+	t.Parallel()
 	r, book, card := dialedCard(t, objects.RoleServer, 0, objects.ScopePublic)
 	if _, err := book.Add(card); err != nil {
 		t.Fatal(err)

@@ -16,6 +16,7 @@ import (
 // closed), so both ends of every session of the node must list the feature, whatever the
 // configured features are.
 func TestSessionsNegotiateBoundRendezvous(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	b := newTestNodeWith(t, cards.Visible, true, []carrier.Listener{queue}, nil, nil)
 	a := newTestNodeWith(t, cards.Hidden, false, nil, nil, nil)

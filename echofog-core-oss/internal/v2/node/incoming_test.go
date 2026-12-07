@@ -22,6 +22,7 @@ func (timeoutError) Temporary() bool { return false }
 
 // Every state of a refused incoming session has its own class.
 func TestIncomingRefusalClasses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		err    error
@@ -55,6 +56,7 @@ func TestIncomingRefusalClasses(t *testing.T) {
 // The journal names the class and, for a protocol rejection, its reason code. It never carries an
 // address, a key or a device id.
 func TestIncomingRefusalLogCarriesNoSecrets(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	r := &Runtime{log: slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	secretErr := fmt.Errorf("peer 127.0.0.1:4444 mask=%s device=%s", strings.Repeat("ab", 32), strings.Repeat("cd", 32))
@@ -84,6 +86,7 @@ func TestIncomingRefusalLogCarriesNoSecrets(t *testing.T) {
 // The comment above IncomingRefusalClass must describe both sides of ErrSilent: the same error is
 // no-cover on a hidden node and handshake elsewhere. The code does that; the text has to say so.
 func TestIncomingRefusalCommentNamesTheHiddenCase(t *testing.T) {
+	t.Parallel()
 	src, err := os.ReadFile("incoming.go")
 	if err != nil {
 		t.Fatalf("read incoming.go: %v", err)

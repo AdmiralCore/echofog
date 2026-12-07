@@ -107,6 +107,7 @@ func (d *lanDialer) hosts() []string {
 // R1/R2: two nodes with no route out and no DHT, bootstrap or relay find each other on the segment, the
 // ordinary handshake runs over the local address the ack named, and a chat stream opens both ways.
 func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
+	t.Parallel()
 	qa, qb := newCarrierQueue(), newCarrierQueue()
 	da, db := &lanDialer{target: qb}, &lanDialer{target: qa}
 	mk := func(q *carrierQueue, d *lanDialer, port uint32) *testNode {

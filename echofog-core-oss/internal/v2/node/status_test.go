@@ -16,6 +16,7 @@ import (
 // TestRuntimeStatusReportsSessions: the status snapshot of a running node lists the live
 // sessions with the suite, the path kind, the path set and stream counts (T0.3 `efv2 status`).
 func TestRuntimeStatusReportsSessions(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
@@ -77,6 +78,7 @@ func TestRuntimeStatusReportsSessions(t *testing.T) {
 // TestRuntimeLiveCountIgnoresClosedAndDrainingSessions: the table keeps a closed or draining session
 // until the sweep (up to a minute); the keeper's count must not treat those as live.
 func TestRuntimeLiveCountIgnoresClosedAndDrainingSessions(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
@@ -135,6 +137,7 @@ func TestRuntimeLiveCountIgnoresClosedAndDrainingSessions(t *testing.T) {
 // TestRuntimeStatusBeforeStart is the snapshot of a node that has not started: no sessions and
 // no panic.
 func TestRuntimeStatusBeforeStart(t *testing.T) {
+	t.Parallel()
 	n := newTestNode(t, cards.Hidden, false, nil, nil)
 	st := n.rt.Status()
 	if len(st.Sessions) != 0 || len(st.Abuse) != 0 {

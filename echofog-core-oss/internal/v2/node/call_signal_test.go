@@ -47,6 +47,7 @@ func (s *signalSink) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(
 // T9.3b: the call layer's signals travel as signed CallSignal over call/2, between real runtimes,
 // and arrive as the v1 envelopes the call layer reads, with the sender the session proved.
 func TestCallSignalsOverCall2(t *testing.T) {
+	t.Parallel()
 	queue := newCarrierQueue()
 	a := newTestNode(t, cards.Hidden, false, nil, nil)
 	b := newTestNode(t, cards.Visible, true, []carrier.Listener{queue}, nil)
