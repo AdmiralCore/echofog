@@ -36,6 +36,8 @@ type Meta struct {
 	Kind  string `json:"kind"`
 	Peer  string `json:"peer,omitempty"`  // KindDM: the other peer id hex
 	Group string `json:"group,omitempty"` // KindGroup
+	// Restoring: the record of the counters was damaged and they are not computed again yet.
+	Restoring bool `json:"restoring,omitempty"`
 
 	// VV is the version vector: per author (peer id hex), the highest seq held with no gap below.
 	VV map[string]uint64 `json:"vv,omitempty"`

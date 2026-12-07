@@ -204,7 +204,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		page = &Events{Conv: append([]byte(nil), c.ID[:]...)}
 		size = 0
 	}
-	unsound := false
+	unsound, seen := false, l.damageSeen()
 	add := func(raw []byte) bool {
 		if !sound(c, raw, true) {
 			unsound = true // not handed on; set aside below
@@ -283,9 +283,9 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 	if full && len(out) > 0 {
 		out[len(out)-1].GetEvents().More = true
 	}
-	if unsound {
+	if unsound || l.damageSeen() != seen {
 		l.mu.Lock()
-		ch := l.mendLocked(c, bc, true)
+		ch := l.mendLocked(c, bc, unsound)
 		l.mu.Unlock()
 		l.notify(ch)
 	}

@@ -110,6 +110,14 @@ func (s *kvStorage) Salvage(prefix []byte) (good []storage.Entry, damaged [][]by
 	}
 }
 
+// Damage passes on what the store has noticed.
+func (s *kvStorage) Damage() (bool, uint64) {
+	if d, ok := s.kv.(interface{ Damage() (bool, uint64) }); ok {
+		return d.Damage()
+	}
+	return false, 0
+}
+
 // FindValuesSeek lists the records under prefix from start on, start included as the v1 store does
 // (the store's own ScanFrom is exclusive); limit 0 means all of them. A damaged record is left out: one of them must
 // not empty a chat (the log sets it right when it next looks, convlog mend).

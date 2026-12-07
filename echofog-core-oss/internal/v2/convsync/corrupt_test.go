@@ -3,6 +3,7 @@ package convsync
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -56,9 +57,19 @@ func (s *spoilt) close() {
 
 func (s *spoilt) kv() store.KV { return s.st.Store("v2/app/convs") }
 
-// damage cuts the stored value of the first record match accepts, as a failed disk write leaves it, and opens the
-// store again.
+// damage is a failed disk write as a power cut leaves it: the value is cut and the store was not closed.
 func (s *spoilt) damage(match func(key []byte) bool) {
+	s.t.Helper()
+	s.cut(match)
+	s.close()
+	if err := os.WriteFile(filepath.Join(s.dir, "unclean"), nil, 0o600); err != nil {
+		s.t.Fatal(err)
+	}
+	s.open()
+}
+
+// cut cuts the stored value of the first record match accepts after a clean stop, and opens the store again.
+func (s *spoilt) cut(match func(key []byte) bool) {
 	s.t.Helper()
 	s.close()
 	o := badger.DefaultOptions(s.dir)
@@ -300,5 +311,65 @@ func TestCorruptCountersKeepTheChatListed(t *testing.T) {
 		if m := list[0]; m.LastID == "" || m.VV[a.id().String()] != x.seq || m.Peer != x.peer.String() {
 			t.Fatalf("%s: %+v", x.ns, m)
 		}
+	}
+}
+
+// After a clean stop nothing is looked over: the records are read when they are used. One that does not read sets
+// the check off then.
+func TestCorruptCleanStartChecksNothing(t *testing.T) {
+	s, src, a, b, _ := twoSides(t)
+	s.cut(eventNo(250))
+	src = logOn(s.st.Store("writer"), s.ids, a)
+	l := logOn(s.kv(), s.ids, b)
+	cb := convlog.DM(b.id(), a.id())
+	if n := shown(t, l, cb); n != talk {
+		t.Fatalf("a clean start looked over the events: %d messages shown", n)
+	}
+	// the writer lost the chat and asks for all of it: the events are read, and the bad one is met
+	fresh := logOn(s.st.Store("writer-again"), s.ids, a)
+	c := convlog.DM(a.id(), b.id())
+	if err := fresh.Open(c); err != nil {
+		t.Fatal(err)
+	}
+	exchange(fresh, l, a.id(), b.id(), []*convlog.Sync{fresh.Want(c)})
+	resync(t, l, src, a, b)
+	if entries, err := s.kv().Scan([]byte("cl/e/"), 1000); err != nil || len(entries) != talk {
+		t.Fatalf("%d events kept (%v)", len(entries), err)
+	}
+}
+
+// A damaged record of the history met after a clean start is put right at once.
+func TestCorruptCleanStartDamagedHistory(t *testing.T) {
+	s, _, a, b, _ := twoSides(t)
+	s.cut(func(k []byte) bool { return bytes.Contains(k, []byte("v2/app/convs")) && under("cl/s/")(k) })
+	if n := shown(t, logOn(s.kv(), s.ids, b), convlog.DM(b.id(), a.id())); n != talk {
+		t.Fatalf("%d messages shown, want %d", n, talk)
+	}
+}
+
+// Where the record that names the conversation is gone too, its events name a direct chat.
+func TestCorruptCountersAndNameFromEvents(t *testing.T) {
+	s, _, a, b, _ := twoSides(t)
+	for _, p := range []string{"cl/w/", "cl/v/"} {
+		s.damage(func(k []byte) bool { return bytes.Contains(k, []byte("v2/app/convs")) && under(p)(k) })
+	}
+	list, err := logOn(s.kv(), s.ids, b).Conversations()
+	if err != nil || len(list) != 1 || list[0].Peer != a.id().String() || list[0].LastID == "" {
+		t.Fatalf("%+v (%v)", list, err)
+	}
+}
+
+// A group that cannot be computed again yet (nobody to weigh its events by) is listed as being restored.
+func TestCorruptCountersListedAsRestoring(t *testing.T) {
+	a := newWho(t)
+	s := newSpoilt(t)
+	g := convlog.Group("restoring")
+	if err := logOn(s.kv(), s.ids, a).Open(g); err != nil {
+		t.Fatal(err)
+	}
+	s.damage(under("cl/v/"))
+	list, err := logOn(s.kv(), s.ids, a).Conversations()
+	if err != nil || len(list) != 1 || list[0].Group != "restoring" || !list[0].Restoring {
+		t.Fatalf("%+v (%v)", list, err)
 	}
 }
