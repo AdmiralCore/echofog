@@ -42,7 +42,7 @@ var screenNames = map[string]int{
 	"GetReadReceipts": 0, "SetReadReceipts": 1,
 	// the way into the network
 	"GetCountry": 0, "SetCountry": 1, "GetBootstrapNodes": 0, "AddBootstrapNode": 1, "RemoveBootstrapNode": 1,
-	"CheckBootstrapNode": 1,
+	"CheckBootstrapNode": 1, "ForgetRemembered": 1,
 	// spaces (E19-2f)
 	"ListGroups": 0, "CreateGroup": 3, "InspectGroupInvite": 1, "JoinGroup": 1, "RetryPendingJoins": 0, "LeaveGroup": 1,
 	"ForgetGroup": 1, "ListGroupMembers": 1, "AddGroupMember": 2, "SetGroupRole": 3, "TransferGroupOwnership": 2,

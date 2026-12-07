@@ -306,6 +306,7 @@ type item struct {
 	Attempts  int      `json:"attempts"`
 	Next      int64    `json:"next"` // unix nanoseconds
 	ForceInit bool     `json:"force_init,omitempty"`
+	Resealed  int      `json:"resealed,omitempty"` // how often a refused envelope of it was sealed anew
 	Control   bool     `json:"control,omitempty"`
 	// Fan-out to the devices of an account (MULTIDEVICE-4): the item of the message goes to one device;
 	// for each other device a copy is made that carries the same message ID on the wire.

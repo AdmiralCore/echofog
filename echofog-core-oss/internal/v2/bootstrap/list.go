@@ -405,28 +405,34 @@ func (m *Manager) Listed(line string) bool {
 	return m.hasCustom(strings.TrimSpace(line))
 }
 
-// Entries returns what is dialed: enabled official entries followed by the user's.
+// Anonymous says that the node meets everyone at a relay and keeps to what is pinned.
+func (m *Manager) Anonymous() bool { return m.cfg.Anonymous }
+
+// Entries returns what is dialed: the user's entries, then the enabled official ones, then those of links.
 func (m *Manager) Entries() []Entry {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []Entry
 	seen := map[string]bool{}
-	if l := m.effective(); l != nil {
-		for i, e := range l.Entries {
-			if m.off[digest(e.Line)] {
-				continue
-			}
-			e.Builtin, e.Index = true, i+1
-			out = append(out, e)
-			seen[strings.ToLower(e.Line)] = true
-		}
-	}
 	for _, e := range m.custom {
 		if seen[strings.ToLower(e.Line)] {
 			continue
 		}
 		seen[strings.ToLower(e.Line)] = true
 		out = append(out, e)
+	}
+	if l := m.effective(); l != nil {
+		for i, e := range l.Entries {
+			if m.off[digest(e.Line)] {
+				continue
+			}
+			if seen[strings.ToLower(e.Line)] {
+				continue
+			}
+			e.Builtin, e.Index = true, i+1
+			out = append(out, e)
+			seen[strings.ToLower(e.Line)] = true
+		}
 	}
 	if !m.cfg.Anonymous {
 		for _, e := range m.linked {
