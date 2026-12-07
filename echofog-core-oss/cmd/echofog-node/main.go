@@ -3,6 +3,7 @@
 //
 //	echofog-node init                 create a new identity and show its recovery phrase
 //	echofog-node restore              restore an identity from its recovery phrase
+//	echofog-node takeover             make a restored node the primary device of the account
 //	echofog-node run [flags]          start the node (the default command)
 //	echofog-node v2 <command>         the protocol v2 server node (init, run, status, invite, rotate-keys)
 //	echofog-node status               what a running node does: peers, relayed traffic, earnings
@@ -34,6 +35,7 @@ Usage:
 Commands:
   init      create a new identity and print its recovery phrase
   restore   restore an identity from its recovery phrase (asks for it, or --mnemonic-file)
+  takeover  make a restored node the primary device, when the old one is gone (disconnects the others)
   run       start the node: DHT, relay for others, optionally an exit (default command)
   v2        the protocol v2 server node: "echofog-node v2 help"
   status    show what the running node does: peers, relayed traffic, exit earnings, wallet
@@ -74,6 +76,8 @@ func main() {
 		os.Exit(initCmd(args))
 	case "restore":
 		os.Exit(restoreCmd(args))
+	case "takeover":
+		os.Exit(takeoverCmd(args))
 	case "status":
 		os.Exit(statusCmd(args, false))
 	case "wallet":

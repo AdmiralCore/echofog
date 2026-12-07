@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -25,7 +26,7 @@ func TestTakeoverCommandAfterRestore(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "v2"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "v2", "node.json"), []byte(`{"listen":"127.0.0.1:0"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "v2", "node.json"), []byte(`{"listen":"`+freeAddr(t)+`","advertise":"127.0.0.1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	phrase, err := identity.NewMnemonic(12)
@@ -52,6 +53,17 @@ func TestTakeoverCommandAfterRestore(t *testing.T) {
 	if !identity.DeviceRole(l.list, l.self).Primary {
 		t.Fatal("this device is not the primary one")
 	}
+}
+
+// freeAddr is a loopback address nothing listens on (a card needs a port that is not zero).
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	c, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	return c.LocalAddr().String()
 }
 
 type kept struct {
