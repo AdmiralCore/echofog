@@ -33,9 +33,9 @@
     <string name="link_copy">Copy the text</string>
     <string name="link_share">Send the text</string>
     <string name="link_waiting">Waiting for the other device…</string>
-    <string name="link_compare">The other device shows the same six digits. Do they match?</string>
-    <string name="link_match">They match</string>
-    <string name="link_nomatch">They do not match</string>
+    <string name="link_compare">Type these six digits on the main device.</string>
+    <string name="link_match">Continue</string>
+    <string name="link_nomatch">Cancel</string>
     <string name="link_after_match">Now confirm on the other device. The account arrives when you say yes there.</string>
     <string name="link_done">This phone is linked to the account.</string>
     <string name="link_no_copy">The contacts and spaces will come later, or move them in a file from the other device.</string>

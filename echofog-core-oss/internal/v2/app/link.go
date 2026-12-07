@@ -230,6 +230,8 @@ func UserMessage(err error) string {
 		return "Нужно подтвердить, что это вы"
 	case errors.Is(err, ErrLinkPassword):
 		return "Неверный пароль приложения"
+	case errors.Is(err, ErrLinkCode):
+		return "Цифры не совпадают — проверьте код на другом устройстве"
 	case errors.Is(err, ErrLinkLocked):
 		return "Разблокируйте профиль"
 	case errors.Is(err, ErrLinkOff):

@@ -164,7 +164,7 @@ export function norm(m) {
 export const shown = withoutLookFiles;
 
 const voiceLine = (v) => tr('chats.voice.preview', { t: clockText(v.dur) });
-const linkLabel = (c) => (c.kind === 'group' ? tr('chats.invCard.group') : c.kind === 'contact' ? (c.name ? tr('chats.linkCard.contactNamed', { name: c.name }) : tr('chats.linkCard.contact')) : tr('chats.linkCard.join'));
+const linkLabel = (c) => (c.kind === 'device' ? tr('links.deviceLabel') : c.kind === 'group' ? tr('chats.invCard.group') : c.kind === 'contact' ? (c.name ? tr('chats.linkCard.contactNamed', { name: c.name }) : tr('chats.linkCard.contact')) : tr('chats.linkCard.join'));
 export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : parseVoice(m) ? voiceLine(parseVoice(m)) : m.file ? tr('files.lastFile', { name: m.file.name }) : labelCardLinks(m.text, linkLabel));
 
 // The core's order, oldest first: by Lamport clock; history from before the log (clock 0) by time;

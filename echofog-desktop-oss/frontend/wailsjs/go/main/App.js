@@ -1314,8 +1314,8 @@ export function LinkDeviceScan(arg1) {
   return window['go']['main']['App']['LinkDeviceScan'](arg1);
 }
 
-export function LinkDeviceConfirm(arg1, arg2) {
-  return window['go']['main']['App']['LinkDeviceConfirm'](arg1, arg2);
+export function LinkDeviceConfirm(arg1, arg2, arg3) {
+  return window['go']['main']['App']['LinkDeviceConfirm'](arg1, arg2, arg3);
 }
 
 export function LinkGuestStart(arg1) {

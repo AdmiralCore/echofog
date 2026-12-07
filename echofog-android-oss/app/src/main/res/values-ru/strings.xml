@@ -33,9 +33,9 @@
     <string name="link_copy">Скопировать текст</string>
     <string name="link_share">Отправить текст</string>
     <string name="link_waiting">Жду другое устройство…</string>
-    <string name="link_compare">На другом устройстве показаны те же шесть цифр. Они совпадают?</string>
-    <string name="link_match">Совпадают</string>
-    <string name="link_nomatch">Не совпадают</string>
+    <string name="link_compare">Введите эти шесть цифр на основном устройстве.</string>
+    <string name="link_match">Дальше</string>
+    <string name="link_nomatch">Отмена</string>
     <string name="link_after_match">Теперь подтвердите на другом устройстве. Аккаунт придёт, когда вы там ответите «да».</string>
     <string name="link_done">Этот телефон привязан к аккаунту.</string>
     <string name="link_no_copy">Контакты и пространства подтянутся позже, или перенесите их файлом с другого устройства.</string>

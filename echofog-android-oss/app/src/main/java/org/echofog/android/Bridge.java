@@ -204,8 +204,8 @@ final class Bridge {
     private static final Pattern SAVE_TEXT = Pattern.compile("\\s*\\[\\s*\"([^\"\\\\]{0,200})\"\\s*,\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
     // AccountCopySave: the password of the copy, one JSON string
     private static final Pattern ONE_JSON_STRING = Pattern.compile("\\s*\\[\\s*(\"(?:[^\"\\\\\\u0000-\\u001f]|\\\\[^\\u0000-\\u001f])*\")\\s*]\\s*");
-    // LinkDeviceConfirm on a phone: the answer, and no password (there is none)
-    private static final Pattern LINK_ANSWER = Pattern.compile("\\s*\\[\\s*(true|false)\\s*,\\s*\"\"\\s*]\\s*");
+    // LinkDeviceConfirm on a phone: the answer, the digits typed from the new device, and no password (there is none)
+    private static final Pattern LINK_ANSWER = Pattern.compile("\\s*\\[\\s*(true|false)\\s*,\\s*\"[0-9 ]{0,7}\"\\s*,\\s*\"\"\\s*]\\s*");
     private static final Pattern NO_ARGS = Pattern.compile("\\s*\\[\\s*]\\s*");
     private static final String UNREAD = "the call is not named plainly";
     private static final Pattern CALL_ID = Pattern.compile("\"callId\"\\s*:\\s*\"([^\"\\\\]+)\"");
