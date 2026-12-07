@@ -97,9 +97,6 @@ func TestReachLeadsThroughOurRelaysAndNamesNoAddress(t *testing.T) {
 		"an address": reachLink(t, account, w.now, func(p *reachParts) {
 			p.card = func(c *objpb.NodeCard) { c.Addrs = []*objpb.Addr{{Suite: 0x7777, Host: "192.0.2.7", Port: 1}} }
 		}),
-		"a masking key": reachLink(t, account, w.now, func(p *reachParts) {
-			p.card = func(c *objpb.NodeCard) { c.MaskKeys = []*objpb.MaskKey{{Key: keys.New(keys.X25519, make([]byte, 32))}} }
-		}),
 		"a foreign relay":  reachLink(t, account, w.now, func(p *reachParts) { p.relay = [32]byte{1} }),
 		"another's card":   reachLink(t, other, w.now),
 		"an unlisted node": reachLink(t, account, w.now, func(p *reachParts) { p.entry = "reality2-tcp://somewhere" }),

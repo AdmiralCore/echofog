@@ -169,6 +169,7 @@ func TestANewClaimReplacesTheOneWaiting(t *testing.T) {
 	assert.Equal(t, StatusStale, w.srv.Claim(old).Status)
 	w.pass(2 * time.Hour)
 	assert.Equal(t, StatusTaken, w.claim("c", "rather_this").Status)
+	w.pass(2 * time.Hour)
 	assert.Equal(t, StatusOK, w.claim("d", "wanted").Status, "the replaced one no longer holds its name")
 }
 

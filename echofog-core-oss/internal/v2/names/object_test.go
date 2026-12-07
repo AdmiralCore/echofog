@@ -66,7 +66,8 @@ func TestSolvedNeedsTheRequestOfThePuzzle(t *testing.T) {
 	challenge, request := []byte("challenge"), []byte("alice")
 	nonce := Solve(challenge, request, 12)
 	assert.True(t, Solved(challenge, request, nonce, 12))
-	assert.False(t, Solved([]byte("another"), request, nonce, 12) && Solved(challenge, []byte("bob"), nonce, 12))
+	assert.False(t, Solved([]byte("another"), request, nonce, 12), "another challenge")
+	assert.False(t, Solved(challenge, []byte("bob"), nonce, 12), "another request")
 	assert.False(t, Solved(challenge, request, nil, 1))
 	assert.False(t, Solved(challenge, request, make([]byte, 33), 0), "a nonce of at most 32 bytes")
 }
