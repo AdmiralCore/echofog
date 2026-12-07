@@ -110,6 +110,17 @@ func TestMemberLetter(t *testing.T) {
 	if _, err = open(short); !errors.As(err, &missing) || !missing.Account.Equal(account.Public()) || len(missing.Hash) != 32 {
 		t.Fatalf("a letter of a list nobody holds: %v", err)
 	}
+	unsigned := &MemberLetter{}
+	if err := proto.Unmarshal(short, unsigned); err != nil {
+		t.Fatal(err)
+	}
+	unsigned.Sig = nil
+	forged, err := objects.Marshal(unsigned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = open(forged)
+	refused("an unsigned letter of an unknown list", err)
 	holds := func(keys.AKey, []byte) []byte { return devices }
 	if l, err := OpenMemberLetter(short, to, eph, kem, time.Now(), holds, member); err != nil || l.List != nil {
 		t.Fatalf("a letter of a held list: %v", err)
