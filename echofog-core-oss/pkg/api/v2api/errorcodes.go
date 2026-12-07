@@ -27,6 +27,7 @@ func errorCodes() []codedText {
 		of("link-not-primary", app.ErrNotPrimaryDevice),
 		of("link-confirm-owner", app.ErrLinkOwner),
 		of("wrong-app-password", app.ErrLinkPassword),
+		said("link-wrong-digits", "Цифры не совпадают — проверьте код на другом устройстве"), // the app's ErrLinkCode (1065b) says these words
 		of("unlock-profile", app.ErrLinkLocked),
 		of("link-unavailable", app.ErrLinkOff),
 		of("not-caught-up", node.ErrNotCaughtUp),
