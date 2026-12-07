@@ -27,6 +27,10 @@ import (
 // chat/2 live in the namespaces of internal/v2/chat/crypto.
 const ChatNamespace = "v2/chat/outbox"
 
+// mailboxLimited says whether the receiver drops its long poll: only in limited mode. Standby, the phone with
+// the screen off, keeps it: it is the one thing that wakes the radio there (a suspended node is told apart).
+func mailboxLimited(bg Background) bool { return bg == BackgroundLimited }
+
 // mailboxLimitedPoll is how often a node in background=limited mode looks at its queues.
 const mailboxLimitedPoll = 5 * time.Minute
 
@@ -265,9 +269,10 @@ func (r *Runtime) registerChat() {
 			Handling:    r.linkFetched,
 			Taken:       r.linkTaken(svc), // a used personal link ends (card.go)
 			Announce:    func(mailbox.QueueRef) { r.announceQueues() },
-			Limited:     func() bool { return r.Background() == BackgroundLimited },
+			Limited:     func() bool { return mailboxLimited(r.Background()) },
 			Suspended:   func() bool { return r.Background() == BackgroundSuspended },
 			Wait:        r.cfg.MailboxWait,
+			Standby:     func() bool { return r.Background() == BackgroundStandby },
 		})
 		if err != nil {
 			r.log.Warn("node: mailbox receiver", "err", err)
@@ -416,10 +421,12 @@ func (r *Runtime) namedRelay(node [32]byte, hs, offered []byte) ([32]byte, []byt
 	c := cardOfListed(r.cardBook.LatestCards(0), named)
 	if c == nil {
 		if len(offered) == 0 || len(offered) > convlog.MaxAnchorCard {
+			r.wantAnchorDHT(node, hs) // no card in the record either: the DHT is asked, the letter waits
 			return [32]byte{}, nil, false
 		}
-		got, err := objects.VerifyCard(offered, r.clock.Now()) // the signature and the term
-		if err != nil || !anchorCard(got) || cardOfListed([]*objects.Card{got}, named) == nil || !r.keepMailboxCard(got) {
+		got := r.takeAnchorCard(offered, named)
+		if got == nil {
+			r.wantAnchorDHT(node, hs)
 			return [32]byte{}, nil, false
 		}
 		c = got

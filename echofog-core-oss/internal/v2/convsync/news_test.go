@@ -158,7 +158,7 @@ func TestOnlyTheAuthorAndItsFirstReceiversAnnounce(t *testing.T) {
 			t.Fatalf("announcement %x with %d heads", w.news.Event, len(w.news.Heads))
 		}
 	}
-	if len(byAuthor) != 59-MaxFanout || len(announcers) < 2 {
+	if len(byAuthor) != AnnounceFanout || len(announcers) < 2 { // a sample of the 59-MaxFanout who were not sent it
 		t.Fatalf("the author announced to %d members, %d announced", len(byAuthor), len(announcers))
 	}
 }

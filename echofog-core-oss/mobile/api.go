@@ -120,7 +120,8 @@ func NetworkChanged() error {
 	return err
 }
 
-// Background tells the core the app's lifecycle state: "foreground", "limited" or "suspended"
+// Background tells the core the app's lifecycle state: "foreground", "standby"
+// (screen off, service on: long poll and a slow keepalive), "limited" or "suspended"
 // (platforms.md section 2). A return from limited or suspended makes the mailbox fetch at once.
 func Background(state string) error {
 	inst, release, err := use()

@@ -64,7 +64,7 @@ func OpenFileStore(dir string, offer Offer, free func(dir string) (uint64, error
 	}
 	id := hex.EncodeToString(offer.FID[:])
 	s := &FileStore{dir: dir, offer: offer, n: offer.Chunks(),
-		partPath: filepath.Join(dir, id+".part"), bitsPath: filepath.Join(dir, id+".bits"), leafPath: filepath.Join(dir, id+".leaves")}
+		partPath: filepath.Join(dir, partName(offer)), bitsPath: filepath.Join(dir, id+".bits"), leafPath: filepath.Join(dir, id+".leaves")}
 	s.bits = make([]byte, (s.n+7)/8)
 	trusted := s.loadResume()
 	missing := int64(0)
@@ -118,6 +118,9 @@ func OpenFileStore(dir string, offer Offer, free func(dir string) (uint64, error
 	s.part, s.leaves = f, lf
 	return s, nil
 }
+
+// partName is the name of the file a download of offer is written into.
+func partName(offer Offer) string { return hex.EncodeToString(offer.FID[:]) + ".part" }
 
 // loadResume reads the bitmap and checks it against the files and the offer. It fills s.bits and
 // s.have with the chunks that are still good and reports whether any of the earlier download is

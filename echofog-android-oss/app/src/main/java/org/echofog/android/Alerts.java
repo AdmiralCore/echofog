@@ -1,5 +1,7 @@
 package org.echofog.android;
 
+import java.util.Map;
+
 /**
  * When the host tells the user of a new message. The binding says it with one fixed event that holds
  * nothing of the message; whether the chat is silenced or the message is the user's own is decided in
@@ -26,12 +28,17 @@ final class Alerts {
         if (windowVisible) {
             return Notice.NONE;
         }
-        if (NEW_MESSAGE.equals(event)) {
-            return Notice.MESSAGE;
+        if (NEW_REQUEST.equals(event)) {
+            return Notice.REQUEST;
         }
-        if (NEW_MENTION.equals(event)) {
-            return Notice.MENTION;
+        // a message: the signal alone, or with its chat after it (mobile/notify.go)
+        if (event == null || !event.startsWith("{\"kind\":\"message.new\",\"source\":\"chat\"")) {
+            return Notice.NONE;
         }
-        return NEW_REQUEST.equals(event) ? Notice.REQUEST : Notice.NONE;
+        Map<String, String> fields = ChatNotices.parse(event);
+        if (fields == null) {
+            return Notice.NONE;
+        }
+        return "true".equals(fields.get("loud")) ? Notice.MENTION : Notice.MESSAGE;
     }
 }

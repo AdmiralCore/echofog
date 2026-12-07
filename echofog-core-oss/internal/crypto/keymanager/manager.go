@@ -62,6 +62,8 @@ type AccountManager struct {
 	opkMu      sync.Mutex // the count of one-time prekeys handed out on request
 	jitCount   int
 	jitCounted bool
+	// jitSweptAt is when a request last swept the table; jitExhaustedAt when the exhaustion was last written to the journal.
+	jitSweptAt, jitExhaustedAt time.Time
 
 	kemMu sync.Mutex // replacing the KEM prekey
 

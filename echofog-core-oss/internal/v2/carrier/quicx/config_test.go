@@ -191,8 +191,8 @@ func TestNoise3QUICConfig(t *testing.T) {
 	}
 	inner := PathMTU - Noise3DataOverhead - pad
 
-	if cfg.MaxIdleTimeout != 60*time.Second {
-		t.Errorf("MaxIdleTimeout = %v, want 60s", cfg.MaxIdleTimeout)
+	if cfg.MaxIdleTimeout != 5*time.Minute {
+		t.Errorf("MaxIdleTimeout = %v, want 5m", cfg.MaxIdleTimeout)
 	}
 	if cfg.KeepAlivePeriod != 0 {
 		t.Errorf("KeepAlivePeriod = %v, want 0 (L2 PING keeps the path alive)", cfg.KeepAlivePeriod)

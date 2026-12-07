@@ -26,6 +26,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import java.io.File;
 import java.security.SecureRandom;
 import java.util.concurrent.CompletableFuture;
@@ -269,6 +270,9 @@ final class AccountScreens {
     private volatile String code = "";
     private volatile String received = "";
     private volatile String linkError = "";
+    private volatile long linkStarted;
+    /** What the person pasted as entry nodes; kept for a retry. */
+    private String entryText = "";
     private Runnable poll;
 
     private File guestDir() {
@@ -298,8 +302,18 @@ final class AccountScreens {
         title(R.string.link_title);
         text(activity.getString(R.string.link_hint), 15);
         text(activity.getString(R.string.link_warn), 15).setTypeface(Typeface.DEFAULT_BOLD);
+        text(activity.getString(R.string.link_entry), 15);
+        EditText entry = new EditText(activity);
+        guard(entry, InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        entry.setMaxLines(4);
+        entry.setText(entryText);
+        column.addView(entry, wide());
+        text(activity.getString(R.string.link_entry_hint), 13);
         Button go = button(R.string.link_start);
-        go.setOnClickListener(v -> startLink(go));
+        go.setOnClickListener(v -> {
+            entryText = entry.getText().toString();
+            startLink(go);
+        });
         button(R.string.back).setOnClickListener(v -> back());
     }
 
@@ -310,10 +324,16 @@ final class AccountScreens {
         linking = true;
         previous = this::cancelLink;
         showLink();
+        java.util.List<String> entries = LinkSteps.entryLines(entryText);
         new Thread(() -> {
             try {
                 Mobile.linkGuestStart(guestDir().getAbsolutePath(), new GuestCallbacks());
+                for (String line : entries) {
+                    Mobile.linkGuestAddEntry(line);
+                }
+                linkStarted = SystemClock.elapsedRealtime();
             } catch (Exception e) {
+                Mobile.linkGuestCancel(guestDir().getAbsolutePath());
                 linkError = String.valueOf(e.getMessage());
                 activity.runOnUiThread(() -> { linking = false; showLink(); });
                 return;
@@ -335,6 +355,9 @@ final class AccountScreens {
         try {
             if (invitation.isEmpty()) {
                 invitation = Mobile.linkGuestInvitation();
+                if (LinkSteps.startTimedOut(invitation, linkStarted, SystemClock.elapsedRealtime())) {
+                    throw new IllegalStateException(activity.getString(R.string.link_no_server));
+                }
             } else if (code.isEmpty()) {
                 code = Mobile.linkGuestCode();
             } else if (matched) {

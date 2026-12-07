@@ -1,5 +1,9 @@
 package org.echofog.android;
 
+import android.os.CancellationSignal;
+import android.hardware.biometrics.BiometricPrompt;
+import android.hardware.biometrics.BiometricManager;
+import android.app.KeyguardManager;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -75,6 +79,8 @@ public final class MainActivity extends Activity {
     private AvatarPick avatar;
     private static final int PICK_AVATAR = 2;
     private static final int REQUEST_VOICE = 3;
+    private static final int REQUEST_OWNER = 4711;
+    private Bridge.Confirmation ownerAnswer; // the yes of a device link that waits for the owner of the phone
     private final Handler mainThread = new Handler(Looper.getMainLooper());
     private VoiceGate voice; // the microphone of a voice message: a press, an indicator, the end in the background
     private TextView voiceBar;
@@ -122,7 +128,9 @@ public final class MainActivity extends Activity {
                     }
                 };
                 String origin = String.valueOf(request.getOrigin());
-                if (!voice.microphone(origin, request.getResources(), answer)) {
+                if (java.util.Arrays.asList(request.getResources()).contains("android.webkit.resource.VIDEO_CAPTURE")) {
+                    CallHost.get().gate().camera(origin, request.getResources(), answer); // the camera of a call, alone
+                } else if (!voice.microphone(origin, request.getResources(), answer)) {
                     CallHost.get().gate().microphone(origin, request.getResources(), answer);
                 }
             }
@@ -291,6 +299,10 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int request, int code, Intent data) {
+        if (request == REQUEST_OWNER) {
+            ownerAnswered(code == RESULT_OK);
+            return;
+        }
         if (files != null && files.onResult(request, code, data)) {
             return;
         }
@@ -313,6 +325,10 @@ public final class MainActivity extends Activity {
         super.onRequestPermissionsResult(code, permissions, results);
         if (code == REQUEST_VOICE) {
             voice.micAnswered();
+            return;
+        }
+        if (code == CallHost.REQUEST_CAMERA) {
+            CallHost.get().gate().cameraAnswered();
             return;
         }
         if (code == CallHost.REQUEST_PERMISSIONS) {
@@ -420,6 +436,16 @@ public final class MainActivity extends Activity {
             case "connection":
                 reply.ok(Boolean.toString(CoreHost.choice(this).granted()));
                 break;
+            case "app.settings":
+                // where the user allows a camera that was refused: the system's page of this app
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (ActivityNotFoundException e) {
+                    // a device without it: the user finds the page in the system's settings
+                }
+                reply.ok("null");
+                break;
             case "connection.ask":
                 askConsent(reply);
                 break;
@@ -463,6 +489,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         voice.background(); // a recording does not go on behind another app
+        CallHost.get().windowHidden(); // nor does the camera of a call
         CoreHost.get().window(false);
         super.onStop();
     }
@@ -569,6 +596,11 @@ public final class MainActivity extends Activity {
             @Override
             public void request(String name, Bridge.Reply reply) {
                 hostRequest(name, reply);
+            }
+
+            @Override
+            public void proveOwner(Bridge.Confirmation answer) {
+                MainActivity.this.proveOwner(answer);
             }
 
             @Override
@@ -687,6 +719,72 @@ public final class MainActivity extends Activity {
      * main thread. The words are the host's, and what they name is what the core reads in the
      * call's string: the page cannot choose what the user agrees to.
      */
+    /** Asks the system who holds the phone before a new device gets the account. The yes goes to the core with a proof. */
+    private void proveOwner(Bridge.Confirmation answer) {
+        mainThread.post(() -> {
+            String refused = getString(R.string.link_owner_refused);
+            if (ownerAnswer != null || isFinishing()) {
+                answer.no(refused);
+                return;
+            }
+            KeyguardManager lock = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            LinkOwner.Way way = LinkOwner.way(lock != null && lock.isDeviceSecure(), Build.VERSION.SDK_INT);
+            ownerAnswer = answer;
+            String title = getString(R.string.link_owner_title);
+            switch (way) {
+                case NO_LOCK:
+                    new AlertDialog.Builder(this)
+                            .setMessage(R.string.link_owner_no_lock)
+                            .setPositiveButton(R.string.link_owner_continue, (d, w) -> ownerAnswered(true))
+                            .setNegativeButton(android.R.string.cancel, (d, w) -> ownerAnswered(false))
+                            .setOnCancelListener(d -> ownerAnswered(false))
+                            .show();
+                    break;
+                case PROMPT:
+                    new BiometricPrompt.Builder(this)
+                            .setTitle(title)
+                            .setSubtitle(getString(R.string.link_owner_why))
+                            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                    | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                            .build()
+                            .authenticate(new CancellationSignal(), getMainExecutor(),
+                                    new BiometricPrompt.AuthenticationCallback() {
+                                        @Override
+                                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                                            ownerAnswered(true);
+                                        }
+
+                                        @Override
+                                        public void onAuthenticationError(int code, CharSequence text) {
+                                            ownerAnswered(false);
+                                        }
+                                    });
+                    break;
+                default:
+                    Intent ask = lock.createConfirmDeviceCredentialIntent(title, getString(R.string.link_owner_why));
+                    if (ask == null) {
+                        ownerAnswered(false);
+                        return;
+                    }
+                    startActivityForResult(ask, REQUEST_OWNER);
+            }
+        });
+    }
+
+    private void ownerAnswered(boolean proved) {
+        Bridge.Confirmation answer = ownerAnswer;
+        ownerAnswer = null;
+        if (answer == null) {
+            return;
+        }
+        if (proved) {
+            Mobile.linkApprove(); // one proof, one yes: the core sends nothing without it
+            answer.yes();
+        } else {
+            answer.no(getString(R.string.link_owner_refused));
+        }
+    }
+
     private void confirmCall(String method, String args, Bridge.Confirmation answer) {
         if ("RemoveGroupMember".equals(method)) { // its last argument is a switch, not a string
             if (confirmPending || isFinishing()) {

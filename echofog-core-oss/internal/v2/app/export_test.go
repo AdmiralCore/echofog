@@ -56,6 +56,9 @@ func PublishMailAlone(a *App, group string) {
 // SetLinkChannelForTest sets the channel the device link uses.
 func (a *App) SetLinkChannelForTest(ch devlink.Channel) { a.cfg.LinkChannel = ch }
 
+// SetLinkAuthForTest sets who is asked the password before the root leaves.
+func (a *App) SetLinkAuthForTest(f func(string) error) { a.cfg.LinkAuth = f }
+
 // SetLinkRootForTest sets where the device link takes the root of the key tree from.
 func (a *App) SetLinkRootForTest(f func() ([]byte, error)) { a.cfg.LinkRoot = f }
 

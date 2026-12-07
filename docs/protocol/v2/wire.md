@@ -523,7 +523,7 @@ Rules for every inner TLS:
   negotiated group and refuses a classical group on a path that is not in sealed mode;
 - TLS and QUIC early data (0-RTT) MUST NOT be used. 0-RTT exists at L1 instead
   ([handshake.md](handshake.md) §10);
-- QUIC transport parameters (noise3): idle timeout 60 s, `max_udp_payload_size` reduced by the L0
+- QUIC transport parameters (noise3): idle timeout 5 min (longer than the silence of a path in standby, §7.4), `max_udp_payload_size` reduced by the L0
   overhead plus the profile's maximum padding, datagrams enabled, at most 256 bidirectional and
   **64 unidirectional** streams. The 64 is the Chrome value: a limit of 0 would be a visible
   difference from the browser's transport parameters. QUIC's own keepalive is off; L2 PING is used
@@ -701,6 +701,20 @@ first drops every session with that device, for the same local identity, that ha
 then applies the rule to what is left. A session with a path is never dropped this way. Nothing on
 the wire changes (session-redial.md).
 
+### 7.4 STANDBY
+
+A side that goes to the background (a phone with the screen off) says so on the control stream of every path: STANDBY
+(`0x15`, IGNORABLE), payload `u16` big-endian seconds — the longest gap between its PINGs, 25 to 120; 0 means back in
+front. It is sent again on a path added later.
+
+The side that hears it, while it holds: sends no keepalive PING, no probe PING for data it sent and no idle padding;
+does not take silence for a failing path; abandons a path only after 2.5 gaps without authenticated traffic (and never
+sooner than the usual path-dead time). PONG answers go as always; the media of a call keeps its call timers.
+
+The side in standby starts its PING gap at 25 s and grows it by half after each answered PING up to 105 s; an
+unanswered one steps back. It counts the gap from what it last heard, and abandons a path whose PING brought nothing two
+gaps after that and no later than 120 s. It reads its mailbox queues with FETCH_MANY `wait` up to 120 s (services.md 5.1).
+
 ## 8. Paths
 
 A **session** ([handshake.md](handshake.md) §9) is identified by its 16-byte session ID `sid` and
@@ -771,6 +785,12 @@ PATH_BIND_OK  payload = path_id(varint)
   for 5 s (half of the 10 s above) sends a **probe PING** on that path at once, whatever its idle
   timer says; the PONG deadline above then decides. Without the probe, a one-way sender would
   mark a healthy path as failing. A node that has no data outstanding sends no probe.
+- **A call through a relay.** A relay that hangs closes nothing. While datagrams go on the active
+  path and it is a relay path, the probe PING is sent after 1 s of silence, and a second one 0.4 s
+  later if nothing has come. Here one late PONG does not make the path failing: it takes two PINGs in
+  a row without an answer (the first past the deadline above, the second past half of it), and
+  anything that comes on the path after a PING was sent takes that PING out of the count. The
+  10 s rule above stays. Nothing changes on the wire.
 - Resuming a stream across paths (the successor of v1 TCP rotation against flow-freezing) is a later
   feature, `stream-resume` (reserved, [registries.md](registries.md) §5).
 
@@ -858,7 +878,8 @@ not even when every other path is gone.
   finish their proofs at different times.
 - **Afterwards.** While a relay path stands beside it, such a path is asked after 1.5 s of silence
   with data outstanding (after 0.5 s while a call goes on it). If it becomes failing and another
-  path takes over, it has to be proven again.
+  path takes over, it has to be proven again. The fast check is not only for such
+  paths: a call on a relay path has its own (§8.3, "A call through a relay").
 
 ### 8.7 DGRAM_ATTACH (feature `relay-datagram`)
 

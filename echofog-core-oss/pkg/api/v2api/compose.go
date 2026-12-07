@@ -343,6 +343,17 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		Net: states.Wrap(LazyChat{ref}), Own: LazyChat{ref}, Dir: directory, Now: rt.Clock().Now,
 		Letters: LazyChat{ref}, Joined: func() []convlog.Conv { return book.SharedGroups(pub) },
 		Live: func(account [32]byte) bool { r := ref.Get(); return r != nil && r.HasSession(node.NodeID(account)) },
+		CardOf: func(anchor [32]byte, hs []byte) []byte {
+			if r := ref.Get(); r != nil {
+				return r.AnchorCardOf(anchor, hs)
+			}
+			return nil
+		},
+		Waits: states.Awaits, Waited: states.Awaited,
+		TakeCard: func(envelope []byte, anchor [32]byte, hs []byte) bool {
+			r := ref.Get()
+			return r != nil && r.TakeAnchorCard(envelope, anchor, hs)
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)

@@ -138,6 +138,7 @@ type Crypto struct {
 	mu     sync.Mutex
 	closed bool
 	acc    *keymanager.AccountManager
+	jit    func() (*keymanager.PublicBundle, error) // makes a handed-out one-time prekey; acc's by default (a seam of the tests)
 	eng    *x3dh.X3DHEngine
 	sm     *x3dh.X3DHSessionManager
 }
@@ -366,7 +367,15 @@ func (c *Crypto) PrekeysHash() ([]byte, error) {
 // Bundle returns a prekeys/2 with one fresh one-time prekey, for a peer that asks directly
 // (BUNDLE, services.md 4.1). The one-time prekey is used up by the first init that names it. The
 // number of such prekeys kept is bounded by the v1 key manager (MaxJITOPKs, JITOPKRetention).
-func (c *Crypto) Bundle() ([]byte, error) {
+//
+// When no one-time prekey can be handed out (the table is full of fresh ones: a flood of requests), the
+// bundle comes without one and without an error: the session then rests on the signed and KEM prekeys.
+func (c *Crypto) Bundle() ([]byte, error) { return c.bundle(true) }
+
+// BundlePlain is Bundle for a peer that asked too often (Server): no one-time prekey, so nothing is used up.
+func (c *Crypto) BundlePlain() ([]byte, error) { return c.bundle(false) }
+
+func (c *Crypto) bundle(withOPK bool) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -382,7 +391,17 @@ func (c *Crypto) Bundle() ([]byte, error) {
 		return nil, err
 	}
 	// the key manager makes, stores and counts the prekey; its own signed bundle is not used
-	jit, err := c.acc.CreateJITBundle()
+	if !withOPK {
+		return base, nil
+	}
+	mk := c.jit
+	if mk == nil {
+		mk = c.acc.CreateJITBundle
+	}
+	jit, err := mk()
+	if errors.Is(err, keymanager.ErrJITExhausted) {
+		return base, nil // the signed prekey alone; the journal line is written where the table is
+	}
 	if err != nil || len(jit.OneTimeKeys) != 1 {
 		return nil, fmt.Errorf("chat/2: one-time prekey: %v", err)
 	}

@@ -27,7 +27,7 @@ var screenNames = map[string]int{
 	"AutoUnlock": 0, "GetProfiles": 0, "SelectProfile": 1, "IsRegistered": 0, "StartNode": 0, "GetMyID": 0,
 	"GetMyPubKey": 0, "GetProtocol": 0,
 	// the network
-	"GetNetworkStatus": 0, "GetAccessStatus": 0, "GetDeviceState": 0, "GetDevices": 0, "LinkDeviceScan": 1, "LinkDeviceConfirm": 1, "MakeDevicePrimary": 0, "ParseInvite": 1, "JoinInvite": 1,
+	"GetNetworkStatus": 0, "GetAccessStatus": 0, "GetDeviceState": 0, "GetDevices": 0, "LinkDeviceScan": 1, "LinkDeviceConfirm": 2, "MakeDevicePrimary": 0, "ParseInvite": 1, "JoinInvite": 1,
 	// contacts
 	"GetContacts": 0, "GetContactLink": 0, "AddContactByKey": 2, "DeleteContact": 1, "SetContactProfile": 3, "BlockPeer": 1,
 	"UnblockPeer": 1, "GetBlockedPeers": 0, "AcceptMessageRequest": 2, "DismissMessageRequest": 1,
@@ -53,6 +53,7 @@ var screenNames = map[string]int{
 	"ChatCategoriesSetup": 3, "ChatMainChannel": 1, "ChatMainChannelSave": 2, "ChatGroupPhoto": 2,
 	// what a chat tells the user about (PHONE-NOTIFY-2)
 	"AccountCopyOpen": 2, "AccountInvites": 0, "AccountInvitesRevoke": 0,
+	"NoticeShowText": 0, "SetNoticeShowText": 1,
 	"ChatNotify": 1, "SetChatNotify": 2, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
 	// settings, storage, logs and the connection report (PHONE-SETTINGS-1)
 	"GetSettings": 0, "SetSettings": 1, "GetStorageUsage": 0, "ClearMediaCache": 0, "SetAutoDownload": 1,
@@ -71,6 +72,8 @@ var screenNames = map[string]int{
 	// calls of groups and voice rooms (PHONE-GROUP-CALL-1)
 	"StartGroupCall": 1, "StartRoomCall": 2, "ActiveGroupCall": 1, "KeepGroupCallAlive": 3, "KeepRoomCallAlive": 4,
 	"EndGroupCall": 2, "EndRoomCall": 3, "LeaveRoomCall": 3, "ChatVoiceRoster": 2,
+	// the camera of a call of two (PHONE-VIDEO-CALL-1)
+	"GetStreamQualities": 0, "StartStream": 3, "StopScreenShare": 1, "WatchStream": 1, "UnwatchStream": 1,
 	// the own profile in the spaces and who may add this account from them
 	"SetOwnProfile": 2, "AllowContactFromSpaces": 0, "SetAllowContactFromSpaces": 1, "AddContactFromSpace": 2,
 }

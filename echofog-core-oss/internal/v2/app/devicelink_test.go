@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -82,7 +83,7 @@ func TestTheMainDeviceLinksANewOneAndTheLifeOfTheAccountComesAlong(t *testing.T)
 	if shown, err := pending.Poll(ch, now); err != nil || shown != code {
 		t.Fatalf("codes differ: new %q, main %q (%v)", shown, code, err)
 	}
-	if err := alice.app.LinkConfirm(ctx, true); err != nil {
+	if err := alice.app.LinkConfirm(ctx, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	pending.Matched(true)
@@ -119,7 +120,7 @@ func TestSayingNoLinksNothing(t *testing.T) {
 	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
 		t.Fatal(err)
 	}
-	if err := alice.app.LinkConfirm(context.Background(), false); err != nil {
+	if err := alice.app.LinkConfirm(context.Background(), false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(alice.rig.rt.linked) != 0 {
@@ -130,7 +131,7 @@ func TestSayingNoLinksNothing(t *testing.T) {
 	if _, ok, _ := pending.Receive(ch, now); ok {
 		t.Fatal("a package came after a no")
 	}
-	if err := alice.app.LinkConfirm(context.Background(), true); !errors.Is(err, app.ErrNoLinking) {
+	if err := alice.app.LinkConfirm(context.Background(), true, ""); !errors.Is(err, app.ErrNoLinking) {
 		t.Fatalf("a second answer: %v", err)
 	}
 }
@@ -223,13 +224,13 @@ func TestAFailedSendCanBeTriedAgain(t *testing.T) {
 	alice := ns[0]
 	ch := &flakyChan{fail: 1}
 	pending, now := link(t, alice, ch)
-	if err := alice.app.LinkConfirm(context.Background(), true); err == nil {
+	if err := alice.app.LinkConfirm(context.Background(), true, ""); err == nil {
 		t.Fatal("a failed send said nothing")
 	}
 	if _, ok, _ := pending.Receive(ch, now); ok {
 		t.Fatal("a package arrived from a failed send")
 	}
-	if err := alice.app.LinkConfirm(context.Background(), true); err != nil {
+	if err := alice.app.LinkConfirm(context.Background(), true, ""); err != nil {
 		t.Fatalf("the second yes: %v", err)
 	}
 	pk, ok, err := pending.Receive(ch, now)
@@ -239,7 +240,7 @@ func TestAFailedSendCanBeTriedAgain(t *testing.T) {
 	if got := len(alice.rig.rt.linked); got != 2 {
 		t.Fatalf("the device was listed %d times (the list itself keeps one entry)", got)
 	}
-	if err := alice.app.LinkConfirm(context.Background(), true); !errors.Is(err, app.ErrNoLinking) {
+	if err := alice.app.LinkConfirm(context.Background(), true, ""); !errors.Is(err, app.ErrNoLinking) {
 		t.Fatalf("a third yes after the package went: %v", err)
 	}
 }
@@ -250,7 +251,7 @@ func TestACopyTooBigForTheChannelIsLeftOut(t *testing.T) {
 	alice := ns[0]
 	ch := &flakyChan{limit: 600} // the sealed package of a copy of this account is larger
 	pending, now := link(t, alice, ch)
-	if err := alice.app.LinkConfirm(context.Background(), true); err != nil {
+	if err := alice.app.LinkConfirm(context.Background(), true, ""); err != nil {
 		t.Fatal(err)
 	}
 	pk, ok, err := pending.Receive(ch, now)
@@ -278,5 +279,103 @@ func TestAListedDeviceShowsNoReadOnlyBanner(t *testing.T) {
 	role(identity.Role{Devices: 2})
 	if st := alice.app.DeviceState(); !st.ReadOnly || st.Banner == "" {
 		t.Fatalf("a device the list does not hold: %+v", st)
+	}
+}
+
+// GUEST-BOOTSTRAP: the role is asked again at the "yes". A device that handed the account over between the scan and the answer
+// gives no root, lists nothing and sends nothing.
+func TestADeviceThatStoppedBeingPrimaryDoesNotAnswer(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	ch := &linkChan{}
+	alice.app.SetLinkChannelForTest(ch)
+	asked := 0
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { asked++; return []byte("the root of the tree"), nil })
+	pending, err := devlink.Begin([]byte("k"), alice.world.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
+		t.Fatal(err)
+	}
+	alice.rig.rt.mu.Lock()
+	alice.rig.rt.role = &identity.Role{Listed: true, Devices: 2}
+	alice.rig.rt.mu.Unlock()
+	if err := alice.app.LinkConfirm(context.Background(), true, ""); !errors.Is(err, app.ErrNotPrimaryDevice) {
+		t.Fatalf("a device that only reads answered: %v", err)
+	}
+	alice.rig.rt.mu.Lock()
+	linked := len(alice.rig.rt.linked)
+	alice.rig.rt.mu.Unlock()
+	if asked != 0 || linked != 0 {
+		t.Fatalf("the root was asked %d times, %d devices listed", asked, linked)
+	}
+}
+
+func TestALockedProfileSaysToUnlock(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	alice.app.SetLinkChannelForTest(&linkChan{})
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { return nil, fmt.Errorf("%w: identity is locked", app.ErrLinkLocked) })
+	pending, err := devlink.Begin([]byte("k"), alice.world.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
+		t.Fatal(err)
+	}
+	err = alice.app.LinkConfirm(context.Background(), true, "")
+	if err == nil || app.UserMessage(err) != "Разблокируйте профиль" {
+		t.Fatalf("a locked profile: %v", err)
+	}
+	alice.rig.rt.mu.Lock()
+	linked := len(alice.rig.rt.linked)
+	alice.rig.rt.mu.Unlock()
+	if linked != 0 {
+		t.Fatalf("%d devices listed with no root", linked)
+	}
+}
+
+// GUEST-BOOTSTRAP: the package carries the root of the account, so a host with an app password asks it again at the "yes",
+// unlocked or not. Without the right one nothing leaves.
+func TestWithoutTheRightPasswordNothingIsSent(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	ch := &linkChan{}
+	alice.app.SetLinkChannelForTest(ch)
+	asked := 0
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { asked++; return []byte("the root of the tree"), nil })
+	alice.app.SetLinkAuthForTest(func(password string) error {
+		if password != "right" {
+			return app.ErrLinkPassword
+		}
+		return nil
+	})
+	pending, err := devlink.Begin([]byte("k"), alice.world.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
+		t.Fatal(err)
+	}
+	before := len(ch.m)
+	for _, password := range []string{"", "wrong"} {
+		err := alice.app.LinkConfirm(context.Background(), true, password)
+		if !errors.Is(err, app.ErrLinkPassword) || app.UserMessage(err) != "Неверный пароль приложения" {
+			t.Fatalf("password %q: %v", password, err)
+		}
+	}
+	alice.rig.rt.mu.Lock()
+	linked := len(alice.rig.rt.linked)
+	alice.rig.rt.mu.Unlock()
+	if asked != 0 || linked != 0 || len(ch.m) != before {
+		t.Fatalf("without the password: root asked %d times, %d devices listed, %d letters sent", asked, linked, len(ch.m)-before)
+	}
+	// the linking waits: the person types it again
+	if err := alice.app.LinkConfirm(context.Background(), true, "right"); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 || len(ch.m) != before+1 {
+		t.Fatalf("with the password: root asked %d times, %d letters sent", asked, len(ch.m)-before)
 	}
 }

@@ -70,3 +70,15 @@ test('the window is wired to them', () => {
   assert.match(chats, /addMissed\(/);
   assert.match(chats, /call:missed[\s\S]{0,600}declineIncomingCall\(\)/, 'a call that was taken back stops ringing');
 });
+
+test('a message whose letter waits for the address of the recipient says so', () => {
+  const v = deliveryView('awaiting');
+  assert.equal(v.icon, 'clock');
+  assert.equal(text('ru', v), 'Ожидает адресата');
+  assert.ok(ns.en[v.key] && ns.en[v.note] && ns.ru[v.note]);
+  assert.equal(nextState('offline', 'awaiting'), 'awaiting');
+  assert.equal(nextState('awaiting', 'offline'), 'offline');
+  assert.equal(nextState('awaiting', 'relayed'), 'relayed');
+  assert.equal(nextState('relayed', 'awaiting'), 'relayed');
+  assert.equal(nextState('delivered', 'awaiting'), 'delivered');
+});

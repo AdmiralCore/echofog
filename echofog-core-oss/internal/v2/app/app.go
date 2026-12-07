@@ -134,6 +134,8 @@ type Config struct {
 	// LinkRoot gives the root of the account's key tree (64 bytes: key and chain code, identity.FromMaster) to the device link; the
 	// host holds it (the node does not). The caller wipes the slice. nil turns linking off.
 	LinkRoot func() ([]byte, error)
+	// LinkAuth asks the app password again before the root leaves, though the profile is unlocked; nil: the host has none.
+	LinkAuth func(password string) error
 	// Voice is the live roster of the voice rooms; nil turns GroupVoice off.
 	Voice VoiceRooms
 	// States tells the delivery state of the own messages; nil leaves them without one.

@@ -10,7 +10,9 @@ import (
 
 	"github.com/tyler-smith/go-bip39"
 
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 // MULTIDEVICE-2B-2: a phone linked to an account holds the root of its key tree, not a phrase, and is the same account.
@@ -116,5 +118,34 @@ func TestALinkedProfileRefusalWipesTheRootToo(t *testing.T) {
 	_ = CreateLinkedAccount(t.TempDir(), short, ss)
 	if !bytes.Equal(short, make([]byte, len(short))) {
 		t.Fatal("a refused short root stays in memory")
+	}
+}
+
+// The entry node the person named for the guest stays with the profile the linking makes: without it the new
+// profile has no server to start from.
+func TestTheLinkedProfileKeepsTheEntryOfTheGuest(t *testing.T) {
+	const phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+	ss := &xorStore{}
+	dir := t.TempDir()
+	entries := []byte("the entry of the guest")
+	pk := &app.LinkPackage{Root: bip39.NewSeed(phrase, ""), Device: make([]byte, 96), List: []byte{1}}
+	if err := makeLinkedProfile(dir, pk, entries, ss); err != nil {
+		t.Fatal(err)
+	}
+	acc, err := loadAccount(config{DataDir: dir}, ss)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(store.Options{Dir: store.Path(dir), Key: acc.StorageKey()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if err := applyLinkSeed(dir, ss, st); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Store(mobileNS).Get([]byte(entriesKey))
+	if err != nil || !bytes.Equal(got, entries) {
+		t.Fatalf("the entry of the linked profile: %q, %v", got, err)
 	}
 }
