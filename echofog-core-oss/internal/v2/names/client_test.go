@@ -146,7 +146,7 @@ func TestClientRegistersLooksUpAndSearches(t *testing.T) {
 }
 
 func TestClientNotFindableIsNotPublished(t *testing.T) {
-	w, _, c := newClientWorld(t)
+	_, _, c := newClientWorld(t)
 	bob := signerOf(t, "bob")
 	res, err := c.Send(context.Background(), bob, Wish{Name: "bobby", Reach: "a link"})
 	require.NoError(t, err)

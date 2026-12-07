@@ -1,11 +1,25 @@
 package names
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	pb "github.com/echofog/echofog-core/internal/v2/names/pb"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	objpb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -43,7 +57,10 @@ type ClientConfig struct {
 }
 
 // Client is the names/1 client.
-type Client struct{ cfg ClientConfig }
+type Client struct {
+	cfg ClientConfig
+	mu  sync.Mutex // the numbers that only rise
+}
 
 // Wish is what the account wants its name to be.
 type Wish struct {
@@ -81,20 +98,357 @@ const (
 	CheckGone
 )
 
+// NewClient makes a client over what the node gives it.
 func NewClient(cfg ClientConfig) *Client { return &Client{cfg: cfg} }
 
-func ParseList(string) []ServerLine { return nil }
-func (c *Client) Send(context.Context, *keys.Signer, Wish) (Answer, error) {
-	return Answer{}, ErrUnavailable
+const (
+	maxServers    = 4
+	maxBitsTaken  = 26
+	requestTerm   = 10 * time.Second
+	renewAfter    = 30 * 24 * time.Hour
+	reachMargin   = 3 * 24 * time.Hour
+	searchResults = 20
+)
+
+// ParseList reads the `#names` lines of a signed list that was verified. A line this build does not
+// understand is skipped; at most four count.
+func ParseList(text string) []ServerLine {
+	var out []ServerLine
+	for _, line := range strings.Split(text, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 5 || f[0] != "#names" || f[1] != "v=1" {
+			continue
+		}
+		key, okKey := strings.CutPrefix(f[2], "key=")
+		device, okDevice := strings.CutPrefix(f[3], "device=")
+		role, okRole := strings.CutPrefix(f[4], "role=")
+		if !okKey || !okDevice || !okRole || role != "primary" && role != "copy" {
+			continue
+		}
+		k, err := base64.RawURLEncoding.DecodeString(key)
+		if err != nil {
+			continue
+		}
+		akey, err := keys.ParseKind(k, keys.Ed25519)
+		if err != nil {
+			continue
+		}
+		d, err := base64.RawURLEncoding.DecodeString(device)
+		if err != nil || len(d) != 32 {
+			continue
+		}
+		out = append(out, ServerLine{Key: akey, Device: [32]byte(d), Primary: role == "primary"})
+		if len(out) == maxServers {
+			break
+		}
+	}
+	return out
 }
-func (c *Client) Lookup(context.Context, string) (Person, error) { return Person{}, ErrUnavailable }
-func (c *Client) Search(context.Context, string) ([]string, bool, error) {
-	return nil, false, ErrUnavailable
+
+// servers are the lines in force, the primary first.
+func (c *Client) servers() (all []ServerLine, primary ServerLine, err error) {
+	all = slices.Clone(c.cfg.Servers())
+	slices.SortStableFunc(all, func(a, b ServerLine) int {
+		switch {
+		case a.Primary == b.Primary:
+			return 0
+		case a.Primary:
+			return -1
+		}
+		return 1
+	})
+	if len(all) == 0 || !all[0].Primary {
+		return nil, ServerLine{}, ErrNoNames
+	}
+	return all, all[0], nil
 }
-func (c *Client) remember(string, uint64) error                        { return nil }
-func (c *Client) Pin([32]byte, Person) error                           { return nil }
-func (c *Client) Mark([32]byte) (Mark, bool)                           { return Mark{}, false }
-func (c *Client) Check(context.Context, [32]byte) (CheckResult, error) { return CheckSkipped, nil }
-func (c *Client) Weekly() bool                                         { return false }
-func (c *Client) SetWeekly(bool) error                                 { return nil }
-func RenewalDue(time.Time, time.Time, time.Time) bool                  { return false }
+
+// ask is one request in a session of its own: HELLO, the puzzle, the request and its answer.
+func (c *Client) ask(ctx context.Context, device [32]byte, purpose uint32, work []byte, typ uint64,
+	request func(solution []byte) proto.Message, want uint64, answer proto.Message) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*requestTerm)
+	defer cancel()
+	st, done, err := c.cfg.Net.Open(ctx, device)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	defer done()
+	read := func(wantType uint64, m proto.Message) error {
+		_ = st.SetReadDeadline(time.Now().Add(requestTerm))
+		f, err := st.ReadFrame()
+		if err != nil || f.Type != wantType || !decode(f.Payload, m) {
+			return ErrUnavailable
+		}
+		return nil
+	}
+	write := func(t uint64, m proto.Message) error {
+		b, err := objects.Marshal(m)
+		if err != nil {
+			return err
+		}
+		if st.WriteFrame(t, 0, b) != nil {
+			return ErrUnavailable
+		}
+		return nil
+	}
+	if err := write(TypeHello, &pb.Hello{Req: 1, Purpose: purpose}); err != nil {
+		return err
+	}
+	puzzle := &pb.Puzzle{}
+	if err := read(TypePuzzle, puzzle); err != nil {
+		return err
+	}
+	if puzzle.GetBits() > maxBitsTaken {
+		return ErrUnavailable
+	}
+	solution := Solve(puzzle.GetChallenge(), work, puzzle.GetBits())
+	if ctx.Err() != nil {
+		return ErrUnavailable
+	}
+	if err := write(typ, request(solution)); err != nil {
+		return err
+	}
+	return read(want, answer)
+}
+
+// Send signs the wish and gives it to the primary server. The answer's status is the server's word;
+// the error is that there was none.
+func (c *Client) Send(ctx context.Context, account *keys.Signer, w Wish) (Answer, error) {
+	_, primary, err := c.servers()
+	if err != nil {
+		return Answer{}, err
+	}
+	body := &objpb.NameClaim{Kind: KindOfficial, Name: strings.ToLower(w.Name), Release: w.Release,
+		Findable: w.Findable && !w.Release, Server: primary.Device[:]}
+	// with the switch off nothing that leads to the user leaves the node
+	if body.Findable {
+		body.Reach = w.Reach
+	}
+	if body.Issued, err = c.nextIssued(); err != nil {
+		return Answer{}, err
+	}
+	raw, err := SealClaim(account, body)
+	if err != nil {
+		return Answer{}, err
+	}
+	res := &pb.Result{}
+	if err := c.ask(ctx, primary.Device, PurposeClaim, raw, TypeClaim, func(s []byte) proto.Message {
+		return &pb.Claim{Req: 2, Claim: raw, Solution: s}
+	}, TypeResult, res); err != nil {
+		return Answer{}, err
+	}
+	return Answer{Status: res.GetStatus(), RetryAt: res.GetRetryAt(), Record: res.GetRecord()}, nil
+}
+
+// nextIssued rises with every claim, also when the clock did not move or went back.
+func (c *Client) nextIssued() (uint64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last, err := c.number([]byte("issued"))
+	if err != nil {
+		return 0, err
+	}
+	next := max(uint64(c.cfg.Now().Unix()), last+1)
+	return next, c.cfg.KV.Put([]byte("issued"), binary.BigEndian.AppendUint64(nil, next))
+}
+
+func (c *Client) number(key []byte) (uint64, error) {
+	v, err := c.cfg.KV.Get(key)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return 0, nil
+	case err != nil:
+		return 0, err
+	case len(v) != 8:
+		return 0, nil
+	}
+	return binary.BigEndian.Uint64(v), nil
+}
+
+// seenKey does not hold the name in the clear beside the number: the store is sealed anyway, the key is not.
+func seenKey(name string) []byte {
+	h := sha256.Sum256([]byte(name))
+	return append([]byte("seen:"), h[:]...)
+}
+
+// remember keeps the highest issued of the claims accepted for a name.
+func (c *Client) remember(name string, issued uint64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	last, err := c.number(seenKey(name))
+	if err != nil || issued <= last {
+		return err
+	}
+	return c.cfg.KV.Put(seenKey(name), binary.BigEndian.AppendUint64(nil, issued))
+}
+
+func clean(name string) string { return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "@")) }
+
+// Lookup asks for the record of an exact name and checks it (names.md §8). A copy is asked when the
+// primary does not answer.
+func (c *Client) Lookup(ctx context.Context, name string) (Person, error) {
+	all, primary, err := c.servers()
+	if err != nil {
+		return Person{}, err
+	}
+	name = clean(name)
+	if !Valid(name) {
+		return Person{}, ErrNotFound
+	}
+	for _, s := range all {
+		res := &pb.Record{}
+		err = c.ask(ctx, s.Device, PurposeLookup, []byte(name), TypeLookup, func(sol []byte) proto.Message {
+			return &pb.Lookup{Req: 2, Name: name, Solution: sol}
+		}, TypeRecord, res)
+		if err != nil {
+			continue
+		}
+		if res.GetStatus() != StatusOK {
+			return Person{}, ErrUnavailable
+		}
+		if len(res.GetRecord()) == 0 {
+			return Person{}, ErrNotFound
+		}
+		return c.accept(name, res.GetRecord(), all, primary)
+	}
+	return Person{}, err
+}
+
+func (c *Client) accept(name string, raw []byte, all []ServerLine, primary ServerLine) (Person, error) {
+	trusted := make([]keys.AKey, len(all))
+	for i, s := range all {
+		trusted[i] = s.Key
+	}
+	now := c.cfg.Now()
+	rec, err := OpenRecord(raw, trusted, now)
+	if err != nil {
+		return Person{}, ErrNotFound
+	}
+	body := rec.Claim.Body
+	if body.GetKind() != KindOfficial || body.GetName() != name || !bytes.Equal(body.GetServer(), primary.Device[:]) ||
+		!body.GetFindable() || body.GetRelease() {
+		return Person{}, ErrNotFound
+	}
+	if reach := body.GetReach(); reach != "" {
+		// the checks of the server, except that a node named by n= is not refused: it waits for consent
+		check := &Server{cfg: Config{IsRelay: c.cfg.IsRelay, EntryLine: func(string) bool { return true }}}
+		if !check.reachOK(reach, rec.Claim.Account, now) {
+			return Person{}, ErrNotFound
+		}
+	}
+	last, err := c.number(seenKey(name))
+	if err != nil || body.GetIssued() < last {
+		return Person{}, ErrUnavailable
+	}
+	if err := c.remember(name, body.GetIssued()); err != nil {
+		return Person{}, ErrUnavailable
+	}
+	var server keys.AKey
+	for _, k := range trusted {
+		if e, err := objects.Parse(raw); err == nil && k.Equal(e.Signer) {
+			server = k
+		}
+	}
+	return Person{Name: name, Account: rec.Claim.Account, Reach: body.GetReach(), Server: server,
+		Checked: time.Unix(int64(rec.Checked), 0), Issued: body.GetIssued()}, nil
+}
+
+// Search answers the findable names that start with prefix.
+func (c *Client) Search(ctx context.Context, prefix string) ([]string, bool, error) {
+	all, _, err := c.servers()
+	if err != nil {
+		return nil, false, err
+	}
+	prefix = clean(prefix)
+	if len(prefix) < minName || len(prefix) > maxName || !nameChars(prefix) {
+		return nil, false, ErrNotFound
+	}
+	for _, s := range all {
+		res := &pb.Found{}
+		err = c.ask(ctx, s.Device, PurposeSearch, []byte(prefix), TypeSearch, func(sol []byte) proto.Message {
+			return &pb.Search{Req: 2, Prefix: prefix, Solution: sol}
+		}, TypeFound, res)
+		if err != nil {
+			continue
+		}
+		if res.GetStatus() != StatusOK {
+			return nil, false, ErrUnavailable
+		}
+		var out []string
+		for _, n := range res.GetNames() {
+			if Valid(n) && strings.HasPrefix(n, prefix) && len(out) < searchResults {
+				out = append(out, n)
+			}
+		}
+		return out, res.GetMore(), nil
+	}
+	return nil, false, err
+}
+
+func markKey(node [32]byte) []byte { return append([]byte("mark:"), node[:]...) }
+
+// Pin keeps the name beside a contact added from a record. The contact is its account key.
+func (c *Client) Pin(node [32]byte, f Person) error {
+	return c.putMark(node, Mark{Name: f.Name, Account: f.Account, Server: f.Server, Checked: f.Checked, Confirmed: true})
+}
+
+func (c *Client) putMark(node [32]byte, m Mark) error {
+	b, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	return c.cfg.KV.Put(markKey(node), b)
+}
+
+// Mark is what is kept about the name of a contact.
+func (c *Client) Mark(node [32]byte) (Mark, bool) {
+	b, err := c.cfg.KV.Get(markKey(node))
+	var m Mark
+	if err != nil || json.Unmarshal(b, &m) != nil {
+		return Mark{}, false
+	}
+	return m, true
+}
+
+// Check looks the name of a contact up again. It never replaces the key: a name that moved loses its
+// mark; a check that could not be made changes nothing.
+func (c *Client) Check(ctx context.Context, node [32]byte) (CheckResult, error) {
+	m, ok := c.Mark(node)
+	if !ok {
+		return CheckSkipped, ErrNotFound
+	}
+	found, err := c.Lookup(ctx, m.Name)
+	res := CheckSame
+	switch {
+	case errors.Is(err, ErrNotFound):
+		res, m.Confirmed = CheckGone, false
+	case err != nil:
+		return CheckSkipped, err
+	case !found.Account.Equal(m.Account):
+		res, m.Confirmed = CheckMoved, false
+	default:
+		m.Confirmed, m.Server, m.Checked = true, found.Server, found.Checked
+	}
+	return res, c.putMark(node, m)
+}
+
+// Weekly is the switch "check contacts' names weekly", off until the user turns it on.
+func (c *Client) Weekly() bool {
+	v, err := c.cfg.KV.Get([]byte("weekly"))
+	return err == nil && len(v) == 1 && v[0] == 1
+}
+
+// SetWeekly sets that switch.
+func (c *Client) SetWeekly(on bool) error {
+	v := byte(0)
+	if on {
+		v = 1
+	}
+	return c.cfg.KV.Put([]byte("weekly"), []byte{v})
+}
+
+// RenewalDue says that a fresh claim is to be sent: the newest one is older than 30 days, or the
+// invitation in it ends soon (reachEnds is zero when there is none).
+func RenewalDue(issued, reachEnds, now time.Time) bool {
+	return now.Sub(issued) > renewAfter || !reachEnds.IsZero() && reachEnds.Sub(now) < reachMargin
+}
