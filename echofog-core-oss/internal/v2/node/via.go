@@ -40,20 +40,30 @@ func (r *Runtime) viaNow(peer DeviceID, est *session.Established) string {
 	return ViaDirect
 }
 
-// onOwnNetwork says that discovery found the device and the address is of a marked network.
+// noteOwnNetworks keeps the prefixes of the marked networks for onOwnNetwork; it runs after every tick.
+func (l *LAN) noteOwnNetworks() {
+	var nets []netip.Prefix
+	for _, ifc := range l.mgr.MarkedInterfaces() {
+		nets = append(nets, ifc.Prefixes...)
+	}
+	l.nearMu.Lock()
+	l.ownNets = nets
+	l.nearMu.Unlock()
+}
+
+// onOwnNetwork says that discovery found the device and the address is of a marked network. Status calls it, and the
+// application asks for the status while it reads the settings of this feature: it must not ask the manager anything,
+// which asks those settings under its own lock. It reads what the last tick left.
 func (l *LAN) onOwnNetwork(peer DeviceID, at netip.Addr) bool {
 	l.nearMu.Lock()
-	near := l.near[peer] != nil
-	l.nearMu.Unlock()
-	if !near || !at.IsValid() {
+	defer l.nearMu.Unlock()
+	if l.near[peer] == nil || !at.IsValid() {
 		return false
 	}
 	at = at.Unmap().WithZone("")
-	for _, ifc := range l.mgr.MarkedInterfaces() {
-		for _, p := range ifc.Prefixes {
-			if p.Contains(at) {
-				return true
-			}
+	for _, p := range l.ownNets {
+		if p.Contains(at) {
+			return true
 		}
 	}
 	return false
