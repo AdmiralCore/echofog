@@ -12,8 +12,12 @@ import (
 // subject (or, for an edit, the deletion of the message). Until then its copy "lacks a body": the log asks peers again
 // from just below it and its digest differs from a node that holds the full event (1031c).
 
-// maxBare bounds the unconfirmed tombstones remembered per conversation (one per author, kind and subject).
-const maxBare = 1024
+// The unconfirmed tombstones remembered (one per author, kind and subject) are bounded per author, so one member's
+// bare events cannot push out the marks of another, and per conversation, taken from whoever holds the most.
+const (
+	maxBarePerAuthor = 64
+	maxBare          = 1024
+)
 
 func bareKey(author string, kind uint32, target string) string {
 	return author + "/" + strconv.FormatUint(uint64(kind), 10) + "/" + target
@@ -46,7 +50,7 @@ func (t *txn) noteBare(e *Event, author string) {
 		}
 	}
 	k := bareKey(author, e.Kind, target)
-	if _, ok := t.meta.Bare[k]; !ok && len(t.meta.Bare) >= maxBare {
+	if _, ok := t.meta.Bare[k]; !ok && !t.meta.roomForBare(author) {
 		return
 	}
 	if t.meta.Bare == nil {
@@ -55,6 +59,51 @@ func (t *txn) noteBare(e *Event, author string) {
 	if e.Seq > t.meta.Bare[k] {
 		t.meta.Bare[k] = e.Seq
 	}
+}
+
+// roomForBare makes room for one more mark of author. A mark is given up between the lowest and the newest of its
+// author: the lowest says from where to ask again (everything above it comes with the answer), and the newest is the
+// one a peer would hide. false: every author holds one mark and the conversation is full.
+func (m *Meta) roomForBare(author string) bool {
+	count, mine, most, heavy := map[string]int{}, 0, 0, ""
+	for k := range m.Bare {
+		a, _, _ := strings.Cut(k, "/")
+		count[a]++
+		if count[a] > most {
+			most, heavy = count[a], a
+		}
+	}
+	mine = count[author]
+	switch {
+	case mine >= maxBarePerAuthor:
+		heavy = author
+	case len(m.Bare) < maxBare:
+		return true
+	case most <= 1 || most <= mine:
+		if mine == 0 {
+			return false
+		}
+		heavy = author
+	}
+	var first, second string // the keys of heavy's highest and next highest numbers
+	for k, seq := range m.Bare {
+		if !strings.HasPrefix(k, heavy+"/") {
+			continue
+		}
+		switch {
+		case first == "" || seq > m.Bare[first]:
+			first, second = k, first
+		case second == "" || seq > m.Bare[second]:
+			second = k
+		}
+	}
+	// the newest of the other author stays; of this one the newest is the mark that is coming
+	if heavy == author || second == "" {
+		delete(m.Bare, first)
+	} else {
+		delete(m.Bare, second)
+	}
+	return true
 }
 
 // confirmBare forgets the tombstones that the event e, held in full, has replaced.

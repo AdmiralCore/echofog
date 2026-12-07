@@ -104,3 +104,32 @@ func TestAReplacedTombstoneIsTakenAtOnce(t *testing.T) {
 		t.Fatal("two nodes that got the same events differ")
 	}
 }
+
+// One member's pile of bare votes does not take the marks away from another.
+func TestOneMembersTombstonesDoNotHideAnothers(t *testing.T) {
+	w := newPollWorld(t, "bare-flood")
+	_, id := w.post(t, false)
+	var junk [][]byte
+	for i := 0; i < maxBare+5; i++ {
+		poll := EventID{byte(i), byte(i >> 8), 7}
+		raw, _, err := w.ly.Append(w.c, Draft{Kind: KindPollVote, Target: poll, Body: encodeBody(&PollVoteBody{Choices: []uint32{0}})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		junk = append(junk, tombstoneOf(t, raw))
+	}
+	vote, _, err := w.lx.AppendPollVote(w.c, id, []uint32{1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	victim := w.ls
+	ingestAll(victim, w.c, junk)
+	ingestAll(victim, w.c, [][]byte{tombstoneOf(t, vote)})
+	m, _ := victim.Meta(w.c)
+	if got := wantSeq(t, victim, w.c, w.x); got >= m.VV[peerHex(w.x.id)] {
+		t.Fatalf("the newest vote of x is not asked for again: asks from %d of %d", got, m.VV[peerHex(w.x.id)])
+	}
+	if len(m.Bare) > maxBarePerAuthor+1 {
+		t.Fatalf("%d marks", len(m.Bare))
+	}
+}
