@@ -9,12 +9,15 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 )
 
 // closedClient is a client without a listener which counts what it dials itself.
@@ -172,5 +175,67 @@ func TestARelayOnlyRouteDoesNotBelieveTheRoleOfACard(t *testing.T) {
 	_ = dial(node.DialOpt{EntryNode: true, ListEntry: true, Explicit: true})
 	if dials.Load() == 0 {
 		t.Error("an entry node was not dialed")
+	}
+}
+
+// No address the other side named is dialed itself: not the anchors of a contact either. What the node's own DHT
+// found is no choice of theirs and is asked as before.
+func TestARelayOnlyRouteDialsNoAnchorOfAContactButAsksTheDHT(t *testing.T) {
+	var dials atomic.Int32
+	var contacts atomic.Pointer[[][32]byte]
+	guest := reachClientWith(t, func(cfg *node.Config) {
+		cfg.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			return nil, errors.New("the test lets nothing out")
+		}
+		cfg.ChatContacts = func() [][32]byte {
+			if c := contacts.Load(); c != nil {
+				return *c
+			}
+			return nil
+		}
+	})
+	guest.rt.SetCallRoute(route.Relay)
+	peer := newTestNodeFull(t, cards.Hidden, false, nil, nil, nil, nil)
+	peer.start(t)
+	card := peer.peerCard(t)
+	addrs := card.Addrs()
+	if len(addrs) == 0 || len(card.Body.GetMaskKeys()) == 0 {
+		t.Fatal("not a card with an address: the test proves nothing")
+	}
+	contacts.Store(&[][32]byte{[32]byte(peer.id.NodeID)})
+	// an address the country policy lets a bootstrap dial try: a camouflaged one over TCP
+	covered := newTestNodeFull(t, cards.Hidden, true, nil, nil, nil, nil)
+	covered.start(t)
+	var at []*pb.Addr
+	for _, a := range covered.peerCard(t).Addrs() {
+		if a.GetSuite() == objects.SuiteReality2QUIC {
+			a = proto.Clone(a).(*pb.Addr)
+			a.Suite = objects.SuiteReality2TCP
+			at = append(at, a)
+		}
+	}
+	if len(at) == 0 {
+		t.Fatal("no camouflaged address: the test proves nothing")
+	}
+	anchor := objects.Anchor{Node: [32]byte{1}, HS: [32]byte{2}, Addrs: at}
+	copy(anchor.MaskKey[:], card.Body.GetMaskKeys()[0].GetKey()[1:])
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	// what a call to a contact dials with: the secret and the anchors the contact gave
+	_, _, err := guest.rt.Session(ctx, peer.id.DeviceID, node.DialOpt{Card: card, Explicit: true,
+		MeetSecret: make([]byte, 32), Anchors: []objects.Anchor{anchor}})
+	if !errors.Is(err, node.ErrRelayRequired) || dials.Load() != 0 {
+		t.Errorf("a call through the contact's anchor: %v, %d direct dials", err, dials.Load())
+	}
+
+	dials.Store(0)
+	if err := guest.rt.DHTPingForTest(ctx, card); err == nil || dials.Load() != 0 {
+		t.Errorf("the DHT and a contact: %v, %d direct dials", err, dials.Load())
+	}
+	contacts.Store(nil)
+	dials.Store(0)
+	if err := guest.rt.DHTPingForTest(ctx, card); errors.Is(err, node.ErrRelayRequired) || dials.Load() == 0 {
+		t.Errorf("a node of the DHT was not dialed: %v, %d dials", err, dials.Load())
 	}
 }
