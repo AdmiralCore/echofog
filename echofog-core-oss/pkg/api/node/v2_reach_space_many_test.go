@@ -67,9 +67,11 @@ func TestV2ReachSpaceLinkTenNewcomers(t *testing.T) {
 	var stops []string
 	var longest time.Duration
 	for _, p := range all {
+		over := stacksOfASlowStop(t)
 		began := time.Now()
 		p.api.StopNode()
 		took := time.Since(began)
+		over()
 		stops, longest = append(stops, took.Round(10*time.Millisecond).String()), max(longest, took)
 	}
 	t.Logf("stops, the author first: %s", strings.Join(stops, " "))

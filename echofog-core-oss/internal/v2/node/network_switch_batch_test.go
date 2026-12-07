@@ -26,11 +26,13 @@ func TestAddressChangeInTheMiddleOfABatchLosesAndDoublesNothing(t *testing.T) {
 	var mu sync.Mutex
 	got := map[string]int{}
 	var lastNew time.Time // when the last letter that had not come before came
+	var order []string    // the letters as they first came
 	hear := chat.Events{Message: func(in chat.Incoming) error {
 		mu.Lock()
 		defer mu.Unlock()
 		if got[in.Message.Text] == 0 {
 			lastNew = time.Now()
+			order = append(order, in.Message.Text)
 		}
 		got[in.Message.Text]++
 		return nil
@@ -101,6 +103,18 @@ func TestAddressChangeInTheMiddleOfABatchLosesAndDoublesNothing(t *testing.T) {
 	time.Sleep(time.Second) // a late double would show now
 	mu.Lock()
 	defer mu.Unlock()
+	// what waited for the dead path goes first: the pause drawn after a return, which spreads the calls of many
+	// nodes, is not for a peer whose session has moved, and letters written later must not overtake it. The first
+	// of them was on its way at the change and may come either side.
+	came := map[string]int{}
+	for at, s := range order {
+		came[s] = at
+	}
+	for i := before + 1; i < before+onTheDeadPath; i++ {
+		if came[text(i)] > came[text(before+onTheDeadPath)] {
+			t.Errorf("letter %d, written on the dead path, came after letters written after the change", i)
+		}
+	}
 	for i := 0; i < total; i++ {
 		if n := got[text(i)]; n != 1 {
 			t.Errorf("letter %d came %d times", i, n)

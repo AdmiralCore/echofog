@@ -61,10 +61,9 @@ func TestRelayDirectoryPicksTheSessionOfAnAccountThatHasAPath(t *testing.T) {
 		t.Fatal("the two devices are not one account")
 	}
 	lost := join(second)
-	_ = lost.Client.Close() // the path of the second goes without a word; its session stays
 
-	waitFor(t, 20*time.Second, "the relay has a session of the account without a path beside the live one", func() bool {
-		var withPath, without int
+	// sessions is what the relay holds of the account: with a path and without one
+	sessions := func() (withPath, without int) {
 		for _, s := range r.rt.Status().Sessions {
 			switch {
 			case s.Node != first.id.NodeID:
@@ -74,6 +73,17 @@ func TestRelayDirectoryPicksTheSessionOfAnAccountThatHasAPath(t *testing.T) {
 				without++
 			}
 		}
+		return withPath, without
+	}
+	// The dial is done on the dialer's side first: a path closed before the relay has the session leaves it with none.
+	waitFor(t, 20*time.Second, "the relay has both sessions of the account", func() bool {
+		withPath, _ := sessions()
+		return withPath == 2
+	})
+	_ = lost.Client.Close() // the path of the second goes without a word; its session stays
+
+	waitFor(t, 20*time.Second, "the relay has a session of the account without a path beside the live one", func() bool {
+		withPath, without := sessions()
 		return withPath == 1 && without == 1
 	})
 	// The table is walked in a different order every time, so many rounds are many orders.

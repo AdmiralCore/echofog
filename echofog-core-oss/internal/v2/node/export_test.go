@@ -631,3 +631,8 @@ func LANRemember(r *Runtime, d DeviceID, addr netip.Addr) {
 	r.lanFeature.Load().note(lan.Event{Kind: lan.EventDial, Device: lan.DeviceID(d), Addr: addr,
 		Ports: []lan.PortSuite{{Suite: uint16(objects.SuiteNoise3), Port: 4101}}})
 }
+
+// LANOnOwnNetwork is the rule behind ViaLAN.
+func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
+	return r.lanFeature.Load().onOwnNetwork(d, at)
+}
