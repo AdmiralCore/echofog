@@ -334,6 +334,8 @@ func (h *keeperHost) Session(ctx context.Context, peer v2node.DeviceID, opt v2no
 	return p, s, err
 }
 
+func (h *keeperHost) NamedAddressBarred() bool { return h.rt.NamedAddressBarred() }
+
 func (h *keeperHost) DialBootstrap(ctx context.Context, t v2node.BootstrapTarget, opt v2node.DialOpt) (*v2node.BootstrapResult, error) {
 	res, err := h.rt.DialBootstrap(ctx, t, opt)
 	h.note(err)
@@ -435,6 +437,7 @@ func (e *Entry) CheckedEntry(line string) (bootstrap.Entry, error) {
 	en.Listed = e.boot != nil && e.boot.Listed(en.Line)
 	// the line is read anew: a node that came with a link stays marked, and gets no exemption
 	en.FromLink = e.boot != nil && !en.Listed && e.boot.CameFromLink(en.Line)
+	en.Consented = en.FromLink && e.boot.Consented(en.Line)
 	return en, nil
 }
 
@@ -482,6 +485,21 @@ func (e *Entry) UseLinkLine(ctx context.Context, line string) {
 	dctx, cancel := context.WithTimeout(ctx, linkDial)
 	defer cancel()
 	dialBootstrapEntries(dctx, &keeperHost{rt: e.rt}, []bootstrap.Entry{en}, e.log)
+}
+
+// AllowLinkLine records the user's consent to dial the entry node of a link directly, and dials it.
+func (e *Entry) AllowLinkLine(ctx context.Context, line string) error {
+	if e.boot == nil || e.rt == nil {
+		return ErrNotBuilt
+	}
+	en, err := e.boot.Consent(line)
+	if err != nil {
+		return err
+	}
+	dctx, cancel := context.WithTimeout(ctx, linkDial)
+	defer cancel()
+	dialBootstrapEntries(dctx, &keeperHost{rt: e.rt}, []bootstrap.Entry{en}, e.log)
+	return nil
 }
 
 // applyList delivers the signed entry list of a release manifest (T5.6). The list is checked first

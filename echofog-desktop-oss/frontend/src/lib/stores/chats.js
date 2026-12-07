@@ -1,5 +1,6 @@
 import { writable, get, derived } from 'svelte/store';
 import { dropDrafts, reviveDrafts } from './drafts.js';
+import { withEntryConsent } from './entryconsent.js';
 import { messageThumb } from '../thumb.js';
 import { App, on, errText } from '../api.js';
 import { playEvent } from '../sounds.js';
@@ -929,7 +930,7 @@ onGroupPost(async (_conv, m) => {
 
 /** Adds a contact from a pasted/scanned link or key; name overrides the one in the link. */
 export async function addContact(key, name) {
-  const c = await App.AddContactByKey(key, name);
+  const c = await withEntryConsent(key, () => App.AddContactByKey(key, name));
   await loadChats();
   await openChat('d:' + c.peer_id);
 }

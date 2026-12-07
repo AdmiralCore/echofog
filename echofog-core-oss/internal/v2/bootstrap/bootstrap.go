@@ -113,6 +113,8 @@ type Entry struct {
 	Index   int
 	// FromLink is true for a line that came with a join link (n=, bootstrap-list.md section 5).
 	FromLink bool
+	// Consented is true for a node from a link that the user agreed to connect to directly.
+	Consented bool
 	// Listed is set by a caller of Check for a line of the user's own list (Manager.Listed). Run
 	// does not need it: its entries are the list in force.
 	Listed bool
@@ -126,6 +128,16 @@ type Entry struct {
 type Host interface {
 	Session(ctx context.Context, peer node.DeviceID, opt node.DialOpt) (node.Peer, *mux.Session, error)
 	DialBootstrap(ctx context.Context, t node.BootstrapTarget, opt node.DialOpt) (*node.BootstrapResult, error)
+}
+
+// addressGate is the part of a Host that bars direct dials of addresses named by others.
+type addressGate interface{ NamedAddressBarred() bool }
+
+// barred says that e is not dialed: nobody signed a node from a link, so with a relay-only route it
+// waits for the user's consent.
+func (s *Service) barred(e Entry) bool {
+	g, ok := s.host.(addressGate)
+	return e.FromLink && !e.Consented && ok && g.NamedAddressBarred()
 }
 
 // Parse parses a bootstrap list at now. An error names the line.
@@ -337,6 +349,9 @@ func (s *Service) logOutcome(e Entry, candidate, joined bool) {
 
 // Check dials one entry and reports whether it answered. It writes no address to the log.
 func (s *Service) Check(ctx context.Context, e Entry) bool {
+	if s.barred(e) {
+		return false
+	}
 	ectx, cancel := context.WithTimeout(ctx, entryTimeout)
 	defer cancel()
 	switch e.Kind {
@@ -369,6 +384,10 @@ func (s *Service) Check(ctx context.Context, e Entry) bool {
 // authenticated session. The error of a failed dial is classified in the log and never swallowed
 // silently: "no route", "policy", "timeout" and "no-answer" are different problems.
 func (s *Service) one(ctx context.Context, e Entry) (cand *objects.Card, joined bool) {
+	if s.barred(e) {
+		s.logRefusal(e, node.ErrRelayRequired)
+		return nil, false
+	}
 	switch e.Kind {
 	case KindCard:
 		if err := s.join(ctx, e.Card, userDial(e.own())); err != nil {

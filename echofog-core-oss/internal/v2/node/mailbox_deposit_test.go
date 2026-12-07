@@ -30,7 +30,7 @@ func serverAnchor(t *testing.T, q *carrierQueue) *testNode {
 
 // entryClient is a client whose anchors are only its entry nodes: no signed list, and the relays it
 // deposits and keeps its queues with are those it holds a session with, as the app composes them.
-func entryClient(t *testing.T, w *mailboxWorld) *mailNode {
+func entryClient(t *testing.T, w *mailboxWorld, only ...*testNode) *mailNode {
 	t.Helper()
 	n := &mailNode{}
 	var rt *node.Runtime
@@ -55,10 +55,13 @@ func entryClient(t *testing.T, w *mailboxWorld) *mailNode {
 	rt = n.testNode.rt
 	mu.Unlock()
 	n.start(t)
-	for _, a := range []*testNode{w.f, w.m} {
+	if len(only) == 0 {
+		only = []*testNode{w.f, w.m}
+	}
+	for _, a := range only {
 		joinEntry(t, w, n.rt, a)
 	}
-	if got := v2api.MailboxRelays(n.rt); len(got) != 2 {
+	if got := v2api.MailboxRelays(n.rt); len(got) != len(only) {
 		t.Fatalf("mailbox relays %d, candidates %+v", len(got), n.rt.RelayCandidates())
 	}
 	return n

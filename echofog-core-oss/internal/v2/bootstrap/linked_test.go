@@ -210,3 +210,28 @@ func TestShareLineIsOfTheOfficialListOnly(t *testing.T) {
 		t.Fatalf("an own entry went into a link: %q", got)
 	}
 }
+
+// The consent to dial the node of a link is for that node and survives a restart.
+func TestConsentToALinkedNodeIsKept(t *testing.T) {
+	kv := newMemKV()
+	m := linkedManager(t, kv, false)
+	a, b := linkLine("203.0.113.7", 443), linkLine("203.0.113.8", 443)
+	for _, l := range []string{a, b} {
+		if _, _, err := m.AddFromLink(l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !m.NeedsConsent(a) || !m.NeedsConsent(b) {
+		t.Fatal("a new node from a link needs consent")
+	}
+	if e, err := m.Consent(a); err != nil || !e.Consented {
+		t.Fatalf("consent: %+v %v", e.Consented, err)
+	}
+	again := linkedManager(t, kv, false)
+	if again.NeedsConsent(a) || !again.NeedsConsent(b) {
+		t.Fatal("the consent was not kept, or spread to another node")
+	}
+	if _, err := again.Consent(linkLine("203.0.113.9", 443)); err == nil {
+		t.Fatal("consent to a node that came with no link")
+	}
+}

@@ -101,6 +101,12 @@ func (n *NodeApi) wholeRunning() bool {
 	return b != nil && b.KillSwitchOn()
 }
 
+// relayOnly says that the user connects through relays only, behind a proxy or not: nothing of the feature runs then.
+func (n *NodeApi) relayOnly() bool {
+	s := n.currentV2()
+	return s != nil && s.rt != nil && s.rt.RelayOnlyChosen()
+}
+
 // lanSettings is the switch the feature reads on every tick and datagram. The anonymous mode counts when it
 // is saved or running (a saved flip to Tor locks before the restart that applies it).
 func (n *NodeApi) lanSettings() lan.Settings {
@@ -233,6 +239,9 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 	case n.wholeRunning():
 		st.State, st.Locked = "locked", "strict"
 		st.Nearby = []string{}
+	case n.relayOnly():
+		st.State, st.Locked = "locked", "relay"
+		st.Nearby = []string{}
 	}
 	return st, nil
 }
@@ -314,6 +323,7 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 	l, err := s.rt.StartLAN(v2rt.LANOptions{
 		Settings: n.lanSettings,
 		Own:      n.lanOwn,
+		Marked:   func() bool { return len(n.lanMarked()) > 0 },
 		Sink:     n.lanSink,
 		Contacts: func() []v2rt.LANContact {
 			cs, err := s.ap.Contacts()

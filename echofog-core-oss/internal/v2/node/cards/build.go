@@ -301,7 +301,12 @@ func (b *CardBuilder) buildBodyLocked(scope objects.Scope, inviteID []byte, list
 	if err != nil {
 		return nil, err
 	}
+	var lanMask *pb.MaskKey
+	if scope == objects.ScopePeer && len(b.cfg.LANMask) != 0 {
+		lanMask = &pb.MaskKey{Key: clone(b.cfg.LANMask)}
+	}
 	return &pb.NodeCard{
+		LanMask:     lanMask,
 		ProtoVer:    objects.MinProtocolVersion,
 		HsKey:       clone(b.cfg.HsKey),
 		L1Suites:    append([]uint32(nil), b.cfg.L1Suites...),
@@ -434,6 +439,7 @@ func cloneConfig(cfg Config) Config {
 	out.Listeners = cloneListeners(cfg.Listeners)
 	out.Devices = clone(cfg.Devices)
 	out.PrekeysHash = clone(cfg.PrekeysHash)
+	out.LANMask = clone(cfg.LANMask)
 	out.Shop = cloneStrings(cfg.Shop)
 	return out
 }
