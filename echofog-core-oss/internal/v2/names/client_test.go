@@ -2,6 +2,7 @@ package names
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -322,4 +323,27 @@ func TestAStaleClaimIsSignedAnew(t *testing.T) {
 	_, err = c.Send(ctx, alice, Wish{Name: "alice"})
 	require.NoError(t, err)
 	require.NotEqual(t, net.claims[len(net.claims)-2], net.claims[len(net.claims)-1])
+}
+
+// A claim that waits is repeated with the link it was made with only while that is still the link:
+// a link that was replaced or revoked must not be published.
+func TestAWaitingClaimDoesNotCarryAReplacedLink(t *testing.T) {
+	w, net, c := newClientWorld(t)
+	ctx := context.Background()
+	alice := signerOf(t, "alice")
+	net.down[w.device] = true
+	send := func(reach string) []byte {
+		_, err := c.Send(ctx, alice, Wish{Name: "alice", Findable: true, Reach: reach})
+		require.ErrorIs(t, err, ErrUnavailable)
+		b, err := c.cfg.KV.Get(pendingKey)
+		require.NoError(t, err)
+		return b
+	}
+	first := send("echofog://old")
+	require.Equal(t, first, send("echofog://old"))
+	var p pending
+	require.NoError(t, json.Unmarshal(send("echofog://new"), &p))
+	claim, err := OpenClaim(p.Claim)
+	require.NoError(t, err)
+	require.Equal(t, "echofog://new", claim.Body.GetReach())
 }

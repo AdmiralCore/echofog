@@ -506,6 +506,9 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	punching := r.punchEnabled() && !opt.hidden
 	co := route.opt
 	co.WantAddr = !opt.hidden && !opt.space && !opt.sharedSecret && !meet && r.directOwn() && r.mayAskAddress(card, local.AccessSecret, len(opt.AccessSecret) > 0)
+	if r.onCircuit != nil {
+		r.onCircuit(co.WantAddr)
+	}
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)

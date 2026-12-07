@@ -499,3 +499,6 @@ func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
 
 // OnDirectDialForTest is told every attempt to dial a card itself.
 func (r *Runtime) OnDirectDialForTest(f func(*objects.Card)) { r.onDirectDial = f }
+
+// OnCircuitForTest is told every circuit about to be asked of a relay, and whether it asks for addresses.
+func (r *Runtime) OnCircuitForTest(f func(wantAddr bool)) { r.onCircuit = f }

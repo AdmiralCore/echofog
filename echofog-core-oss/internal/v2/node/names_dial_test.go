@@ -72,6 +72,25 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 			t.Fatal("the server saw nothing")
 		}
 	}
+	// a node with a listener of its own would ask for the address exchange on any other circuit
+	open := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, nil, nil)}
+	open.start(t)
+	var circuits, asking atomic.Int32
+	open.rt.OnCircuitForTest(func(wantAddr bool) {
+		circuits.Add(1)
+		if wantAddr {
+			asking.Add(1)
+		}
+	})
+	open.join(t, relay)
+	_, done, err := open.rt.OpenNames(ctx, card)
+	if err != nil {
+		t.Fatalf("OpenNames: %v", err)
+	}
+	done()
+	if circuits.Load() == 0 || asking.Load() != 0 {
+		t.Fatalf("%d circuits, %d asked for addresses", circuits.Load(), asking.Load())
+	}
 	time.Sleep(time.Second)
 	if n := dials.Load() + direct.Load(); n != 0 {
 		t.Fatalf("%d direct dials", n)
@@ -83,5 +102,27 @@ func TestNameServerIsAskedThroughARelayByAStranger(t *testing.T) {
 	}
 	if seen[0].Node == guest.id.NodeID || seen[0].Node == seen[1].Node || seen[0].Device == seen[1].Device {
 		t.Fatalf("the requests are tied to the asker or to each other: %x %x", seen[0].Node[:4], seen[1].Node[:4])
+	}
+}
+
+// The name server's own node is never the relay that leads to it: it would see who asks.
+func TestNameServerIsNotItsOwnRelay(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes real seconds")
+	}
+	var dials atomic.Int32
+	server := newReachRelay(t, nil)
+	server.rt.Register(names.Spec(), func(context.Context, node.Peer, *mux.Stream) {})
+	guest := closedClient(t, &dials, func(string) {})
+	guest.join(t, server)
+	var circuits atomic.Int32
+	guest.rt.OnCircuitForTest(func(bool) { circuits.Add(1) })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, _, err := guest.rt.OpenNames(ctx, server.peerCard(t)); err == nil {
+		t.Fatal("a request went through the server itself")
+	}
+	if n := circuits.Load(); n != 0 {
+		t.Fatalf("%d circuits were tried through the server itself", n)
 	}
 }
