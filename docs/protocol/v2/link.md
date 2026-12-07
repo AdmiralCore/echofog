@@ -13,9 +13,12 @@ the channel carries only names derived from the nonce and sealed blobs.
   `ctx = n ‖ k ‖ answer key ‖ d ‖ e` and from HKDF-SHA256(shared ‖ ctx, salt = n):
   the **code** (four bytes → six decimal digits) and the **key** of the package. The new device takes **the first answer
   only**.
-- **Check.** Both screens show the code. The person answers "yes, the codes match" on the main device (and on the new one).
-  Without a yes on the main device nothing is sent; a no on the new device means it never opens a package. An answer made by
-  somebody who saw the invitation gives another code, so a person who compares sees it.
+- **Check.** The new device shows the code; the person **types it on the main device**, which does not show it, and says
+  yes there. Without a yes with the right digits nothing is sent; a no on the new device means it never opens a package. An
+  answer made by somebody who saw the invitation gives another code, so the digits of the own device do not fit it.
+- **An invitation shown by somebody else.** The code does not protect from whoever made the invitation: both of its ends
+  agree on it. A main device therefore takes an invitation only where the person asked to link a new device. Met anywhere
+  else (a pasted or opened link, a link in a chat, its https form) it is only warned about and is never a link to press.
 - **Package** (on `H("echofog/link/1/pkg" ‖ n)`): XChaCha20-Poly1305, AAD = `"echofog/link/1/pkg" ‖ ctx`, of
   `{v:1, root, copy?, list}`: `root` is the root of the account's key tree, 64 bytes, key then chain code (`identity.FromMaster`;
   a desktop keeps exactly this, a phone derives it from its phrase as the BIP-39 seed): the new device makes an ordinary

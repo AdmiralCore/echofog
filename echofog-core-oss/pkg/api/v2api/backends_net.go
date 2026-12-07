@@ -325,13 +325,14 @@ func (b *NetBackend) GetDevices() ([]DeviceDTO, error) {
 	return out, nil
 }
 
-// LinkDeviceScan takes the text a new device shows in and returns the six digits to compare with its screen.
+// LinkDeviceScan takes the text a new device shows in. The digits are not given to the window: the person reads them on
+// the new device and types them for LinkDeviceConfirm.
 func (b *NetBackend) LinkDeviceScan(text string) (string, error) {
-	code, err := b.app.LinkScan(text)
-	return code, Err(err)
+	_, err := b.app.LinkScan(text)
+	return "", Err(err)
 }
 
-// LinkDeviceConfirm is the person's answer to "do the digits match, is this your device?".
+// LinkDeviceConfirm is the person's answer to "link this device?"; a yes carries the digits typed from its screen.
 func (b *NetBackend) LinkDeviceConfirm(yes bool, code, password string) error {
 	ctx, cancel := Ctx()
 	defer cancel()
