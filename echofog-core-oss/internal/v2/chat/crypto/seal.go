@@ -6,6 +6,7 @@ import (
 	"errors"
 	"golang.org/x/crypto/chacha20poly1305"
 	"io"
+	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -16,6 +17,13 @@ import (
 // SealLabel is the HKDF info prefix of the sealing key (services.md 4.2).
 const SealLabel = "echofog/chat2/seal"
 
+// The sealing KEM key of a device changes every SealKEMRotation; the one before it opens envelopes
+// for SealKEMKept more (services.md 4.2).
+const (
+	SealKEMRotation = 30 * 24 * time.Hour
+	SealKEMKept     = 60 * 24 * time.Hour
+)
+
 // ErrOpen is every failure to open a sealed envelope; one error, one text (AD20).
 var ErrOpen = errors.New("chat/2: envelope not opened")
 
@@ -25,7 +33,7 @@ var ErrOpen = errors.New("chat/2: envelope not opened")
 // X25519 identity key of the recipient's prekeys/2. The result is the serialised SealedEnvelope.
 //
 // The key is used for one box, so the all-zero nonce is never repeated under it.
-func SealEnvelope(to, ik [32]byte, inner []byte) ([]byte, error) {
+func SealEnvelope(to, ik [32]byte, sealKEM, inner []byte) ([]byte, error) {
 	sk := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, sk); err != nil {
 		return nil, err

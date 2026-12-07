@@ -822,7 +822,7 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 	if err != nil {
 		return nil, err
 	}
-	env, err := chatcrypto.SealEnvelope(dl.NodeID, [32]byte(ik.Key()), raw)
+	env, err := chatcrypto.SealEnvelope(dl.NodeID, [32]byte(ik.Key()), pk.Body.GetSealKem(), raw)
 	if err != nil {
 		return nil, err
 	}

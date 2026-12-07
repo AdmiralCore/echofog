@@ -59,6 +59,10 @@ func TestParseInnerIntro(t *testing.T) {
 	if _, err := ParseInner(introInner(t, sized(MaxIntro))); err != nil {
 		t.Fatalf("intro of %d bytes: %v", MaxIntro, err)
 	}
+	// prekeys/2 with two ML-KEM keys, the device list and the anchors: well above the old 4096
+	if _, err := ParseInner(introInner(t, sized(6000))); err != nil {
+		t.Fatalf("intro of 6000 bytes: %v", err)
+	}
 	// the first message with an intro lies in a bucket of at most 16384 bytes
 	for name, body := range map[string]func(i *Inner){
 		"ratchet at the bucket": func(i *Inner) { i.Ratchet = ratchetOf(t, MaxIntroBucket) },
@@ -70,7 +74,7 @@ func TestParseInnerIntro(t *testing.T) {
 		}
 	}
 	bad := map[string]func(i *Inner){
-		"intro of 4097 bytes":       sized(MaxIntro + 1),
+		"intro above its limit":     sized(MaxIntro + 1),
 		"ratchet above the bucket":  func(i *Inner) { i.Ratchet = ratchetOf(t, MaxIntroBucket+1) },
 		"init above the bucket":     func(i *Inner) { i.Ratchet, i.PqxdhInit = nil, initOf(t, MaxIntroBucket+1) },
 		"a body that does not read": func(i *Inner) { i.Ratchet = []byte("x") },

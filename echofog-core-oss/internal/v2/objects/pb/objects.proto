@@ -116,6 +116,7 @@ message Prekeys {
   bytes  kem = 4;                       // raw ML-KEM-768 encapsulation key, 1184 bytes; REQUIRED
   uint64 kem_created = 5;
   repeated bytes opks = 6;              // 32 bytes each, <= 32 processed
+  bytes  seal_kem = 7;                  // raw ML-KEM-768 key sealed envelopes go to, 1184 bytes; REQUIRED
 }
 
 // ---------------------------------------------------------------------------------------------

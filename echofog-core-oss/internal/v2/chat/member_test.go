@@ -173,3 +173,22 @@ func TestALetterCarriesOnlyWhatSpaceMailCarries(t *testing.T) {
 		t.Errorf("an event: mine %v ack %v, handed over %d", mine, ack, len(p.sink.got))
 	}
 }
+
+// A letter that does not open with the keys of a member is somebody else's to handle: a personal
+// letter carries a KEM ciphertext too.
+func TestALetterThatIsNotToAMemberIsLeft(t *testing.T) {
+	p := newMemberPair(t)
+	env := p.letter(t, &chatpb.PersonalMessageProto{ConvSync: []byte("page")})
+	m, err := chatpb.ParseSealedEnvelope(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Box[0] ^= 1
+	other, err := objects.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mine, _ := p.inbox.Take(context.Background(), other); mine {
+		t.Fatal("a box that does not open with the member keys was taken as a member letter")
+	}
+}

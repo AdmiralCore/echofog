@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/curve25519"
 
@@ -40,17 +41,22 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	copy(ik[:], pb.IdentityKey[:])
 	to := b.node()
 
-	env, err := SealEnvelope(to, ik, []byte("inner bytes"))
+	kem := p.Body.GetSealKem()
+	env, err := SealEnvelope(to, ik, kem, []byte("inner bytes"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// nothing but to, eph and box is in the serialised envelope
+	// nothing but to, eph, box and kem is in the serialised envelope
 	m, err := chatpb.ParseSealedEnvelope(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := objects.Marshal(&chatpb.SealedEnvelope{To: m.To, Eph: m.Eph, Box: m.Box}); !bytes.Equal(again, env) {
-		t.Fatal("the envelope carries more than to, eph and box")
+	if again, _ := objects.Marshal(&chatpb.SealedEnvelope{To: m.To, Eph: m.Eph, Box: m.Box, Kem: m.Kem}); !bytes.Equal(again, env) {
+		t.Fatal("the envelope carries more than to, eph, box and kem")
+	}
+	// the KEM ciphertext costs 1091 bytes: 1088 and the head of the field
+	if len(m.Kem) != chatpb.KEMCiphertextLen || len(env) != 34+34+2+len("inner bytes")+chatpb.BoxTag+3+chatpb.KEMCiphertextLen {
+		t.Fatalf("envelope of %d bytes, kem of %d", len(env), len(m.Kem))
 	}
 	if !bytes.Equal(m.To, to[:]) || len(m.Box) != len("inner bytes")+chatpb.BoxTag {
 		t.Fatalf("to/box: %x %d", m.To, len(m.Box))
@@ -61,7 +67,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 	}
 
 	// a fresh ephemeral key each time
-	env2, _ := SealEnvelope(to, ik, []byte("inner bytes"))
+	env2, _ := SealEnvelope(to, ik, kem, []byte("inner bytes"))
 	m2, _ := chatpb.ParseSealedEnvelope(env2)
 	if bytes.Equal(m.Eph, m2.Eph) || bytes.Equal(m.Box, m2.Box) {
 		t.Fatal("two envelopes share an ephemeral key")
@@ -72,14 +78,15 @@ func TestOpenEnvelopeRefusals(t *testing.T) {
 	clock := newClock()
 	b, other := newUser(t, clock), newUser(t, clock)
 	var ik [32]byte
-	pb := publicBundle(b.bundle())
+	p := b.bundle()
+	pb := publicBundle(p)
 	copy(ik[:], pb.IdentityKey[:])
 	to := b.node()
-	env, _ := SealEnvelope(to, ik, []byte("secret"))
+	env, _ := SealEnvelope(to, ik, p.Body.GetSealKem(), []byte("secret"))
 	m, _ := chatpb.ParseSealedEnvelope(env)
 
 	mut := func(f func(e *chatpb.SealedEnvelope)) []byte {
-		e := &chatpb.SealedEnvelope{To: m.To, Eph: m.Eph, Box: m.Box}
+		e := &chatpb.SealedEnvelope{To: m.To, Eph: m.Eph, Box: m.Box, Kem: m.Kem}
 		f(e)
 		out, _ := objects.Marshal(e)
 		return out
@@ -91,6 +98,8 @@ func TestOpenEnvelopeRefusals(t *testing.T) {
 		"bent ephemeral key": mut(func(e *chatpb.SealedEnvelope) { e.Eph = flip(e.Eph) }),
 		"bent box":           mut(func(e *chatpb.SealedEnvelope) { e.Box = flip(e.Box) }),
 		"zero ephemeral key": mut(func(e *chatpb.SealedEnvelope) { e.Eph = make([]byte, 32) }),
+		"no kem":             mut(func(e *chatpb.SealedEnvelope) { e.Kem = nil }),
+		"bent kem":           mut(func(e *chatpb.SealedEnvelope) { e.Kem = flip(e.Kem) }),
 	}
 	var want string
 	for name, in := range cases {
@@ -113,4 +122,66 @@ func TestOpenEnvelopeRefusals(t *testing.T) {
 		t.Errorf("an envelope addressed to somebody else: %v", err)
 	}
 	_ = curve25519.Basepoint
+}
+
+// The box opens with both secrets of the recipient and with neither of them alone.
+func TestAnEnvelopeNeedsBothSecrets(t *testing.T) {
+	clock := newClock()
+	b, other := newUser(t, clock), newUser(t, clock)
+	mine, theirs := b.bundle(), other.bundle()
+	ik := publicBundle(mine).IdentityKey
+	otherIK := publicBundle(theirs).IdentityKey
+	to := b.node()
+	for name, c := range map[string]struct {
+		ik  [32]byte
+		kem []byte
+	}{
+		"another identity key": {otherIK, mine.Body.GetSealKem()},
+		"another KEM key":      {ik, theirs.Body.GetSealKem()},
+	} {
+		env, err := SealEnvelope(to, c.ik, c.kem, []byte("secret"))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := b.c.OpenEnvelope(to, env); !errors.Is(err, ErrOpen) {
+			t.Errorf("%s: opened: %v", name, err)
+		}
+	}
+	if _, err := SealEnvelope(to, ik, nil, []byte("secret")); err == nil {
+		t.Error("sealed without a KEM key")
+	}
+}
+
+// The sealing KEM key changes every 30 days; the one before it opens for 60 days more and no longer.
+func TestTheSealingKeyRotatesAndTheOldOneEnds(t *testing.T) {
+	clock := newClock()
+	b := newUser(t, clock)
+	to := b.node()
+	old := b.bundle()
+	ik := publicBundle(old).IdentityKey
+	env, err := SealEnvelope(to, ik, old.Body.GetSealKem(), []byte("sealed to the first key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(SealKEMRotation - time.Hour)
+	if got := b.bundle().Body.GetSealKem(); !bytes.Equal(got, old.Body.GetSealKem()) {
+		t.Fatal("the key changed before its time")
+	}
+	clock.Advance(2 * time.Hour)
+	if got := b.bundle().Body.GetSealKem(); bytes.Equal(got, old.Body.GetSealKem()) {
+		t.Fatal("the key did not change")
+	}
+	clock.Advance(SealKEMKept - time.Hour)
+	if _, err := b.c.OpenEnvelope(to, env); err != nil {
+		t.Fatalf("the old key within its 60 days: %v", err)
+	}
+	b.close()
+	b.open() // what is kept is kept over a restart
+	if _, err := b.c.OpenEnvelope(to, env); err != nil {
+		t.Fatalf("after a restart: %v", err)
+	}
+	clock.Advance(2 * time.Hour)
+	if _, err := b.c.OpenEnvelope(to, env); !errors.Is(err, ErrOpen) {
+		t.Fatalf("the old key after its 60 days: %v", err)
+	}
 }
