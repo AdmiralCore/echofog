@@ -2,11 +2,13 @@ package chat
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -308,6 +310,9 @@ var ErrNoMailbox = errors.New("chat: no mailbox queue of the contact")
 var (
 	// ErrAnchorUnknown is a mailbox relay whose handshake key is not known here.
 	ErrAnchorUnknown = errors.New("chat: the key of the mailbox relay is not known")
+	// ErrSingleHopHeld is a deposit no forwarding relay took, kept for another attempt through one
+	// before the relay of the queue takes it itself.
+	ErrSingleHopHeld = errors.New("chat: single-hop-mail: waiting for a forwarding relay")
 	// ErrNoRelays is a deposit with no forwarding relay to hand it to.
 	ErrNoRelays = errors.New("chat: no forwarding relay")
 	// ErrRelayDial is a forwarding relay that was not reached, or that did not reach the mailbox relay.
@@ -332,6 +337,14 @@ type MailboxMail struct {
 	// its card is held; nil: nothing is.
 	Named func(node [32]byte, hs, offered []byte) (device [32]byte, card []byte, ok bool)
 	Now   func() time.Time
+	// Prefer orders the relays that may forward to the relay m (card: its card, if given), the best
+	// first, and may drop some; nil: as listed.
+	Prefer func(m [32]byte, card []byte, via [][32]byte) [][32]byte
+	// SingleHop is told that an envelope was stored by m with no relay in between.
+	SingleHop func(m [32]byte)
+
+	mu   sync.Mutex
+	held map[holdKey]*heldHop // the letters no forwarding relay takes
 }
 
 // Deposit hands the envelope for node to its mailbox queue. A queue that ended or that M does not
@@ -373,6 +386,21 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	if len(via) == 0 {
 		return ErrNoRelays
 	}
+	// The relay of the queue does not forward while another can (services.md 5.3): it would learn
+	// who writes.
+	others := slices.DeleteFunc(slices.Clone(via), func(v [32]byte) bool { return v == t.Relay })
+	if len(others) > 0 && m.Prefer != nil {
+		others = m.Prefer(t.Relay, t.RelayCard, others)
+	}
+	forwarded := len(others) > 0
+	key, known := holdKey{t.Relay, sha256.Sum256(envelope)}, slices.Clone(others)
+	if forwarded {
+		others, forwarded = m.afterHold(key, others)
+	}
+	if !forwarded {
+		others = [][32]byte{t.Relay}
+	}
+	via = others
 	type answer struct {
 		st  uint32
 		err error
@@ -380,7 +408,7 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	}
 	hctx, stop := context.WithCancel(ctx)
 	defer stop()
-	answers := make(chan answer, len(via))
+	answers := make(chan answer, len(via)+1)
 	launch := func(v [32]byte) {
 		go func() {
 			to := mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}
@@ -425,6 +453,10 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			}
 			switch a.st {
 			case mailbox.StatusStored:
+				m.release(key)
+				if a.via == t.Relay && m.SingleHop != nil {
+					m.SingleHop(t.Relay)
+				}
 				return nil
 			case mailbox.StatusUnknownQueue:
 				return fmt.Errorf("%w: %w", ErrNoQueue, mailbox.ErrUnknownQueue)
@@ -446,7 +478,92 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			}
 		}
 	}
-	return last
+	if !forwarded {
+		return last
+	}
+	m.hold(key, known, via[:next])
+	return fmt.Errorf("%w: %w", ErrSingleHopHeld, last)
+}
+
+// holdGap ends a wait nothing was retried in: a waiting letter is tried about once a minute, and the
+// time before the single hop is a time of retries.
+const holdGap = 3 * time.Minute
+
+// holdKey is one letter on its way to one relay of a queue.
+type holdKey struct {
+	relay, envelope [32]byte
+}
+
+// heldHop is the current run of failures of the forwarding relays for a letter.
+type heldHop struct {
+	since, last  time.Time
+	known, tried map[[32]byte]bool // the forwarders seen in it, and those asked
+}
+
+// afterHold orders the forwarders for a letter, those not tried first; one not seen before starts the
+// wait over. It says false when the wait has lasted and none is left to try: the relay of the queue
+// then takes the letter itself, and if it does not, the wait starts over.
+func (m *MailboxMail) afterHold(key holdKey, others [][32]byte) ([][32]byte, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.Now()
+	h := m.held[key]
+	if h != nil && now.Sub(h.last) > holdGap {
+		delete(m.held, key)
+		h = nil
+	}
+	if h == nil {
+		return others, true
+	}
+	for _, v := range others {
+		if !h.known[v] {
+			h.known[v], h.since = true, now
+		}
+	}
+	rank := func(v [32]byte) int {
+		if h.tried[v] {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(others, func(a, b [32]byte) int { return rank(a) - rank(b) })
+	if now.Sub(h.since) >= SingleHopAfter && rank(others[0]) == 1 {
+		delete(m.held, key)
+		return nil, false
+	}
+	return others, true
+}
+
+func (m *MailboxMail) hold(key holdKey, known, tried [][32]byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.Now()
+	h := m.held[key]
+	if h == nil {
+		if m.held == nil {
+			m.held = map[holdKey]*heldHop{}
+		}
+		for k, old := range m.held { // letters nothing tries any more
+			if now.Sub(old.last) > holdGap {
+				delete(m.held, k)
+			}
+		}
+		h = &heldHop{since: now, known: map[[32]byte]bool{}, tried: map[[32]byte]bool{}}
+		m.held[key] = h
+	}
+	h.last = now
+	for _, v := range known {
+		h.known[v] = true
+	}
+	for _, v := range tried {
+		h.tried[v] = true
+	}
+}
+
+func (m *MailboxMail) release(key holdKey) {
+	m.mu.Lock()
+	delete(m.held, key)
+	m.mu.Unlock()
 }
 
 // named gives the error of a deposit through F the name of what it says, so that the journal and the
@@ -468,3 +585,7 @@ func named(err error) error {
 	}
 	return fmt.Errorf("%w: %w", mailbox.ErrRefused, err)
 }
+
+// SingleHopAfter is how long a letter that no forwarding relay takes waits before the relay of its
+// queue takes it.
+const SingleHopAfter = 10 * time.Minute
