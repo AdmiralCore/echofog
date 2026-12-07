@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"errors"
+	"maps"
+	"slices"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -55,7 +58,6 @@ func (d deviceMark) by(key []byte) bool {
 type deviceRecord struct {
 	at      pos
 	author  types.PeerID
-	list    []byte
 	reset   uint64
 	removed []string
 	listed  map[uint32]string // lane -> device key
@@ -73,7 +75,7 @@ func readRecord(e *Event) (*deviceRecord, error) {
 	if err != nil || !bytes.Equal(dl.Account.Key(), e.Author) {
 		return nil, ErrBadBody
 	}
-	r := &deviceRecord{at: pos{e.Lamport, idOf(e).String()}, author: AuthorID(e), list: b.List, reset: dl.ResetSeq(),
+	r := &deviceRecord{at: pos{e.Lamport, idOf(e).String()}, author: AuthorID(e), reset: dl.ResetSeq(),
 		listed: map[uint32]string{}}
 	mark := markOf(e)
 	signed := false
@@ -198,10 +200,22 @@ func (l *Log) NoteDevices(c Conv, list []byte) (raw []byte, id EventID, err erro
 		}
 	}
 	l.mu.Unlock()
-	if last == nil && len(dl.Revoked()) == 0 && dl.ResetSeq() == 0 || last != nil && bytes.Equal(last.list, list) {
+	if last == nil && len(dl.Revoked()) == 0 && dl.ResetSeq() == 0 || last != nil && last.says(dl) {
 		return nil, EventID{}, nil
 	}
 	return l.Append(c, Draft{Kind: KindDevices, Body: encodeBody(&DevicesBody{List: list})})
+}
+
+// says reports whether the record tells of the devices of dl: a list renewed with the same ones needs no new record.
+func (r *deviceRecord) says(dl *objects.DeviceList) bool {
+	listed := map[uint32]string{}
+	for _, d := range dl.Devices() {
+		if d.GetLane() != 0 {
+			listed[d.GetLane()] = string(d.GetKey())
+		}
+	}
+	return r.reset == dl.ResetSeq() && maps.Equal(r.listed, listed) &&
+		slices.EqualFunc(r.removed, dl.Revoked(), func(a string, b []byte) bool { return a == string(b) })
 }
 
 // withHeads fills in what a record of ours has seen of our chains. Call with l.mu held.
@@ -220,6 +234,79 @@ func (l *Log) withHeads(c Conv, bc string, body []byte) ([]byte, error) {
 	return encodeBody(&b), nil
 }
 
+// recordAllowed reports whether the author of a record is a member where it stands, and not cut off there.
+func (l *Log) recordAllowed(c Conv, bc string, e *Event, at pos) bool {
+	author := AuthorID(e)
+	if !l.rightsAt(c, bc, author, e.Author, at).Member {
+		return false
+	}
+	rules := l.groupRules()
+	return rules == nil || !l.membersOf(bc).cutOff(rules, c, author, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind)
+}
+
+// recordChanges reports whether a record just added changes what counts of the events held: it takes away one that
+// applies now, which only an event it has not seen can be, or lists a key that brings back one refused. An ordinary
+// removal does neither, and the conversation is not computed again for it. Call with l.mu held.
+func (l *Log) recordChanges(c Conv, bc string, r *deviceRecord) bool {
+	m := l.membersOf(bc)
+	known, others := map[string]bool{}, false
+	for _, x := range m.records {
+		if x.author == r.author && x != r {
+			others = true
+			for _, k := range x.listed {
+				known[k] = true
+			}
+		}
+	}
+	fresh := map[uint32]string{}
+	for lane, k := range r.listed {
+		if others && !known[k] {
+			fresh[lane] = k
+		}
+	}
+	past, changes := m.pastOfRecord(r), false
+	err := l.eventsOfAuthor(c, bc, r.author, func(e *Event) bool {
+		if e.Kind == KindDevices {
+			return true
+		}
+		mark := markOf(e)
+		if k := fresh[mark.lane]; k != "" && l.refused(bc, idOf(e)) && mark.by([]byte(k)) {
+			changes = true
+		} else if !past.has(hashOf(e)) && !l.refused(bc, idOf(e)) && l.cutAway(c, bc, e) {
+			changes = true
+		}
+		return !changes
+	})
+	return changes || err != nil
+}
+
+// recomputes bounds how often the records of one author may have a conversation computed again.
+const recomputes = 4 // in an hour
+
+// mayRecompute counts one. Call with l.mu held.
+func (l *Log) mayRecompute(bc string, author types.PeerID) bool {
+	k, now := bc+"/"+peerHex(author), l.now()
+	var kept []time.Time
+	for _, at := range l.recomputed[k] {
+		if now.Sub(at) < time.Hour {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= recomputes {
+		return false
+	}
+	if l.recomputed == nil {
+		l.recomputed = map[string][]time.Time{}
+	}
+	l.recomputed[k] = append(kept, now)
+	return true
+}
+
+func (m *members) removeRecord(r *deviceRecord) {
+	m.records = slices.DeleteFunc(m.records, func(x *deviceRecord) bool { return x == r })
+	m.invalidate()
+}
+
 // applyDevices takes a record. It may take away, or give back, what is applied already: the conversation is
 // weighed again.
 func (l *Log) applyDevices(t *txn, e *Event, idHex string, raw []byte, mode applyMode) error {
@@ -230,28 +317,34 @@ func (l *Log) applyDevices(t *txn, e *Event, idHex string, raw []byte, mode appl
 	if err != nil {
 		return err
 	}
-	if !l.known(t.c, t.bc, e) {
-		return ErrNotParticipant
+	if !l.recordAllowed(t.c, t.bc, e, r.at) {
+		return ErrNotParticipant // no member where it stands: it takes nothing, shows nothing and costs nothing
 	}
 	m := l.membersOf(t.bc)
-	named, count := false, 0
+	named, count := map[uint64]bool{}, 0 // the takeovers of the author that stand before this one
 	for _, x := range m.records {
 		if x.author == r.author {
 			count++
-			named = named || x.reset == r.reset && x.at.less(r.at)
+			if x.reset != 0 && x.at.less(r.at) {
+				named[x.reset] = true
+			}
 		}
 	}
 	if mode == modeNew {
 		if count >= maxDeviceRecords {
 			return ErrQuota
 		}
-		t.put(deviceKey(t.bc, idHex), raw)
 		m.addRecord(r)
-		if t.meta.maxOf(r.author) > 0 {
+		if l.recordChanges(t.c, t.bc, r) {
+			if !l.mayRecompute(t.bc, r.author) {
+				m.removeRecord(r)
+				return ErrQuota // not kept: the sync brings it again
+			}
 			t.meta.Rebuild = true
 		}
 	}
-	if r.reset == 0 || named {
+	t.put(deviceKey(t.bc, idHex), raw)
+	if r.reset == 0 || named[r.reset] || len(named) >= maxTakeoverNotices {
 		return nil
 	}
 	note := &Event{Author: e.Author, Seq: e.Seq, Lamport: e.Lamport, TsMs: e.TsMs, Lane: e.Lane,

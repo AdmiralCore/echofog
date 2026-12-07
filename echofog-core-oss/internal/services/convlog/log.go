@@ -85,6 +85,7 @@ type Log struct {
 	lane    atomic.Pointer[func() []byte] // see SetLane
 	// see SetDeviceSigner
 	deviceSign atomic.Pointer[func([]byte) ([]byte, error)]
+	recomputed map[string][]time.Time // see mayRecompute
 
 	mu sync.Mutex
 	// views is held for writing while a rebuild writes a conversation's views again. Readers
@@ -853,14 +854,6 @@ func (l *Log) keepRejected(t *txn, e *Event, id EventID, raw []byte) {
 		if b, ok := decodeMember(e); ok {
 			t.put(memberKey(t.bc, e.Lamport, id.String()), raw)
 			l.membersOf(t.bc).add(newMemberEv(e, id, b))
-		}
-	}
-	if e.Kind == KindDevices && t.c.Kind == KindGroup {
-		// like a membership event, a record counts by what it is: the admission of its author may come later
-		if r, err := readRecord(e); err == nil {
-			t.put(deviceKey(t.bc, id.String()), raw)
-			l.membersOf(t.bc).addRecord(r)
-			t.meta.Rebuild = t.meta.Rebuild || t.meta.maxOf(r.author) > 0
 		}
 	}
 	if e.Kind == KindPixel {

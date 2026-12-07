@@ -209,7 +209,7 @@ func (l *Log) mendLocked(c Conv, bc string, verify bool) *Change {
 	// what is derived from them, and the membership copies
 	var drop [][]byte
 	lostMember := false
-	for _, pfx := range []string{pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt,
+	for _, pfx := range []string{pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxDevice, pfxChan, pfxChanO, pfxAtt,
 		pfxPixel, pfxAva, pfxKEM, pfxReach, pfxLink, pfxTip, pfxNext, pfxMemProf} {
 		_, damaged, err := st.Salvage(bs(pfx + bc + "/"))
 		if err != nil {
