@@ -364,6 +364,34 @@ func (b *ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 	return out, nil
 }
 
+// safetyApp compares accounts: the safety code and the user's mark.
+type safetyApp interface {
+	Safety(node string) (code string, verified bool, err error)
+	SetVerified(node string, on bool) error
+}
+
+// ContactSafety is the safety code of me and the contact, and whether it was marked as compared.
+func (b *ContactBackend) ContactSafety(peerID string) (dto.SafetyDTO, error) {
+	s, ok := b.app.(safetyApp)
+	if !ok {
+		return dto.SafetyDTO{}, ErrNotBuilt
+	}
+	code, verified, err := s.Safety(peerID)
+	if err != nil {
+		return dto.SafetyDTO{}, Err(err)
+	}
+	return dto.SafetyDTO{Code: code, Verified: verified}, nil
+}
+
+// SetContactVerified keeps or takes away the mark that the safety code was compared.
+func (b *ContactBackend) SetContactVerified(peerID string, verified bool) error {
+	s, ok := b.app.(safetyApp)
+	if !ok {
+		return ErrNotBuilt
+	}
+	return Err(s.SetVerified(peerID, verified))
+}
+
 // needContactLink answers a key without a link, and the contact link of protocol 1 that carries no
 // more than a key: a key does not say where the node is, a card is asked only of a saved contact,
 // and a node does not answer that question to a stranger. The names are the ones the window shows.

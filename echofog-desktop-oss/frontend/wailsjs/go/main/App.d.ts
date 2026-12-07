@@ -128,6 +128,8 @@ export function ConnectToLocalPeer(arg1:string):Promise<void>;
 
 export function ConnectionReport():Promise<node.ConnectionReport>;
 
+export function ContactSafety(arg1:string):Promise<dto.SafetyDTO>;
+
 export function CreateGroup(arg1:string,arg2:string,arg3:string):Promise<node.GroupDTO>;
 
 export function DeclineFile(arg1:string):Promise<void>;
@@ -481,6 +483,8 @@ export function SetBootstrapNodeEnabled(arg1:number,arg2:boolean):Promise<void>;
 export function SetCallBackdrop(arg1:string):Promise<void>;
 
 export function SetContactProfile(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SetContactVerified(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetCountry(arg1:string):Promise<void>;
 

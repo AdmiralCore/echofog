@@ -215,6 +215,7 @@ type App struct {
 	lc      sync.Mutex // serializes Start and Stop
 	running atomic.Bool
 	cmu     sync.Mutex // contacts: read-modify-write
+	lines   sync.Mutex // the local lines of the chats
 	kmu     sync.Mutex // knock answers: last answer per contact
 	knocked map[[32]byte]time.Time
 	asked   map[[32]byte]time.Time // knocks sent and not yet answered, by contact

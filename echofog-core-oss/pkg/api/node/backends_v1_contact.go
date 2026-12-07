@@ -1,6 +1,7 @@
 package node
 
 import (
+	"errors"
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/services/contacts"
 	"github.com/echofog/echofog-core/pkg/dto"
@@ -69,6 +70,23 @@ func (n *NodeApi) NewContact(contact dto.ContactDTO) error {
 func (n *NodeApi) SetContactProfile(peerID, alias, avatarBase64 string) error {
 	return n.contactDomain().SetContactProfile(peerID, alias, avatarBase64)
 }
+
+func (n *NodeApi) ContactSafety(peerID string) (dto.SafetyDTO, error) {
+	return n.contactDomain().ContactSafety(peerID)
+}
+
+func (n *NodeApi) SetContactVerified(peerID string, verified bool) error {
+	return n.contactDomain().SetContactVerified(peerID, verified)
+}
+
+// errNoSafety: protocol 1 has no safety code.
+var errNoSafety = errors.New("no safety code on protocol 1")
+
+func (n *v1ContactBackend) ContactSafety(string) (dto.SafetyDTO, error) {
+	return dto.SafetyDTO{}, errNoSafety
+}
+
+func (n *v1ContactBackend) SetContactVerified(string, bool) error { return errNoSafety }
 
 func (n *NodeApi) UnblockPeer(peerID string) error {
 	return n.contactDomain().UnblockPeer(peerID)

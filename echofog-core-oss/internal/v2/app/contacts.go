@@ -34,6 +34,8 @@ type Contact struct {
 	Alias   string
 	Added   time.Time
 	Blocked bool
+	// Verified: the user compared the safety code with this contact.
+	Verified bool
 }
 
 type contactRec struct {
@@ -43,10 +45,11 @@ type contactRec struct {
 	Blocked bool   `json:"b,omitempty"`
 	// BlockedAt is when the contact was blocked; a mark made before the time was kept has none.
 	BlockedAt int64 `json:"bt,omitempty"`
+	Verified  bool  `json:"v,omitempty"`
 }
 
 func (r contactRec) contact(node string) Contact {
-	return Contact{Node: node, Device: r.Device, Alias: r.Alias, Added: time.Unix(r.Added, 0), Blocked: r.Blocked}
+	return Contact{Node: node, Device: r.Device, Alias: r.Alias, Added: time.Unix(r.Added, 0), Blocked: r.Blocked, Verified: r.Verified}
 }
 
 // defaultAlias is the name of a contact nobody has named yet.
@@ -243,6 +246,7 @@ func (a *App) DeleteContact(node string) error {
 	if err == nil {
 		a.dropDrafts("d:" + node)
 		a.cancelOffersTo(node)
+		err = a.dropLocalNotices(node)
 	}
 	return err
 }

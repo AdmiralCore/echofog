@@ -88,6 +88,8 @@ func (i *instance) chatMethods() map[string]any {
 		"SetContactProfile": func(peerID, alias, avatar string) error {
 			return people.SetContactProfile(peerID, alias, avatar)
 		},
+		"ContactSafety":         people.ContactSafety,
+		"SetContactVerified":    people.SetContactVerified,
 		"BlockPeer":             people.BlockPeer,
 		"UnblockPeer":           people.UnblockPeer,
 		"GetBlockedPeers":       func() ([]contacts.Blocked, error) { return people.GetBlockedPeers() },
@@ -104,6 +106,7 @@ func (i *instance) chatMethods() map[string]any {
 		"ChatNotify":            chats.ChatNotify,
 		"SetChatNotify":         chats.SetChatNotify,
 		"ChatMutedUntil":        chats.ChatMutedUntil,
+		"ChatLocalNotices":      chats.ChatLocalNotices,
 		"SetChatMutedUntil":     chats.SetChatMutedUntil,
 		"NoticeShowText":        func() bool { return i.app.NoticeShowText() },
 		"SetNoticeShowText":     i.app.SetNoticeShowText,
