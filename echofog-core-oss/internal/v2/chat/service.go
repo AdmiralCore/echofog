@@ -185,10 +185,15 @@ type Service struct {
 	spaces chan struct{}  // ... and those that get news of a space over a session (space.go)
 	work   sync.WaitGroup // the workers Dispatch left running
 	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
-	calls  chan struct{}  // the accounts called for letters in the mailbox at once
-	hedge  time.Duration  // DirectHedge, but for a test
-	wake   chan struct{}  // Woken
-	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
+	// hints are the anchors letters owe, by node; hinting counts the ones asked now (hinted.go).
+	hints     map[[16]byte]*hintAnchor
+	hinting   int
+	hintingAt map[[32]byte]int  // of them, by relay
+	away      map[[16]byte]bool // queues whose anchor refused and has taken nothing since
+	calls     chan struct{}     // the accounts called for letters in the mailbox at once
+	hedge     time.Duration     // DirectHedge, but for a test
+	wake      chan struct{}     // Woken
+	dirMu     sync.Mutex        // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
 	wayc   chan struct{} // closed by RetryNow: a way to an account came
@@ -295,7 +300,11 @@ type item struct {
 	Stale    bool       `json:"stale,omitempty"`  // no known address takes it
 	Full     bool       `json:"full,omitempty"`   // every mailbox asked refused it
 	toldFull bool       // Full was told since the start: the window of a new start knows nothing
-	Why      string     `json:"why,omitempty"` // the reason of the last failure
+	// Owed are the queues that should hold the letter and do not yet; OwedAt is when they are looked at next (unix
+	// nanoseconds, hinted.go).
+	Owed   [][16]byte `json:"owed,omitempty"`
+	OwedAt int64      `json:"owed_at,omitempty"`
+	Why    string     `json:"why,omitempty"` // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
 	// Call: a call signal: it goes to every anchor at once and does not leave after Until, unix
