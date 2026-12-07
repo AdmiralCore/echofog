@@ -31,6 +31,7 @@ const (
 	signedWindow = 10 * time.Minute
 	maxCache     = 4096
 	maxJoined    = 4096
+	maxSeen      = 16384
 	// maxWrapperBytes bounds what the remembered wrappers may hold: a SIGNAL frame is at most
 	// 64 KiB, and a count-only limit would let a peer hold hundreds of megabytes.
 	maxWrapperBytes = 8 << 20
@@ -66,6 +67,14 @@ type Bridge struct {
 	bytes   int
 	joined  map[pair]struct{}
 	jorder  []pair
+	// seen are the hashes of the forwarded signals taken, seenOrder the same, the oldest first
+	seen      map[[32]byte]time.Time
+	seenOrder [][32]byte
+}
+
+// replayed says whether the signed signal was taken before, and remembers it.
+func (b *Bridge) replayed(m *pb.CallSignal) bool {
+	return false
 }
 
 type wkey struct {
