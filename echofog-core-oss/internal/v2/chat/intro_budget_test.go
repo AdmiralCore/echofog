@@ -15,6 +15,19 @@ import (
 func TestTheLargestDeviceListFitsAnIntroductionWithPublishedPrekeys(t *testing.T) {
 	e := newKenv(t)
 	p := e.w.newPeer()
+	// one-time prekeys are handed out to whoever asks for a bundle; none of them gets into what is published
+	for range 3 {
+		raw, err := p.cr.Bundle()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, err := objects.VerifyPrekeys(raw, p.w.clock.Now()); err != nil || len(b.OPKs()) != 1 {
+			t.Fatalf("a bundle without its one-time prekey: %v", err)
+		}
+	}
+	if n := len(p.prekeys().OPKs()); n != 0 {
+		t.Fatalf("%d one-time prekeys in the published prekeys", n)
+	}
 	in := introOf(t, p, 5)
 	in.Devices = bytes.Repeat([]byte{1}, objects.MaxDevicesEnvelope)
 	in.Anchors = bytes.Repeat([]byte{2}, chatpb.MaxIntroAnchors)

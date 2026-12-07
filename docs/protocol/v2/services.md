@@ -191,6 +191,11 @@ Sizes that carry a device list or prekeys, in one place:
 The limits of the parts do not add up to the limit of the introduction: both the largest list and the largest
 prekeys do not fit together. The prekeys a device publishes are about 2.6 KiB, and with them the largest list fits.
 
+A frame that carries the device list and prekeys together is at most 16384 bytes, and the receiver refuses a longer one.
+The sender keeps within it by itself: an introduction carries the published prekeys, which have no one-time prekeys; a
+one-time prekey is asked for apart (BUNDLE, §4.1), as when prekeys are missing. The list and the signed prekey are never
+shortened.
+
 **A message with an intro lies in a plaintext bucket of at most 16384** (§4.3): with `intro` set, the
 body must parse and its ciphertext be at most 16384 + 40 bytes, else the `Inner` is refused. A sender
 whose first message is longer sends the intro in an envelope of its own before it.
