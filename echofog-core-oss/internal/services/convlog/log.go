@@ -772,8 +772,9 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 				t.meta.Rebuild = true
 			}
 		case MemberTimeout:
-			// as does a timeout with what its target signed after the last event it names
-			if b.UptoSeq > 0 && t.meta.Max[peerHex(target)] > b.UptoSeq {
+			// as does a timeout with what its target signed after the last event it names (none named: a member
+			// who had written nothing the actor saw)
+			if t.meta.Max[peerHex(target)] > b.UptoSeq {
 				t.meta.Rebuild = true
 			}
 		}
