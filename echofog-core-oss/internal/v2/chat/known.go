@@ -94,6 +94,7 @@ const (
 	knownVersion = 1
 	knownRecord  = 'a'
 	introRecord  = 'i'
+	deviceRecord = 'v' // what one device of an account introduced itself with
 )
 
 type freshKey struct{}
@@ -868,6 +869,9 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 			if kd, _ := d.keptFor(account, pk.DeviceID, kept, now); kd == nil {
 				d.keep(account, pk, in.GetPrekeys(), false)
 			}
+			if addresses {
+				d.saveDevice(account, pk.DeviceID, in, now)
+			}
 		}
 		return nil // older, or a link where the account itself has spoken
 	}
@@ -877,6 +881,9 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 	}
 	if !d.keep(account, pk, in.GetPrekeys(), false) {
 		return fmt.Errorf("%w: prekeys older than the kept ones, or another identity key", ErrBadIntro)
+	}
+	if addresses {
+		d.saveDevice(account, pk.DeviceID, in, now)
 	}
 	if !addresses {
 		if ok {
@@ -982,8 +989,12 @@ func (d *KnownDir) trimIntroductions(keep [32]byte) {
 		slices.SortFunc(loose, func(a, b [32]byte) int { return all[a].Compare(all[b]) })
 		drop = append(drop, loose[:over]...)
 	}
+	var devices [][]byte
 	d.mu.Lock()
 	for _, id := range drop {
+		for dev := range d.byDevice[id] {
+			devices = append(devices, deviceKey(id, dev))
+		}
 		delete(d.intros, id)
 		delete(d.byDevice, id)
 		delete(d.accs, id)
@@ -992,6 +1003,69 @@ func (d *KnownDir) trimIntroductions(keep [32]byte) {
 	for _, id := range drop {
 		_ = d.cfg.KV.Delete(introKey(id))
 		_ = d.cfg.KV.Delete(append([]byte{knownRecord}, id[:]...))
+	}
+	for _, key := range devices {
+		_ = d.cfg.KV.Delete(key)
+	}
+}
+
+func deviceKey(account, device [32]byte) []byte {
+	return append(append([]byte{deviceRecord}, account[:]...), device[:]...)
+}
+
+// saveDevice keeps what a device introduced itself with, so that after a restart a letter for it does
+// not wait until it says so again.
+func (d *KnownDir) saveDevice(account, device [32]byte, in *chatpb.Intro, now time.Time) {
+	if in.GetPrivate() == nil {
+		return
+	}
+	raw, err := objects.Marshal(in)
+	if err != nil {
+		return
+	}
+	val, err := json.Marshal(introRec{At: now.UnixNano(), Intro: raw})
+	if err != nil {
+		return
+	}
+	d.mu.Lock()
+	_, held := d.byDevice[account][device] // within the limits noteDevice sets
+	d.mu.Unlock()
+	if held {
+		_ = d.cfg.KV.Put(deviceKey(account, device), append([]byte{knownVersion}, val...))
+	}
+}
+
+// loadDevices restores what the devices of the introduced accounts said; the rest is removed.
+func (d *KnownDir) loadDevices() error {
+	var last []byte
+	for {
+		page, err := d.cfg.KV.ScanFrom([]byte{deviceRecord}, last, 500)
+		if err != nil {
+			return err
+		}
+		for _, e := range page {
+			var r introRec
+			in := &chatpb.Intro{}
+			if len(e.Key) != 1+64 {
+				continue
+			}
+			account, device := [32]byte(e.Key[1:33]), [32]byte(e.Key[33:])
+			if d.intros[account] == nil || len(e.Value) < 2 || e.Value[0] != knownVersion ||
+				json.Unmarshal(e.Value[1:], &r) != nil || proto.Unmarshal(r.Intro, in) != nil {
+				_ = d.cfg.KV.Delete(e.Key)
+				continue
+			}
+			got, err := introduction(in, account, d.cfg.Now())
+			if err != nil {
+				_ = d.cfg.KV.Delete(e.Key)
+				continue
+			}
+			d.noteDevice(account, device, got)
+		}
+		if len(page) < 500 {
+			return nil
+		}
+		last = page[len(page)-1].Key
 	}
 }
 
@@ -1022,7 +1096,7 @@ func (d *KnownDir) loadIntroductions() error {
 			}
 		}
 		if len(page) < 500 {
-			return nil
+			return d.loadDevices()
 		}
 		last = page[len(page)-1].Key
 	}

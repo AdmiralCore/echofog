@@ -25,6 +25,12 @@ func (b deviceBook) AddressesOf(peer, device [32]byte) (PeerAddresses, bool) {
 // The sender restarts after both devices introduced themselves: a letter written then is in the queue
 // of each of them within a minute, with no new announcement from either.
 func TestAfterARestartTheQueueOfEveryDeviceIsStillKnown(t *testing.T) {
+	// the second introduction is the newer of the two, then the older
+	t.Run("newer", func(t *testing.T) { restartWithTwoDevices(t, [2]uint64{5, 6}) })
+	t.Run("older", func(t *testing.T) { restartWithTwoDevices(t, [2]uint64{6, 5}) })
+}
+
+func restartWithTwoDevices(t *testing.T, seq [2]uint64) {
 	w := newWorld(t)
 	e := &kenv{w: w, bundleN: map[[32]byte]int{}, live: map[[32]byte]bool{}, books: map[[32]byte]*objects.CardBook{},
 		kvs: map[[32]byte]*memKV{}, dirs: map[[32]byte]*KnownDir{}, dhtDown: true}
@@ -41,7 +47,7 @@ func TestAfterARestartTheQueueOfEveryDeviceIsStillKnown(t *testing.T) {
 	b1 := w.newPeer()
 	b2 := w.secondDevice(b1)
 	for i, p := range []*peer{b1, b2} {
-		in := introOf(t, p, uint64(5+i))
+		in := introOf(t, p, seq[i])
 		in.Private.Queue = bytes.Repeat([]byte{byte(i + 1)}, 16)
 		if err := e.dirFor(a.self.Node).Offer(b1.self.Node, in); err != nil {
 			t.Fatal(err)
