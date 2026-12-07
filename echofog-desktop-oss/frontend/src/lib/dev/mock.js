@@ -1122,6 +1122,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   NativeScreenStats: () => nativeStats(),
   UpdateStreamQuality: () => null,
   SetVADState: () => null,
+  SetMicMuted: () => null,
   SetWhisperLine: () => null, StartWhisper: () => null, StopWhisper: () => null, WhisperActive: () => false, WhisperAvailable: () => true, SetWhisperReceiveState: () => null,
   LeaveRoom: () => leave(),
   ReportCallMember: (peer) => {
@@ -2095,7 +2096,7 @@ if (BRIDGE) {
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
     'InviteToCall', 'CallTag', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
-    'UpdateStreamQuality', 'StopScreenShare', 'WatchStream', 'UnwatchStream', 'SetUploadCapacity', 'SetVADState', 'SetCallBackdrop'];
+    'UpdateStreamQuality', 'StopScreenShare', 'WatchStream', 'UnwatchStream', 'SetUploadCapacity', 'SetVADState', 'SetMicMuted', 'SetCallBackdrop'];
   for (const name of BRIDGED) {
     impl[name] = async (...args) => {
       const r = await fetch(`${base}/call/${name}`, { method: 'POST', body: JSON.stringify(args) });

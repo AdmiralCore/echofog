@@ -14,7 +14,7 @@ func TestAClosedMicrophoneSendsNoVoiceInABigRoom(t *testing.T) {
 	for _, n := range []int{8, 9} {
 		m := newMesh()
 		nodes, _ := newRoom(t, m, n)
-		a, b := nodes[0], nodes[1]
+		a, b := nodes[1], nodes[0] // a member, not the coordinator: it counts the room too
 		a.cm.SetMicMuted(true)
 		require.NoError(t, a.cm.PublishAudio(rtpPacket(300, 0, speech(60))))
 		if n == 8 {

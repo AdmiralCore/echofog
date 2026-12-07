@@ -221,6 +221,7 @@ class CallService {
       this.startStatsLog();
       log.info('call', 'joined the call', { call: tag, mic: !!this.mic, transceivers: t.length, ice: pc.iceGatheringState });
       callState.update((s) => ({ ...s, inCall: true, connecting: false }));
+      app().SetMicMuted?.(get(callState).isMicMuted);
       if (muted) app().SetVADState?.(false, 0);
       if (deaf) this.reportWhisperState();
       this.refreshDevices();
@@ -795,6 +796,7 @@ class CallService {
     const isDeafened = muted ? s.isDeafened : false;
     callState.update((c) => ({ ...c, isMicMuted: muted, isDeafened }));
     if (!isDeafened) this.applyAllVolumes();
+    app().SetMicMuted?.(muted);
     if (muted) app().SetVADState?.(false, 0);
   }
 
@@ -812,6 +814,7 @@ class CallService {
     const track = this.mic?.getAudioTracks()[0];
     if (!track) micMuted = true;
     else track.enabled = !micMuted;
+    app().SetMicMuted?.(micMuted);
     if (micMuted) app().SetVADState?.(false, 0);
     if (deaf) this.stopWhisper();
     callState.update((c) => ({ ...c, isDeafened: deaf, isMicMuted: micMuted, speaking: {} }));

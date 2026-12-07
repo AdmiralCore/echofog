@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -407,7 +408,11 @@ func fillPayload(m *pb.CallSignal, raw []byte) error {
 		if err != nil {
 			return err
 		}
-		m.Payload = &pb.CallSignal_Vad{Vad: &pb.VADState{Speaker: idOpt(v.Speaker), Speaking: v.Speaking, AudioDb: v.AudioDb}}
+		vad := &pb.VADState{Speaker: idOpt(v.Speaker), Speaking: v.Speaking, AudioDb: v.AudioDb}
+		if v.Pad != "" {
+			vad.Pad = vadPad(vad)
+		}
+		m.Payload = &pb.CallSignal_Vad{Vad: vad}
 	case pb.Action_ACTION_JOIN, pb.Action_ACTION_MEMBER_HEARTBEAT:
 		v, err := decode[signaling.JoinPayload](raw)
 		if err != nil {
@@ -545,6 +550,19 @@ func orBad(err error) error {
 }
 
 // ---- call/2 -> v1
+
+// vadPad is what brings the encoded VADState to one size: proto3 leaves out a false speaking (2 bytes) and a zero
+// audio_db (5 bytes), and the field of the padding takes 2 bytes over its content.
+func vadPad(v *pb.VADState) []byte {
+	n := 8
+	if v.Speaking {
+		n -= 2
+	}
+	if math.Float32bits(v.AudioDb) != 0 {
+		n -= 5
+	}
+	return make([]byte, n)
+}
 
 // ToV1 converts a verified CallSignal to the v1 envelope JSON the call layer reads. The envelope
 // is unsigned: the caller has verified the signal on call/2.

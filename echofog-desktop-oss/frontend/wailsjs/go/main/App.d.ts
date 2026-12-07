@@ -522,6 +522,8 @@ export function SetSupportPercent(arg1:number):Promise<void>;
 
 export function SetUploadCapacity(arg1:number):Promise<void>;
 
+export function SetMicMuted(arg1:boolean):Promise<void>;
+
 export function SetVADState(arg1:boolean,arg2:number):Promise<void>;
 
 export function SetVPNAutoSwitch(arg1:boolean):Promise<void>;
