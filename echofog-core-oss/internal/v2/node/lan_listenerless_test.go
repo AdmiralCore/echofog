@@ -3,6 +3,7 @@ package node_test
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -135,6 +136,14 @@ func pairOverRelay(t *testing.T, a, b *ordinaryPC, whileUp ...func()) {
 	waitFor(t, 10*time.Second, "sessions closed", func() bool { return node.OpenSessions(a.rt) == 0 && node.OpenSessions(b.rt) == 0 })
 }
 
+// vias is how the node names the paths of its sessions, joined.
+func vias(p *ordinaryPC) (out string) {
+	for _, s := range p.rt.Status().Sessions {
+		out += s.Via
+	}
+	return out
+}
+
 // auto-lan.md §5.3: two ordinary computers on a network both marked find each other and connect; their cards name the
 // masking key and no address.
 func TestLANTwoOrdinaryComputersConnectOnAMarkedNetwork(t *testing.T) {
@@ -146,13 +155,23 @@ func TestLANTwoOrdinaryComputersConnectOnAMarkedNetwork(t *testing.T) {
 	a.startLAN(t, seg, b, "192.168.7.10", 1)
 	b.startLAN(t, seg, a, "192.168.7.20", 2)
 	waitFor(t, 10*time.Second, "both cards carry the LAN key", func() bool { return a.lanMask(t) && b.lanMask(t) })
-	pairOverRelay(t, a, b)
+	pairOverRelay(t, a, b, func() {
+		for _, s := range a.rt.Status().Sessions {
+			if s.Device == b.id.DeviceID && s.Via != node.ViaRelay {
+				t.Errorf("the session through the relay is named %q", s.Via)
+			}
+		}
+	})
 	waitFor(t, 60*time.Second, "a session over the local network", func() bool {
 		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
 	})
 	if len(a.dialer.hosts())+len(b.dialer.hosts()) == 0 {
 		t.Fatal("no dial over the segment")
 	}
+	// the side that dialed: the stand-in carrier of the accepting side has a loopback address, not one of the segment
+	waitFor(t, 10*time.Second, "the path is named as one over the own network", func() bool {
+		return strings.Contains(vias(a)+" "+vias(b), node.ViaLAN)
+	})
 	// leaving the network closes the listener
 	a.marked.Store(false)
 	waitFor(t, 60*time.Second, "the listener closed", func() bool { return a.closed.Load() > 0 })
@@ -311,4 +330,37 @@ func TestLANNothingWithRelayOnlyChosenBehindAProxy(t *testing.T) {
 	waitFor(t, 10*time.Second, "the listener with the proxy and no relay-only choice", func() bool { return opened.Load() == 1 })
 	a.rt.SetCallRoute(route.Relay)
 	waitFor(t, 10*time.Second, "the listener closed by the relay-only choice", func() bool { return closed.Load() > 0 })
+}
+
+// The take-over of a lost path asks the settings before it dials: a device remembered from earlier is not dialed on a
+// network the user did not mark, nor after "relay only" was chosen. The dial on the marked network between the two
+// shows that the remembered entry is a live one.
+func TestLANTakeOverDialsOnlyWhereTheFeatureIsOn(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a.dialer.target = b.queue
+	b.marked.Store(true)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "b's card carries the LAN key", func() bool { return b.lanMask(t) })
+	pairOverRelay(t, a, b)
+	b.rt.SetCallRoute(route.Relay) // b stays silent from here on: only what a remembers can make a dial
+	a.startLAN(t, &segment{conns: map[netip.AddrPort]*segConn{}}, b, "192.168.7.10", 1)
+	node.LANRemember(a.rt, b.id.DeviceID, netip.MustParseAddr("192.168.7.20"))
+	quiet := func(why string) {
+		t.Helper()
+		before := len(a.dialer.hosts())
+		time.Sleep(9 * time.Second) // past the wait of the higher device ID and the first retry
+		if n := len(a.dialer.hosts()); n != before {
+			t.Fatalf("%s: %d dials of the remembered address", why, n-before)
+		}
+	}
+	quiet("the network is not marked")
+	a.marked.Store(true)
+	waitFor(t, 60*time.Second, "the take-over dials on the marked network", func() bool { return len(a.dialer.hosts()) > 0 })
+	a.rt.SetCallRoute(route.Relay)
+	for _, est := range node.TableSessions(a.rt) {
+		_ = est.Session.Close()
+	}
+	time.Sleep(2 * time.Second) // a dial already under way ends
+	quiet("relay only")
 }
