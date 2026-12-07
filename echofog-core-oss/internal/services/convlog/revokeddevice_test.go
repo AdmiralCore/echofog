@@ -280,7 +280,7 @@ func TestAfterARecordTheDeviceSignatureIsRequired(t *testing.T) {
 			rec := record(t, p, c, list)
 			l := groupReplica(t, newAccount(t), rules)
 			ingest(t, l, c, start, rec)
-			for _, lane := range [][]byte{nil, {1}} { // a copy that signs with the account key alone
+			for _, lane := range [][]byte{nil, {1}, {7}} { // lane 0, the lane of another device, a new one
 				bare := New(memStore(t), x.pub, x.acc.Sign)
 				bare.SetGroupRules(rules)
 				bare.SetLane(func() []byte { return lane })
