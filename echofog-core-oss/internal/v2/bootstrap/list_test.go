@@ -324,3 +324,13 @@ func TestServiceCheckAndNoAddressInLog(t *testing.T) {
 		t.Fatalf("the log carries an address: %s", buf.String())
 	}
 }
+
+// The user's own entries are dialed before those of the build, also after the built-in list changed.
+func TestOwnEntriesComeBeforeTheBuiltInOnes(t *testing.T) {
+	own := "noise3://192.0.2.77:4430?mask=" + hexM
+	m, _ := newManager(t, newMemKV(), own)
+	got := m.Entries()
+	if len(got) != 3 || got[0].Line != own || got[0].Builtin || !got[1].Builtin || got[1].Index != 1 {
+		t.Fatalf("%+v", got)
+	}
+}
