@@ -32,6 +32,10 @@ var (
 	ErrNotFound = errors.New("names: not found")
 	// ErrServerUnknown: the signed list has no card of the name server's device, so it cannot be dialed.
 	ErrServerUnknown = errors.New("names-server-unknown")
+	// ErrNoRelay: no relay can carry the request, which never goes directly (names.md §6).
+	ErrNoRelay = errors.New("names: no relay to the server")
+	// ErrTooHard: the puzzle is above what a client takes on (names.md §7).
+	ErrTooHard = errors.New("names: the puzzle is too hard")
 )
 
 // ServerLine is one `#names` line of the signed list.
@@ -199,7 +203,7 @@ func (c *Client) ask(ctx context.Context, device [32]byte, purpose uint32, work 
 		return err
 	}
 	if puzzle.GetBits() > maxBitsTaken {
-		return ErrUnavailable
+		return fmt.Errorf("%w: %w", ErrUnavailable, ErrTooHard)
 	}
 	solution := Solve(puzzle.GetChallenge(), work, puzzle.GetBits())
 	if ctx.Err() != nil {

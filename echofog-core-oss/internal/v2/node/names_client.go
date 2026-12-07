@@ -2,12 +2,14 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/names"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
@@ -45,6 +47,9 @@ func (r *Runtime) OpenNames(ctx context.Context, card *objects.Card) (names.Stre
 		DialOpt{Card: card, Local: &local, ViaRelay: true, hidden: true})
 	if err != nil {
 		tw.Destroy()
+		if errors.Is(err, relay.ErrNoRelay) {
+			return nil, nil, fmt.Errorf("%w: %w", names.ErrNoRelay, err)
+		}
 		return nil, nil, err
 	}
 	return st, func() {

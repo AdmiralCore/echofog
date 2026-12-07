@@ -1,0 +1,264 @@
+package names
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/store"
+)
+
+// renameGap is how often a name may be changed (names.md §3).
+const renameGap = 30 * 24 * time.Hour
+
+// Invites makes the contact link a findable name carries (names.md §3): an invitation of its own,
+// with no address, through relays of the signed list.
+type Invites interface {
+	// Reach is the link in force and when the earliest of its terms ends; the same one while it lasts.
+	Reach(ctx context.Context) (link string, ends time.Time, err error)
+	// Revoke ends every link made by Reach.
+	Revoke(ctx context.Context) error
+}
+
+// KeeperConfig is what the node gives the keeper.
+type KeeperConfig struct {
+	Client  *Client
+	Invites Invites
+	// Account lends the account key for one claim.
+	Account func(use func(*keys.Signer) error) error
+}
+
+// Keeper holds what the user wants the name to be until the server has said its last word, and
+// keeps the name held.
+type Keeper struct {
+	cfg KeeperConfig
+	mu  sync.Mutex // one wish at a time
+}
+
+// NewKeeper returns a keeper over the client's store.
+func NewKeeper(cfg KeeperConfig) *Keeper { return &Keeper{cfg: cfg} }
+
+// Outcome is how a wish went: "ok", the refusal of names.md §5, "unavailable", "no-relay" or
+// "too-hard".
+type Outcome struct {
+	Status  string
+	RetryAt time.Time
+}
+
+// PendingWish is a wish the server has not said its last word about.
+type PendingWish struct {
+	Name              string
+	Findable, Release bool
+	Status            string
+	RetryAt           time.Time
+}
+
+// State is what the settings screen shows.
+type State struct {
+	Name                string
+	Findable            bool
+	Renewed, RenameFrom time.Time
+	Pending             *PendingWish
+}
+
+type kept struct {
+	Name                        string
+	Findable                    bool
+	Renewed, Renamed, ReachEnds time.Time
+	Pending                     *PendingWish
+}
+
+var keptKey = []byte("kept")
+
+func (k *Keeper) load() (kept, error) {
+	var s kept
+	b, err := k.cfg.Client.cfg.KV.Get(keptKey)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return s, nil
+	case err != nil:
+		return s, fmt.Errorf("names: read the name kept: %w", err)
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return kept{}, fmt.Errorf("names: read the name kept: %w", err)
+	}
+	return s, nil
+}
+
+func (k *Keeper) save(s kept) error {
+	b, err := json.Marshal(s)
+	if err != nil {
+		return fmt.Errorf("names: keep the name: %w", err)
+	}
+	if err := k.cfg.Client.cfg.KV.Put(keptKey, b); err != nil {
+		return fmt.Errorf("names: keep the name: %w", err)
+	}
+	return nil
+}
+
+// State is the name as the server last accepted it and the wish that waits.
+func (k *Keeper) State() State {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s, err := k.load()
+	if err != nil {
+		return State{}
+	}
+	st := State{Name: s.Name, Findable: s.Findable, Renewed: s.Renewed, Pending: s.Pending}
+	if !s.Renamed.IsZero() {
+		st.RenameFrom = s.Renamed.Add(renameGap)
+	}
+	return st
+}
+
+// Claim takes the name, or changes to it.
+func (k *Keeper) Claim(ctx context.Context, name string, findable bool) (Outcome, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.apply(ctx, PendingWish{Name: strings.ToLower(name), Findable: findable})
+}
+
+// SetFindable turns «Меня можно найти по имени» on or off for the name held or waited for.
+func (k *Keeper) SetFindable(ctx context.Context, on bool) (Outcome, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s, err := k.load()
+	if err != nil {
+		return Outcome{}, err
+	}
+	name := s.Name
+	if s.Pending != nil && !s.Pending.Release {
+		name = s.Pending.Name
+	}
+	if name == "" {
+		return Outcome{}, ErrNotFound
+	}
+	return k.apply(ctx, PendingWish{Name: name, Findable: on})
+}
+
+// Release gives the name up.
+func (k *Keeper) Release(ctx context.Context) (Outcome, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s, err := k.load()
+	if err != nil {
+		return Outcome{}, err
+	}
+	if s.Name == "" {
+		// nothing is held: only the wish that waits is forgotten
+		s.Pending = nil
+		if err := k.cfg.Invites.Revoke(ctx); err != nil {
+			return Outcome{}, fmt.Errorf("names: revoke the link: %w", err)
+		}
+		return Outcome{Status: statusName(StatusOK)}, k.save(s)
+	}
+	return k.apply(ctx, PendingWish{Name: s.Name, Release: true})
+}
+
+// Tick sends the wish that waits once its time has come, and renews the name held when that is due
+// (names.md §3). The node calls it at start and from time to time.
+func (k *Keeper) Tick(ctx context.Context) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	s, err := k.load()
+	if err != nil {
+		return err
+	}
+	now := k.cfg.Client.cfg.Now()
+	switch {
+	case s.Pending != nil:
+		if now.Before(s.Pending.RetryAt) {
+			return nil
+		}
+		_, err = k.apply(ctx, *s.Pending)
+	case s.Name != "" && RenewalDue(s.Renewed, s.ReachEnds, now):
+		_, err = k.apply(ctx, PendingWish{Name: s.Name, Findable: s.Findable})
+	}
+	return err
+}
+
+// apply keeps the wish, then sends it. The caller holds mu.
+func (k *Keeper) apply(ctx context.Context, w PendingWish) (Outcome, error) {
+	s, err := k.load()
+	if err != nil {
+		return Outcome{}, err
+	}
+	// the link of a name that is not to be found stops at once, whatever the server hears of it
+	if !w.Findable && (s.Findable || s.Pending != nil && s.Pending.Findable) {
+		if err := k.cfg.Invites.Revoke(ctx); err != nil {
+			return Outcome{}, fmt.Errorf("names: revoke the link: %w", err)
+		}
+		s.ReachEnds = time.Time{}
+	}
+	w.Status, w.RetryAt = "unavailable", time.Time{}
+	s.Pending = &w
+	if err := k.save(s); err != nil {
+		return Outcome{}, err
+	}
+
+	wish := Wish{Name: w.Name, Findable: w.Findable, Release: w.Release}
+	var ends time.Time
+	if w.Findable {
+		if wish.Reach, ends, err = k.cfg.Invites.Reach(ctx); err != nil {
+			// the link needs an entry node that holds it: there is none yet
+			return k.wait(s, Outcome{Status: "no-relay"})
+		}
+	}
+	var answer Answer
+	err = k.cfg.Account(func(account *keys.Signer) (err error) {
+		answer, err = k.cfg.Client.Send(ctx, account, wish)
+		return err
+	})
+	switch {
+	case errors.Is(err, ErrNoRelay):
+		return k.wait(s, Outcome{Status: "no-relay"})
+	case errors.Is(err, ErrTooHard):
+		return k.wait(s, Outcome{Status: "too-hard"})
+	case errors.Is(err, ErrUnavailable):
+		return k.wait(s, Outcome{Status: "unavailable"})
+	case err != nil:
+		return Outcome{}, err
+	}
+	out := Outcome{Status: statusName(answer.Status)}
+	if answer.RetryAt != 0 {
+		out.RetryAt = time.Unix(int64(answer.RetryAt), 0)
+	}
+	switch answer.Status {
+	case StatusQueued, StatusRate, StatusPuzzle, StatusStale:
+		return k.wait(s, out)
+	case StatusOK:
+		now := k.cfg.Client.cfg.Now()
+		if w.Release {
+			s = kept{Renamed: s.Renamed}
+		} else {
+			if s.Name != w.Name {
+				s.Name, s.Renamed = w.Name, now
+			}
+			s.Findable, s.Renewed, s.ReachEnds = w.Findable, now, ends
+		}
+	}
+	s.Pending = nil
+	return out, k.save(s)
+}
+
+// wait keeps the wish with the reason it waits for.
+func (k *Keeper) wait(s kept, out Outcome) (Outcome, error) {
+	s.Pending.Status, s.Pending.RetryAt = out.Status, out.RetryAt
+	return out, k.save(s)
+}
+
+// statusName is the word of names.md §5 for a status.
+func statusName(s uint32) string {
+	names := [...]string{StatusOK: "ok", StatusTaken: "taken", StatusReserved: "reserved", StatusBadName: "bad-name",
+		StatusTooSoon: "too-soon", StatusPuzzle: "puzzle", StatusRate: "rate", StatusStale: "stale",
+		StatusInvalid: "invalid", StatusQueued: "queued"}
+	if int(s) < len(names) {
+		return names[s]
+	}
+	return "unavailable"
+}
