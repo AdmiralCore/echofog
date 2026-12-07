@@ -78,7 +78,9 @@ type View struct {
 	// ThreadTitles are the names given to the thread under the message, the newest of each writer; those written
 	// with a moderator's right apart (Mod). A name may come before its message, so whose counts is decided when shown.
 	ThreadTitles map[string]Reg `json:"thread_titles,omitempty"`
-	Stripped     bool           `json:"stripped,omitempty"` // its event no longer carries the body
+	// ThreadTitle is the name in a view stored before ThreadTitles; it was checked when taken.
+	ThreadTitle *Reg `json:"thread_title,omitempty"`
+	Stripped    bool `json:"stripped,omitempty"` // its event no longer carries the body
 	// Att is the file the message carries (T11.3e).
 	Att *AttView `json:"att,omitempty"`
 	// Silent marks a service message (the media of the group's look): it counts nowhere.

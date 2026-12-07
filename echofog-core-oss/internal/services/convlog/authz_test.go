@@ -308,3 +308,14 @@ func TestADeletionThatComesBeforeItsMessageInAClosedChannel(t *testing.T) {
 		}
 	}
 }
+
+// A view stored before the names were kept per writer still shows its thread name.
+func TestThreadTitleOfAStoredViewStays(t *testing.T) {
+	var v View
+	if err := json.Unmarshal([]byte(`{"id":"x","thread_title":{"l":1,"a":"b","x":"old"}}`), &v); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.threadTitle(); got != "old" {
+		t.Fatalf("thread title = %q", got)
+	}
+}

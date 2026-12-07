@@ -45,7 +45,7 @@ func (v *View) applyThreadTitle(r Reg) {
 
 // threadTitle is the newest name written by the message's author or with a moderator's right.
 func (v *View) threadTitle() string {
-	var best *Reg
+	best := v.ThreadTitle
 	for _, r := range v.ThreadTitles {
 		if (r.Mod || v.Present && r.A == v.Author) && (best == nil || r.after(*best)) {
 			best = &r
