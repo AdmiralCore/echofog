@@ -117,7 +117,9 @@ export const NAMES_NOT_ON_PHONE = split({
     'RotateAccessSecret SetAccessMode SetAchievementsHidden ' +
     'SetBootstrapNodeEnabled ' +
     'SetRelaySettings SetWrappedHidden ' +
-    'TransferPicture WrappedHidden',
+    'TransferPicture WrappedHidden ' +
+    // user names: the phone answers NamesState "not available" until its bridge has them, so nothing of names shows
+    'NamesState NamesClaim NamesSetFindable NamesRelease NamesSearch NamesAdd NamesOfContact NamesCheckContact NamesSetWeekly',
 });
 
 /**
