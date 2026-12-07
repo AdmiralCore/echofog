@@ -235,6 +235,15 @@ func TestOperationsOnNothingAreBoundedPerAuthor(t *testing.T) {
 	if got := l.Kept(w.c) - before; got != MaxWaitingPerAuthor || refused != len(flood)-MaxWaitingPerAuthor {
 		t.Fatalf("kept %d, refused %d", got, refused)
 	}
+	// a refused one is not kept in any way: the version vector stops before it, so sync asks for it again
+	refusedOne, _, err := Decode(flood[MaxWaitingPerAuthor])
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := l.loadMeta(l.bc(w.c.ID), w.c)
+	if x := peerHex(w.x.id); meta.VV[x] != refusedOne.Seq-1 || meta.Max[x] != refusedOne.Seq-1 {
+		t.Fatalf("held %d, up to %d; the first refused is %d", meta.VV[x], meta.Max[x], refusedOne.Seq)
+	}
 	other := react(w.ly, msg) // of a copy without the message: another author has their own budget
 	if _, _, err := l.Ingest(w.c, other); err != nil {
 		t.Fatalf("another author: %v", err)
