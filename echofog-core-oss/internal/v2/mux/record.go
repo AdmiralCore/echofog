@@ -138,6 +138,9 @@ type RecordConn struct {
 // NewRecordConn wraps a record stream.
 func NewRecordConn(rw io.ReadWriteCloser) *RecordConn { return &RecordConn{rw: rw} }
 
+// carriesLetters marks the pipe as one of letters.
+func (c *RecordConn) carriesLetters() {}
+
 // newPipeRecordConn starts sealed at once (a QUIC stream of a path in sealed mode: the handshake
 // already ran on stream 0 in plaintext frames).
 func newPipeRecordConn(rw io.ReadWriteCloser, s *Sealer, pathID, pipe uint64) *RecordConn {
