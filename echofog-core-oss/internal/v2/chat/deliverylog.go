@@ -103,6 +103,9 @@ func (s *Service) dlOut(it *item, state, path, reason string, more ...any) {
 	case it.Control:
 		kind = "control"
 	}
+	if !s.worthSaying(it, state, path, reason) {
+		return
+	}
 	attrs := []any{"state", state, "msg", ShortID(it.ID[:]), "to", ShortID(it.To[:]), "kind", kind}
 	if path != "" {
 		attrs = append(attrs, "path", path)

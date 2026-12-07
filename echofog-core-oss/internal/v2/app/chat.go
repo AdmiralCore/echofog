@@ -71,9 +71,11 @@ type ConvEntry struct {
 	// HidesPresence: the other side of a direct chat asks not to be shown as online or last seen
 	HidesPresence bool
 	Upgraded      bool
-	Kind          string // "direct" or "group"
-	Name          string
-	PeerID        string
+	// Restoring: the chat's record was damaged and it is still being computed again.
+	Restoring bool
+	Kind      string // "direct" or "group"
+	Name      string
+	PeerID    string
 	// Avatar is the picture of the other side of a direct chat that is not a contact yet: its profile in a
 	// space both are in (member-profile.md).
 	Avatar []byte
@@ -540,7 +542,7 @@ func (a *App) entry(c convlog.Conv, meta convlog.Meta) (ConvEntry, bool) {
 	if !ok {
 		return ConvEntry{}, false
 	}
-	e := ConvEntry{Ref: ref, Conv: meta.Conv, LastTS: meta.LastTS, Unread: meta.UnreadAll(), Mentions: meta.MentionsAll(), Upgraded: true}
+	e := ConvEntry{Ref: ref, Conv: meta.Conv, LastTS: meta.LastTS, Unread: meta.UnreadAll(), Mentions: meta.MentionsAll(), Upgraded: true, Restoring: meta.Restoring}
 	cv, _ := a.convs()
 	if p, err := a.prefs(); err == nil {
 		e.MutedUntil = a.mutedUntil(p, c.ID, "")

@@ -82,6 +82,8 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 11, G: 12, B: 16, A: 255},
+		// a failure goes to the window with its code, which has the words in the window's language
+		ErrorFormatter: func(err error) any { return api.CodedMessage(err.Error()) },
 		// files dropped on a chat are sent. The page must receive the drag events (with the web view's own drop switched
 		// off Wails never reports a file); it refuses every drop outside a zone itself (lib/filedrop.js)
 		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},

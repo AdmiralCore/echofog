@@ -55,6 +55,8 @@ func (s *Service) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 	if spec, ok := service.Builtin(service.PEX); ok {
 		st.SetLimiter(spec.Versions[Version].Limiter())
 	}
+	touch, stop := st.CloseWhenIdle(mux.DefaultStreamIdle, nil)
+	defer stop()
 	for {
 		if err := ctx.Err(); err != nil {
 			return
@@ -63,6 +65,7 @@ func (s *Service) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		if err != nil {
 			return
 		}
+		touch()
 		if f.Type != TypeGet {
 			_ = st.CloseWithCode(protocolViolation, "")
 			return

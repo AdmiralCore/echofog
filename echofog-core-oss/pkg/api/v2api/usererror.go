@@ -2,6 +2,8 @@ package v2api
 
 import (
 	"context"
+	"log/slog"
+	"regexp"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -30,6 +32,10 @@ func Err(err error) error {
 		return nil
 	}
 	e := &UserError{Msg: app.UserMessage(err)}
+	if ErrorCode(e.Msg) == "failed" {
+		// the person gets the common words; the log keeps what it was, without addresses, keys and paths
+		slog.Warn("api: a failure with no words of its own", "err", scrubbed(err.Error()))
+	}
 	if sc, ok := app.Screen(err); ok {
 		e.Screen = &sc
 	}
@@ -43,4 +49,20 @@ func ClosedChannel[T any]() <-chan T {
 	ch := make(chan T)
 	close(ch)
 	return ch
+}
+
+// what a text of a failure may carry of a person
+var (
+	// a path goes whole, spaces and all: up to a quote or the ": " that starts what happened to it
+	paths = regexp.MustCompile(`(?:[A-Za-z]:|[^\s:"'(=]*)[\\/](?:[^:"\n]|:[^ "\n])*`)
+	// addresses of mail and network, keys and IDs
+	private = regexp.MustCompile(`[^\s:"']+@[^\s:"']+|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?|\[?(?:(?:[0-9a-fA-F]{0,4}:){2,}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{0,4}:)+:)\]?(:\d+)?|\b[0-9a-fA-F]{12,}\b|[A-Za-z0-9+/_-]{32,}=*`)
+	// names of hosts: what was looked up or dialled, and anything with a domain
+	asked   = regexp.MustCompile(`((?:lookup|dial (?:tcp|udp)[46]?) )[^\s:"\[…]+`)
+	domains = regexp.MustCompile(`(?:[\p{L}\p{N}_-]+\.)+(?:xn--[A-Za-z0-9-]+|\p{L}{2,})(?::\d+)?`)
+)
+
+func scrubbed(text string) string {
+	text = private.ReplaceAllString(paths.ReplaceAllString(text, "…"), "…")
+	return domains.ReplaceAllString(asked.ReplaceAllString(text, "${1}…"), "…")
 }

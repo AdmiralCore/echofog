@@ -18,6 +18,9 @@ import (
 // spaceMargin stays free on the disk besides the file being received (as in v1).
 const spaceMargin = 64 << 20
 
+// spaceEveryPuts is how many chunks go between two looks at the free space.
+const spaceEveryPuts = 16
+
 const (
 	leafLen   = 32
 	bitsMagic = "EFB1"
@@ -39,6 +42,8 @@ const (
 type FileStore struct {
 	mu       sync.Mutex
 	dir      string
+	free     func(dir string) (uint64, error)
+	puts     int // chunks written since it was opened
 	offer    Offer
 	n        int
 	part     *os.File
@@ -76,6 +81,7 @@ func OpenFileStore(dir string, offer Offer, free func(dir string) (uint64, error
 	if free == nil {
 		free = filexfer.FreeSpace
 	}
+	s.free = free
 	avail, err := free(dir)
 	if err != nil {
 		return nil, fmt.Errorf("files: free space: %w", err)
@@ -223,13 +229,20 @@ func (s *FileStore) Put(i int, data []byte) error {
 	if s.bit(i) {
 		return nil
 	}
+	// the room is looked at as the file grows, not only before it starts: other things fill a disk too
+	if s.puts%spaceEveryPuts == 0 {
+		if n, err := s.free(s.dir); err == nil && n < uint64(len(data))+spaceMargin {
+			return ErrDisk
+		}
+	}
 	if _, err := s.part.WriteAt(data, int64(i)*ChunkSize); err != nil {
-		return err
+		return asDisk(err)
 	}
 	leaf := filexfer.LeafHash(data)
 	if _, err := s.leaves.WriteAt(leaf[:], int64(i)*leafLen); err != nil {
-		return err
+		return asDisk(err)
 	}
+	s.puts++
 	s.bits[i>>3] |= 1 << (uint(i) & 7)
 	s.have++
 	s.dirty = true

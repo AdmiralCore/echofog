@@ -211,6 +211,14 @@ func newGroupWorld(t *testing.T, n int) (*gWorld, []*gNode) {
 			t.Fatal(err)
 		}
 		g.app = a
+		// give the open source files back before the temporary directory goes: Windows cannot delete an open file
+		t.Cleanup(func() {
+			_ = a.Stop(context.Background())
+			ts, _ := a.ListFileTransfers("")
+			for _, tr := range ts {
+				_ = a.CancelFile(tr.ID)
+			}
+		})
 		w.nodes[g.node] = g
 		w.fw.mu.Lock()
 		w.fw.nodes[g.node] = &fileNode{node: g.node, hold: g.hold, app: a}
