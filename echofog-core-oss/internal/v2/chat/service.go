@@ -188,6 +188,7 @@ type Service struct {
 	calls  chan struct{}  // the accounts called for letters in the mailbox at once
 	hedge  time.Duration  // DirectHedge, but for a test
 	wake   chan struct{}  // Woken
+	pacer  *time.Timer    // wakes for the letters of a return (storm.go)
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
@@ -532,6 +533,7 @@ func (s *Service) RetryNow(to *[32]byte) {
 		}
 	} else {
 		due = s.spreadLocked(waiting, now)
+		s.armPaceLocked()
 	}
 	s.mu.Unlock()
 	for _, acct := range due {
