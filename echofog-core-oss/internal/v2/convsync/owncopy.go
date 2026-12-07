@@ -70,3 +70,19 @@ func (e *Engine) TakeOwn(ctx context.Context, pm *chatpb.PersonalMessageProto) (
 	}
 	return true, nil
 }
+
+// CopyIncoming passes an event a contact sent in the direct chat to the other devices of the account: the contact writes
+// to one of them. What is not of that chat is left alone.
+func (e *Engine) CopyIncoming(ctx context.Context, from [32]byte, raw []byte) {
+	if e.cfg.Own == nil || len(raw) == 0 {
+		return
+	}
+	pub, ok := e.pubOf(ctx, from)
+	if !ok || pub == e.cfg.Pub {
+		return
+	}
+	c := e.DM(pub)
+	if cid, ok := convlog.PeekConv(raw); ok && cid == c.ID {
+		e.copyOwn(c, raw)
+	}
+}

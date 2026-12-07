@@ -343,6 +343,27 @@ func TestAWordFromADeviceThatIsNotListedIsNotHeard(t *testing.T) {
 	}
 }
 
+// toFirst takes what b has on the way to the account into the first device alone, as a letter into its queue does.
+func (p *ownPair) toFirst(t *testing.T) {
+	t.Helper()
+	p.net.mu.Lock()
+	var mine []*chatpb.PersonalMessageProto
+	rest := p.net.queue[:0:0]
+	for _, l := range p.net.queue {
+		if l.from == p.b.node && l.to == p.a.node {
+			mine = append(mine, l.pm)
+		} else {
+			rest = append(rest, l)
+		}
+	}
+	p.net.queue = rest
+	p.net.mu.Unlock()
+	for _, m := range mine {
+		p.a.app.OnIncoming(context.Background(), p.b.node, m)
+	}
+	p.net.drain(t)
+}
+
 // What a contact writes reaches the one device it wrote to; that one passes it to the others (1091b). The same event,
 // shown once, and not passed round again.
 func TestWhatAContactWritesToOneDeviceShowsOnTheOther(t *testing.T) {
@@ -352,7 +373,7 @@ func TestWhatAContactWritesToOneDeviceShowsOnTheOther(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.net.drain(t)
+	p.toFirst(t)
 	for name, c := range map[string]*chatNode{"the one written to": p.a, "the other": p.a2} {
 		page, err := c.app.ChatHistory(ctx, dm(p.b.nodeHex()), "", 20)
 		if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != m.ID || page.Messages[0].Mine {
@@ -381,7 +402,7 @@ func TestWhatAStrangerWritesIsNotPassedToTheOtherDevices(t *testing.T) {
 	if _, err := p.b.app.ChatSend(context.Background(), dm(p.a.nodeHex()), app.SendReq{Text: "кто здесь"}); err != nil {
 		t.Fatal(err)
 	}
-	p.net.drain(t)
+	p.toFirst(t)
 	if n := p.w.count(convsync.OwnCopyPrefix) - before; n != 0 {
 		t.Fatalf("%d copies of a stranger's message", n)
 	}
