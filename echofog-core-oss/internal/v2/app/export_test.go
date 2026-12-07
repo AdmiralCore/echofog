@@ -64,3 +64,13 @@ func (a *App) SetLinkRootForTest(f func() ([]byte, error)) { a.cfg.LinkRoot = f 
 
 // SetChatForTest sets the chat the app sends letters with.
 func (a *App) SetChatForTest(c Chat) { a.cfg.Chat = c }
+
+// CheckDisk is one look of the disk watch.
+func (a *App) CheckDisk() { a.checkDisk() }
+
+// DiskRepeatNow makes the last disk warning old enough to be said again.
+func (a *App) DiskRepeatNow() {
+	a.disk.mu.Lock()
+	defer a.disk.mu.Unlock()
+	a.disk.told = time.Time{}
+}

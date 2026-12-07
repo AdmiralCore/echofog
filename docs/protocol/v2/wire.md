@@ -253,9 +253,14 @@ A datagram that does not belong to an established flow (§2.6) is treated as a c
    and compare `sel` in constant time. No match: drop. All-zero `z`: drop.
 3. Open `box` with `k_init`; failure: drop.
 4. `|ts − now| > 300 s`: drop.
-5. Replay cache keyed by `sel`, kept for 900 s: a hit is dropped. The cache SHOULD be persisted across
-   restarts (a Bloom filter flushed at least every `uniform(8, 12)` s), so a restart does not reopen a
-   replay window.
+5. Replay cache keyed by `sel`, kept for 900 s: a hit is dropped. The cache is **one for every listener
+   that takes Inits for the masking key** (all addresses of a node): the responder's keys of a flow come
+   from the Init and the masking key alone, so an Init taken twice could seal two different packets under
+   one key and nonce (the random start of §2.6 only makes that unlikely). The cache SHOULD be persisted across restarts (a
+   Bloom filter flushed at least every `uniform(8, 12)` s). A responder that keeps its masking key across
+   restarts also drops an Init whose `ts` is earlier than the moment its cache came into being in this
+   process: what was taken just before a restart may be missing from the stored copy. (An initiator whose
+   clock is behind by `d` seconds is refused for the first `d` seconds after the responder starts.)
 6. **Flow choice.** The flow key is the source IP:port. If no flow exists for it, create one with this
    Init's keys (a *pending* flow). If a pending flow exists for it (an earlier Init within the last
    10 s, no data packet received yet), this Init is a *sibling*: its `inner` is delivered to the same
@@ -292,8 +297,9 @@ pn        = u32(n mod 2^32) XOR mask
 
 This is QUIC's header protection (RFC 9001 §5.4.4) applied to a 4-byte packet number.
 
-- `dir` is `i2r` or `r2i`; `n` is the packet number of that direction, starting at 0 and increasing by
-  one per packet (the Init does not count). A sender MUST NOT send with `n ≥ 2^62`.
+- `dir` is `i2r` or `r2i`; `n` is the packet number of that direction, increasing by one per packet (the
+  Init does not count). The initiator starts at 0. The responder starts each flow at a number drawn at
+  random from `[0, 2^31)`; the initiator accepts any of them. A sender MUST NOT send with `n ≥ 2^62`.
 - The receiver unmasks `pn` and reconstructs the full `n` as in RFC 9000 Appendix A.3 with 32-bit
   encoding: `expected_pn = largest_pn + 1`, where `largest_pn` is the highest packet number authenticated
   so far in this direction, and `n` is the value congruent to `pn` modulo 2^32 in the window
@@ -984,6 +990,10 @@ through unchanged. A profile that is not built in (explicit `buckets`/`pad`) kee
 | mux stream data per frame | ≤ 16384 |
 | mux windows | 256 KiB per stream, 4 MiB per connection |
 | streams per session per side | 256 bidirectional, 64 incoming unidirectional (QUIC only: the limit a side grants its peer) |
+| bytes waiting to be written (local; the peer grants the windows, so they bound nothing of ours) | 4 MiB per connection, 1 MiB per stream |
+| a write that takes nothing (local) | 2 min since it last got on (steps of at most 128 KiB): the stream is reset with `timeout`; a carrier or control stream is closed |
+| a stream the peer opened that says nothing after OPEN (local) | 30 s |
+| a dht, pex or mailbox stream with no request (local; a mailbox stream with one being answered is not idle) | 5 min |
 | idle keepalive / path dead | `uniform(12, 24)` s / 60 s |
 | sealed replay protection | ordered records: strictly growing `n` per pipe; datagrams: window of 4096 per direction per session |
 | standby paths | ≤ 2 per session; keepalive like the active path; dead after 60 s |

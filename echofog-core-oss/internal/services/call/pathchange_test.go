@@ -90,3 +90,23 @@ func TestPathChange_ToTheParentResetsTheWatchedStreamsMeter(t *testing.T) {
 	assert.Equal(t, 1, room.Dispatcher.PathChanges("w"))
 	assert.Zero(t, room.Dispatcher.PathChanges("s"), "an own stream is not watched")
 }
+
+// The way to the coordinator has just changed: its silence is the old path's, and no new coordinator is
+// elected until two pings had their time on the new one.
+func TestPathChange_NoElectionRightAfterTheCoordinatorsPathChanged(t *testing.T) {
+	rg, s := changedPathRig(t)
+	room := rg.room
+	room.Coordinator, room.joined, room.everJoined, room.candidate = rg.viewer, true, true, types.PeerID{}
+	room.LastTreePulse = rg.now
+	room.LastCoordPulse = rg.now.Add(-time.Minute) // silent for long
+	move(s, rg.viewer, 7, "relay")
+	rg.cm.pathEventsLocked(room, rg.now)
+
+	rg.cm.memberTickLocked(room, rg.now.Add(pingInterval))
+	assert.Equal(t, rg.viewer, room.Coordinator)
+	assert.Equal(t, types.PeerID{}, room.candidate, "no election on the heels of the path change")
+	assert.Empty(t, room.suspects)
+
+	rg.cm.memberTickLocked(room, rg.now.Add(2*pingInterval))
+	assert.True(t, room.suspects[rg.viewer], "still silent after two pings: the election goes on")
+}

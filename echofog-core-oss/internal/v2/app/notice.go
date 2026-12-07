@@ -138,6 +138,11 @@ func (a *App) onEvent(e node.Event) {
 	if !ok {
 		return
 	}
+	a.pushNotice(n)
+}
+
+// pushNotice hands a notice to the subscribers.
+func (a *App) pushNotice(n Notice) {
 	a.ntc.mu.Lock()
 	if n.Update != nil {
 		u := *n.Update

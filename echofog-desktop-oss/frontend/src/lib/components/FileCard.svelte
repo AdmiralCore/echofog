@@ -4,7 +4,7 @@
   import { bytes, duration } from '../format.js';
   import { t } from '../i18n/index.js';
   import Icon from './ui/Icon.svelte';
-  import { failKey, withdrawn } from '../filefail.js';
+  import { failKey, stallKey, withdrawn } from '../filefail.js';
   import { offers, onPhone } from '../platform.js';
   import { openLinkDialog } from '../links.js';
 
@@ -68,7 +68,7 @@
     <div class="prog" role="progressbar" aria-valuenow={pct} aria-valuemin="0" aria-valuemax="100" aria-label={$t('files.progress')}>
       <span style="width:{pct}%" class:stalled={xfer.stalled}></span>
     </div>
-    {#if xfer.stalled}<span class="note">{$t('files.stalled')}</span>{/if}
+    {#if xfer.stalled}<span class="note">{$t(stallKey(xfer))}</span>{/if}
   {/if}
   {#if xfer?.error && state === 'failed' && !withdrawn(xfer, mine)}<span class="note err">{$t(failKey(xfer))}</span>{/if}
 

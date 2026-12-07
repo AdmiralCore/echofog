@@ -77,6 +77,7 @@ type maskKey struct {
 	secret   [32]byte
 	public   [32]byte
 	notAfter time.Time
+	replay   *replayCache
 }
 
 func newSystemClock() Clock { return systemClock{} }
