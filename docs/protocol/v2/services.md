@@ -112,10 +112,12 @@ envelope and starts again with a fresh PQXDH init, as the sender code does.
 message SealedEnvelope {
   bytes to = 1;           // recipient node ID (32)
   bytes eph = 2;          // X25519 ephemeral public key (32)
-  bytes box = 3;          // ChaCha20-Poly1305(k, nonce 0^12, aad = to ‖ eph, Inner)
+  bytes box = 3;          // ChaCha20-Poly1305(k, nonce 0^12, aad = to ‖ eph ‖ kem, Inner)
+  bytes kem = 4;          // ML-KEM-768 ciphertext (1088); REQUIRED
 }
-k = HKDF-SHA256(ikm = X25519(eph_sk, IK_recipient), salt = empty,
-                info = "echofog/chat2/seal" ‖ eph(32) ‖ IK_recipient(32), L = 32)
+(kem, ss) = ML-KEM-768.Encaps(SEAL_KEM_recipient)
+k = HKDF-SHA256(ikm = X25519(eph_sk, IK_recipient) ‖ ss, salt = empty,
+                info = "echofog/chat2/seal" ‖ eph(32) ‖ IK_recipient(32) ‖ SHA-256(kem), L = 32)
 
 message Inner {
   bytes  sender = 1;      // akey of the sender's account key (its node ID is SHA-256 of it)
@@ -130,8 +132,14 @@ message Inner {
 }
 ```
 
-`IK_recipient` is `ik` from the recipient's `prekeys/2`. Relays and mailboxes see only `to`, the
-ephemeral key and the size (K7). The receiver checks that `sender` matches the identity bound by the
+`IK_recipient` is `ik` and `SEAL_KEM_recipient` is `seal_kem` from the `prekeys/2` of the device the
+letter goes to. Both secrets are needed: an envelope stays closed unless X25519 and ML-KEM-768 are
+both broken. A receiver refuses an envelope without `kem`; there is no classical form. A device takes
+a new `seal_kem` every 30 days and keeps the one before it for 60 days more, so that a letter sealed
+to prekeys that were still valid and lay in a mailbox still opens; after that the old private key is
+deleted. Relays and mailboxes see only `to`, the ephemeral key, the ciphertext and the size (K7).
+A letter to a member of a space (§4.2.2) has the same four fields and other keys: the receiver tries
+the member keys first and hands what they do not open to this section. The receiver checks that `sender` matches the identity bound by the
 PQXDH init or by the ratchet session; a mismatch drops the message.
 
 #### 4.2.1 Intro
@@ -157,7 +165,7 @@ message QueueRef {
 }
 ```
 
-The parser refuses the whole `Inner` when: `intro` is longer than **4096** bytes as sent; an object is
+The parser refuses the whole `Inner` when: `intro` is longer than **8192** bytes as sent; an object is
 missing, or `anchors` is above 640; a queue is missing, has another role than its field says, an anchor
 or a queue ID of a wrong length, or no end; the meeting secret is not 16 bytes.
 

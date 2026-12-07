@@ -890,7 +890,7 @@ func TestReleaseNeverLockOut(t *testing.T) {
 func TestPrekeys(t *testing.T) {
 	f := newFixture(t)
 	good := &pb.Prekeys{Ik: keys.New(keys.X25519, f.cv.mask3), Spk: make([]byte, 32), SpkCreated: fixedTime,
-		Kem: make([]byte, 1184), KemCreated: fixedTime, Opks: [][]byte{make([]byte, 32)}}
+		Kem: make([]byte, 1184), KemCreated: fixedTime, SealKem: make([]byte, 1184), Opks: [][]byte{make([]byte, 32)}}
 	seal := func(p *pb.Prekeys, life uint64) []byte {
 		b, err := Seal(LabelPrekeys, f.device, fixedTime, fixedTime+life, mustMarshal(t, p))
 		if err != nil {
@@ -909,6 +909,8 @@ func TestPrekeys(t *testing.T) {
 	for name, mut := range map[string]func(p *pb.Prekeys){
 		"no kem (v1 downgrade)": func(p *pb.Prekeys) { p.Kem = nil },
 		"short kem":             func(p *pb.Prekeys) { p.Kem = make([]byte, 1183) },
+		"no sealing kem":        func(p *pb.Prekeys) { p.SealKem = nil },
+		"short sealing kem":     func(p *pb.Prekeys) { p.SealKem = make([]byte, 1183) },
 		"ik not akey":           func(p *pb.Prekeys) { p.Ik = make([]byte, 32) },
 		"spk length":            func(p *pb.Prekeys) { p.Spk = make([]byte, 33) },
 		"opk length":            func(p *pb.Prekeys) { p.Opks = [][]byte{make([]byte, 31)} },

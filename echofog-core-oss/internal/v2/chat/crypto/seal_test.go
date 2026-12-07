@@ -2,6 +2,7 @@ package chatcrypto
 
 import (
 	"bytes"
+	"crypto/mlkem"
 	"errors"
 	"testing"
 	"time"
@@ -19,14 +20,21 @@ func TestSealVector(t *testing.T) {
 	var to, ik [32]byte
 	copy(to[:], hexBytes(t, v["to"]))
 	copy(ik[:], hexBytes(t, v["recipient_ik"]))
-	got, err := sealWith(hexBytes(t, v["eph_sk"]), to, ik, hexBytes(t, v["inner"]))
+	dk, err := mlkem.NewDecapsulationKey768(hexBytes(t, v["seal_kem_seed"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(dk.EncapsulationKey().Bytes(), hexBytes(t, v["recipient_seal_kem"])) {
+		t.Fatal("the sealing KEM key differs from the vector")
+	}
+	got, err := sealWith(hexBytes(t, v["eph_sk"]), to, ik, hexBytes(t, v["kem_shared"]), hexBytes(t, v["kem"]), hexBytes(t, v["inner"]))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(got, hexBytes(t, v["SealedEnvelope"])) {
 		t.Fatalf("sealed envelope differs from the vector:\n got %x\nwant %x", got, hexBytes(t, v["SealedEnvelope"]))
 	}
-	inner, err := openWith(hexBytes(t, v["recipient_ik_sk"]), ik, to, got)
+	inner, err := openWith(hexBytes(t, v["recipient_ik_sk"]), ik, to, []*mlkem.DecapsulationKey768{dk}, got)
 	if err != nil || !bytes.Equal(inner, hexBytes(t, v["inner"])) {
 		t.Fatalf("the vector envelope does not open: %v", err)
 	}
@@ -146,6 +154,21 @@ func TestAnEnvelopeNeedsBothSecrets(t *testing.T) {
 		if _, err := b.c.OpenEnvelope(to, env); !errors.Is(err, ErrOpen) {
 			t.Errorf("%s: opened: %v", name, err)
 		}
+	}
+	// the right KEM keys with a wrong X25519 secret
+	env, err := SealEnvelope(to, ik, mine.Body.GetSealKem(), []byte("secret"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.c.mu.Lock()
+	kems, err := b.c.sealOpeners(clock.Now())
+	b.c.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := bytes.Repeat([]byte{7}, 32)
+	if _, err := openWith(wrong, ik, to, kems, env); !errors.Is(err, ErrOpen) {
+		t.Errorf("opened with a wrong X25519 secret: %v", err)
 	}
 	if _, err := SealEnvelope(to, ik, nil, []byte("secret")); err == nil {
 		t.Error("sealed without a KEM key")
