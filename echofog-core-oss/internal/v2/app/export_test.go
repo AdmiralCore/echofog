@@ -64,3 +64,13 @@ func (a *App) SetLinkRootForTest(f func() ([]byte, error)) { a.cfg.LinkRoot = f 
 
 // SetChatForTest sets the chat the app sends letters with.
 func (a *App) SetChatForTest(c Chat) { a.cfg.Chat = c }
+
+// LinkCodeForTest is the code of the linking that waits for an answer, "" when none does.
+func (a *App) LinkCodeForTest() string {
+	a.lk.mu.Lock()
+	defer a.lk.mu.Unlock()
+	if a.lk.cur == nil {
+		return ""
+	}
+	return a.lk.cur.Code()
+}

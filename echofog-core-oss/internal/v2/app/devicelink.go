@@ -67,12 +67,15 @@ func (a *App) LinkScan(text string) (string, error) {
 	return ap.Code(), nil
 }
 
+// ErrLinkCode reports that the digits typed on this device are not those of the new one.
+var ErrLinkCode = errors.New("app: the code does not match")
+
 // ErrNotPrimaryDevice reports that this device only reads: the account is linked from its primary device.
 var ErrNotPrimaryDevice = errors.New("app: only the primary device links another one")
 
 // LinkConfirm is the answer of the person to "is this your device, do the codes match?". On yes it lists the device and sends the
 // package; on no it forgets the linking (the invitation stays used up).
-func (a *App) LinkConfirm(ctx context.Context, yes bool, password string) error {
+func (a *App) LinkConfirm(ctx context.Context, yes bool, code, password string) error {
 	a.lk.mu.Lock()
 	ap, ch := a.lk.cur, a.lk.ch
 	a.lk.cur, a.lk.ch = nil, nil
