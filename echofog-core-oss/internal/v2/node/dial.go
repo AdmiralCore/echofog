@@ -188,8 +188,9 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 // onlyByRelay says that a new connection of this dial may only go through a relay: the route is relay-only and the
 // other end is a contact. Every new session of the node passes here. The nodes it works through are dialed as
 // before: a server, a relay to go through, an entry node, a bootstrap address, a dial under a throwaway identity.
+// Behind a proxy (where calls are relayed anyway) a dial goes out through it and shows no address, as before.
 func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
-	if r.CallRoute() != route.Relay || opt.Carrier != nil || opt.CarrierFunc != nil || opt.CarrierCard != nil {
+	if r.CallRoute() != route.Relay || r.egress != nil || opt.Carrier != nil || opt.CarrierFunc != nil || opt.CarrierCard != nil {
 		return false
 	}
 	return !opt.relayHop && !opt.EntryNode && !opt.ListEntry && opt.Local == nil && card.Role() != objects.RoleServer
