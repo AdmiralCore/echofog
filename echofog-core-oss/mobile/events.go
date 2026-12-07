@@ -100,8 +100,8 @@ func nodeEvent(e node.Event) string {
 func noticeEvent(n app.Notice) string {
 	m := map[string]any{"source": "app", "kind": "app.notice", "notice": string(n.Kind), "text": n.Text}
 	switch n.Kind {
-	case app.NoticeDiskLow, app.NoticeDiskFull, app.NoticeDiskOK:
-		// the window shows these as the desktop's does
+	case app.NoticeDiskLow, app.NoticeDiskFull, app.NoticeDiskOK, app.NoticeLocalLine:
+		// the window hears these as the desktop's does
 		m["event"], m["data"] = "app:notice", map[string]any{"kind": string(n.Kind), "text": n.Text}
 	}
 	return event(m)
