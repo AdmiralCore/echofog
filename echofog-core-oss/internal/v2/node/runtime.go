@@ -332,7 +332,8 @@ type Runtime struct {
 	ifaceAt    time.Time
 	ifaceCache []netip.Addr
 
-	anchorLost sync.Map // own anchor that does not answer -> what the last try met (anchors.go)
+	anchorLost    sync.Map    // own anchor that does not answer -> what the last try met (anchors.go)
+	anchorsShared atomic.Bool // two of the mail anchors share a network or provider (anchors.go)
 
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
