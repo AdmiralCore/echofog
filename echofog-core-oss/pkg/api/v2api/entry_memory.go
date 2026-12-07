@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
@@ -43,11 +42,58 @@ func (e *Entry) trustedDevices(anchors [][32]byte) map[[32]byte]string {
 		return out
 	}
 	for _, en := range e.boot.Entries() {
-		switch {
-		case en.Kind == bootstrap.KindCard && en.Card != nil:
-			out[en.Card.DeviceID] = entrymem.RoleEntry
-		case en.Kind == bootstrap.KindDevice:
-			out[en.Device] = entrymem.RoleEntry
+		if device, ok := deviceOf(en); ok && !en.FromLink {
+			out[device] = entrymem.RoleEntry
+		}
+	}
+	return out
+}
+
+// Memory is the memory of the service; nil when there is none (anonymous mode, no stack).
+func (e *Entry) Memory() *entrymem.Memory { return e.mem }
+
+func deviceOf(en bootstrap.Entry) ([32]byte, bool) {
+	switch {
+	case en.Kind == bootstrap.KindCard && en.Card != nil:
+		return en.Card.DeviceID, true
+	case en.Kind == bootstrap.KindDevice:
+		return en.Device, true
+	}
+	return [32]byte{}, false
+}
+
+// linkedOnly are the devices that only a link named: nobody has agreed to keep them.
+func (e *Entry) linkedOnly() map[[32]byte]bool {
+	out := map[[32]byte]bool{}
+	if e.boot == nil {
+		return out
+	}
+	entries := e.boot.Entries()
+	for _, en := range entries {
+		if device, ok := deviceOf(en); ok && en.FromLink {
+			out[device] = true
+		}
+	}
+	for _, en := range entries {
+		if device, ok := deviceOf(en); ok && !en.FromLink {
+			delete(out, device)
+		}
+	}
+	return out
+}
+
+// rememberedEntries reads the remembered lines one by one, so that one that does not read costs only
+// itself. They get no exemption of the user's own entries.
+func rememberedEntries(lines []entrymem.Line, now time.Time) []bootstrap.Entry {
+	var out []bootstrap.Entry
+	for _, l := range lines {
+		es, err := bootstrap.Parse(l.Text, now)
+		if err != nil {
+			continue
+		}
+		for _, en := range es {
+			en.FromLink = true
+			out = append(out, en)
 		}
 	}
 	return out
@@ -68,8 +114,9 @@ func (e *Entry) Remember(ctx context.Context) {
 			trusted[device] = role
 		}
 	}
+	linked := e.linkedOnly()
 	for device, role := range trusted {
-		if _, ok := e.rt.SessionEnd(v2node.DeviceID(device)); !ok {
+		if _, ok := e.rt.SessionEnd(v2node.DeviceID(device)); !ok || linked[device] {
 			continue
 		}
 		dctx, cancel := context.WithTimeout(ctx, time.Second)
@@ -91,16 +138,9 @@ func (e *Entry) DialRemembered(ctx context.Context) int {
 	if len(lines) > rememberedDials {
 		lines = lines[:rememberedDials]
 	}
-	var text []string
-	for _, l := range lines {
-		text = append(text, l.Text)
-	}
-	entries, err := bootstrap.Parse(strings.Join(text, "\n"), e.rt.Clock().Now())
-	if err != nil || len(entries) == 0 {
+	entries := rememberedEntries(lines, e.rt.Clock().Now())
+	if len(entries) == 0 {
 		return 0
-	}
-	for i := range entries {
-		entries[i].FromLink = true
 	}
 	joined, _ := dialBootstrapEntries(ctx, &keeperHost{rt: e.rt}, entries, e.log)
 	if joined == 0 {
