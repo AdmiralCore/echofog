@@ -137,3 +137,39 @@ func TestAHeldLetterIsNamedSingleHopMail(t *testing.T) {
 		t.Fatalf("class %q, cause %q", c, depositCauses[c])
 	}
 }
+
+// The ten minutes are of one letter, and start over when a relay not seen before appears.
+func TestTheWaitIsPerLetterAndStartsOverForANewForwarder(t *testing.T) {
+	d := &hopDepositor{status: map[[32]byte]uint32{{'A'}: mailbox.StatusRefused, {'C'}: mailbox.StatusRefused}}
+	now, via := time.Now(), [][32]byte{{'M'}, {'A'}}
+	m := &MailboxMail{
+		Sender: d,
+		Via:    func() [][32]byte { return via },
+		HS:     func([32]byte, []byte) ([]byte, error) { return make([]byte, 32), nil },
+		Now:    func() time.Time { return now },
+	}
+	to := MailTarget{Relay: [32]byte{'M'}, NotAfter: now.Add(24 * time.Hour)}
+	askedM := func(letter string) bool {
+		d.asked = nil
+		_ = m.DepositTo(context.Background(), to, []byte(letter))
+		return slices.Contains(d.asked, [32]byte{'M'})
+	}
+	minutes := func(n int, letter string) {
+		t.Helper()
+		for range n {
+			if askedM(letter) {
+				t.Fatal("the relay of the queue was asked too soon")
+			}
+			now = now.Add(time.Minute)
+		}
+	}
+	minutes(10, "x")
+	if askedM("y") {
+		t.Fatal("one letter's wait handed another to the relay of the queue")
+	}
+	via = append(via, [32]byte{'C'})
+	minutes(10, "x") // a new forwarder: the wait starts over
+	if !askedM("x") {
+		t.Fatal("after ten minutes of retries the relay of the queue is not asked")
+	}
+}
