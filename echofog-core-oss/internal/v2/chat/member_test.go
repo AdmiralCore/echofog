@@ -36,6 +36,7 @@ func (s *memberSink) TakeMember(_ context.Context, pub [32]byte, m *chatpb.Perso
 }
 
 type memberPair struct {
+	tw    *identity.Throwaway // the sender
 	now   time.Time
 	self  MemberSelf
 	pub   [32]byte
@@ -54,6 +55,7 @@ func newMemberPair(t *testing.T) *memberPair {
 	}
 	t.Cleanup(tw.Destroy)
 	copy(p.pub[:], tw.Account.Public().Key())
+	p.tw = tw
 	p.self = MemberSelf{Device: tw.Device,
 		// a letter is signed against the real clock, whatever the clock of the test says
 		Devices: func(time.Time) ([]byte, error) { return tw.DeviceList(1, time.Now()) }}

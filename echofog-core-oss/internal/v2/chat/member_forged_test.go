@@ -156,6 +156,16 @@ func TestForgedLettersDoNotCostARealOne(t *testing.T) {
 	if asked > 3 {
 		t.Errorf("asked %d times in an hour", asked)
 	}
+	// a list of the number it speaks of, without its key, settles it
+	list, err := p.tw.DeviceList(2, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.self.Devices = func(time.Time) ([]byte, error) { return list, nil }
+	p.inbox.Take(context.Background(), p.listLetter(t, nil))
+	if _, ack := p.inbox.Take(context.Background(), newer); !ack {
+		t.Error("with a list of that number the forged letter stays")
+	}
 }
 
 func TestAnUnsignedLetterOfAnUnknownListIsNotKept(t *testing.T) {
