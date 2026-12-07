@@ -13,14 +13,16 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/chat"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 const (
-	// secondForwarderEvery is the least time between two searches for another forwarder.
+	// secondForwarderEvery is the least time between two searches asked for by a single hop.
 	secondForwarderEvery = time.Minute
-	secondForwarderDials = 3
-	secondForwarderTerm  = 30 * time.Second
+	forwarderEvery       = 30 * time.Second
+	forwarderDials       = 3
+	forwarderDialTerm    = 30 * time.Second
 )
 
 // forwarderTraits is what is known of a relay that may carry a deposit.
@@ -121,40 +123,94 @@ func (r *Runtime) singleHop(m [32]byte) {
 	if now-last < int64(secondForwarderEvery) || !r.secondForwarderAt.CompareAndSwap(last, now) {
 		return
 	}
-	if r.Background() != BackgroundForeground || !r.track() {
-		return
-	}
-	go func() {
-		defer r.wg.Done()
-		r.connectForwarder(m)
-	}()
-}
-
-// connectForwarder opens a session to one mail server other than m, of another operator or network
-// where there is one: the session stays and is a forwarder from then on.
-func (r *Runtime) connectForwarder(m [32]byte) {
-	var list []forwarderTraits
-	for _, c := range r.cardBook.LatestCards(0) {
-		if !anchorCard(c) || c.DeviceID == m || c.NodeID == m || c.NodeID == [32]byte(r.identity.NodeID) {
-			continue
-		}
-		list = append(list, r.traitsOf(c.DeviceID, c))
-	}
-	dialer := mailboxDialer{r: r, opts: r.clientDialOpt}
-	ordered := orderForwarders(r.traitsOf(m, r.cardBook.Latest(m)), list)
-	for _, f := range ordered[:min(len(ordered), secondForwarderDials)] {
-		ctx, cancel := context.WithTimeout(r.ctx, secondForwarderTerm)
-		conn, err := dialer.Dial(ctx, f.device)
-		cancel()
-		if err == nil {
-			_ = conn.Close()
-			return
-		}
-	}
-	select { // none at hand: ask for the cards of the listed anchors now
-	case r.anchorKick <- struct{}{}:
+	select {
+	case r.forwarderKick <- struct{}{}:
 	default:
 	}
 }
 
-func (r *Runtime) ensureForwarders() {}
+// keepForwarders keeps the goal of two mail relays of different networks connected while the node is
+// in the foreground, until it ends.
+func (r *Runtime) keepForwarders() {
+	for {
+		select {
+		case <-r.ctx.Done():
+			return
+		case <-r.forwarderKick:
+		case <-time.After(forwarderEvery):
+		}
+		if r.Background() == BackgroundForeground {
+			r.ensureForwarders()
+		}
+	}
+}
+
+// twoNetworks says whether the goal is met; a network that is not known counts as another one.
+func twoNetworks(have []forwarderTraits) bool {
+	return len(have) >= 2 && slices.ContainsFunc(have[1:], func(f forwarderTraits) bool {
+		return !f.network.IsValid() || !have[0].network.IsValid() || f.network != have[0].network
+	})
+}
+
+// ensureForwarders opens sessions to mail servers until the goal is met, of another operator or
+// network than the first where there is one. The stream stays open, so the session is not idle.
+func (r *Runtime) ensureForwarders() {
+	var have []forwarderTraits
+	connected := map[[32]byte]bool{}
+	for _, c := range r.RelayCandidates() {
+		if c.Connected && c.Flags&objects.FlagMailbox != 0 {
+			connected[[32]byte(c.Device)] = true
+			have = append(have, r.traitsOf(c.Device, r.cardBook.Latest(c.Device)))
+		}
+	}
+	if twoNetworks(have) {
+		return
+	}
+	var list []forwarderTraits
+	for _, c := range r.cardBook.LatestCards(0) {
+		if !anchorCard(c) || connected[c.DeviceID] || c.NodeID == [32]byte(r.identity.NodeID) {
+			continue
+		}
+		list = append(list, r.traitsOf(c.DeviceID, c))
+	}
+	if len(have) > 0 {
+		list = orderForwarders(have[0], list)
+	}
+	dialer := mailboxDialer{r: r, opts: r.clientDialOpt}
+	dials := 0
+	for _, f := range list {
+		if dials == forwarderDials || twoNetworks(have) {
+			break
+		}
+		if len(have) >= 2 && !twoNetworks([]forwarderTraits{have[0], f}) {
+			continue // two are connected: only another network is worth a session
+		}
+		dials++
+		ctx, cancel := context.WithTimeout(r.ctx, forwarderDialTerm)
+		conn, err := dialer.Dial(ctx, f.device)
+		cancel()
+		if err == nil {
+			have = append(have, f)
+			r.holdForwarder(f.device, conn)
+		}
+	}
+	if !twoNetworks(have) {
+		select { // none at hand: ask for the cards of the listed anchors now
+		case r.anchorKick <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (r *Runtime) holdForwarder(device [32]byte, conn mailbox.Conn) {
+	r.mu.Lock()
+	old := r.forwarderConns[device]
+	if r.forwarderConns == nil {
+		r.forwarderConns = map[[32]byte]mailbox.Conn{}
+	}
+	r.forwarderConns[device] = conn
+	r.mu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+}

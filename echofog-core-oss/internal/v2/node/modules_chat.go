@@ -276,6 +276,14 @@ func (r *Runtime) registerChat() {
 		r.mu.Unlock()
 	}
 
+	if r.mailOut != nil {
+		r.wg.Add(1)
+		go func() {
+			defer r.wg.Done()
+			r.keepForwarders()
+		}()
+	}
+
 	if recv != nil {
 		// The long polls have their own goroutines: they must not hold up the outbox. In
 		// background=limited mode the receiver looks only every few minutes, without a long-poll;

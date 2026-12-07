@@ -381,9 +381,12 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
    `FORWARD{relay = M, sealed}`.
    **F is not M** while the sender has another forwarding relay at hand: F learns who writes, M to
    whom. Among the others F is of another operator than M where cards name one, else of another network
-   (IPv4 /16, IPv6 /32), else any. With no other relay, or after the others failed (never beside one
-   that is only slow), the envelope goes to M itself and is not held back: the sender notes
-   `single-hop-mail` and connects a second mail relay for the letters to come.
+   (IPv4 /16, IPv6 /32), else any. **With no other relay** the envelope goes to M at once. When the
+   others fail, the envelope is **not** handed to M in the same attempt: it waits, noted
+   `single-hop-mail`, and is retried through the other and new relays, those not tried first. Only
+   after 10 minutes of that does a later attempt hand it to M itself (M can make forwarders fail and
+   must not get the sender's address by that alone). The sender keeps two mail relays of different
+   networks connected, so that there is another forwarder.
    ```
    sealed = eph(32) ‖ ChaCha20-Poly1305(k, nonce 0^12, aad = eph, DEPOSIT body)
    k      = HKDF-SHA256(ikm = X25519(eph_sk, hs_M), salt = empty,

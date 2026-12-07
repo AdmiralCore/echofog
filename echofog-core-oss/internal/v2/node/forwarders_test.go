@@ -35,18 +35,25 @@ func TestForwardersOfAnotherOperatorThenNetworkComeFirst(t *testing.T) {
 	}
 }
 
+// mailServer is a started mail server whose public card names host.
+func mailServer(t *testing.T, q *carrierQueue, host string) *testNode {
+	t.Helper()
+	n := newTestNodeFull(t, cards.Visible, true, []carrier.Listener{q}, nil, func(c *cards.Config) {
+		c.Role, c.Flags = objects.RoleServer, objects.FlagMailbox
+		c.Listeners[0].Host = host
+	}, func(c *node.Config) {
+		c.Profile = node.Profile{Platform: node.PlatformDesktop, Roles: []node.Role{node.RoleMailbox}}
+	})
+	n.start(t)
+	return n
+}
+
 // forwarderWorld is a mailbox world with one more mail relay g, whose card a hidden sender holds.
 func forwarderWorld(t *testing.T) (w *mailboxWorld, g, sender *testNode, connected func() [][32]byte) {
 	t.Helper()
 	w = newMailboxWorld(t)
 	qG := newCarrierQueue()
-	g = newTestNodeFull(t, cards.Visible, true, []carrier.Listener{qG}, nil, func(c *cards.Config) {
-		c.Role, c.Flags = objects.RoleServer, objects.FlagMailbox
-		c.Listeners[0].Host = "192.0.2.7"
-	}, func(c *node.Config) {
-		c.Profile = node.Profile{Platform: node.PlatformDesktop, Roles: []node.Role{node.RoleMailbox}}
-	})
-	g.start(t)
+	g = mailServer(t, qG, "192.0.2.7")
 
 	connected = func() (out [][32]byte) {
 		for _, c := range sender.rt.RelayCandidates() {
@@ -130,7 +137,18 @@ func TestTheNodeKeepsMailRelaysConnectedWithNoLetterSent(t *testing.T) {
 		t.Fatalf("connected mail relays: %d", len(got))
 	}
 	// the card of a second one is learnt: it is connected on the next round
-	if err := sender.rt.IngestPeerCard(w.m.publicCard(t).Env.Raw); err != nil {
+	q := newCarrierQueue()
+	h := mailServer(t, q, "198.18.0.9")
+	base := w.dialOpts(t)
+	node.SetMailboxClientOpts(sender.rt, func(device [32]byte) node.DialOpt {
+		if device != [32]byte(h.id.DeviceID) {
+			return base(device)
+		}
+		pair := memcarrier.NewQUIC()
+		q.push(pair.Server)
+		return node.DialOpt{Card: h.publicCard(t), Carrier: pair.Client}
+	})
+	if err := sender.rt.IngestPeerCard(h.publicCard(t).Env.Raw); err != nil {
 		t.Fatal(err)
 	}
 	node.EnsureForwardersForTest(sender.rt)

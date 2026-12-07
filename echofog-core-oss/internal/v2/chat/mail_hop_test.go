@@ -76,7 +76,7 @@ func TestRefusedByTheOthersTheLetterWaitsBeforeASingleHop(t *testing.T) {
 		t.Helper()
 		d.asked = nil
 		err := m.DepositTo(context.Background(), to, []byte("x"))
-		if !errors.Is(err, ErrSingleHopHeld) || errors.Is(err, mailbox.ErrRefused) {
+		if !errors.Is(err, ErrSingleHopHeld) || !errors.Is(err, mailbox.ErrRefused) {
 			t.Fatalf("%v", err)
 		}
 		if !slices.Equal(d.asked, want) || single != 0 {

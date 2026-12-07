@@ -341,6 +341,9 @@ type MailboxMail struct {
 	Prefer func(m [32]byte, card []byte, via [][32]byte) [][32]byte
 	// SingleHop is told that an envelope was stored by m with no relay in between.
 	SingleHop func(m [32]byte)
+
+	mu   sync.Mutex
+	held map[[32]byte]*heldHop // by the relay of the queue: since when no other relay takes for it
 }
 
 // Deposit hands the envelope for node to its mailbox queue. A queue that ended or that M does not
@@ -383,14 +386,17 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 		return ErrNoRelays
 	}
 	// The relay of the queue does not forward while another can (services.md 5.3): it would learn
-	// who writes. It takes the envelope itself when there is no other, or when the others did not.
+	// who writes.
 	others := slices.DeleteFunc(slices.Clone(via), func(v [32]byte) bool { return v == t.Relay })
-	itself := len(others) < len(via)
 	if len(others) > 0 && m.Prefer != nil {
 		others = m.Prefer(t.Relay, t.RelayCard, others)
 	}
-	if len(others) == 0 {
-		others, itself = [][32]byte{t.Relay}, false
+	forwarded := len(others) > 0
+	if forwarded {
+		others, forwarded = m.afterHold(t.Relay, others)
+	}
+	if !forwarded {
+		others = [][32]byte{t.Relay}
 	}
 	via = others
 	type answer struct {
@@ -429,10 +435,6 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			launch(via[next])
 			next++
 			pending++
-		} else if pending == 0 && itself { // never beside another one: slowness is no reason
-			itself = false
-			launch(t.Relay)
-			pending++
 		}
 	}
 	for pending > 0 {
@@ -449,6 +451,7 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			}
 			switch a.st {
 			case mailbox.StatusStored:
+				m.release(t.Relay)
 				if a.via == t.Relay && m.SingleHop != nil {
 					m.SingleHop(t.Relay)
 				}
@@ -473,7 +476,62 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			}
 		}
 	}
-	return last
+	if !forwarded {
+		return last
+	}
+	m.hold(t.Relay, via[:next])
+	return fmt.Errorf("%w: %w", ErrSingleHopHeld, last)
+}
+
+type heldHop struct {
+	since time.Time
+	tried map[[32]byte]bool
+}
+
+// afterHold orders the forwarders for the relay m, those not tried since it is held first. It says
+// false when the hold has lasted and none is left to try: the relay then takes the letter itself, and
+// if it does not, the wait starts over.
+func (m *MailboxMail) afterHold(relay [32]byte, others [][32]byte) ([][32]byte, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h := m.held[relay]
+	if h == nil {
+		return others, true
+	}
+	rank := func(v [32]byte) int {
+		if h.tried[v] {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(others, func(a, b [32]byte) int { return rank(a) - rank(b) })
+	if m.Now().Sub(h.since) >= SingleHopAfter && rank(others[0]) == 1 {
+		delete(m.held, relay)
+		return nil, false
+	}
+	return others, true
+}
+
+func (m *MailboxMail) hold(relay [32]byte, tried [][32]byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	h := m.held[relay]
+	if h == nil {
+		h = &heldHop{since: m.Now(), tried: map[[32]byte]bool{}}
+		if m.held == nil {
+			m.held = map[[32]byte]*heldHop{}
+		}
+		m.held[relay] = h
+	}
+	for _, v := range tried {
+		h.tried[v] = true
+	}
+}
+
+func (m *MailboxMail) release(relay [32]byte) {
+	m.mu.Lock()
+	delete(m.held, relay)
+	m.mu.Unlock()
 }
 
 // named gives the error of a deposit through F the name of what it says, so that the journal and the
