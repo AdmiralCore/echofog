@@ -49,10 +49,10 @@ func (p *memberPair) held() (n int) {
 }
 
 // forged is a letter that names account and a list nobody holds, signed by a key of its maker.
-func (p *memberPair) forged(t *testing.T, account keys.AKey, maker *identity.Throwaway) []byte {
+func (p *memberPair) forged(t *testing.T, account keys.AKey, maker *identity.Throwaway, seq uint64) []byte {
 	t.Helper()
 	env, err := sealMemberBox(p.to, func(eph [32]byte, kem []byte) ([]byte, error) {
-		l := &chatpb.MemberLetter{Account: account, Content: memberContent(t, page()), DevicesHash: make([]byte, 32), DevicesSeq: 1}
+		l := &chatpb.MemberLetter{Account: account, Content: memberContent(t, page()), DevicesHash: make([]byte, 32), DevicesSeq: seq}
 		_, _ = rand.Read(l.DevicesHash)
 		err := maker.Device.WithSigner(func(k *keys.Signer) error {
 			l.Device = k.Public()
@@ -109,7 +109,7 @@ func TestForgedLettersDoNotCostARealOne(t *testing.T) {
 		makers[i] = throwaway(t)
 	}
 	for i := range 50 {
-		forged = append(forged, p.forged(t, account, makers[i%len(makers)]))
+		forged = append(forged, p.forged(t, account, makers[i%len(makers)], 1))
 		if _, ack := p.inbox.Take(context.Background(), forged[i]); ack {
 			t.Fatalf("forged letter %d acknowledged", i)
 		}
@@ -129,11 +129,23 @@ func TestForgedLettersDoNotCostARealOne(t *testing.T) {
 	if _, ack := p.inbox.Take(context.Background(), env); !ack || len(p.sink.got) != 1 {
 		t.Fatalf("the real letter with the list: ack %v, handed over %d", ack, len(p.sink.got))
 	}
-	// the forged ones lie on the anchor and come again, and so does an answer: the requests stay few
+	// with the list the forged ones are of no device of the account: the anchor drops them
+	for i, env := range forged {
+		if _, ack := p.inbox.Take(context.Background(), env); !ack {
+			t.Fatalf("forged letter %d stays", i)
+		}
+	}
+	if len(p.sink.got) != 1 || p.held() != 0 || len(p.inbox.Due(p.now.Add(time.Hour))) > 1 {
+		t.Fatalf("handed over %d, held %d", len(p.sink.got), p.held())
+	}
+	// one that speaks of a newer list may be of a new device: it stays, and what it makes us ask stays little
+	newer := p.forged(t, account, makers[0], 2)
 	asked := 0
 	for i := range 60 {
 		p.now = p.now.Add(time.Minute)
-		p.inbox.Take(context.Background(), forged[i%50])
+		if _, ack := p.inbox.Take(context.Background(), newer); ack {
+			t.Fatalf("a letter of a newer list dropped after %d min", i)
+		}
 		for _, d := range p.inbox.Due(p.now) {
 			if len(d.Want) > 0 {
 				asked++

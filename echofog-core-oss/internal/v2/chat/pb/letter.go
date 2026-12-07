@@ -38,6 +38,7 @@ type MissingList struct {
 	Account keys.AKey
 	Device  keys.AKey // the key the letter is signed with
 	Hash    []byte
+	Seq     uint64 // of the list, as the letter says
 }
 
 func (m *MissingList) Error() string { return "chatpb: the device list of the letter is not known" }
@@ -114,7 +115,7 @@ func OpenMemberLetter(b []byte, to, eph [32]byte, kem []byte, now time.Time, hel
 			list = held(account, m.GetDevicesHash())
 		}
 		if list == nil {
-			return nil, &MissingList{Account: account, Device: device, Hash: m.GetDevicesHash()}
+			return nil, &MissingList{Account: account, Device: device, Hash: m.GetDevicesHash(), Seq: m.GetDevicesSeq()}
 		}
 	}
 	if sum := sha256.Sum256(list); !bytes.Equal(sum[:], m.GetDevicesHash()) {
