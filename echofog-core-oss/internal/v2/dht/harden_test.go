@@ -14,12 +14,25 @@ type livePinger struct{ calls int }
 
 func (p *livePinger) Ping(ctx context.Context, card *objects.Card) error { p.calls++; return nil }
 
+type deadPinger struct{ dead bool }
+
+func (p *deadPinger) Ping(ctx context.Context, card *objects.Card) error {
+	if p.dead {
+		return errors.New("no answer")
+	}
+	return nil
+}
+
 // 50 hostile nodes of one /16 (each in its own /24, so the per-/24 rule does not stop them) may take
-// the free places of a bucket, but they do not push the honest entries out, and when the bucket is full the
-// nodes of other networks take their places back until 2 are left.
+// the free places of a bucket. When the bucket is full, nodes of other networks take the places of the ones
+// that fail a ping, and a third node of that /16 does not come back.
 func TestHardenSixteenPerBucket(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
-	tbl := newTable(t, nil, &now)
+	tbl, err := Open(Config{Self: testSelf, Now: func() time.Time { return now }, Pinger: &deadPinger{dead: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tbl.Stop)
 	var evil, honest []*objects.Card
 	for i := 0; i < 50; i++ {
 		c := cardInBucket(t, testSelf, 0, uint64(1000+i), now, testAddr(fmt.Sprintf("77.9.%d.1", i), 443))
@@ -32,9 +45,7 @@ func TestHardenSixteenPerBucket(t *testing.T) {
 	}
 	for i := 0; i < K-2; i++ {
 		c := cardInBucket(t, testSelf, 0, uint64(100+i), now, testAddr(fmt.Sprintf("%d.1.0.1", 40+i), 443))
-		if !tbl.AddFromSession(c) {
-			t.Fatalf("honest %d rejected by a bucket held by one /16", i)
-		}
+		tbl.AddFromSession(c)
 		honest = append(honest, c)
 	}
 	left := 0
@@ -57,8 +68,52 @@ func TestHardenSixteenPerBucket(t *testing.T) {
 	}
 }
 
+// 18 keys of one attacker with made-up addresses of many networks, each on a session, push out no live entry
+// of a full bucket: whoever opens a session has no say in who leaves. When an entry later fails its ping, one
+// of the newcomers that were kept aside takes the free place.
+func TestHardenSessionsEvictNothingLive(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	pg := &deadPinger{}
+	tbl, err := Open(Config{Self: testSelf, Now: func() time.Time { return now }, Pinger: pg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tbl.Stop)
+	var own, more []*objects.Card
+	for i := 0; i < K; i++ {
+		c := cardInBucket(t, testSelf, 0, uint64(300+i), now, testAddr(fmt.Sprintf("77.9.%d.1", i), 443))
+		if !tbl.AddFromSession(c) {
+			t.Fatalf("own %d rejected", i)
+		}
+		own = append(own, c)
+	}
+	for i := 0; i < 18; i++ {
+		c := cardInBucket(t, testSelf, 0, uint64(3000+i), now, testAddr(fmt.Sprintf("%d.3.0.1", 90+i), 443))
+		tbl.AddFromSession(c)
+		more = append(more, c)
+	}
+	for i, c := range own {
+		if !tbl.Has(DeviceID(c.DeviceID)) {
+			t.Fatalf("live entry %d was pushed out by a session", i)
+		}
+	}
+
+	pg.dead = true
+	now = now.Add(24 * time.Hour)
+	tbl.Prune(context.Background())
+	back := 0
+	for _, c := range more {
+		if tbl.Has(DeviceID(c.DeviceID)) {
+			back++
+		}
+	}
+	if back != 1 {
+		t.Fatalf("%d newcomers took the place of the one dead entry, want 1", back)
+	}
+}
+
 // Cards of other networks that nobody has talked to (a FIND_NODE answer) do not push out live entries of a bucket
-// held by one /16: anybody can sign cards with made-up addresses, so only an own session evicts without a ping.
+// held by one /16: anybody can sign cards with made-up addresses.
 func TestHardenUnverifiedCardsEvictNothing(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	pg := &livePinger{}
