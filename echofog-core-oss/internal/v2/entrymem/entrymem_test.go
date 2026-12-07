@@ -3,6 +3,7 @@ package entrymem
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +28,11 @@ func (m kv) Put(k, v []byte) error { m[string(k)] = append([]byte(nil), v...); r
 
 func card(t *testing.T, name string, life time.Duration) *objects.Card {
 	t.Helper()
+	return cardNaming(t, name, life, "example.com")
+}
+
+func cardNaming(t *testing.T, name string, life time.Duration, serverName string) *objects.Card {
+	t.Helper()
 	seed := func(what string) []byte {
 		h := sha256.Sum256([]byte("entrymem " + name + what))
 		return h[:]
@@ -34,7 +40,7 @@ func card(t *testing.T, name string, life time.Duration) *objects.Card {
 	account, _ := keys.NewEd25519Signer(seed("account"))
 	device, _ := keys.NewEd25519Signer(seed("device"))
 	x := keys.New(keys.X25519, seed("x25519"))
-	sni, err := objects.Marshal(&pb.SuiteParams{Sni: "example.com"})
+	sni, err := objects.Marshal(&pb.SuiteParams{Sni: serverName})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,5 +156,17 @@ func TestAForgottenNodeIsNotNotedAgainInThisRun(t *testing.T) {
 	m.Note(a, RoleRelay)
 	if n := len(m.List()); n != 0 {
 		t.Fatalf("%d after forgetting", n)
+	}
+}
+
+// What a node writes in its card does not make lines of its own in the list.
+func TestACardCannotAddLinesToTheMemory(t *testing.T) {
+	m := Open(kv{}, func() time.Time { return start })
+	other := "noise3://198.51.100.7:4430?mask=" + strings.Repeat("02", 32)
+	for i, name := range []string{"a.example\n" + other, "a.example&device=" + strings.Repeat("03", 32), "a.example#x"} {
+		m.Note(cardNaming(t, fmt.Sprint("bad", i), long, name), RoleEntry)
+	}
+	if l := m.Lines(); len(l) != 0 {
+		t.Fatalf("remembered %q", l[0].Text)
 	}
 }
