@@ -660,6 +660,8 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		Profile: prof, Listeners: carriers, SharedAccessSources: sources, ExitShapeProfile: shapeProfile,
 		LocalInfo: carrier.LocalInfo{Addrs: local},
 		ChatDir:   n.v2h.ChatDir,
+		// a relay of the signed list is reached by its card there, whatever a link says about it
+		ListedRelay: s.boot.RelayCard,
 		// the release manifest carries the signed entry list (T5.6); the keys and the mirrors of
 		// the release page come from the profile settings, else the build's keys (SURV-4)
 		ReleaseKeys:      relKeys,

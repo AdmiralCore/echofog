@@ -7,6 +7,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // The name server is what the signed list in force says: its names key by a #names line, its card by
@@ -41,6 +42,16 @@ func TestNameServersOfTheSignedList(t *testing.T) {
 	}
 	if cardOf([32]byte{1}) != nil {
 		t.Fatal("a card of a device the list does not name")
+	}
+	// a relay is taken from the list by its node ID, and only when its card there says it relays
+	card := es[0].Card
+	relays := card.Body.GetFlags()&objects.FlagRelay != 0
+	m := open(contact + "\n")
+	if got := m.RelayCard(card.NodeID); (got != nil) != relays {
+		t.Fatalf("a relay card of a node that relays: %v, got %v", relays, got != nil)
+	}
+	if m.RelayCard([32]byte{1}) != nil {
+		t.Fatal("a card of a node the list does not name")
 	}
 	// no entry with its card: the line is there, the server cannot be dialed
 	lines, cardOf = open(listA + "\n" + line(device) + "\n").NameServers()

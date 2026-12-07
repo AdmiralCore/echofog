@@ -373,6 +373,9 @@ func (r *Runtime) doneWanting(node [32]byte) {
 }
 
 func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
+	if card := r.listedRelay(a.Node); card != nil {
+		return r.IngestPeerCard(card.Env.Raw) == nil
+	}
 	if r.namedAddressBarred() {
 		// the card from the DHT needs no dial of an address somebody named
 		r.wantAnchorDHT(a.Node, a.HS[:])

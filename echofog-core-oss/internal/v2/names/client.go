@@ -274,7 +274,9 @@ func (c *Client) waiting(account *keys.Signer, primary ServerLine, w Wish) ([]by
 		return nil, false
 	}
 	claim, err := OpenClaim(p.Claim)
-	if err != nil || !claim.Account.Equal(account.Public()) || !bytes.Equal(claim.Body.GetServer(), primary.Device[:]) {
+	// a link replaced since must not be published again, even at the price of the place in the queue
+	if err != nil || !claim.Account.Equal(account.Public()) || !bytes.Equal(claim.Body.GetServer(), primary.Device[:]) ||
+		w.Findable && claim.Body.GetReach() != w.Reach {
 		return nil, false
 	}
 	return p.Claim, true

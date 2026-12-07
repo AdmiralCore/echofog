@@ -29,3 +29,23 @@ func (m *Manager) NameServers() ([]names.ServerLine, func(device [32]byte) *obje
 	}
 	return names.ParseList(text), of
 }
+
+// RelayCard is the card the signed list in force gives for the relay of that node ID, or nil. The
+// user's own entries and those of links are not asked.
+func (m *Manager) RelayCard(node [32]byte) *objects.Card {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l := m.effective()
+	if l == nil {
+		return nil
+	}
+	for _, e := range l.Entries {
+		if e.Kind == KindCard && e.Card != nil && e.Card.NodeID == node && e.Card.Body.GetFlags()&objects.FlagRelay != 0 {
+			return e.Card
+		}
+	}
+	return nil
+}

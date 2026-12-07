@@ -435,6 +435,9 @@ next:
 // node, its keys and its addresses, not its card. The card read at an address is taken only if it is
 // that node's, with that handshake key, and says it relays.
 func (r *Runtime) anchorCard(ctx context.Context, a objects.Anchor) (*objects.Card, error) {
+	if card := r.listedRelay(a.Node); card != nil {
+		return card, nil
+	}
 	if r.namedAddressBarred() {
 		return nil, ErrRelayRequired
 	}
@@ -1196,4 +1199,12 @@ func registerBackoff(fails int) time.Duration {
 		d *= 2
 	}
 	return min(d, registerPoll*10)
+}
+
+// listedRelay is Config.ListedRelay where there is a list.
+func (r *Runtime) listedRelay(node [32]byte) *objects.Card {
+	if r.cfg.ListedRelay == nil {
+		return nil
+	}
+	return r.cfg.ListedRelay(node)
 }

@@ -101,6 +101,10 @@ type Config struct {
 	// nil means the node has no queue. MailboxVia are the forwarding relays F it hands deposits to
 	// (default: the same). ChatContacts lists the accounts told about a new queue.
 	MailboxRelays func() [][32]byte
+	// ListedRelay is the card of a relay of the signed entry list by node ID, nil for any other. Such a
+	// relay is reached by that card: the addresses a link writes beside its ID are the publisher's own
+	// and would show it who opens the link (SEC-REVIEW-NAMES 1). Nil: no list.
+	ListedRelay func(node [32]byte) *objects.Card
 	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
 	Volunteer *VolunteerRole
 	// NoVolunteerAnchors keeps the node's own mail off volunteers' anchors: the anonymous and the
