@@ -1790,17 +1790,31 @@ func (l *Log) Export(c Conv, maxBytes int) [][]byte {
 // ImportHistory takes events that came from outside a sync (a snapshot file) as history: each is
 // verified and weighed as one a member sends, none counts as news. It returns how many were new.
 func (l *Log) ImportHistory(c Conv, raws [][]byte) int {
-	n := 0
+	n, _ := l.importHistory(c, raws)
+	return n
+}
+
+// TakeHistory is ImportHistory for a sender that can be asked again: it reports an event that could not be written
+// (ErrStore). An event the log refuses is no error.
+func (l *Log) TakeHistory(c Conv, raws [][]byte) error {
+	_, err := l.importHistory(c, raws)
+	return err
+}
+
+func (l *Log) importHistory(c Conv, raws [][]byte) (n int, failed error) {
 	for _, raw := range raws {
 		if isReach(raw) {
 			continue // a record never comes from a file
 		}
-		if _, fresh, err := l.ingest(c, raw, false); err == nil && fresh {
+		switch _, fresh, err := l.ingest(c, raw, false); {
+		case errors.Is(err, ErrStore):
+			failed = err
+		case err == nil && fresh:
 			n++
 		}
 	}
 	l.RebuildIfNeeded(c)
-	return n
+	return n, failed
 }
 
 // Kept is how many events of a conversation this log holds, a second event under one number apart. The state

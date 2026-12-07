@@ -14,7 +14,6 @@ import (
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/keys"
-	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 // History between the devices of one account (MULTIDEVICE-SPEC-1 step 6, docs/protocol/v2/sync.md): a device asks
@@ -40,8 +39,12 @@ var (
 const (
 	// histPace is the pause between a batch taken and the next request: under the 10 words a second a device takes,
 	// and under 400 KB a second.
-	histPace    = 110 * time.Millisecond
-	histRetry   = 30 * time.Second
+	histPace  = 110 * time.Millisecond
+	histRetry = 30 * time.Second
+	// histBackoff doublings of histRetry (32 minutes): a device that stays away is asked ever more rarely.
+	histBackoff = 6
+	// maxHistWord bounds a request: it names up to 17 lanes of both sides of the chat.
+	maxHistWord = 4096
 	histLife    = time.Minute
 	histKey     = "history/"
 	maxHistPull = 512 // chats asked for at once
@@ -65,6 +68,7 @@ type histState struct {
 type histPull struct {
 	device [32]byte // the device asked
 	next   int      // which of the other devices to ask when this one does not answer
+	misses int      // requests since the last batch
 	stop   func()   // the timer armed: the pause, or the wait for an answer
 }
 
@@ -156,7 +160,7 @@ func (a *App) histArm(node [32]byte, p *histPull, d time.Duration) {
 	}
 }
 
-// histAsk asks for the next batch of the chat with node; with no answer in histRetry it asks the next device.
+// histAsk asks for the next batch of the chat with node; with no answer in time it asks the next device.
 func (a *App) histAsk(node [32]byte) {
 	s, ok := a.cfg.Chat.(ownDirect)
 	devs := a.otherOwnDevices()
@@ -195,24 +199,25 @@ func (a *App) histAsk(node [32]byte) {
 	}
 	m := syncMsg{K: "hist", ID: hex.EncodeToString(node[:]), Have: map[string]uint64{}}
 	for _, h := range cv.Log().Want(c).GetWant().GetHave() {
-		if h.GetSeq() > 0 && len(h.GetAuthor()) == 32 {
-			m.Have[hex.EncodeToString(h.GetAuthor())] = h.GetSeq()
+		if h.GetSeq() > 0 {
+			m.Have[convlog.WriterKey(h.GetAuthor(), h.GetLane())] = h.GetSeq()
 		}
 	}
 	if v, err := a.cfg.Store.Get([]byte(histKey + m.ID)); err == nil {
 		m.Cursor = string(v)
 	}
 	raw, err := json.Marshal(m)
-	if err != nil || len(raw) > maxSyncBytes {
+	if err != nil || len(raw) > maxHistWord {
 		return
 	}
 	a.hist.mu.Lock()
 	p.device = devs[p.next%len(devs)]
 	p.next++
-	dev := p.device
+	dev, wait := p.device, histRetry<<min(p.misses, histBackoff)
+	p.misses++
 	a.hist.mu.Unlock()
 	// the retry first: the answer may come before SendOwnTo returns, and arms the pause in its place
-	a.histArm(node, p, histRetry)
+	a.histArm(node, p, wait)
 	s.SendOwnTo(dev, &chatpb.PersonalMessageProto{Metadata: syncPrefix + string(raw)}, histLife)
 }
 
@@ -248,19 +253,10 @@ func (a *App) histServe(ctx context.Context, device [32]byte, m syncMsg) {
 	if err != nil || cerr != nil || c.Kind != convlog.KindDM {
 		return
 	}
-	// the asker's numbers are by author key, as the log names them
-	have := map[types.PeerID]uint64{}
-	for k, seq := range m.Have {
-		if b, err := hex.DecodeString(k); err == nil && len(b) == 32 {
-			var pub types.PeerPublicKey
-			copy(pub[:], b)
-			have[types.PeerPubKeyToID(pub)] = seq
-		}
-	}
 	lam, after := histCursor(m.Cursor)
 	var events [][]byte
 	size, more, end := 0, false, m.Cursor
-	for _, e := range cv.Log().Window(c, a.cfg.Clock.Now().Add(-histWindow).UnixMilli(), histMaxEvents, have) {
+	for _, e := range cv.Log().Window(c, a.cfg.Clock.Now().Add(-histWindow).UnixMilli(), histMaxEvents, m.Have) {
 		if !e.After(lam, after) || len(e.Raw) > chatpb.MaxLetterContent-1024 {
 			continue
 		}
@@ -322,7 +318,12 @@ func (a *App) histTake(ctx context.Context, device [32]byte, pm *chatpb.Personal
 	if err != nil || cerr != nil {
 		return nil
 	}
-	cv.Log().ImportHistory(c, s.GetEvents().GetEvents())
+	if err := cv.Log().TakeHistory(c, s.GetEvents().GetEvents()); err != nil {
+		return err // the position stays: the batch comes again
+	}
+	a.hist.mu.Lock()
+	p.misses = 0
+	a.hist.mu.Unlock()
 	if lam, _ := histCursor(end); lam > 0 {
 		if err := a.cfg.Store.Put([]byte(histKey+id), []byte(end)); err != nil {
 			return err

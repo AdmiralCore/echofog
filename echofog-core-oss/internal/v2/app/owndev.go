@@ -166,7 +166,7 @@ func (a *App) takeOwn(ctx context.Context, device [32]byte, pm *chatpb.PersonalM
 		return a.histTake(ctx, device, pm) // a rate of its own: only what was asked for is taken
 	}
 	body, ok := strings.CutPrefix(pm.GetMetadata(), syncPrefix)
-	if !ok || len(body) > maxSyncBytes {
+	if !ok || len(body) > maxHistWord {
 		return nil
 	}
 	var m syncMsg
@@ -175,6 +175,9 @@ func (a *App) takeOwn(ctx context.Context, device [32]byte, pm *chatpb.PersonalM
 	}
 	if m.K == "hist" {
 		a.histServe(ctx, device, m) // its own rate: a long pull must not drown the words
+		return nil
+	}
+	if len(body) > maxSyncBytes {
 		return nil
 	}
 	a.own.mu.Lock()

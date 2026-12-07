@@ -2,10 +2,16 @@ package convlog
 
 import (
 	"bytes"
+	"encoding/hex"
 	"sort"
 
-	"github.com/echofog/echofog-core/pkg/api/types"
+	"google.golang.org/protobuf/proto"
 )
+
+// WriterKey names one chain of events, an author in one lane, as a Have of a version vector does.
+func WriterKey(author, lane []byte) string {
+	return hex.EncodeToString(author) + hex.EncodeToString(lane)
+}
 
 // WindowEvent is an event of Window.
 type WindowEvent struct {
@@ -20,9 +26,9 @@ func (e WindowEvent) After(lamport uint64, id EventID) bool {
 }
 
 // Window is the recent end of a conversation, oldest first: of the events written since sinceMs, the newest max,
-// without those at or below the number the asker holds of their author (have). It is what a device of the account
-// that was just added is handed of a direct chat.
-func (l *Log) Window(c Conv, sinceMs int64, max int, have map[types.PeerID]uint64) []WindowEvent {
+// without those at or below the number the asker holds of their writer (have, by WriterKey: each lane of an author
+// numbers its own events). It is what a device of the account that was just added is handed of a direct chat.
+func (l *Log) Window(c Conv, sinceMs int64, max int, have map[string]uint64) []WindowEvent {
 	l.mu.Lock()
 	bc := l.bc(c.ID)
 	entries, err := l.st.FindValues(bs(pfxEvent+bc+"/"), 0)
@@ -32,22 +38,24 @@ func (l *Log) Window(c Conv, sinceMs int64, max int, have map[types.PeerID]uint6
 	}
 	type found struct {
 		WindowEvent
-		author types.PeerID
+		writer string
 		seq    uint64
 	}
 	all := make([]found, 0, len(entries))
 	for _, en := range entries {
-		e, id, err := Decode(en.Value)
-		if err != nil || e.TsMs < sinceMs {
+		// what is stored was checked when it was taken, and the asker checks it again: the signatures are not
+		// verified once more for every batch of a long chat
+		e := &Event{}
+		if proto.Unmarshal(en.Value, e) != nil || e.TsMs < sinceMs {
 			continue
 		}
-		all = append(all, found{WindowEvent{en.Value, e.Lamport, id}, AuthorID(e), e.Seq})
+		all = append(all, found{WindowEvent{en.Value, e.Lamport, idOf(e)}, writerOf(e), e.Seq})
 	}
 	sort.Slice(all, func(i, j int) bool { return all[j].After(all[i].Lamport, all[i].ID) })
 	all = all[len(all)-min(max, len(all)):]
 	out := make([]WindowEvent, 0, len(all))
 	for _, f := range all {
-		if f.seq > have[f.author] {
+		if f.seq > have[f.writer] {
 			out = append(out, f.WindowEvent)
 		}
 	}
