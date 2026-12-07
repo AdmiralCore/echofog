@@ -255,24 +255,59 @@ func (m *members) follows(r *deviceRecord) bool {
 	return prev == nil || bytes.Equal(prev.dl.Env.Raw, r.dl.Env.Raw) || r.dl.Follows(prev.dl, gone) == nil
 }
 
-// takeoverEvery is how far apart, by their dates, two takeovers of one account in one group are at least.
+// A conversation keeps every takeover and names few: at most one of an account within takeoverEvery by the dates of
+// the records, and maxTakeoverNotices in all (the author chooses both).
 const takeoverEvery = 24 * time.Hour
 
-func (m *members) takeoverTooSoon(r *deviceRecord) bool {
+// takeovers are the first records of each takeover of author, r included, in the order of the log.
+func (m *members) takeovers(r *deviceRecord) []*deviceRecord {
+	all := []*deviceRecord{r}
+	for _, x := range m.records {
+		if x.author == r.author && x.reset != 0 && x.at != r.at {
+			all = append(all, x)
+		}
+	}
+	slices.SortFunc(all, func(a, b *deviceRecord) int {
+		if a.at.less(b.at) {
+			return -1
+		}
+		return 1
+	})
+	seen := map[uint64]bool{}
+	return slices.DeleteFunc(all, func(x *deviceRecord) bool {
+		again := seen[x.reset]
+		seen[x.reset] = true
+		return again
+	})
+}
+
+// named reports whether the group names the takeover of r.
+func (m *members) named(r *deviceRecord) bool {
 	if r.reset == 0 {
 		return false
 	}
-	soon := false
-	for _, x := range m.records {
-		if x.author != r.author || x.reset == 0 {
-			continue
+	var shown []int64
+	for _, x := range m.takeovers(r) {
+		near := slices.ContainsFunc(shown, func(ts int64) bool {
+			return time.Duration(max(ts-x.ts, x.ts-ts))*time.Millisecond < takeoverEvery
+		})
+		show := !near && len(shown) < maxTakeoverNotices
+		if x.at == r.at {
+			return show
 		}
-		if x.reset == r.reset {
-			return false // the same takeover, told again
+		if show {
+			shown = append(shown, x.ts)
 		}
-		soon = soon || time.Duration(max(x.ts-r.ts, r.ts-x.ts))*time.Millisecond < takeoverEvery
 	}
-	return soon
+	return false // an earlier record told of this takeover
+}
+
+// overtaken reports whether r stands before a takeover already held: what was named, and what followed, is to be
+// weighed again.
+func (m *members) overtaken(r *deviceRecord) bool {
+	return r.reset != 0 && slices.ContainsFunc(m.records, func(x *deviceRecord) bool {
+		return x.author == r.author && x.reset != 0 && r.at.less(x.at)
+	})
 }
 
 // recordAllowed reports whether the author of a record is a member where it stands, and not cut off there.
@@ -365,33 +400,27 @@ func (l *Log) applyDevices(t *txn, e *Event, idHex string, raw []byte, mode appl
 		return ErrForbidden // not by the primary device the account's earlier records lead to
 	}
 	m := l.membersOf(t.bc)
-	named, count := map[uint64]bool{}, 0 // the takeovers of the author that stand before this one
+	count := 0
 	for _, x := range m.records {
 		if x.author == r.author {
 			count++
-			if x.reset != 0 && x.at.less(r.at) {
-				named[x.reset] = true
-			}
 		}
 	}
 	if mode == modeNew {
 		if count >= maxDeviceRecords {
 			return ErrQuota
 		}
-		if m.takeoverTooSoon(r) {
-			return ErrQuota // not kept, and the version vector does not move
-		}
 		m.addRecord(r)
-		if l.recordChanges(t.c, t.bc, r) {
-			if !l.mayRecompute(t.bc, r.author) {
-				m.removeRecord(r)
-				return ErrQuota // not kept: the sync brings it again
-			}
-			t.meta.Rebuild = true
+		changes := l.recordChanges(t.c, t.bc, r)
+		// a takeover is kept whatever it costs, or the copies would differ by the order of arrival
+		if changes && r.reset == 0 && !l.mayRecompute(t.bc, r.author) {
+			m.removeRecord(r)
+			return ErrQuota // not kept: the sync brings it again
 		}
+		t.meta.Rebuild = t.meta.Rebuild || changes || m.overtaken(r)
 	}
 	t.put(deviceKey(t.bc, idHex), raw)
-	if r.reset == 0 || named[r.reset] || len(named) >= maxTakeoverNotices {
+	if !m.named(r) {
 		return nil
 	}
 	note := &Event{Author: e.Author, Seq: e.Seq, Lamport: e.Lamport, TsMs: e.TsMs, Lane: e.Lane,

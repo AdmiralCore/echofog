@@ -1716,8 +1716,7 @@ A copy takes it only if the list is signed by the event's author and `device_sig
 of the list's primary device, listed with the event's lane. Its author must be a member where it stands (one
 of a banned or removed account has no effect); it needs no other right and no timeout stops it. Its list must be
 one that may follow the list of the author's record before it (objects.md §6: the chain of the primary device, no
-removed device listed again). A takeover whose date is within 24 hours of another takeover of the same account
-in the group is not stored (its number stays free). A copy keeps
+removed device listed again). Every takeover is stored, however close to another. A copy keeps
 at most 32 records of one author in a conversation. It computes the conversation again for a record only when
 the record changes what counts of the events held, and for at most 4 such records of one author an hour (one
 past that is not stored and is asked for again). The primary device writes one into every
@@ -1737,7 +1736,8 @@ that its id names is never taken away. The records themselves are not cut. In di
 records: a removed device is refused by the transport and by the sealing of letters.
 
 **A takeover** (`reset_seq` above zero in the list) is shown by every copy as a system message of the
-group, once for each `reset_seq` and for at most the first 3 of one member (the member chooses `reset_seq`), so
+group, once for each `reset_seq`, at most one of a member within 24 hours (by the dates of the records) and at
+most 3 of one member in all (the member chooses both), so
 that the others see that the member's devices changed.
 
 **Threat model.** The rule protects against a lost or stolen device that runs the ordinary application.
