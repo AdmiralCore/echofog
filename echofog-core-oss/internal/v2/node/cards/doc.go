@@ -12,5 +12,5 @@
 //     so a node without a camouflaged listener has no public card at all;
 //   - hidden and anonymous nodes issue no public card and mark their peer cards unlisted;
 //   - an invitation card carries an 8-byte invite_id and both the unlisted and invite-scoped flags;
-//   - the encoded body is limited to 3800 bytes by objects.SealCard (the envelope to 4096).
+//   - the encoded body is limited to 14848 bytes by objects.SealCard (the envelope to 15360).
 package cards

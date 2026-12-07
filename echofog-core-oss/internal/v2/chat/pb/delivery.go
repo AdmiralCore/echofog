@@ -92,7 +92,7 @@ func ParsePersonal(b []byte) (*PersonalMessageProto, error) {
 	if c := m.GetControl(); c != nil {
 		switch k := c.GetKind().(type) {
 		case *Control_Knock:
-			if len(k.Knock.GetCard()) > 4096 {
+			if len(k.Knock.GetCard()) > objects.MaxCardEnvelope {
 				return nil, invalid("knock card of %d bytes", len(k.Knock.GetCard()))
 			}
 		case *Control_Reset_:

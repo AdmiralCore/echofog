@@ -514,7 +514,7 @@ DHT lookup to a known node completes in the handshake round trip.
 | pre-authentication bans | none: a source IP may be a CGNAT shared by thousands of users; bans apply only to authenticated device and node IDs |
 | HS_HELLO payload | ≤ 64 bytes |
 | Noise message | ≤ 16384 bytes |
-| card in P2/P3 | ≤ 4096 bytes |
+| card in P2/P3 | ≤ 15360 bytes |
 | retries after REJECT{suite} | 1 |
 | HS_RETRY answered per connection attempt | at most 2 |
 

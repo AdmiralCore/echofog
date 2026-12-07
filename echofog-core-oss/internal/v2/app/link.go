@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	maxLinkText = 16 << 10 // objects.maxLink: a longer link is never valid
+	maxLinkText = 48 << 10 // objects.maxLink: a longer link is never valid
 	webMarker   = "/join/#join"
 	trimTail    = ".,;:!?)]}>\"'»…"
 )

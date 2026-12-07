@@ -17,7 +17,7 @@ const (
 	// MaxLetterContent bounds the content of a letter.
 	MaxLetterContent = 49152
 	// maxLetterDevices is the size limit of a devices/2 object.
-	maxLetterDevices = 6144
+	maxLetterDevices = objects.MaxDevicesEnvelope
 )
 
 // Letter is an accepted letter: who sent it, from which device, and its content, not yet parsed.

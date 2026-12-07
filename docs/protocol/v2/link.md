@@ -45,14 +45,14 @@ the channel carries only names derived from the nonce and sealed blobs.
 ## Removing a device (a lost phone)
 
 The main device signs `devices/2` that names the lost key in `revoked` ([objects.md](objects.md) §6), with a number above
-the newest it knows, and publishes it.
+any it has seen, and publishes it.
 
-- Whoever signs a later list carries `revoked` and `reset_seq` on: a device that had not heard of the removal cannot undo
-  it by renewing an older list, which the others sign over.
-- A removed device signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. It is
-  removed only as [objects.md](objects.md) §6 says. A linked device that is simply not in the newest list reads nothing
-  new and waits; a profile made from the recovery phrase adds itself again.
-- The main device does not yet put back a device that an older or a foreign list dropped without removing it.
+- Only the main device signs the account's list; a list signed by a removed device is not taken, so it cannot put itself
+  back. Who is removed and which list is taken: [objects.md](objects.md) §6.
+- A removed device signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. A
+  linked device that is simply not in the newest list reads nothing new and waits.
 - A removed device learns of it when the newer list reaches it (DHT, if the account is listed there, or a session).
-- Limit: every device holds the account key (variant A). Removal cuts the lost device off for honest software; whoever
-  extracted the key can still sign lists of their own.
+- A lost main device is replaced only by a takeover from a profile restored from the recovery phrase; until it takes the
+  account over, such a profile is listed nowhere and contacts do not take its keys.
+- **Threat model.** Every device holds the account key (variant A). Removal cuts the lost device off for honest software;
+  whoever extracted the key can still make a new device key and sign a takeover with it.
