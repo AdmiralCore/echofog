@@ -132,6 +132,12 @@ type FileLimits struct {
 	OfferTTL     time.Duration // how long an outgoing offer waits for its recipients
 	// GroupOfferTTL is the same for a file posted in a group; zero: OfferTTL
 	GroupOfferTTL time.Duration
+	// MaxOutPerPeer bounds the offers waiting for one contact or in one group, MaxOutOffers all of them
+	// (no more than files.Server keeps shared): past it the oldest ends early.
+	MaxOutPerPeer int
+	MaxOutOffers  int
+	// SweepEvery is how often a running app ends the offers whose time is over.
+	SweepEvery time.Duration
 }
 
 // Defaults of FileLimits.
