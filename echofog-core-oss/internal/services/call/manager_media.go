@@ -44,6 +44,7 @@ func (m *CallManager) SubmitBridgeAnswer(sdpAnswer string) error {
 		m.logger.Warn("UI sent a media bridge answer without a bridge", "in_call", inCall, "err", err)
 		return err
 	}
+	m.voiceConstant.Store(voiceConstantIn(sdpAnswer))
 	return br.SetRemoteAnswer(sdpAnswer)
 }
 
@@ -57,7 +58,8 @@ func (m *CallManager) RestartBridgeOffer() (string, error) {
 	return br.RestartOffer()
 }
 
-// SetVADState notifies peers whether the local microphone is active.
+// SetVADState notifies peers whether the local microphone is active: at once, or with a constant voice at the next
+// time of the indicator (vadTickLocked).
 func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 	if m.whispering.Load() || m.stageMuted.Load() {
 		// the room must not learn that a whisperer, or a listener in a stage, talks: not to the room, not to its own screen
@@ -69,7 +71,10 @@ func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 		m.mu.Unlock()
 		return
 	}
-	m.floodLocked(room, signaling.ActionVADState, signaling.VADPayload{Speaker: m.selfID, Speaking: speaking, AudioDb: audioDb})
+	room.vadSpeaking = speaking
+	if !m.voiceConstant.Load() {
+		m.floodLocked(room, signaling.ActionVADState, signaling.VADPayload{Speaker: m.selfID, Speaking: speaking, AudioDb: audioDb})
+	}
 	if cb := m.OnActiveSpeaker; cb != nil {
 		self := m.selfID
 		m.later(func() { cb(self, speaking, audioDb) })
@@ -77,14 +82,33 @@ func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 	m.unlockAndFlush()
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (m *CallManager) SetMicMuted(muted bool) { m.micMuted.Store(muted) }
+
+// bigRoom is the size above which a closed microphone sends no voice at all. Whoever watches the link learns that it
+// is closed, not when its owner speaks; in a smaller call the stream goes on.
+const bigRoom = 8
+
+func (m *CallManager) closedInABigRoom() bool {
+	if !m.micMuted.Load() {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.activeRoom != nil && len(m.activeRoom.ConnectedPeers) > bigRoom
+}
+
 // PublishAudio sends one encoded audio unit (an RTP packet from the UI) to the room.
 func (m *CallManager) PublishAudio(payload []byte) error {
 	if m.stageMuted.Load() {
 		return nil // a listener in a stage: the core sends nothing, not even silence (stage.md §6.1)
 	}
+	if m.closedInABigRoom() {
+		return nil
+	}
 	if m.whispering.Load() {
 		// the one road of the microphone into the room: no speech leaves while a whisper goes on
-		if payload = whisperSilence(payload); payload == nil {
+		if payload = whisperSilence(payload, m.voiceConstant.Load()); payload == nil {
 			return nil
 		}
 	}
@@ -508,14 +532,18 @@ func (m *CallManager) SetWhispering(active bool) { m.whispering.Store(active) }
 func (m *CallManager) Whispering() bool { return m.whispering.Load() }
 
 // whisperSilence rewrites an RTP packet of the microphone so that it carries Opus silence, keeping the
-// header, the sequence and the timestamp. A packet that is not RTP is dropped (nil): it cannot be made
+// header, the sequence and the timestamp; with a constant voice the silence is as long as what it replaces. A packet that is not RTP is dropped (nil): it cannot be made
 // into silence, and it must not be forwarded.
-func whisperSilence(raw []byte) []byte {
+func whisperSilence(raw []byte, constant bool) []byte {
 	var p rtp.Packet
 	if p.Unmarshal(raw) != nil {
 		return nil
 	}
-	p.Payload = opusSilence
+	if constant {
+		p.Payload = silenceOfLength(len(p.Payload))
+	} else {
+		p.Payload = opusSilence
+	}
 	p.Padding, p.PaddingSize = false, 0
 	out, err := p.Marshal()
 	if err != nil {

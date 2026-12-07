@@ -269,7 +269,8 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 		r.rememberLost(est)
 	}
 	lifted := r.forgivePauses()
-	defer r.afterNetworkChange(lifted)
+	var reached []*session.Established // the sessions that have their new path
+	defer func() { r.afterNetworkChange(lifted, reached) }()
 	// What peers saw before says nothing about the new uplink: the public IP and the NAT class
 	// are decided again from new reports.
 	r.observer.Reset()
@@ -299,7 +300,6 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 		return errors.New("node: one injected carrier serves one session")
 	}
 	var errs []error
-	moved := 0
 	for _, est := range eligible {
 		old, _, _ := est.Paths()
 		id, err := r.addPathTo(ctx, est, opt, true)
@@ -316,8 +316,9 @@ func (r *Runtime) NetworkChanged(ctx context.Context, opt DialOpt) error {
 			errs = append(errs, fmt.Errorf("node: network change for %x: %w", est.Peer.DeviceID, err))
 			continue
 		}
-		moved++
+		reached = append(reached, est)
 	}
+	moved := len(reached)
 	if moved > 0 {
 		r.events.Emit(Event{
 			Kind:    EventNetworkChanged,

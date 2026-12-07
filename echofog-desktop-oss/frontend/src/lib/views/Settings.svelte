@@ -11,6 +11,7 @@
   import { ownAvatar, loadAvatar, saveAvatar, pickAvatar, avatarFromHost, publishProfile } from '../ownprofile.js';
   import { theme } from '../stores/theme.js';
   import { backdropSettings } from '../stores/backdrops.js';
+  import { voiceSaveTraffic } from '../voicecbr.js';
   import { selfId } from '../stores/peers.store.js';
   import { reducedMotion } from '../components/call/backdrops/loop.js';
   import BackdropPicker from '../components/call/BackdropPicker.svelte';
@@ -113,6 +114,7 @@
     { id: 'appearance', g: 'look', kw: ['settings.appearance', 'settings.appearanceHint', 'settings.theme', 'settings.themeSystem', 'settings.themeLight', 'settings.themeDark', 'settings.feedTitle', 'settings.motionTitle'] },
     { id: 'language', g: 'look', kw: ['settings.language', 'settings.languageHint'] },
     { id: 'sounds', g: 'look', kw: ['settings.sounds', 'settings.soundsHint', 'settings.volume'] },
+    { id: 'voice', g: 'calls', kw: ['settings.voiceTitle', 'settings.voiceSave', 'settings.voiceSaveHint'] },
     { id: 'callbg', g: 'calls', kw: ['settings.callBg', 'settings.callBgHint'] },
     { id: 'avatars', g: 'calls', kw: ['avatarLive.title', 'avatarLive.hint', 'avatarLive.switch', 'avatarLive.overStream'] },
     { id: 'screen', g: 'calls', kw: ['settings.screen', 'settings.screenHint'] },
@@ -375,6 +377,18 @@
               <Button size="sm" data-silent disabled={!$soundSettings.enabled} on:click={() => play(name)}>{$t(title)}</Button>
             {/each}
           </div>
+        </section>
+      {/if}
+
+      {#if shown('voice')}
+        <section class="card stack" id="s-voice">
+          <div class="card-head">
+            <span class="ico"><Icon name="mic" size={16} /></span>
+            <div class="grow">
+              <h2>{$t('settings.voiceTitle')}</h2>
+            </div>
+          </div>
+          <Toggle label={$t('settings.voiceSave')} hint={$t('settings.voiceSaveHint')} bind:checked={$voiceSaveTraffic} />
         </section>
       {/if}
 

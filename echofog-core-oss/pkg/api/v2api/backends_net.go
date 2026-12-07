@@ -541,8 +541,8 @@ func (b *NetBackend) RemoveBootstrapNode(entry string) error {
 	return b.entries.RemoveBootstrapNode(entry)
 }
 
-// ConnectionReport of a protocol 2 node is the report of the app layer: the same header and no
-// addresses, IDs, links or contacts.
+// ConnectionReport of a protocol 2 node is the report of the app layer with the latest problems of the
+// log, in the form for publication and in the full one.
 func (b *NetBackend) ConnectionReport(appVersion string) ConnectionReport {
-	return ConnectionReport{Text: b.app.Report(), Version: appVersion}
+	return NewConnectionReport(b.app, appVersion)
 }

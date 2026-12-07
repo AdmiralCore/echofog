@@ -148,3 +148,92 @@ func TestACallIsSentAsUrgent(t *testing.T) {
 		t.Fatalf("%d urgent sends, want the call", n)
 	}
 }
+
+// The wire of another service, a forward, an album or a voice note among them, waits its turn as a letter does.
+func TestAWireWordWaitsItsTurn(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	n := len(l.marked(0))
+	if _, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, Metadata: "album"}); err != nil {
+		t.Fatal(err)
+	}
+	w.pass(a, 10*time.Second)
+	a.svc.Wait()
+	if m := l.marked(n); m != "l" || l.urgentSends() != 0 {
+		t.Fatalf("marks %q, %d urgent", m, l.urgentSends())
+	}
+}
+
+// What is queued for a space and what compares conversations are pages; the letters of the account go before them in a
+// pass, three before each page.
+func TestInAPassTheLettersGoBeforeThePages(t *testing.T) {
+	for name, send := range map[string]func(*Service, [32]byte, *chatpb.PersonalMessageProto) error{
+		"news of a space": func(s *Service, to [32]byte, m *chatpb.PersonalMessageProto) error {
+			m.ConvEvent = []byte("page")
+			_, err := s.SendSpace(context.Background(), to, m)
+			return err
+		},
+		"syncs": func(s *Service, to [32]byte, m *chatpb.PersonalMessageProto) error {
+			m.ConvSync = []byte("page")
+			_, err := s.Send(context.Background(), to, m)
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, a, b, l := racing(t)
+			established(t, w, a, b, l)
+			n := len(l.marked(0))
+			for range 3 {
+				if err := send(a.svc, b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 4 {
+				w.send(a, b, "a letter")
+			}
+			w.pass(a, 10*time.Second)
+			a.svc.Wait()
+			if m := l.marked(n); m != "lllplpp" {
+				t.Fatalf("sent %q", m)
+			}
+		})
+	}
+}
+
+// News of a space that no open session takes is a page on the ordinary way too.
+func TestNewsOnTheOrdinaryWayIsStillAPage(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	l.open[b.self.Device] = false
+	w.mailDown = true
+	n := len(l.marked(0))
+	if _, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, ConvEvent: []byte("news")}); err != nil {
+		t.Fatal(err)
+	}
+	w.pass(a, 10*time.Second)
+	a.svc.Wait()
+	if m := l.marked(n); m != "p" {
+		t.Fatalf("marks %q", m)
+	}
+}
+
+// A receipt is no letter of a person: it keeps its place behind the news, while the letter queued after it goes ahead.
+func TestAReceiptIsNotTakenAheadOfNews(t *testing.T) {
+	w, a, b, l := racing(t)
+	established(t, w, a, b, l)
+	n := len(l.marked(0))
+	if _, err := a.svc.SendSpace(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000, ConvEvent: []byte("news")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000,
+		Control: &chatpb.Control{Kind: &chatpb.Control_Delivered{Delivered: &chatpb.Receipt{Ids: [][]byte{make([]byte, 16)}}}}}); err != nil {
+		t.Fatal(err)
+	}
+	w.send(a, b, "a letter")
+	w.pass(a, 10*time.Second)
+	a.svc.Wait()
+	// the letter, the news, then the receipt
+	if m := l.marked(n); m != "lpl" {
+		t.Fatalf("sent %q", m)
+	}
+}

@@ -1050,6 +1050,10 @@ export function SetUploadCapacity(arg1) {
   return window['go']['main']['App']['SetUploadCapacity'](arg1);
 }
 
+export function SetMicMuted(arg1) {
+  return window['go']['main']['App']['SetMicMuted'](arg1);
+}
+
 export function SetVADState(arg1, arg2) {
   return window['go']['main']['App']['SetVADState'](arg1, arg2);
 }

@@ -479,3 +479,20 @@ func BehindProxy(r *Runtime) {
 	r.egress = &Egress{Proxy: "127.0.0.1:9"}
 	r.SetCallRoute(route.Direct)
 }
+
+// LearnCard puts a card into the book, as opening a contact link does.
+func LearnCard(r *Runtime, c *objects.Card) { _, _ = r.cards.book.Add(c) }
+
+// LatestScope is the scope of the newest card held of a device.
+func LatestScope(r *Runtime, d DeviceID) objects.Scope { return r.cards.Peer(d).Scope }
+
+// LANRemember gives the take-over of lost paths a device that discovery had found at addr.
+func LANRemember(r *Runtime, d DeviceID, addr netip.Addr) {
+	r.lanFeature.Load().note(lan.Event{Kind: lan.EventDial, Device: lan.DeviceID(d), Addr: addr,
+		Ports: []lan.PortSuite{{Suite: uint16(objects.SuiteNoise3), Port: 4101}}})
+}
+
+// LANOnOwnNetwork is the rule behind ViaLAN.
+func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
+	return r.lanFeature.Load().onOwnNetwork(d, at)
+}

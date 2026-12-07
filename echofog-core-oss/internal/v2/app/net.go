@@ -48,7 +48,7 @@ func (a *App) NetStatus() NetStatus {
 	out := NetStatus{Running: a.running.Load(), Mode: a.cfg.Mode, NetClass: a.cfg.Runtime.NetClass().String(), Sessions: len(st.Sessions)}
 	for _, s := range st.Sessions {
 		p := PeerStatus{Device: fmt.Sprintf("%x", s.Device[:4]), Path: pathName(s.Path), Paths: len(s.Paths)}
-		if s.Path == mux.PathRelay {
+		if relayed(s) {
 			out.Relay++
 		} else {
 			out.Direct++
@@ -110,6 +110,7 @@ func (a *App) Report() string {
 		}
 	}
 	line("sessions: %d  direct %d  relay %d  paths: %d  standby: %d", ns.Sessions, ns.Direct, ns.Relay, paths, standby)
+	pathLines(st.Sessions, line)
 	switch {
 	case st.UDP.Manual:
 		line("udp: blocked by the setting; TCP carriers only")
@@ -135,6 +136,30 @@ func (a *App) Report() string {
 		line("suite 0x%04x: %d", s, suites[uint16(s)])
 	}
 	return b.String()
+}
+
+// relayed says that the session sends through a relay now. A status that names no current path goes by the start.
+func relayed(s node.SessionStatus) bool {
+	if s.Via == "" {
+		return s.Path == mux.PathRelay
+	}
+	return s.Via == node.ViaRelay
+}
+
+// pathLines says over what each session sends now: a number, never whom or where.
+func pathLines(sessions []node.SessionStatus, line func(string, ...any)) {
+	n := map[string]int{}
+	for _, s := range sessions {
+		n[s.Via]++
+	}
+	line("paths now: lan %d  direct %d  relay %d", n[node.ViaLAN], n[node.ViaDirect], n[node.ViaRelay])
+	for i, s := range sessions {
+		via := s.Via
+		if via == node.ViaLAN {
+			via = "LAN (own network)"
+		}
+		line("session %d: %s", i+1, via)
+	}
 }
 
 func yesNo(b bool) string {

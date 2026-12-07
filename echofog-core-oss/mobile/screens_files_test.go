@@ -128,7 +128,9 @@ func TestThePhoneTakesAFileOfAContact(t *testing.T) {
 		if strings.Contains(e, "file:transfer") && (e != fileEvent(offered.ID) || strings.Contains(e, "plans")) {
 			t.Fatalf("an event of a transfer: %s", e)
 		}
-		if strings.Contains(e, filepath.Base(dir)) {
+		// the folder above the data folder is this test's own and its name is long; the data folder's own name
+		// ("001", "002") turns up by chance in the hex of an id
+		if strings.Contains(e, filepath.Base(filepath.Dir(dir))) {
 			t.Fatalf("an event names the data folder: %s", e)
 		}
 	}
