@@ -1602,6 +1602,7 @@ export namespace node {
 	}
 	export class ConnectionReport {
 	    text: string;
+	    full: string;
 	    country: string;
 	    provider: string;
 	    version: string;
@@ -1613,6 +1614,7 @@ export namespace node {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.text = source["text"];
+	        this.full = source["full"];
 	        this.country = source["country"];
 	        this.provider = source["provider"];
 	        this.version = source["version"];
