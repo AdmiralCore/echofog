@@ -49,6 +49,9 @@ type lanState struct {
 	// written by AttachV2 and AttachV2VPN without a lock, so they are published here.
 	net atomic.Pointer[v2NetBackend]
 	vpn atomic.Pointer[v2VPNBackend]
+	// stack is the stack the feature runs over. What the feature's goroutine asks must not take v2l: a stop holds
+	// it while it waits for that goroutine.
+	stack atomic.Pointer[v2Stack]
 }
 
 // nearby is the application side of the feature, made once.
@@ -77,13 +80,13 @@ func (n *NodeApi) nearby() *v2api.Nearby {
 				return out, ok
 			},
 			Contacts: func() ([]app.Contact, error) {
-				if s := n.currentV2(); s != nil && s.ap != nil {
+				if s := n.lan.stack.Load(); s != nil && s.ap != nil {
 					return s.ap.Contacts()
 				}
 				return nil, nil
 			},
 			Devices: func(ctx context.Context, id v2rt.NodeID) []v2rt.DeviceID {
-				s := n.currentV2()
+				s := n.lan.stack.Load()
 				if s == nil || s.rt == nil {
 					return nil
 				}
@@ -149,7 +152,7 @@ func (n *NodeApi) wholeRunning() bool {
 
 // relayOnly says that the user connects through relays only, behind a proxy or not: nothing of the feature runs then.
 func (n *NodeApi) relayOnly() bool {
-	s := n.currentV2()
+	s := n.lan.stack.Load()
 	return s != nil && s.rt != nil && s.rt.RelayOnlyChosen()
 }
 
@@ -209,6 +212,7 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 	if s.rt == nil || s.ap == nil {
 		return
 	}
+	n.lan.stack.Store(s)
 	l, err := s.rt.StartLAN(n.nearby().Options())
 	if err != nil {
 		if n.Logger != nil {

@@ -3,6 +3,7 @@ package node
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -154,4 +155,28 @@ func TestLANNetworkMark(t *testing.T) {
 	require.NoError(t, api.SetLANNetwork(false))
 	assert.False(t, api.nearby().Own("cafe"))
 	assert.Empty(t, api.lanSaved().Networks)
+}
+
+// A stop holds the lock of the stack while it waits for the goroutine of the feature: nothing that goroutine asks
+// may take the lock.
+func TestLANDiscoveryAsksNothingUnderTheStackLock(t *testing.T) {
+	api := newFacadeNode(t, config.ProtocolV2)
+	api.AttachV2(&egressApp{})
+	api.v2l.Lock()
+	defer api.v2l.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		opt := api.nearby().Options()
+		opt.Settings()
+		opt.Own("home")
+		opt.Marked()
+		opt.Contacts()
+		opt.Sink(lan.PublicEvent{Name: "lan.nearby", Device: strings.Repeat("00", 32), On: true})
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("the feature waits for the lock of the stack")
+	}
 }
