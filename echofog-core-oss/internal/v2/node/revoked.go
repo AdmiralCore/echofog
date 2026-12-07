@@ -11,11 +11,7 @@ import (
 
 // revokedPeer says the account of the peer removed the device the card is of.
 func (r *Runtime) revokedPeer(info *handshake.CardInfo) bool {
-	var carried uint64
-	if c, err := objects.VerifyCard(info.Raw, r.clock.Now()); err == nil {
-		carried = c.Devices.Env.Seq
-	}
-	return r.cardBook.Revoked(info.NodeID, info.DeviceID, carried)
+	return r.cardBook.Revoked(info.NodeID, info.DeviceID)
 }
 
 // revokedList is the list that removed the device of the peer, nil when it is not removed.
@@ -31,18 +27,22 @@ func (r *Runtime) revokedList(info *handshake.CardInfo) []byte {
 }
 
 // takeRevocation takes the list a peer refused this device with: signed by this account, it goes into the card book like
-// any other list of it, and the book's rules say whether it counts.
+// any other list of it, and the rules of every list say whether it counts and whether it removes this device.
 func (r *Runtime) takeRevocation(ended error) {
 	var rej *mux.RejectError
 	if !errors.As(ended, &rej) || len(rej.Devices) == 0 {
 		return
 	}
-	dl, err := objects.VerifyDeviceList(rej.Devices, r.clock.Now())
+	dl, err := objects.VerifyCarriedDeviceList(rej.Devices, r.clock.Now())
 	if err != nil || dl.NodeID != [32]byte(r.identity.NodeID) {
 		return
 	}
 	r.log.Info("node: a peer refused this device with a list of the account")
+	r.sawList(dl.Env.Seq)
 	_ = r.cardBook.AddDeviceList(dl)
+	if _, err := r.accountList(); err != nil { // applied at once: what this device is now does not wait for a reader
+		r.log.Warn("node: device list from a refusal", "err", err)
+	}
 }
 
 // dropRevoked ends the sessions with devices their account has removed.

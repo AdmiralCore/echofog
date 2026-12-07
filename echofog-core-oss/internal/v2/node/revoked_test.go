@@ -24,17 +24,29 @@ func TestARemovedDeviceGetsNoSession(t *testing.T) {
 	seeds, _ := identity.NewThrowawaySeeds()
 	second, _ := identity.NewThrowawaySeeds()
 	second.Account = seeds.Account
-	device := func(s identity.ThrowawaySeeds, q *carrierQueue) *testNode {
+	device := func(s identity.ThrowawaySeeds, q *carrierQueue, mark string) *testNode {
 		newIdentity = func() (*identity.Throwaway, error) { return identity.ThrowawayFromSeeds(s) }
 		listSeq = 1
 		var ls []carrier.Listener
 		if q != nil {
 			ls = []carrier.Listener{q}
 		}
-		return newTestNodeFull(t, cards.Visible, false, ls, nil, nil, nil)
+		return newTestNodeFull(t, cards.Visible, false, ls, nil, nil, func(c *node.Config) {
+			if mark != "" {
+				if err := c.Store.Store(node.PublishNamespace).Put([]byte(mark), []byte{1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
-	stays := device(seeds, nil)
-	gone := device(second, nil)
+	stays := device(seeds, nil, "")
+	gone := device(second, nil, node.LinkedKey)
+	if _, err := stays.rt.AddLinkedDevice(gone.device.Public()); err != nil {
+		t.Fatal(err)
+	}
+	if err := gone.rt.AddOwnDeviceListForTest(listOf(t, stays).Env.Raw); err != nil {
+		t.Fatal(err)
+	}
 	newIdentity, listSeq = oldIdentity, oldSeq
 	in := newCarrierQueue()
 	member := newTestNodeFull(t, cards.Visible, false, []carrier.Listener{in}, nil, nil, nil)
@@ -66,9 +78,12 @@ func TestARemovedDeviceGetsNoSession(t *testing.T) {
 		return member.rt.HasSessionForTest(gone.id.DeviceID)
 	})
 
-	without, err := stays.account.IssueDeviceListFor(nil, stays.device.Public(), time.Now(), false)
-	if err != nil {
+	if err := stays.rt.RevokeDevice(gone.device.Public()); err != nil {
 		t.Fatal(err)
+	}
+	without := listOf(t, stays).Env.Raw
+	if gone.rt.Revoked() {
+		t.Fatal("removed before it heard of it")
 	}
 	if err := member.rt.AddOwnDeviceListForTest(without); err != nil {
 		t.Fatal(err)
@@ -89,6 +104,10 @@ func TestARemovedDeviceGetsNoSession(t *testing.T) {
 	waitFor(t, 10*time.Second, "the removed device holds the list that removed it", func() bool {
 		return bytes.Equal(gone.rt.HeldListForTest(gone.id.NodeID), without)
 	})
+	// and applies it to itself: it is removed, and being a copy made by a link it is to be erased
+	if !gone.rt.Revoked() || !gone.rt.RevokedCopy() {
+		t.Fatalf("the removed device: removed %v, to be erased %v", gone.rt.Revoked(), gone.rt.RevokedCopy())
+	}
 	if member.rt.HasSessionForTest(gone.id.DeviceID) {
 		t.Fatal("the member keeps a session with the removed device")
 	}

@@ -13,7 +13,7 @@ func TestAMemberTakesNothingFromARemovedDevice(t *testing.T) {
 	w := newWorld(t)
 	var removed [32]byte
 	w.tune = func(sc *ServiceConfig) {
-		sc.Revoked = func(_, device [32]byte, _ uint64) bool { return device == removed }
+		sc.Revoked = func(_, device [32]byte) bool { return device == removed }
 	}
 	a, c := w.newPeer(), w.newPeer()
 	b := w.newSibling(a)
@@ -34,7 +34,7 @@ func TestAMemberTakesNothingFromARemovedDevice(t *testing.T) {
 
 func TestAMemberLetterOfARemovedDeviceIsNotTaken(t *testing.T) {
 	p := newMemberPair(t)
-	p.inbox.Revoked = func(_, device [32]byte, carried uint64) bool { return device != [32]byte{} && carried == 1 }
+	p.inbox.Revoked = func(_, device [32]byte) bool { return device != [32]byte{} }
 	env := p.letter(t, &chatpb.PersonalMessageProto{ConvSync: []byte("ask")})
 	if mine, ack := p.inbox.Take(context.Background(), env); !mine || !ack || len(p.sink.got) != 0 {
 		t.Fatalf("mine %v ack %v, handed over %d", mine, ack, len(p.sink.got))

@@ -245,6 +245,16 @@ func (next *DeviceList) Follows(have *DeviceList, gone map[string]bool) error {
 	return nil
 }
 
+// leftOut are the devices of have that the takeover of next removes without naming them: listed before it, not in it.
+func leftOut(have, next *DeviceList) (out [][]byte) {
+	for _, d := range have.Devices() {
+		if next.entry(d.GetKey()) == nil && d.GetAddedSeq() < next.ResetSeq() {
+			out = append(out, d.GetKey())
+		}
+	}
+	return out
+}
+
 // Gone returns gone with the removals of the list added.
 func (dl *DeviceList) Gone(gone map[string]bool) map[string]bool {
 	out := map[string]bool{}

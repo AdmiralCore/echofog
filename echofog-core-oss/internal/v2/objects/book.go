@@ -218,6 +218,9 @@ func (b *CardBook) takeLocked(dl *DeviceList) error {
 	}
 	b.lists[dl.NodeID] = dl
 	b.removedLocked(dl.NodeID, dl.Revoked())
+	if old != nil && old.By() != nil && dl.ResetSeq() > old.ResetSeq() {
+		b.removedLocked(dl.NodeID, leftOut(old, dl))
+	}
 	return nil
 }
 

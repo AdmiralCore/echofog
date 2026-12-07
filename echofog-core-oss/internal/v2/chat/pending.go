@@ -226,7 +226,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 		return nil, status, transient, false
 	}
 	// a removed device may still hold a ratchet with this one: nothing of it is taken, and so nothing is answered
-	if s.cfg.Revoked != nil && s.cfg.Revoked(l.Node, l.Device, 0) {
+	if s.cfg.Revoked != nil && s.cfg.Revoked(l.Node, l.Device) {
 		return nil, chatpb.StatusRefused, false, false
 	}
 

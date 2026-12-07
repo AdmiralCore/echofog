@@ -180,7 +180,7 @@ type MemberInbox struct {
 	Now     func() time.Time
 	Handler MemberHandler
 	// Revoked is ServiceConfig.Revoked.
-	Revoked func(account, device [32]byte, carried uint64) bool
+	Revoked func(account, device [32]byte) bool
 	// Newer is the newest device list held of an account, nil when none.
 	Newer func(node [32]byte) *objects.DeviceList
 	// Control takes a control message of a letter; nil: none is taken.
@@ -245,7 +245,7 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 			return true, true
 		}
 	}
-	if b.Revoked != nil && b.Revoked(node, letter.Device.ID(), letter.Devices.Env.Seq) {
+	if b.Revoked != nil && b.Revoked(node, letter.Device.ID()) {
 		return true, true
 	}
 	pm, err := chatpb.ParsePersonal(letter.Content)
