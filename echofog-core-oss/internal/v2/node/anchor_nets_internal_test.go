@@ -1,31 +1,54 @@
 package node
 
 import (
+	"net/netip"
+	"slices"
 	"testing"
 
+	"github.com/echofog/echofog-core/internal/v2/handshake"
+	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
-	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 	"github.com/echofog/echofog-core/internal/v2/session"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
-func TestTheNetworksOfAnAnchor(t *testing.T) {
-	card := &objects.Card{Body: &pb.NodeCard{}}
-	for _, host := range []string{"198.18.7.1", "198.18.200.9", "::ffff:203.0.113.5", "2a01:4f8:1:2::3", "192.168.1.5", "127.0.0.1", "relay.example"} {
-		card.Body.Addrs = append(card.Body.Addrs, &pb.Addr{Host: host})
+// The network of an anchor is the one the session to it went to, not the one its card names: an operator cannot
+// pass two of its servers off as two networks.
+func TestAnchorsAreComparedByTheNetworkTheSessionWentTo(t *testing.T) {
+	r, _, card := dialedCard(t, objects.RoleServer, objects.FlagMailbox, objects.ScopePublic) // its card names 203.0.113.7
+	tw, err := identity.NewThrowaway()
+	if err != nil {
+		t.Fatal(err)
 	}
-	// each once, sorted; what is not a public address says nothing
-	if got := anchorNets(card); got != "198.18.0.0/16 203.0.0.0/16 2a01:4f8::/32" {
-		t.Fatalf("%q", got)
+	t.Cleanup(tw.Destroy)
+	st, err := store.Open(store.Options{Dir: t.TempDir(), Key: tw.Account.StorageKey()})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-// A configured relay is compared by the network its card names, like an anchor of the list.
-func TestAConfiguredRelayHasTheNetworkOfItsCard(t *testing.T) {
-	r, _, card := dialedCard(t, objects.RoleServer, objects.FlagMailbox, objects.ScopePublic)
+	t.Cleanup(func() { _ = st.Close() })
+	relays := [][32]byte{card.DeviceID, {2}}
+	r.cfg = Config{Store: st, NoVolunteerAnchors: true, MailboxRelays: func() [][32]byte { return relays }}
 	r.anchorBook.loaded = true // no signed list
 	r.keepAnchorCard(&session.Established{Role: session.RoleInitiator}, card)
-	pool := r.anchorPool(func() []AnchorCandidate { return []AnchorCandidate{{ID: card.DeviceID}} })()
-	if len(pool) != 1 || pool[0].Nets != "203.0.0.0/16" {
-		t.Fatalf("%+v", pool)
+	dialed := func(device [32]byte, kind mux.PathKind, addr string) {
+		r.samplePeer(&session.Established{Kind: kind, Peer: &handshake.CardInfo{DeviceID: device}, Remote: netip.MustParseAddrPort(addr)})
+	}
+
+	dialed(relays[0], mux.PathDirect, "198.18.1.1:443")
+	dialed(relays[1], mux.PathDirect, "198.18.200.2:443")
+	// a circuit and a local network say nothing of where the node is
+	dialed(relays[1], mux.PathRelay, "192.0.2.1:443")
+	dialed(relays[1], mux.PathDirect, "192.168.1.2:443")
+	chooser := r.anchorChooser()
+	if got := chooser.Choose(); len(got) != 2 || chooser.Diverse() || !r.anchorsShared.Load() {
+		t.Fatalf("%d anchors, diverse %v", len(got), chooser.Diverse())
+	}
+
+	third := [32]byte{3}
+	relays = append(relays, third)
+	dialed(third, mux.PathDirect, "[2a01:4f8:1::3]:443")
+	if got := chooser.Choose(); len(got) != 2 || !slices.Contains(got, third) || !chooser.Diverse() || r.anchorsShared.Load() {
+		t.Fatalf("%x, diverse %v", got, chooser.Diverse())
 	}
 }
