@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -17,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 const (
@@ -61,8 +63,15 @@ func (r *Runtime) AdmitPointer(ctx context.Context, group string) (anchor [32]by
 	if err := proto.Unmarshal(blob, &in); err != nil {
 		return anchor, token, sum, err
 	}
-	if q := in.GetQueue(); len(q.GetAnchor()) != 32 || !r.listedAnchor([32]byte(q.GetAnchor())) {
-		return anchor, token, sum, ErrNoCard // a newcomer would not go there
+	// a newcomer goes to anchors of the signed list only, and the queue lies on every anchor of this node
+	listed := slices.DeleteFunc(slices.Clone(r.MailAnchors()), func(a objects.Anchor) bool { return !r.listedAnchor(a.Node) })
+	q := r.queueRef(mailbox.RoleLink, name, listed)
+	if q == nil {
+		return anchor, token, sum, ErrNoCard
+	}
+	in.Queue = q
+	if blob, err = proto.Marshal(&in); err != nil {
+		return anchor, token, sum, err
 	}
 	kv := r.cfg.Store.Store(admitNS)
 	var kept admitRec

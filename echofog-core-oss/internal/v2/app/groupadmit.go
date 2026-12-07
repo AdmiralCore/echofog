@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -93,6 +94,7 @@ func (a *App) refreshAdmit(ctx context.Context, spaces []convlog.Conv, self [32]
 		anchor, token, sum, err := rt.AdmitPointer(pctx, c.Group)
 		cancel()
 		if err != nil {
+			chat.Journal(nil, "admission queue not ready", "space", chat.ShortID(c.ID[:]), "err", err)
 			continue // what the log holds stays
 		}
 		a.setAdmit(c.Group, &convlog.AdmitPointer{Anchor: anchor[:], Token: token[:], Sum: sum[:]})
@@ -189,7 +191,9 @@ func (a *App) offerQueues(ctx context.Context, queues []inviteQueue) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), admitTerm)
 			defer cancel()
-			_ = rt.OfferAdmit(ctx, convsync.NodeOf(k), anchor, token, sum)
+			if err := rt.OfferAdmit(ctx, convsync.NodeOf(k), anchor, token, sum); err != nil {
+				chat.Journal(nil, "join: admission queue not reached", "err", err)
+			}
 			done <- struct{}{}
 		}()
 	}
