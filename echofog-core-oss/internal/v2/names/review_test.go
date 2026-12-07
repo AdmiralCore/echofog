@@ -68,3 +68,20 @@ func TestReachCannotNameAnAddressOfItsOwnForAListedRelay(t *testing.T) {
 	}))
 	assert.Equal(t, StatusInvalid, w.srv.Claim(raw).Status)
 }
+
+// A renewal costs 12 bits and writes up to 16 KiB: the server takes only so many of them in a second.
+func TestRenewalsHaveABoundPerSecond(t *testing.T) {
+	w := newWorld(t, func(c *Config) { c.PerSecond = 2 })
+	require.Equal(t, StatusOK, w.claim("a", "alice").Status)
+	first := w.body("alice")
+	renew := func(n uint64) Answer {
+		return w.srv.Claim(w.seal("a", &objpb.NameClaim{Kind: KindOfficial, Name: "alice", Issued: first.GetIssued() + n, Server: w.device[:]}))
+	}
+	assert.Equal(t, StatusOK, renew(0).Status)
+	assert.Equal(t, StatusOK, renew(1).Status)
+	over := renew(2)
+	assert.Equal(t, StatusRate, over.Status)
+	assert.Equal(t, uint64(w.now.Unix()+1), over.RetryAt)
+	w.pass(time.Second)
+	assert.Equal(t, StatusOK, renew(2).Status, "the refused claim was not taken, so the same one is")
+}
