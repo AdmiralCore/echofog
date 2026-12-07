@@ -155,6 +155,9 @@ func (a *App) AutoUnlock() AutoUnlockDTO {
 	if profile == "" {
 		return AutoUnlockDTO{}
 	}
+	if a.getAPI() == nil {
+		a.awaitPreviousRun(profile)
+	}
 
 	a.mu.Lock()
 	if a.api != nil {

@@ -126,6 +126,10 @@ func (a *App) Register(appPassword string, passphrase string) (string, error) {
 }
 
 func (a *App) Login(appPassword string) error {
+	if a.getAPI() == nil {
+		a.awaitPreviousRun(a.getActiveProfile())
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 

@@ -112,8 +112,10 @@ func main() {
 		OnStartup: app.startup,
 		// after every navigation: a window that left the app's own origin is sent back (app_navguard.go)
 		OnDomReady: app.domReady,
+		// the window goes at once: the stop that follows may take seconds (app_quit.go)
+		OnBeforeClose: app.beforeClose,
 		// close the database properly: a process killed while it writes leaves a broken table
-		OnShutdown: app.shutdown,
+		OnShutdown:    app.shutdown,
 		Bind: []interface{}{
 			app,
 		},
