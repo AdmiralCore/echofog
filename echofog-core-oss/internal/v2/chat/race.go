@@ -137,8 +137,23 @@ func (s *Service) answered(it *item, device [32]byte, env []byte, status uint32)
 		if status == chatpb.StatusRefused {
 			s.why(it, whyRefused)
 			s.report(it.To, device, ReasonRefused)
+			if s.current(it, env) {
+				s.reseal(it)
+			}
 		}
 		s.retry(it, s.keepState(it))
+	}
+}
+
+// reseal drops the envelope of a refused item of catch-up, so that it is sealed anew when it goes again. Letters go
+// ahead of pages, and once the ratchet has moved on far enough the recipient no longer has the key of an envelope made
+// before: sending the same bytes again would never open. An envelope that starts a session stays.
+func (s *Service) reseal(it *item) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if it.bulk() && !it.Init {
+		it.Env = nil
+		s.resizeLocked(it)
 	}
 }
 
