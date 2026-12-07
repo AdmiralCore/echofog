@@ -3,7 +3,8 @@
    * The anonymous connection report: what the node knows about how it connects (country, provider,
    * NAT, transports, guards, VPN, the latest problems), with no address, ID, link or contact in it.
    * Nothing is sent: the user reads it, then copies it, saves it, or opens the report form on
-   * GitHub with it filled in, and posts it there themselves.
+   * GitHub with it filled in, and posts it there themselves. What is shown, saved and posted is
+   * the report for publication; the full one, with IDs and addresses, is only copied.
    */
   import { onMount, createEventDispatcher } from 'svelte';
   import { App, errText, copy, openURL } from '../api.js';
@@ -14,39 +15,40 @@
   import { t } from '../i18n/index.js';
   import { get } from 'svelte/store';
   import { features, reportText } from '../features.js';
+  import { shared, issueQuery } from '../reportshare.js';
 
   const dispatch = createEventDispatcher();
   const ISSUE = 'https://github.com/AdmiralCore/echofog/issues/new';
 
   let report = null;
   let error = '';
-  let copied = false;
+  let copied = '';
   let savedPath = '';
+  let withProvider = false;
+  $: publicText = report ? shared(report, withProvider) : '';
 
   onMount(async () => {
     try {
       const r = await App.ConnectionReport();
-      report = { ...r, text: reportText(r.text, get(features)) }; // the hidden VPN leaves no empty fields in it
+      report = { ...r, text: reportText(r.text, get(features)), full: r.full ? reportText(r.full, get(features)) : '' }; // the hidden VPN leaves no empty fields in it
     } catch (err) { error = errText(err); }
   });
 
   const close = () => dispatch('close');
 
-  async function copyReport() {
-    await copy(report.text);
-    copied = true;
-    setTimeout(() => (copied = false), 1500);
+  async function copyReport(which = 'text') {
+    await copy(which === 'text' ? shared(report, withProvider) : report.full);
+    copied = which;
+    setTimeout(() => (copied = ''), 1500);
   }
 
   async function save() {
-    try { savedPath = await App.SaveConnectionReport(report.text); } catch (err) { error = errText(err); }
+    try { savedPath = await App.SaveConnectionReport(shared(report, withProvider)); } catch (err) { error = errText(err); }
   }
 
   // the report form, filled in: the fields of .github/ISSUE_TEMPLATE/censorship_report.yml by id
   async function openIssue() {
-    const q = new URLSearchParams({ template: 'censorship_report.yml', version: report.version || '', log: report.text });
-    if (report.country) q.set('country', report.country);
-    if (report.provider) q.set('provider', report.provider);
+    const q = issueQuery(report, withProvider);
     let url = ISSUE + '?' + q.toString();
     if (url.length > 7500) {
       // GitHub cuts long addresses: the form opens without the report, which goes to the clipboard
@@ -68,7 +70,7 @@
         {#if report.country || report.provider}
           <div class="row wrap tags">
             {#if report.country}<Badge variant="neutral">{report.country}</Badge>{/if}
-            {#if report.provider}<Badge variant="neutral">{report.provider}</Badge>{/if}
+            {#if report.provider && withProvider}<Badge variant="neutral">{report.provider}</Badge>{/if}
           </div>
         {/if}
       </div>
@@ -77,9 +79,13 @@
         <p class="small muted"><Icon name="shield" size={14} /> {$t('report.removed')}</p>
       </div>
     </section>
+    {#if report.provider}
+      <label class="small provider"><input type="checkbox" bind:checked={withProvider} /> {$t('report.addProvider')}</label>
+    {/if}
     <!-- svelte-ignore a11y-no-noninteractive-tabindex -->
-    <pre class="text mono" tabindex="0" aria-label={$t('report.title')}>{report.text}</pre>
+    <pre class="text mono" tabindex="0" aria-label={$t('report.title')}>{publicText}</pre>
     <p class="small hint"><Icon name="eye" size={14} /> {$t('report.check')}</p>
+    {#if report.full}<p class="small muted">{$t('report.fullWarn')}</p>{/if}
     {#if savedPath}<p class="small muted" role="status">{$t('report.saved', { path: savedPath })}</p>{/if}
     <p class="small faint">{$t('report.nothingSent')} {$t('report.issueHint')}</p>
   {:else if !error}
@@ -87,7 +93,10 @@
   {/if}
   <svelte:fragment slot="footer">
     {#if report}
-      <Button icon={copied ? 'check' : 'copy'} on:click={copyReport}>{copied ? $t('common.copied') : $t('common.copy')}</Button>
+      <Button icon={copied === 'text' ? 'check' : 'copy'} on:click={() => copyReport('text')}>{copied === 'text' ? $t('common.copied') : $t('report.copyPublic')}</Button>
+      {#if report.full}
+        <Button icon={copied === 'full' ? 'check' : 'copy'} on:click={() => copyReport('full')}>{copied === 'full' ? $t('common.copied') : $t('report.copyFull')}</Button>
+      {/if}
       <Button icon="download" on:click={save}>{$t('common.save')}</Button>
       <span class="grow"></span>
       <Button variant="primary" icon="external" on:click={openIssue}>{$t('report.issue')}</Button>
@@ -102,6 +111,7 @@
   .what { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-4); padding: var(--sp-3); border-radius: var(--r-lg); background: var(--surface-2); }
   .what .col { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
   .what p :global(svg) { vertical-align: -2px; color: var(--ok-fg); }
+  .provider { display: flex; gap: 6px; align-items: center; }
   .tags { gap: var(--sp-1); margin-top: var(--sp-1); }
   .text {
     margin: 0; padding: var(--sp-3); overflow: auto; min-height: 140px; max-height: 38vh;

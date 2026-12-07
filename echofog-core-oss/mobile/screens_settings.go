@@ -40,7 +40,7 @@ func (i *instance) settingsMethods() map[string]any {
 		"ClearMediaCache":  i.clearMediaCache,
 		"SetAutoDownload":  i.app.SetAutoDownload,
 		"SetMediaLimit":    i.app.SetMediaLimit,
-		"ConnectionReport": func() v2api.ConnectionReport { return v2api.ConnectionReport{Text: i.app.Report(), Version: version} },
+		"ConnectionReport": func() v2api.ConnectionReport { return v2api.NewConnectionReport(i.app, version) },
 		"GetLogs": func(limit int) []logging.Entry {
 			if out := logging.Recent(limit); out != nil {
 				return out
@@ -224,7 +224,7 @@ func exportPath(_ context.Context, i *instance, raw []byte) (any, error) {
 	case "logs":
 		text = logging.Dump()
 	case "report":
-		text = i.app.Report()
+		text = v2api.NewConnectionReport(i.app, version).Text
 	default:
 		return nil, errExportKind
 	}

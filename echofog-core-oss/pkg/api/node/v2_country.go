@@ -23,6 +23,24 @@ type CountryStatus struct {
 	Detected string `json:"detected,omitempty"`
 	// Auto is what the node finds by itself, apart from the choice: "" is not determined.
 	Auto string `json:"auto,omitempty"`
+	// Suggested is the GeoIP country of the address that peers report while fewer than two networks
+	// agree on it: a suggestion for the user to confirm with SetCountry, never the country itself.
+	Suggested string `json:"suggested,omitempty"`
+}
+
+// countryRuntime is what the country setting reads from the running node.
+type countryRuntime interface {
+	OwnCountry() (string, coreNode.CountrySource)
+	AutoCountry() (string, coreNode.CountrySource)
+	SuggestedCountry() (string, bool)
+}
+
+// fillCountry takes the node's answers into the status.
+func fillCountry(st *CountryStatus, rt countryRuntime) {
+	cc, src := rt.OwnCountry()
+	st.Source, st.Detected = string(src), cc
+	st.Auto, _ = rt.AutoCountry()
+	st.Suggested, _ = rt.SuggestedCountry()
 }
 
 // GetCountry reports the country setting. At protocol 1 it only returns Protocol 1: the setting
@@ -43,9 +61,7 @@ func (n *NodeApi) GetCountry() (CountryStatus, error) {
 	}
 	st.Code = code
 	if rt := e.Runtime(); rt != nil {
-		cc, src := rt.OwnCountry()
-		st.Source, st.Detected = string(src), cc
-		st.Auto, _ = rt.AutoCountry()
+		fillCountry(&st, rt)
 	}
 	return st, nil
 }

@@ -888,6 +888,9 @@ outside the call see neither (P8).
   stream announce and close, tree update, coordinator election, VAD state) travel over the voice
   tree, and those are forwarded and signed. A join is signed as well because the coordinator may
   relay it, but it stays a single unicast request to the coordinator.
+- The VAD state of a constant voice carries `pad` (bytes, zeros) so that the encoded message is one
+  size whatever it says: `pad` is 8 bytes, less 2 when `speaking` is true and 5 when `audio_db` is not
+  zero. Receivers ignore it. A variable-bitrate voice sends none.
 - A join signal carries the joiner's **per-call** media signing key (a fresh Ed25519 key per call,
   not per join) and a fresh 16-byte `join_salt`. A rejoin in the same call reuses the call's signing
   key; the new `join_salt` still gives a new encryption key (§9.2).

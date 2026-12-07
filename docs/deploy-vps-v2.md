@@ -8,6 +8,8 @@ branch: `deploy/v2/.env.example`, `deploy/v2/docker-compose.yml`, `deploy/v2/ent
 `deploy/v2/Dockerfile`, `deploy/v2/up.sh` and `deploy/v2/install.sh`. All addresses are placeholders
 from the documentation ranges: `203.0.113.10` stands for the public address of your server.
 
+The one-page short way is [deploy-v2-docker.md](deploy-v2-docker.md).
+
 The guide for protocol v1 is [deploy-vps.md](deploy-vps.md).
 
 > **Status.** Protocol v2 is the 0.3.0 line and still experimental: the code has had no independent
@@ -253,6 +255,20 @@ number of bytes or a whole number with `KB`, `MB` or `GB` (steps of 1024). A wro
 start with an error that names it. Mail is kept for 14 days; that is not a setting. The node writes
 the limits it runs with to its log at the start (`mailbox: limits`).
 
+What the sender sees when a mailbox does not take a letter. These lines are in the journal of the
+sender's app, not of the node: `state=deposit-refused` with the class `quota` (the queue or the node
+takes no more for now), `refused-by-anchor` (the node refused it), `unknown-queue` (the node does not
+know the queue), `no-relays` (no relay to forward it), `dial` (no way to the node). The letter is not
+lost and is tried again; the window shows it as not delivered, "the recipient's mailbox is unavailable",
+and a waiting one with a short reason under the message ("No relay — waiting for a connection" and
+others).
+
+A letter to someone else's mailbox goes through another relay: the forwarding one (F) and the keeping
+one (M) are different nodes, so that the keeper does not see the sender. The line `single-hop-mail`
+means there is nobody to forward: there is no other mail relay (the letter goes straight to M) or all
+others refuse for now (the letter waits through up to 10 minutes of retries, then goes straight).
+Run more than one mail node, preferably in different networks.
+
 For a `ws2` listener behind a CDN, `server.json` can say how the node learns the caller's address.
 Without the key it takes no address for such callers. The example uses the header of Cloudflare;
 the networks in it are documentation placeholders. Replace them with the whole current list that
@@ -345,6 +361,23 @@ wait for the record, then check:
 ```sh
 echofog-node v2 doctor --cover name.duckdns.org:443 --advertise 203.0.113.10 --site-dir /srv/echofog-site
 ```
+
+### Your own signed list of entry nodes
+
+The list is a text file of entry lines (section "Entry lines", `#` for comments) signed with a list key.
+The format and the rules of acceptance: [bootstrap-list.md](protocol/v2/bootstrap-list.md). Run the
+commands from `echofog-core-oss`, on your own machine, not on the node:
+
+```sh
+go run ./cmd/efv2-release keygen --out ./list
+go run ./cmd/efv2-release bootstrap-sign --list entries.txt --key ./list.key --seq 1 --not-after "$(date -d '+90 days' +%s)" --out entries.bin
+go run ./cmd/efv2-release bootstrap-verify --keys "$(cat ./list.pub)" entries.bin
+```
+
+Keep the private key `list.key` offline and out of git. Each next list takes a larger `--seq`.
+**Only builds that have your public key compiled in accept the list** (a source build has no keys):
+other people's apps will not enter through it. How to build with your list is §6 of the same file.
+Give users of an ordinary build an entry line or a link.
 
 ## 6. Firewall and the provider's panel
 
@@ -544,6 +577,10 @@ profile out into the current folder, using the `tar` that the `alpine` image shi
 ```sh
 docker run --rm -v v2_echofog-v2-data:/data -v "$PWD":/backup alpine tar czf /backup/echofog-data.tar.gz -C /data .
 ```
+
+**Do not roll a mailbox node back to a build older than the F/M split.** From that build on the owner of
+a queue is kept as an HMAC under the node's salt (record version 3), and an older build does not read
+such queues. To go back past it you need a copy of the volume made before the update.
 
 ## 10. Removing the node
 

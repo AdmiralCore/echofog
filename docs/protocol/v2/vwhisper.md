@@ -247,7 +247,10 @@ The code reads from the behaviour of the desktop, not only from the signals. Ver
      `onBridgeRTP(role = mic)` → `PublishAudio` → `BroadcastLocalAudio` (`manager_media.go`,
      `media/dispatcher.go`). While a whisper is active on the node the core **rewrites every RTP packet of the
      mic role before it is published**: the Opus payload is replaced by the 3-byte Opus **silence frame**
-     (`F8 FF FE`) and the RTP header, the sequence and the timestamp are kept. The room therefore hears exactly
+     (`F8 FF FE`) and the RTP header, the sequence and the timestamp are kept. With a constant voice bitrate (the
+     UI's answer to the media bridge says `cbr=1` for the microphone) the same silence frame is carried in an Opus
+     packet padded (RFC 6716 §3.2.5) to the length of the payload it replaces, so that the packet size does not show
+     the whisper; the speaking indicator of item 2 then goes every 500 ms in one size, not at changes. The room therefore hears exactly
      what it hears from an ordinary mute (a browser keeps sending silent frames at about 50 per second when a
      track is disabled; "no unit is published" would be wrong and is not required), the receivers' jitter buffers
      see no gap, and **a UI that left the room track enabled, a press race, or a microphone switch
