@@ -9,6 +9,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
 )
@@ -18,6 +19,7 @@ type admitMail struct {
 	mu    sync.Mutex
 	kept  map[[16]byte][32]byte          // token -> the account that left a card under it
 	knows map[[32]byte]map[[32]byte]bool // reader -> accounts it holds an introduction of
+	hold  chan struct{}                  // not nil: no anchor answers until it is closed
 }
 
 // admitRuntime is the node of one account as the app needs it for spaces and admission queues.
@@ -36,7 +38,14 @@ func admitCard(account [32]byte) (token [16]byte, sum [8]byte) {
 }
 
 // AdmitPointer opens this node's admission queue of a group and leaves its card on an anchor.
-func (r admitRuntime) AdmitPointer(_ context.Context, _ string) (anchor [32]byte, token [16]byte, sum [8]byte, err error) {
+func (r admitRuntime) AdmitPointer(ctx context.Context, _ string) (anchor [32]byte, token [16]byte, sum [8]byte, err error) {
+	if hold := r.m.hold; hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return anchor, token, sum, ctx.Err()
+		}
+	}
 	token, sum = admitCard(r.self)
 	r.m.mu.Lock()
 	r.m.kept[token] = r.self
@@ -91,5 +100,24 @@ func TestTheNewcomerComesInThroughTheAdmissionQueueOfAHiddenCreator(t *testing.T
 	w.drain()
 	if _, in := memberRoles(t, alice, id)[carol.nodeHex()]; !in {
 		t.Fatalf("the newcomer did not come in through the admission queue: %v", memberRoles(t, alice, id))
+	}
+}
+
+// An anchor that does not answer holds the admission pointer back, not the rest of the pass: the ways of
+// the spaces are published all the same.
+func TestASilentAnchorDoesNotHoldTheSpacePass(t *testing.T) {
+	m := &admitMail{kept: map[[16]byte][32]byte{}, knows: map[[32]byte]map[[32]byte]bool{}}
+	groupWorldConfig = func(c *app.Config) {
+		c.Runtime = admitRuntime{spaceFake: &spaceFake{fakeRuntime: c.Runtime.(*fakeRuntime), self: c.Self}, m: m, self: c.Self}
+	}
+	t.Cleanup(func() { groupWorldConfig = nil })
+	_, ns, _ := adminTeam(t, 3)
+	m.hold = make(chan struct{})
+	defer close(m.hold)
+
+	start := time.Now()
+	ns[0].app.RefreshSpacesForTest(context.Background())
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("the pass waited %v for the anchor", took)
 	}
 }
