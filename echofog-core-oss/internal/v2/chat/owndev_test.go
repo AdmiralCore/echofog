@@ -180,3 +180,68 @@ func TestACopyForOneDeviceGoesOnlyToAListedOne(t *testing.T) {
 		t.Fatalf("somebody else got %v", got)
 	}
 }
+
+// The copies follow the device list at once: nothing is queued for a device that has just left it, and one that has
+// just come is written to without a wait.
+func TestOwnCopiesFollowTheListAtOnce(t *testing.T) {
+	w := newWorld(t)
+	a := w.newPeer()
+	a2 := w.newSibling(a)
+	listed := [][32]byte{a.self.Device, a2.self.Device}
+	a.svc.cfg.OwnDevices = func() [][32]byte { return listed }
+	if n := a.svc.SendOwn(ownCopy("before"), time.Hour); n != 1 {
+		t.Fatalf("%d queued, want 1", n)
+	}
+	w.clock.Add(time.Second)
+	listed = [][32]byte{a.self.Device}
+	if n := a.svc.SendOwn(ownCopy("after"), time.Hour); n != 0 {
+		t.Fatalf("%d queued for a device that left the list", n)
+	}
+	w.clock.Add(time.Second)
+	listed = [][32]byte{a.self.Device, a2.self.Device}
+	if n := a.svc.SendOwn(ownCopy("again"), time.Hour); n != 1 {
+		t.Fatalf("%d queued for a device that came back, want 1", n)
+	}
+}
+
+// A copy that was waiting for a device when it left the list never reaches it; the device that stays gets its own.
+func TestACopyWaitingForARemovedDeviceNeverReachesIt(t *testing.T) {
+	w := newWorld(t)
+	a := w.newPeer()
+	gone := w.newSibling(a)
+	stays := w.newSibling(a)
+	w.mu.Lock()
+	w.down[gone.self.Device], w.down[stays.self.Device] = true, true
+	w.mu.Unlock()
+	if n := a.svc.SendOwn(ownCopy("later"), 24*time.Hour); n != 2 {
+		t.Fatalf("%d queued, want 2", n)
+	}
+	w.tick(a)
+	raw, err := a.tw.Account.IssueDeviceList(nil, a.tw.Device, w.clock.Now(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	only, err := objects.VerifyDeviceList(raw, w.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err = a.tw.Account.IssueDeviceListFor(only, stays.tw.Device.Public(), w.clock.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	if a.dl, err = objects.VerifyDeviceList(raw, w.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.down = map[[32]byte]bool{}
+	w.mu.Unlock()
+	for i := 0; i < 5; i++ {
+		w.clock.Add(time.Hour)
+		w.tick(a)
+	}
+	if got := gone.texts(); len(got) != 0 {
+		t.Fatalf("the removed device got %v", got)
+	}
+	if got := stays.texts(); len(got) != 1 || got[0] != "later" {
+		t.Fatalf("the device that stays got %v", got)
+	}
+}

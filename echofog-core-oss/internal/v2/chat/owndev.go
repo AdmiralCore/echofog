@@ -97,7 +97,7 @@ func (s *Service) sendToOwn(ctx context.Context, it *item, device [32]byte, env 
 const (
 	// maxOwnCopies is how many other devices are written to: the first version of the list is short.
 	maxOwnCopies = 3
-	// ownKeep is how long the list of the other devices is kept before it is asked for again.
+	// ownKeep is how long a list got from the directory is kept before it is asked for again.
 	ownKeep = 30 * time.Second
 	// ownAsk bounds one such question.
 	ownAsk = 3 * time.Second
@@ -157,6 +157,16 @@ func (s *Service) SendOwnTo(dev [32]byte, m *chatpb.PersonalMessageProto, life t
 
 // otherDevices are the devices of this account but this one, from the device list the directory knows.
 func (s *Service) otherDevices() [][32]byte {
+	// the signed list of the node is at hand and is asked every time: nothing is queued for a device that has just left it
+	if f := s.cfg.OwnDevices; f != nil {
+		var out [][32]byte
+		for _, d := range f() {
+			if d != s.cfg.Self.Device && len(out) < maxOwnCopies {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
 	now := s.cfg.Now()
 	s.mu.Lock()
 	if !s.ownAt.IsZero() && now.Sub(s.ownAt) < ownKeep && now.After(s.ownAt) {
@@ -165,18 +175,6 @@ func (s *Service) otherDevices() [][32]byte {
 		return out
 	}
 	s.mu.Unlock()
-	if f := s.cfg.OwnDevices; f != nil {
-		var out [][32]byte
-		for _, d := range f() {
-			if d != s.cfg.Self.Device && len(out) < maxOwnCopies {
-				out = append(out, d)
-			}
-		}
-		s.mu.Lock()
-		s.ownAt, s.ownDevs = now, out
-		s.mu.Unlock()
-		return append([][32]byte(nil), out...)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), ownAsk)
 	defer cancel()
 	var res *dht.Resolved

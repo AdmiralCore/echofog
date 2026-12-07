@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
@@ -91,10 +94,22 @@ func (a *App) MakeDevicePrimary() error {
 	return rt.MakeDevicePrimary()
 }
 
+// afterRevoke bounds what follows a removal.
+const afterRevoke = 30 * time.Second
+
 // RevokeDevice removes the device named by id (DeviceView.ID) from the account: the lost one.
 func (a *App) RevokeDevice(id string) error {
 	rv, _ := a.cfg.Runtime.(deviceRevoker)
-	return revokeByID(rv, id)
+	if err := revokeByID(rv, id); err != nil {
+		return err
+	}
+	// the removal holds; what the removed copy keeps is ended after it
+	ctx, cancel := context.WithTimeout(context.Background(), afterRevoke)
+	defer cancel()
+	if _, err := a.DeviceRevoked(ctx); err != nil {
+		return fmt.Errorf("app: the device is removed, its invitations are not ended yet: %w", err)
+	}
+	return nil
 }
 
 func revokeByID(rv deviceRevoker, id string) error {
@@ -103,4 +118,12 @@ func revokeByID(rv deviceRevoker, id string) error {
 		return errors.New("app: no such device")
 	}
 	return rv.RevokeDevice(key)
+}
+
+// DeviceRevoked does what follows the removal of a device of the account, and is to be called by whatever removes one,
+// before anything more is written. The spaces have no key of their own and every letter is sealed for one device of the
+// signed list, so nothing new is sealed for a removed device. What it keeps is the copy of the account it was linked
+// with: the invitations in it are ended. It tells how many.
+func (a *App) DeviceRevoked(ctx context.Context) (int, error) {
+	return a.RevokeAccountInvites(ctx)
 }
