@@ -193,6 +193,9 @@ func (l *linkFake) Deliver(ctx context.Context, device [32]byte, env []byte) (ui
 	if to == nil || down {
 		return 0, errors.New("unreachable")
 	}
+	if l.from != nil { // the session says who is there
+		ctx = WithSessionPeer(ctx, l.from.self.Node, l.from.self.Device)
+	}
 	return to.svc.Receive(ctx, env), nil
 }
 

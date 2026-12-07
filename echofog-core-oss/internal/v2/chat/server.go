@@ -45,9 +45,11 @@ type Stream interface {
 
 // Peer is the authenticated peer of a stream.
 type Peer struct {
-	SID    [16]byte
-	Path   mux.PathKind
-	Remote netip.AddrPort
+	SID [16]byte
+	// Node and Device are the account and device the session authenticated (desync.go); zero: unknown.
+	Node, Device [32]byte
+	Path         mux.PathKind
+	Remote       netip.AddrPort
 	// PassKey names the pass that admitted this relayed session, or the one it was opened with;
 	// empty for a session without a pass (drafts/reach-card.md §2.1, W6).
 	PassKey string
@@ -352,7 +354,7 @@ func (s *Server) handleDeliver(ctx context.Context, p Peer, st Stream, f frame.F
 	if s.receiver != nil {
 		// Receive may look an account up in the DHT, chosen by the sender: it has the DELIVER time,
 		// and is cancelled when that passes.
-		rctx, cancel := context.WithCancel(ctx)
+		rctx, cancel := context.WithCancel(WithSessionPeer(ctx, p.Node, p.Device))
 		defer cancel()
 		done := make(chan uint32, 1)
 		go func() { done <- s.receiver.Receive(rctx, req.Envelope) }()
