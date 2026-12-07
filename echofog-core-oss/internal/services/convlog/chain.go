@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/echofog/echofog-core/internal/storage"
@@ -226,7 +228,7 @@ func (l *Log) cutAway(c Conv, bc string, e *Event) bool {
 	if e.Kind == KindMember {
 		return m.excluded(rules, c)[at]
 	}
-	return m.cutOff(rules, c, AuthorID(e), signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind)
+	return m.cutOff(rules, c, AuthorID(e), signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind, l.needOf(bc, e))
 }
 
 // anyCutAway reports whether some stored event of author is taken away.
@@ -310,6 +312,9 @@ func (l *Log) withSeen(c Conv, bc string, body []byte) ([]byte, error) {
 	if proto.Unmarshal(body, &b) != nil || len(b.Seen) != 0 {
 		return body, nil
 	}
+	if b.Action == MemberDefine && b.Def != nil {
+		return l.withHeld(c, bc, &b, body)
+	}
 	if b.Action != MemberRemove && b.Action != MemberBan && b.Action != MemberRole {
 		return body, nil
 	}
@@ -323,6 +328,79 @@ func (l *Log) withSeen(c Conv, bc string, body []byte) ([]byte, error) {
 	}
 	b.Seen = seen
 	return proto.MarshalOptions{Deterministic: true}.Marshal(&b)
+}
+
+// maxDefineSeen bounds the events a role definition names: one of each lane of a holder who used what it takes.
+const maxDefineSeen = 256
+
+// withHeld fills in, for a role definition that takes rights away, the last event of each lane of a holder that needed
+// one of them.
+func (l *Log) withHeld(c Conv, bc string, b *MemberBody, body []byte) ([]byte, error) {
+	rules := l.groupRules()
+	if rules == nil {
+		return body, nil
+	}
+	st, _, ok := l.membersOf(bc).walk(rules, c, nil)
+	if !ok {
+		return body, nil
+	}
+	next, ok := st.role(rules, rules.DefaultRole(c))
+	if !b.Def.Removed {
+		next, ok = Role{Perms: b.Def.Perms, Rank: int(b.Def.Rank)}, true
+		if builtin, is := rules.Role(b.Def.Id); is {
+			next.Rank = builtin.Rank
+		}
+	}
+	if !ok {
+		return body, nil
+	}
+	// A definition that takes rights names the zero hash first: only one that names something cuts (a build
+	// before this one named nothing, and what was done before its definitions stays).
+	if cur, ok := st.role(rules, b.Def.Id); !ok || lostBy(cur, next) == 0 {
+		return body, nil
+	}
+	b.Seen = [][]byte{make([]byte, hashLen)}
+	for _, id := range st.holders(b.Def.Id) {
+		lost := lostBy(st.roles[id], next)
+		if lost == 0 || len(b.Seen) >= maxDefineSeen {
+			continue
+		}
+		last := map[string]*Event{} // by lane: each is a chain of its own
+		err := l.eventsOfAuthor(c, bc, id, func(e *Event) bool {
+			if was := last[string(e.Lane)]; (was == nil || e.Seq > was.Seq) && !l.cutAway(c, bc, e) && l.needOf(bc, e)&lost != 0 {
+				last[string(e.Lane)] = e
+			}
+			return true
+		})
+		if err != nil {
+			return body, err
+		}
+		for _, lane := range slices.Sorted(maps.Keys(last)) {
+			if len(b.Seen) < maxDefineSeen {
+				h := hashOf(last[lane])
+				b.Seen = append(b.Seen, h[:])
+			}
+		}
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(b)
+}
+
+// needOf is eventNeed or memberNeed of a stored event.
+func (l *Log) needOf(bc string, e *Event) uint32 {
+	if e.Kind == KindMember {
+		if b, ok := decodeMember(e); ok {
+			return memberNeed(AuthorID(e), b)
+		}
+		return 0
+	}
+	own := false
+	if len(e.Target) > 0 {
+		var v View
+		if raw, err := l.st.Get(viewKey(bc, hexRef(e.Target))); err == nil && json.Unmarshal(raw, &v) == nil {
+			own = v.Present && v.Author == peerHex(AuthorID(e))
+		}
+	}
+	return eventNeed(e, own)
 }
 
 // warnFork writes to the node's journal that an author signed two events after one: no client that

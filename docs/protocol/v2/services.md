@@ -353,6 +353,8 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
 
 ### 5.2 Queues
 
+- A relay does not keep the node ID of a queue's owner: it keeps `HMAC-SHA256(local salt,
+  "mailbox-owner" ‖ 0x00 ‖ node ID)`. The salt never leaves the relay.
 - The recipient creates queues on its mailbox relays: random 16-byte `queue`, an Ed25519 `auth_key`
   per queue, `ttl` ≤ 30 days. Contacts learn `(M, queue)` inside end-to-end messages; a `public` queue
   is advertised in the `mailbox-hint/2` object for first contact.
@@ -377,6 +379,15 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
 
 1. The sender picks F (any relay it trusts, normally one of its own guards or servers) and sends
    `FORWARD{relay = M, sealed}`.
+   **F is not M** while the sender has another forwarding relay at hand: F learns who writes, M to
+   whom. Among the others F is of another operator than M where cards name one, else of another network
+   (IPv4 /16, IPv6 /32), else any. **With no other relay** the envelope goes to M at once. When the
+   others fail, the envelope is **not** handed to M in the same attempt: it waits, noted
+   `single-hop-mail`, and is retried through the other and new relays, those not tried first. Only
+   after 10 minutes of retries of that letter (counted anew when a relay not seen before appears or
+   the retries stop for some minutes) does a later attempt hand it to M itself (M can make forwarders fail and
+   must not get the sender's address by that alone). The sender keeps two mail relays of different
+   networks connected, so that there is another forwarder.
    ```
    sealed = eph(32) ‖ ChaCha20-Poly1305(k, nonce 0^12, aad = eph, DEPOSIT body)
    k      = HKDF-SHA256(ikm = X25519(eph_sk, hs_M), salt = empty,
@@ -1592,12 +1603,33 @@ too: an event of the target that is not their own content (anything but a messag
 reaction), is not in the causal past of `seen` and stands before the change in the log's order does
 not count. It cannot be placed back where the lost right was still held.
 
+**A role definition that takes rights** (a permission, or rank, which takes those that go by rank) from a
+role is a demotion of each of its holders that takes only the events that need a taken right: such an event
+of a holder that stands before the definition and is not in the causal past of `seen` does not count. Its
+`seen` holds 32 zero bytes and then, for each holder who used a taken right, the full hash of the last such
+event in each of their lanes, at most 256 in all; a holder beyond that loses what the definer had seen too. A definition with an
+empty `seen` (an older build's) or one that only adds cuts nothing.
+
+**Operations ahead of their message.** A deletion, an edit, a pin, a reaction, a vote, the closing of a
+poll or a thread name whose message is not held has no effect yet (a thread name in a direct chat too); when
+the message comes, the operations that waited for it are applied, each weighed with the rights of the
+message's channel, without computing the conversation again. It waits as long as it is stored. A copy keeps at most 1000 waiting operations of one
+author in a conversation; one past that is not stored and is asked for again.
+
+**A moderator's deletion** hides the message at once and the hidden body is handed to nobody. It stays stored for
+seven days from the date of the deletion, and no less than a day from when the copy took it, and is then erased; if
+the deletion is cut off before that (the deleter's removal, ban or demotion), the message is shown again. An
+author's own deletion erases at once.
+
+**Unban and revocation.** A ban is lifted only by a rank no lower than that of who banned; an invitation is
+revoked by its maker, or by who manages roles with a rank no lower than the maker's.
+
 **Limits.** An actor who holds only part of the target's history cuts the rest: `seen` says what they
 saw. The same holds for a removal by somebody who holds nothing of the target (everything of theirs
 falls, on every copy) and for a leaving signed by a device that lost its older chains. While a copy lacks
 a link, it does not count what lies behind it, so copies agree once they hold the same events.
 A member with more than 64 chains (lanes, and times let in again) has more than `seen` holds, and a later removal
-keeps the newest 64. A role definition that takes rights from a role carries no `seen`. Events signed
+keeps the newest 64. Events signed
 by a build without `prev` are in no chain: after a cut of their author they do not count.
 
 **Ownership does not move.** In a group with a start, an event that gives the role `owner` (a role

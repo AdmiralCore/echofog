@@ -386,3 +386,30 @@ func TestTheTwentiethLaneSurvivesATimeoutAndARemoval(t *testing.T) {
 		})
 	}
 }
+
+// A role definition that takes a right keeps what a holder did with it on every device before it was taken.
+func TestADefinitionKeepsWhatEveryLaneHadDone(t *testing.T) {
+	f, x, y, z := newAccount(t), newAccount(t), newAccount(t), newAccount(t)
+	rules := testRules{founder: f.id}
+	c := Group("lanes-define")
+	lf := groupReplica(t, f, rules)
+	all := [][]byte{member(t, lf, c, roster(f, "owner", x, "admin", y, "member", z, "member"))}
+	one, two := device(t, x, rules, 1), device(t, x, rules, 2)
+	ingestAll(one, c, all)
+	ingestAll(two, c, all)
+	for _, act := range []struct {
+		l      *Log
+		target account
+	}{{one, y}, {two, z}} {
+		raw := member(t, act.l, c, &MemberBody{Action: MemberBan, Member: act.target.pub})
+		ingest(t, lf, c, raw)
+		all = append(all, raw)
+	}
+	def := member(t, lf, c, &MemberBody{Action: MemberDefine, Def: &RoleDef{Id: "admin", Perms: PermSend}})
+	fresh := groupReplica(t, newAccount(t), rules)
+	ingestAll(fresh, c, append(all, def))
+	fresh.RebuildIfNeeded(c)
+	if got := len(fresh.Banned(c)); got != 2 {
+		t.Fatalf("banned %d: what one device had done is undone", got)
+	}
+}

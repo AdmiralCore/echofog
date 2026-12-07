@@ -560,5 +560,8 @@ func addressesFor(book Addresses, it *item, to [32]byte) PeerAddresses {
 // refusal says that a mailbox, or the relay on the way to it, answered and would not take the item. The
 // wire does not tell the reasons apart, so they are one.
 func refusal(err error) bool {
+	if errors.Is(err, ErrSingleHopHeld) {
+		return false // a forwarder did not take it: the mailbox has not been asked directly
+	}
 	return errors.Is(err, ErrQueueFull) || errors.Is(err, mailbox.ErrRefused)
 }
