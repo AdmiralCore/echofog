@@ -543,6 +543,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		}
 		return nil, fmt.Errorf("node: relay dial: %w", err)
 	}
+	r.relayFailed.noteRelayFailed(card.NodeID, "", r.clock.Now())
 	c.mu.Lock()
 	c.lastRelay[card.DeviceID] = hop.Device
 	c.mu.Unlock()
