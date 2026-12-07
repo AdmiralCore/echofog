@@ -940,7 +940,7 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 	del, by := v.deleted()
 	if del {
 		erase := t.erases(idHex, by, v)
-		if fid := v.fileID(); fid != "" && erase {
+		if fid := v.fileID(); fid != "" {
 			v.GoneFile = fid
 		}
 		if erase {
@@ -1087,8 +1087,8 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 		t.confirmDeleted(target)
 	}
 	if del, by := v.deleted(); del && v.Present && !v.Stripped {
+		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 		if t.erases(target, by, v) {
-			v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
 			t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
 			v.Stripped = true
 			t.stripEdits(v)
@@ -1224,7 +1224,12 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 		}
 		if live && t.meta.Rebuild {
 			if rc, rerr := l.rebuildLocked(c, bc); rerr == nil {
-				rc.Members = ch.Members // what this event did to the members is still news
+				rc.Members = ch.Members         // what this event did to the members is still news
+				for _, m := range ch.Messages { // and so is a message, as it now is
+					if now, ok := l.render(bc, m.Conv, m.ID); ok {
+						rc.Messages = append(rc.Messages, now)
+					}
+				}
 				ch = rc
 			}
 		}
