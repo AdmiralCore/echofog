@@ -222,7 +222,7 @@ type App struct {
 	hmu     sync.Mutex   // history handed to newcomers: when, per group and key
 	handed  map[string]handedRec
 	refused map[string]refusals // group/key: the refusals of an admission that went to it lately
-	// refusedHere is when this node was refused a group last (refusedLately)
+	// refusedHere is when this node was refused a link of a group last, by group/nonce (refusedLately)
 	refusedHere map[string]time.Time
 	handRate    map[string]*handBucket // per group, under hmu
 	handQueue   map[string][]joinWait  // per group, the join requests that wait; under hmu

@@ -317,7 +317,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 		// our own log holds a ban: the line says so, also while the maker, who may have lifted it, is asked
 		out.Pending, out.Ended = false, "banned"
 	}
-	if out.Pending && a.refusedLately(g.GroupID) {
+	if out.Pending && a.refusedLately(g.GroupID, r.Via) {
 		// refused a short while ago: the line says so while the maker is asked again, who may let us in
 		out.Pending, out.Ended = false, "refused"
 	}
@@ -1509,6 +1509,14 @@ func (a *App) refuseJoin(ctx context.Context, m joinMsg, pub [32]byte) {
 	_, _ = a.cfg.Chat.Send(ctx, convsync.NodeOf(pub), &chatpb.PersonalMessageProto{Metadata: refusePrefix + string(raw)})
 }
 
+// forgetRefusals drops the count of the refusals that went to a key: after its ban is lifted, a new one
+// is answered from the beginning.
+func (a *App) forgetRefusals(group string, pub [32]byte) {
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	delete(a.refused, group+"/"+hex.EncodeToString(pub[:]))
+}
+
 // onRefusal takes the refusal of an admission. It counts only when it comes from a key the join message
 // of the record went to (the maker of the invitation, or the creator for a link with approval), names the
 // invitation we hold and we are not in: then the wait is over.
@@ -1537,12 +1545,13 @@ func (a *App) onRefusal(from [32]byte, md string) {
 		return
 	}
 	b.markEnded(m.Group, "refused")
-	a.noteRefusedHere(m.Group)
+	a.noteRefusedHere(m.Group, m.Nonce)
 }
 
-// noteRefusedHere keeps that this node was refused a group, also when its line is removed: the next
-// attempt within refuseEvery names the reason at once.
-func (a *App) noteRefusedHere(group string) {
+// noteRefusedHere keeps that this node was refused a link of a group, also when its line is removed:
+// the next attempt by the same link within refuseEvery names the reason at once. Another link may be the
+// word of a lifted ban, so it starts as any other.
+func (a *App) noteRefusedHere(group, nonce string) {
 	now := a.cfg.Clock.Now()
 	a.hmu.Lock()
 	defer a.hmu.Unlock()
@@ -1554,19 +1563,23 @@ func (a *App) noteRefusedHere(group string) {
 			delete(a.refusedHere, g)
 		}
 	}
-	a.refusedHere[group] = now
+	a.refusedHere[group+"/"+nonce] = now
 }
 
 func (a *App) forgetRefusedHere(group string) {
 	a.hmu.Lock()
 	defer a.hmu.Unlock()
-	delete(a.refusedHere, group)
+	for k := range a.refusedHere {
+		if strings.HasPrefix(k, group+"/") {
+			delete(a.refusedHere, k)
+		}
+	}
 }
 
-func (a *App) refusedLately(group string) bool {
+func (a *App) refusedLately(group, nonce string) bool {
 	a.hmu.Lock()
 	defer a.hmu.Unlock()
-	t, ok := a.refusedHere[group]
+	t, ok := a.refusedHere[group+"/"+nonce]
 	return ok && a.cfg.Clock.Now().Sub(t) < refuseEvery
 }
 
@@ -1888,6 +1901,9 @@ func (a *App) onGroupChange(ch convlog.Change) {
 		}
 		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan || m.Action == convlog.MemberUnban) && len(m.Member) == 32 {
 			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left or was unbanned may come back and be given the history again
+		}
+		if m.Action == convlog.MemberUnban && len(m.Member) == 32 {
+			a.forgetRefusals(ch.Conv.Group, [32]byte(m.Member))
 		}
 	}
 	// the member list itself says who left: a change that rebuilt the views names no members
