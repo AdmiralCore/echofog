@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"net/netip"
 	"time"
 
@@ -74,3 +75,6 @@ var AnchorPoolOf = func(r *Runtime, ids ...[32]byte) []AnchorCandidate {
 		return out
 	})()
 }
+
+// SetAnchorLookup replaces the DHT as the place the card of an anchor is looked up.
+var SetAnchorLookup = func(r *Runtime, f func(context.Context, [32]byte) ([]*objects.Card, error)) { r.anchorLookup = f }
