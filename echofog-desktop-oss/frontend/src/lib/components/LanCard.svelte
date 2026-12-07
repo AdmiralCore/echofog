@@ -6,7 +6,7 @@
   import { onMount } from 'svelte';
   import { errText } from '../api.js';
   import { t } from '../i18n/index.js';
-  import { lan, refreshLan, setLanOn, lanAvailable, lanChecked } from '../stores/lan.js';
+  import { lan, refreshLan, setLanOn, lanMarkable, lanChecked } from '../stores/lan.js';
   import Icon from './ui/Icon.svelte';
 
   let busy = false;
@@ -15,7 +15,7 @@
   $: l = $lan;
   $: locked = !!l.locked || l.state === 'locked';
   $: checked = lanChecked(l);
-  $: stateKey = locked ? 'locked' : l.state === 'unavailable' ? 'unavailable' : checked ? 'on' : 'off';
+  $: stateKey = locked ? 'locked' : l.state === 'unavailable' ? 'unavailable' : checked ? 'on' : lanMarkable(l) ? 'off' : 'unmarkable';
 
   async function flip(e) {
     const want = e.currentTarget.checked;
@@ -42,8 +42,8 @@
     </div>
   </div>
 
-  <label class="check" class:disabled={!lanAvailable(l) || busy}>
-    <input type="checkbox" role="switch" checked={checked} disabled={!lanAvailable(l) || busy} aria-describedby="lan-state" on:change={flip} />
+  <label class="check" class:disabled={!lanMarkable(l) || busy}>
+    <input type="checkbox" role="switch" checked={checked} disabled={!lanMarkable(l) || busy} aria-describedby="lan-state" on:change={flip} />
     <span>{$t('lan.switch')}</span>
   </label>
   <p id="lan-state" class="small muted" class:warn={locked}>
