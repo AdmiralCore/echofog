@@ -17,6 +17,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/retry"
 )
 
 // EntryHost is what the entry service needs of whoever hosts it: where the user's choices are kept.
@@ -151,7 +152,12 @@ func (e *Entry) KeeperConfig(log *slog.Logger, onChange func(LinkStatus), option
 }
 
 func (e *Entry) keeperConfig(log *slog.Logger, onChange func(LinkStatus), probe NetProbe) KeeperConfig {
+	e.retry.mu.Lock()
+	e.retry.jitter = retry.Jitter
+	e.retry.mu.Unlock()
 	return KeeperConfig{
+		returnSpread: retry.Spread,
+		returned:     func(now time.Time) { e.retry.returned(now, retry.Spread) },
 		log:          log,
 		now:          e.rt.Clock().Now,
 		probe:        probe,

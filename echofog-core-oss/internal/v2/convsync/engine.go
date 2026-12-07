@@ -59,6 +59,8 @@ type Directory interface {
 
 // Config configures an Engine.
 type Config struct {
+	// Jitter draws the pauses of silent members apart; nil: the pauses as they are.
+	Jitter func(time.Duration) time.Duration
 	// Pub is the account's Ed25519 public key; Sign signs with its private key.
 	Pub  [32]byte
 	Sign func([]byte) ([]byte, error)
@@ -134,6 +136,7 @@ func New(cfg Config) (*Engine, error) {
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
 		greeted: map[[32]byte]time.Time{},
 		news:    newNewsState(),
+		jitter:  cfg.Jitter,
 		rounds:  newRoundState(),
 		aside:   make(chan struct{}, asideSends),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),

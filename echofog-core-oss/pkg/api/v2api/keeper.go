@@ -13,6 +13,7 @@ import (
 	"time"
 
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/retry"
 )
 
 // LinkState is what the status line says about the connection. It has exactly four values:
@@ -204,7 +205,11 @@ func v2IfaceFingerprint(in v2Iface) string {
 // KeeperConfig is the wiring of the connection keeper. Every clock, probe and dial is injected,
 // so a test drives it with fake snapshots and no network.
 type KeeperConfig struct {
-	returnSpread    func(time.Duration) time.Duration // storm
+	// returnSpread draws the moment of the dial after the network or the entry node came back, so
+	// that the clients of one entry node do not all dial it at once; nil: at once. returned is told
+	// of a return of the network.
+	returnSpread    func(time.Duration) time.Duration
+	returned        func(now time.Time)
 	log             *slog.Logger
 	now             func() time.Time
 	probe           NetProbe
@@ -376,8 +381,9 @@ type Keeper struct {
 	work atomic.Int32
 
 	// wake asks the watcher to look now; forced makes the next step dial through the pause.
-	wake   chan struct{}
-	forced bool
+	wake    chan struct{}
+	forced  bool
+	netBack bool // the platform reported a change of the network (NetworkChanged)
 	// retry is set when next is the end of the pause of a listed entry (entryRetry).
 	retry bool
 	// The session with the entry node the keeper waits for (entrySession): its end channel, when the
@@ -539,6 +545,8 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 	background := k.cfg.appBackground()
 	forced := k.forced
 	k.forced = false
+	returned := changed || cameOnline || k.netBack
+	k.netBack = false
 
 	// A phone wants a session with its entry node, not any session (E19-2, Р4).
 	have := sessions > 0
@@ -560,6 +568,9 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 				k.next = now.Add(k.cfg.spread(k.backoff))
 			} else {
 				k.backoff, k.next = 0, time.Time{}
+				if k.cfg.returnSpread != nil { // the entry node may have ended every session at once
+					k.next, k.retry = now.Add(k.cfg.returnSpread(retry.ReturnSpread)), true
+				}
 			}
 		}
 	}
@@ -583,9 +594,14 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 		if k.state.State == LinkConnecting {
 			reason = k.state.Reason
 		}
+		spread := returned && up && k.cfg.returnSpread != nil
 		if changed || cameOnline || forced {
 			reason = ""
 			k.backoff, k.next = 0, now
+		}
+		if spread {
+			// the dial after a return waits a moment of its own, and goes then whatever the budget
+			k.next, k.retry = now.Add(k.cfg.returnSpread(retry.ReturnSpread)), true
 		}
 		k.state = LinkStatus{State: LinkConnecting, Reason: reason}
 		// A returned uplink and a wake ignore the budget: the dial after them must happen at once.
@@ -598,6 +614,9 @@ func (k *Keeper) step(ctx context.Context, now time.Time) {
 	k.mu.Unlock()
 
 	k.logState()
+	if returned && up && k.cfg.returned != nil {
+		k.cfg.returned(now)
+	}
 	if watch && k.cfg.watching != nil {
 		k.cfg.watching()
 	}
@@ -860,6 +879,9 @@ func (k *Keeper) NetworkChanged(ctx context.Context) error {
 	if k.cfg.networkChanged != nil {
 		err = k.migrate(ctx)
 	}
+	k.mu.Lock()
+	k.netBack = true
+	k.mu.Unlock()
 	k.Wake()
 	return err
 }

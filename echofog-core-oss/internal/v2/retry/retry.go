@@ -26,3 +26,11 @@ func Spread(most time.Duration) time.Duration {
 	}
 	return rand.N(most)
 }
+
+// Jitter draws a fixed pause apart: between half of it and the whole of it, never longer.
+func Jitter(d time.Duration) time.Duration {
+	if d <= 1 {
+		return d
+	}
+	return d/2 + Spread(d-d/2+1)
+}

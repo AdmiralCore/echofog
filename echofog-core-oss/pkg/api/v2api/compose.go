@@ -22,6 +22,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/retry"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -339,7 +340,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 			}
 			return nil
 		},
-		Waits: states.Awaits, Waited: states.Awaited,
+		Waits: states.Awaits, Waited: states.Awaited, Jitter: retry.Jitter,
 		TakeCard: func(envelope []byte, anchor [32]byte, hs []byte) bool {
 			r := ref.Get()
 			return r != nil && r.TakeAnchorCard(envelope, anchor, hs)
@@ -348,6 +349,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("conversations: %w", err)
 	}
+	rt.OnNetworkReturn(eng.NetworkReturned)
 	eng.Log().SetWriteGuard(func() error { // a second device of the account only reads (MULTIDEVICE-1)
 		if rt.DeviceRole().Writer {
 			return nil

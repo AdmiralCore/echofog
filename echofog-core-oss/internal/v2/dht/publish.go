@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/retry"
 )
 
 // Republication (dht.md §2, §3). A record is stored under the key of the current day, and in the
@@ -22,6 +23,8 @@ const (
 	minRepublish = 10 * time.Minute
 	// retryAfter is the delay after a publication that stored nowhere.
 	retryAfter = 5 * time.Minute
+	// retryMost is where that delay, doubled with each failure in a row, stops growing.
+	retryMost = time.Hour
 )
 
 type published struct {
@@ -131,8 +134,12 @@ func (c *Client) Step(ctx context.Context) {
 		if err != nil {
 			p.failed++
 			c.log.Debug("dht: publication", "label", p.env.Label, "stored", res.Stored, "err", err)
-			if retry := now.Add(time.Duration(float64(retryAfter) * (0.8 + 0.4*c.random()))); ok && retry.Before(at) {
-				at = retry
+			pause := retryAfter
+			for i := 1; i < p.failed && pause < retryMost; i++ {
+				pause *= 2
+			}
+			if again := now.Add(time.Duration(float64(min(pause, retryMost)) * (0.8 + 0.4*c.random()))); ok && again.Before(at) {
+				at = again
 			}
 		} else {
 			p.failed = 0
@@ -175,7 +182,17 @@ func (c *Client) WithdrawAll() {
 	clear(c.pubs)
 }
 
-func (c *Client) NetworkReturned() {}
+// A record whose last publication stored nowhere is due again shortly: the network was away.
+func (c *Client) NetworkReturned() {
+	now := c.now()
+	c.pubMu.Lock()
+	defer c.pubMu.Unlock()
+	for _, p := range c.pubs {
+		if p.failed > 0 {
+			p.failed, p.next = 0, now.Add(retry.Spread(retry.ReturnSpread))
+		}
+	}
+}
 
 // PublishNow makes every registered record due at the next Step, also after a failed attempt
 // that is waiting for its retry (for example when the routing table was empty at start-up).

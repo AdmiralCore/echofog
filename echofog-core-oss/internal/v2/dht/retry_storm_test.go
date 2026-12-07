@@ -31,11 +31,13 @@ func TestAFailedPublicationGrowsAndStartsOverAfterAReturn(t *testing.T) {
 		return 0
 	}
 	var waits []time.Duration
-	for range 3 {
+	for i := range 3 {
+		if i > 0 { // the clock goes to the next try, not past the last one
+			now = now.Add(waits[i-1])
+			net.setClock(now)
+		}
 		cl.Step(ctxT(t))
 		waits = append(waits, wait())
-		now = now.Add(waits[len(waits)-1])
-		net.setClock(now)
 	}
 	if waits[2] <= 5*time.Minute+time.Minute {
 		t.Fatalf("pauses %v: they do not grow", waits)
