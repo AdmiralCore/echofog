@@ -41,3 +41,46 @@ func TestAStandbyPhoneAndItsAnchorExchangeFewPings(t *testing.T) {
 		t.Fatal("nobody pings after the return to the foreground")
 	}
 }
+
+// The path dies silently while the phone is in standby: it is given up within two keepalive gaps and never later than
+// two minutes (compressed 100 times) after the last the phone heard.
+func TestAStandbyPhoneGivesUpADeadPathWithinTwoMinutes(t *testing.T) {
+	start, cap, dead := bgKeepaliveStart, bgKeepaliveCap, bgDeadCap
+	bgKeepaliveStart, bgKeepaliveCap, bgDeadCap = 250*time.Millisecond, 1050*time.Millisecond, 1200*time.Millisecond
+	defer func() { bgKeepaliveStart, bgKeepaliveCap, bgDeadCap = start, cap, dead }()
+	pr := sessionPair(t, false, func(a, b *Config) {
+		tm := Timers{Tick: 5 * time.Millisecond, KeepaliveMin: 190 * time.Millisecond, KeepaliveMax: 200 * time.Millisecond,
+			PongMin: time.Second, FailSilence: 100 * time.Millisecond, PathDead: 600 * time.Millisecond}
+		a.Timers, b.Timers = tm, tm
+	})
+	phone := pr.a
+	phone.SetBackgroundKeepalive(true)
+	time.Sleep(3500 * time.Millisecond) // the interval has grown to its cap
+	if len(pathIDs(phone)) != 1 {
+		t.Fatal("a living path was given up")
+	}
+	// freeze right after something was heard: the longest the phone can take
+	heard := phone.pingsOut.Load()
+	for phone.pingsOut.Load() == heard {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // the answer is in
+	pr.path0.tb.frozen.Store(true)
+	since := time.Now()
+	for len(pathIDs(phone)) != 0 {
+		if time.Since(since) > 1500*time.Millisecond {
+			t.Fatalf("the dead path is still held after %v", time.Since(since))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestTheWaitForAnAnswerInTheBackground(t *testing.T) {
+	for gap, want := range map[time.Duration]time.Duration{
+		25 * time.Second: 25 * time.Second, 56 * time.Second: 56 * time.Second, 105 * time.Second: 15 * time.Second,
+	} {
+		if got := bgAnswerWait(gap); got != want {
+			t.Errorf("after a gap of %v the answer is waited for %v, want %v", gap, got, want)
+		}
+	}
+}

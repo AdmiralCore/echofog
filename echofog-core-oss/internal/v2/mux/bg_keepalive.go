@@ -155,3 +155,9 @@ func (s *Session) tellStandby(p *path) {
 		s.mu.Unlock()
 	}
 }
+
+// bgDeadCap is the longest a phone in the background takes to give up a path that fell silent.
+var bgDeadCap = 120 * time.Second
+
+// bgAnswerWait is how long the answer to a keepalive PING of the background is waited for.
+func bgAnswerWait(gap time.Duration) time.Duration { return gap }

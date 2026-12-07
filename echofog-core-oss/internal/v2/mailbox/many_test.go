@@ -2,8 +2,10 @@ package mailbox
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func manyFrame(n int) FetchManyFrame {
@@ -110,6 +112,35 @@ func TestItemsNameTheUnknownQueues(t *testing.T) {
 	} {
 		if _, err := ParseItems(Items{Req: 3, Unknown: u}.Append(nil)); !errors.Is(err, ErrBadFrame) {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A reader in standby asks for a long wait and the relay holds it that long, past its ordinary FetchWait of 30 s.
+func TestTheRelayHoldsAPollOfStandbyLongerThanThirtySeconds(t *testing.T) {
+	clock := time.Unix(1793664000, 0)
+	f := newFixture(t, func(c *Config) {
+		c.Now = func() time.Time { return clock }
+		c.After = func(d time.Duration) <-chan time.Time {
+			clock = clock.Add(d)
+			fired := make(chan time.Time, 1)
+			fired <- clock
+			return fired
+		}
+	})
+	p := f.peer(1)
+	f.create(t, p, 0, false, 0)
+	for ask, held := range map[time.Duration]time.Duration{
+		115 * time.Second: 115 * time.Second, 30 * time.Second: 30 * time.Second, time.Hour: MaxStandbyWait,
+	} {
+		from := clock
+		_, err := f.srv.FetchMany(context.Background(), p, FetchManyFrame{Req: 2, Max: 10, Wait: uint32(ask / time.Second),
+			Queues: []QueueProof{{Queue: f.queue, Auth: signFor(t, f.signer, OpFetch, p.SID, f.queue, 2)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := clock.Sub(from); got != held {
+			t.Errorf("a poll of %v was held for %v, want %v", ask, got, held)
 		}
 	}
 }
