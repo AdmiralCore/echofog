@@ -171,3 +171,28 @@ func TestCopiesConvergeInAnyOrder(t *testing.T) {
 		w.t = t
 	}
 }
+
+// A reaction that outran its message does not keep the message from being told of as it comes.
+func TestAMessageAnOperationWaitedForIsStillNews(t *testing.T) {
+	w := newAuthz(t)
+	raw, id := say(t, w.ly, w.c, "late to arrive")
+	if _, _, err := w.lx.Ingest(w.c, raw); err != nil {
+		t.Fatal(err)
+	}
+	react, _, err := w.lx.AppendReact(w.c, id, "+", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := w.receiver(react)
+	var told []Message
+	l.OnChange(func(ch Change) { told = append(told, ch.Messages...) })
+	if _, _, err := l.Ingest(w.c, raw); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range told {
+		if m.ID == id.String() && len(m.Reactions) == 1 {
+			return
+		}
+	}
+	t.Fatalf("told %+v", told)
+}
