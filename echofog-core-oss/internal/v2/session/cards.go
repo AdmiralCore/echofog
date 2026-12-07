@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -22,6 +23,7 @@ const (
 	cardRecordType  byte = 'c' // 'c' ‖ device ID(32) ‖ scope(1) ‖ invite_id
 	listRecordType  byte = 'l' // 'l' ‖ node ID(32)
 	badRecordType   byte = 'b' // 'b' ‖ signer ID(32)
+	goneRecordType  byte = 'g' // 'g' ‖ node ID(32): the removed device keys, JSON
 	cardRecordFixed      = 1 + 32 + 1
 )
 
@@ -87,16 +89,27 @@ func OpenCardBookAt(kv store.KV, now func() time.Time) (*CardBook, error) {
 func (b *CardBook) load() error {
 	now := b.now()
 
+	// what was accepted is kept whatever its term says now
 	lists, err := b.scan(listRecordType)
 	if err != nil {
 		return err
 	}
 	for _, e := range lists {
-		dl, err := objects.VerifyDeviceList(e.Value, now)
-		if err != nil {
+		if dl, err := objects.VerifyKeptDeviceList(e.Value); err == nil {
+			b.book.Restore(dl.NodeID, dl, nil)
+		}
+	}
+	gone, err := b.scan(goneRecordType)
+	if err != nil {
+		return err
+	}
+	for _, e := range gone {
+		var removed [][]byte
+		if len(e.Key) != 1+32 || json.Unmarshal(e.Value, &removed) != nil {
 			continue
 		}
-		_ = b.book.AddDeviceList(dl)
+		id := [32]byte(e.Key[1:])
+		b.book.Restore(id, nil, removed)
 	}
 
 	cards, err := b.scan(cardRecordType)
@@ -153,7 +166,11 @@ func (b *CardBook) Add(c *objects.Card) (objects.AddResult, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	before := b.book.DeviceList(c.NodeID)
 	res, err := b.book.Add(c)
+	if perr := b.persistListLocked(c.NodeID, before); perr != nil {
+		return res, perr
+	}
 	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
 		return res, err
 	}
@@ -178,20 +195,38 @@ func (b *CardBook) AddDeviceList(dl *objects.DeviceList) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
+	before := b.book.DeviceList(dl.NodeID)
 	err := b.book.AddDeviceList(dl)
 	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
 		return err
 	}
-	kept := b.book.DeviceList(dl.NodeID)
-	if kept != nil {
-		if perr := b.kv.Put(listRecord(dl.NodeID), kept.Env.Raw); perr != nil {
-			return perr
-		}
+	if perr := b.persistListLocked(dl.NodeID, before); perr != nil {
+		return perr
 	}
 	if err != nil {
 		b.persistMisbehavingLocked()
 	}
 	return err
+}
+
+// persistListLocked writes the list of the account and its removals down if the list is not the one held before.
+func (b *CardBook) persistListLocked(nodeID [32]byte, before *objects.DeviceList) error {
+	kept := b.book.DeviceList(nodeID)
+	if kept == nil || kept == before {
+		return nil
+	}
+	if err := b.kv.Put(listRecord(nodeID), kept.Env.Raw); err != nil {
+		return err
+	}
+	removed := b.book.Removed(nodeID)
+	if len(removed) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(removed)
+	if err != nil {
+		return err
+	}
+	return b.kv.Put(append([]byte{goneRecordType}, nodeID[:]...), raw)
 }
 
 func (b *CardBook) persistMisbehavingLocked() {

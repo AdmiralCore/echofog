@@ -16,6 +16,9 @@ import (
 // DeviceListLifetime is the lifetime of a device list (objects.md §6: at most 30 days).
 const DeviceListLifetime = 30 * 24 * time.Hour
 
+// maxRevokedKeys is how many removed keys a list holds (objects.md §6).
+const maxRevokedKeys = 64
+
 // MaxDevices is the processing limit of a device list (objects.md §6).
 const MaxDevices = 16
 
@@ -341,24 +344,37 @@ func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, revoke [][]b
 	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Body.GetLastLane(), revoked, max(reset, known.ResetSeq()))
 }
 
-// ResetDeviceList signs the list that holds self alone and removes everybody who was there before (objects.md §6): the
-// person says that no other device of the account is theirs any more. The devices known are removed by key too; the ones
-// not known are removed by the number of the reset.
-func (a *Account) ResetDeviceList(known *objects.DeviceList, self keys.AKey, now time.Time) ([]byte, error) {
+// ResetDeviceList drafts the list of a takeover (objects.md §6): self alone, as the primary device, in the lane after the
+// last one given out (floor: the highest this device knows of), and everybody known before removed. SignDeviceList puts
+// the takeover into the chain.
+func (a *Account) ResetDeviceList(known *objects.DeviceList, self keys.AKey, floor uint32, now time.Time) ([]byte, error) {
 	var revoked [][]byte
 	var last uint64
+	lane := floor
 	if known != nil {
 		if known.IsRevoked(self) {
 			return nil, ErrDeviceRemoved
 		}
 		last, revoked = known.Env.Seq, slices.Clone(known.Revoked())
+		lane = max(lane, known.Body.GetLastLane())
 		for _, d := range known.Devices() {
+			lane = max(lane, d.GetLane())
 			if !bytes.Equal(d.GetKey(), self) {
 				revoked = append(revoked, d.GetKey())
 			}
 		}
 	}
+	if n := len(revoked) - maxRevokedKeys; n > 0 { // readers keep what they have seen: a full list does not stop a takeover
+		revoked = revoked[n:]
+	}
+	entry := DeviceEntry{Key: self, Added: now, Primary: true}
+	if lane > 0 {
+		if lane >= MaxLane {
+			return nil, ErrLanesExhausted
+		}
+		lane++
+		entry.Lane = lane
+	}
 	seq := NextDeviceListSeq(last, now)
-	entries := []DeviceEntry{{Key: self, Added: now, Primary: true}}
-	return a.SealDeviceListWith(seq, uint64(now.Add(DeviceListLifetime).Unix()), entries, revoked, seq)
+	return a.sealDeviceList(seq, uint64(now.Add(DeviceListLifetime).Unix()), []DeviceEntry{entry}, lane, revoked, seq)
 }

@@ -157,3 +157,17 @@ func SealDeviceList(account *keys.Signer, seq, notAfter uint64, body *pb.DeviceL
 	}
 	return env, nil
 }
+
+// VerifyCarriedDeviceList checks a list that comes inside a card, an introduction or a letter. The term of a list a
+// device signed is not judged: only the primary device renews it, and a reader keeps what it accepted.
+func VerifyCarriedDeviceList(b []byte, now time.Time) (*DeviceList, error) {
+	return verifyCarriedAt(b, &now)
+}
+
+func verifyCarriedAt(b []byte, now *time.Time) (*DeviceList, error) {
+	dl, err := VerifyKeptDeviceList(b)
+	if err == nil && dl.By() == nil {
+		return verifyDeviceListAt(b, now)
+	}
+	return dl, err
+}

@@ -216,10 +216,14 @@ func NewKnownDir(cfg KnownDirConfig) (*KnownDir, error) {
 
 var errNoData = errors.New("chat: nothing is known about the account")
 
-// listLive says a device list is usable now: not expired by the rule of Verify.
+// listLive says a device list is usable now: one a device signed was accepted and stays so until another follows it,
+// one no device signed holds while its term does.
 func listLive(dl *objects.DeviceList, now time.Time) bool {
 	if dl == nil {
 		return false
+	}
+	if dl.By() != nil {
+		return true
 	}
 	t := now.Unix()
 	return t <= 0 || dl.Env.NotAfter > uint64(t) || uint64(t)-dl.Env.NotAfter < objects.ClockSkew
@@ -575,10 +579,9 @@ func (d *KnownDir) fromDHT(ctx context.Context, account [32]byte, now time.Time)
 	dl := d.cfg.Book.DeviceList(account)
 	if !listLive(dl, now) || res.Devices.Env.Seq > dl.Env.Seq {
 		_ = d.cfg.Book.AddDeviceList(res.Devices)
-		if kept := d.cfg.Book.DeviceList(account); kept != nil {
-			dl = kept
-		} else {
-			dl = res.Devices
+		if dl = d.cfg.Book.DeviceList(account); dl == nil { // refused: nothing is taken from it
+			d.fail(account, now)
+			return nil, errNoData
 		}
 	}
 	for _, c := range res.Cards {
@@ -597,7 +600,12 @@ func (d *KnownDir) fromDHT(ctx context.Context, account [32]byte, now time.Time)
 	d.mu.Unlock()
 	d.persist(account)
 
-	out := &dht.Resolved{Devices: dl, Cards: res.Cards}
+	out := &dht.Resolved{Devices: dl}
+	for _, c := range res.Cards {
+		if c != nil && dl.Contains(c.DeviceKey) {
+			out.Cards = append(out.Cards, c)
+		}
+	}
 	for _, dev := range d.candidates(dl) {
 		if only, ok := deviceOf(ctx); ok && dev != only {
 			continue
@@ -839,7 +847,7 @@ func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 
 func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) error {
 	now := d.cfg.Now()
-	dl, err := objects.VerifyDeviceList(in.GetDevices(), now)
+	dl, err := objects.VerifyCarriedDeviceList(in.GetDevices(), now)
 	if err != nil || dl.NodeID != account {
 		return fmt.Errorf("%w: device list", ErrBadIntro)
 	}

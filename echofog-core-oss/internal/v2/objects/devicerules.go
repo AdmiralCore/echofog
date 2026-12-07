@@ -61,7 +61,8 @@ func deviceSigned(key, msg, sig []byte) bool {
 }
 
 // verifySigned checks what a list with a signing device carries. A list without one is that of an account with a single
-// device that never changed (a server): it has no chain and no takeover.
+// device that never changed (a server), or what a device the account's list does not hold puts into its cards: it has no
+// chain, and any signed list replaces it.
 func verifySigned(dl *DeviceList) error {
 	b := dl.Body
 	if len(b.GetBy()) == 0 { // a list on the way to being signed, too: such a one has no chain yet
@@ -165,7 +166,7 @@ func (next *DeviceList) Follows(have *DeviceList, gone map[string]bool) error {
 		}
 		return nil
 	}
-	if have == nil {
+	if have == nil || have.By() == nil { // a list no device signed settles nothing
 		return firstMeeting()
 	}
 	if next.Env.Seq <= have.Env.Seq {
@@ -194,9 +195,6 @@ func (next *DeviceList) Follows(have *DeviceList, gone map[string]bool) error {
 		if old.GetLane() != 0 && old.GetLane() != d.GetLane() && !bytes.Equal(d.GetKey(), taker) {
 			return refused("lane changed")
 		}
-	}
-	if have.By() == nil && taker == nil {
-		return firstMeeting()
 	}
 	broken := false
 	var handed *pb.ChainEntry // the handover this very list makes

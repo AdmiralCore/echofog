@@ -233,7 +233,7 @@ func UserMessage(err error) string {
 	case errors.Is(err, ErrLinkOff):
 		return "Привязка устройств здесь недоступна"
 	case errors.Is(err, node.ErrNotCaughtUp):
-		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
+		return "Роль основного передаёт само основное устройство"
 	case errors.Is(err, identity.ErrLanesExhausted):
 		return "Лимит привязок исчерпан"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):
