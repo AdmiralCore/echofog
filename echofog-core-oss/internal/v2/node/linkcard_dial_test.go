@@ -9,6 +9,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
@@ -23,6 +24,13 @@ func TestTheCardOfAShortLinkIsAskedForByAStranger(t *testing.T) {
 	anchor := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, nil, nil)}
 	anchor.start(t)
 	reader := closedClient(t, &dials, func(string) {})
+	// counted at the attempt: a dial that is filtered or fails on the way to a relay shows too
+	var direct atomic.Int32
+	reader.rt.OnDirectDialForTest(func(c *objects.Card) {
+		if c.DeviceID == [32]byte(anchor.id.DeviceID) {
+			direct.Add(1)
+		}
+	})
 	spec, ok := service.Builtin(service.Mailbox)
 	if !ok {
 		t.Fatal("no mailbox service")
@@ -34,6 +42,9 @@ func TestTheCardOfAShortLinkIsAskedForByAStranger(t *testing.T) {
 	})
 	anchor.join(t, relay)
 	card := anchor.peerCard(t)
+	if len(card.Addrs()) == 0 {
+		t.Fatal("the card names no address: the test proves nothing")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -55,8 +66,14 @@ func TestTheCardOfAShortLinkIsAskedForByAStranger(t *testing.T) {
 		}
 		_ = conn.Close()
 	}
-	if n := dials.Load(); n != 0 {
+	time.Sleep(time.Second)
+	if n := dials.Load() + direct.Load(); n != 0 {
 		t.Fatalf("%d direct dials", n)
+	}
+	for _, p := range seen {
+		if p.Path != mux.PathRelay {
+			t.Fatalf("a fetch came by the path %v, not through a relay", p.Path)
+		}
 	}
 	if seen[0].Node == reader.id.NodeID || seen[0].Node == seen[1].Node || seen[0].Device == seen[1].Device {
 		t.Fatalf("the fetches are tied to the reader or to each other: %x %x", seen[0].Node[:4], seen[1].Node[:4])

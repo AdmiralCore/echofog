@@ -501,3 +501,6 @@ func (r *Runtime) LinkCardConn(ctx context.Context, card *objects.Card) (mailbox
 func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
 	return r.lanFeature.Load().onOwnNetwork(d, at)
 }
+
+// OnDirectDialForTest is told every attempt to dial a card itself.
+func (r *Runtime) OnDirectDialForTest(f func(*objects.Card)) { r.onDirectDial = f }
