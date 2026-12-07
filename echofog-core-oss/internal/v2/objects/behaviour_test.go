@@ -326,8 +326,7 @@ func TestCardFutureVersionFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Top-level unknown fields after field 19 (the cluster reference), one of them repeated.
-	body = appendField(body, 20, protowire.BytesType, []byte("new field"))
+	// Top-level unknown fields after field 20 (the LAN masking key), one of them repeated.
 	body = appendField(body, 21, protowire.VarintType, protowire.AppendVarint(nil, 7))
 	body = appendField(body, 22, protowire.BytesType, []byte("a"))
 	body = appendField(body, 22, protowire.BytesType, []byte("b"))
@@ -356,7 +355,7 @@ func TestCardFutureVersionFields(t *testing.T) {
 
 	// What a future field may not do.
 	bad := map[string][]byte{
-		"unknown field before a known one": appendField(appendField(nil, 20, protowire.VarintType, []byte{1}), 1, protowire.VarintType, []byte{0x01}),
+		"unknown field before a known one": appendField(appendField(nil, 30, protowire.VarintType, []byte{1}), 1, protowire.VarintType, []byte{0x01}),
 		"unknown group":                    append(append([]byte(nil), body...), protowire.AppendTag(nil, 30, protowire.StartGroupType)...),
 		"unknown non-minimal varint":       append(append([]byte(nil), body...), 0xc0, 0x01, 0x81, 0x00), // field 24 wt0, value 1 in 2 bytes
 		"unknown non-minimal tag":          append(append([]byte(nil), body...), 0xc8, 0x81, 0x00, 0x01), // field 25 tag in 3 bytes
