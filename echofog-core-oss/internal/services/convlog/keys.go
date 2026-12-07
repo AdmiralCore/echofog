@@ -33,6 +33,7 @@ const (
 	pfxMemProf = "cl/n/"   // bc/author          -> MemberProfile: a member's own profile (memberprofile.go)
 	pfxLink    = "cl/l/"   // bc/id           -> the event's link in its author's chain (chain.go)
 	pfxTip     = "cl/b/"   // bc/h|g/hash/ba  -> author: a head or a gap of their chains (tips.go)
+	pfxPark    = "cl/pk/"  // bc/target       -> an operation on it came first
 	pfxNext    = "cl/d/"   // bc/ba/hash      -> the full hash of the event that names hash as the one before it
 )
 

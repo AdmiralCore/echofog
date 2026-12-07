@@ -468,6 +468,43 @@ func (t *txn) stripEdits(v *View) {
 	}
 }
 
+// modEraseDelay is how long the body of a message a moderator deleted stays stored: the removal or demotion
+// that takes the deletion back may still be on its way.
+const modEraseDelay = 24 * time.Hour
+
+// erases reports whether the body of a deleted message goes now: its author's own deletion at once, a
+// moderator's modEraseDelay after this copy first applied it.
+func (t *txn) erases(target, by string, v *View) bool {
+	if by == v.Author {
+		return true
+	}
+	now := t.l.now().UnixMilli()
+	k := target + "/" + by
+	since := t.meta.ModDeleted[k]
+	if since == 0 {
+		since = now
+		if t.meta.ModDeleted == nil {
+			t.meta.ModDeleted = map[string]int64{}
+		}
+		t.meta.ModDeleted[k] = since
+	}
+	due := since + modEraseDelay.Milliseconds()
+	if now >= due {
+		return true
+	}
+	t.meta.holdUntil(due + maxFutureSkewMs)
+	t.l.dueAt.Store(t.bc, t.meta.FutureDue)
+	return false
+}
+
+// hideEdits clears the texts of the edits in the view; the events keep them.
+func (v *View) hideEdits() {
+	for k, r := range v.Edits {
+		r.Text = ""
+		v.Edits[k] = r
+	}
+}
+
 // supersede keeps one body per (author, subject): a register that replaces cur (the author's earlier one)
 // takes the body of that event away (a tombstone: header and body hash stay, so the chain and the signature still
 // check); one that loses to cur is stored as a tombstone itself. The verdict is not touched, only what is stored.
@@ -529,7 +566,12 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	}
 
 	var err error
-	if e.Kind == KindMember {
+	if !own && (t.c.Kind == KindGroup || e.Kind == KindThread) && waitsForTarget(e) && !t.view(hexRef(e.Target)).Present &&
+		l.rightsAt(t.c, t.bc, authorID, e.Author, at).Member {
+		// it cannot be weighed without the channel of what it acts on: kept without effect, and the arrival of
+		// the target computes the conversation again
+		t.put(parkKey(t.bc, hexRef(e.Target)), []byte(idHex))
+	} else if e.Kind == KindMember {
 		err = l.applyMember(t, e, at, raw, mode)
 	} else {
 		rights := l.rightsAt(t.c, t.bc, authorID, e.Author, at)
@@ -537,7 +579,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			return ErrNotParticipant
 		}
 		if t.c.Kind == KindGroup && !own {
-			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).cutOff(rules, t.c, authorID, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind) {
+			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).cutOff(rules, t.c, authorID, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind,
+				eventNeed(e, t.ownsTarget(e, author))) {
 				return ErrNotParticipant // written after their removal, placed before it
 			}
 		}
@@ -546,7 +589,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // written during their timeout
 			}
 		}
-		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile && e.Kind != KindGroupLook {
+		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile && e.Kind != KindGroupLook {
 			// what the author may do in the channel the event acts in
 			if ch, ok := t.channel(t.eventChannel(e)); ok && len(ch.Overrides) > 0 {
 				if role, _, ok := l.memberAt(t.c, t.bc, authorID, e.Author, at); ok {
@@ -573,6 +616,9 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // @all takes its own right, checked here like the others
 			}
 			err = t.applyMsg(e, idHex, author, rights.Info, &store)
+			if err == nil && mode == modeNew && l.st.Exists(parkKey(t.bc, idHex)) {
+				t.meta.Rebuild = true
+			}
 		case KindEdit:
 			if !editAllowed(e, rights) {
 				return ErrForbidden
@@ -660,6 +706,31 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 		t.meta.MaxLamport = e.Lamport
 	}
 	return nil
+}
+
+// waitsForTarget: the event acts on a message and is weighed in that message's channel. A tombstone says
+// nothing and does not wait.
+func waitsForTarget(e *Event) bool {
+	if len(e.Target) == 0 {
+		return false
+	}
+	switch e.Kind {
+	case KindDelete, KindPin, KindThread, KindPollClose:
+		return true
+	case KindEdit, KindReact, KindPollVote:
+		return !Stripped(e)
+	}
+	return false
+}
+
+func parkKey(bc, target string) []byte { return bs(pfxPark + bc + "/" + target) }
+
+func (t *txn) ownsTarget(e *Event, author string) bool {
+	if len(e.Target) == 0 {
+		return false
+	}
+	v := t.view(hexRef(e.Target))
+	return v.Present && v.Author == author
 }
 
 // markFork notes that author signed two different events under seq.
@@ -773,6 +844,14 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 		// it changes who could do what at points already applied or held
 		t.meta.Rebuild = true
 	}
+	if b.Action == MemberDefine && mode == modeNew {
+		for _, k := range m.cutsNow(rules, t.c) {
+			if k.at == at && t.meta.Max[peerHex(k.target)] > 0 && l.anyCutAway(t.c, t.bc, k.target) {
+				t.meta.Rebuild = true
+				break
+			}
+		}
+	}
 	if target, ok := pubToID(b.Member); ok && mode == modeNew {
 		switch b.Action {
 		case MemberRemove, MemberBan, MemberRole:
@@ -858,19 +937,24 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 	v.ReplyTo, v.Thread = hexRef(e.ReplyTo), hexRef(e.Thread)
 	v.Channel = channelOf(e)
 	v.Stripped = stripped
-	del, _ := v.deleted()
+	del, by := v.deleted()
 	if del {
-		if fid := v.fileID(); fid != "" {
+		erase := t.erases(idHex, by, v)
+		if fid := v.fileID(); fid != "" && erase {
 			v.GoneFile = fid
 		}
-		if !stripped {
-			if out, err := Encode(Strip(e)); err == nil {
-				*store = out
+		if erase {
+			if !stripped {
+				if out, err := Encode(Strip(e)); err == nil {
+					*store = out
+				}
+				v.Stripped = true
 			}
-			v.Stripped = true
+			t.stripEdits(v)
+		} else {
+			v.hideEdits()
 		}
 		v.Text, v.Metadata, v.Att, v.Poll = "", "", nil, nil
-		t.stripEdits(v)
 	} else if stripped {
 		v.Withheld = true
 	}
@@ -971,16 +1055,13 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 	t.supersede(had, cur, nr, e, store)
 	t.confirmBare(e, author)
 	v.applyEdit(nr, evRef{A: author, S: e.Seq})
-	if del, _ := v.deleted(); del {
-		if !Stripped(e) {
+	if del, by := v.deleted(); del {
+		if !Stripped(e) && t.erases(target, by, v) {
 			if out, err := Encode(Strip(e)); err == nil {
 				*store = out
 			}
 		}
-		for k, r := range v.Edits {
-			r.Text = ""
-			v.Edits[k] = r
-		}
+		v.hideEdits()
 	}
 	t.touch(target)
 	return nil
@@ -1005,12 +1086,17 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	if del, _ := v.deleted(); del {
 		t.confirmDeleted(target)
 	}
-	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
-		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
-		t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
-		v.Stripped, v.Withheld = true, false
+	if del, by := v.deleted(); del && v.Present && !v.Stripped {
+		if t.erases(target, by, v) {
+			v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
+			t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
+			v.Stripped = true
+			t.stripEdits(v)
+		} else {
+			v.hideEdits()
+		}
+		v.Withheld = false
 		v.Text, v.Metadata = "", ""
-		t.stripEdits(v)
 		if v.Pin != nil && v.Pin.On {
 			t.del(pinKey(t.bc, target))
 		}
@@ -1834,8 +1920,18 @@ func (l *Log) Kept(c Conv) int {
 // releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
 func (l *Log) releaseDue(c Conv) {
 	l.mend(c)
-	v, ok := l.dueAt.Load(l.bc(c.ID))
-	if !ok || l.now().UnixMilli() < v.(int64) {
+	bc := l.bc(c.ID)
+	v, ok := l.dueAt.Load(bc)
+	if !ok { // not looked at since the start
+		l.mu.Lock()
+		due := int64(0)
+		if l.st.Exists(metaKey(bc)) {
+			due = l.loadMeta(bc, c).FutureDue
+		}
+		v, _ = l.dueAt.LoadOrStore(bc, due)
+		l.mu.Unlock()
+	}
+	if v.(int64) == 0 || l.now().UnixMilli() < v.(int64) {
 		return
 	}
 	l.RebuildIfNeeded(c)
