@@ -115,3 +115,78 @@ func TestAccountsAreSpreadOverTheFirstSecondsAfterAReturn(t *testing.T) {
 		t.Fatalf("%d of 15 were spread", later)
 	}
 }
+
+// The letters after the first ones follow one by one, not in a lump at the next look at the outbox: the
+// service wakes the dispatcher itself when the next one is due.
+func TestTheLettersAfterAReturnGoOneByOne(t *testing.T) {
+	w := newWorld(t)
+	w.tune = func(sc *ServiceConfig) { sc.NoJitter = true }
+	a := w.newPeer()
+	w.tune = nil
+	b := w.newPeer()
+	w.down[b.self.Device], w.mailDown = true, true
+	for range 60 {
+		w.send(a, b, "queued")
+	}
+	w.tick(a)
+	a.svc.Wait()
+	w.clock.Add(time.Hour)
+	w.mu.Lock()
+	w.down[b.self.Device] = false
+	w.mu.Unlock()
+	a.svc.RetryNow(nil)
+	for step := 0; len(b.texts()) < 60; step++ {
+		select {
+		case <-a.svc.Woken():
+		case <-time.After(time.Second):
+			t.Fatalf("nothing woke the dispatcher with %d of 60 gone", len(b.texts()))
+		}
+		before := len(b.texts())
+		w.tick(a)
+		a.svc.Wait()
+		if n := len(b.texts()) - before; step > 0 && n > 3 {
+			t.Fatalf("%d letters went at once", n)
+		}
+		if step > 200 {
+			t.Fatalf("%d of 60 after %d wakes", len(b.texts()), step)
+		}
+		w.clock.Add(returnGap)
+	}
+}
+
+// A second report of a return, which the platform may send in a row, puts nothing off.
+func TestARepeatedReturnOnlyBringsLettersNearer(t *testing.T) {
+	w := newWorld(t)
+	a, b := w.newPeer(), w.newPeer()
+	w.down[b.self.Device], w.mailDown = true, true
+	for range 100 {
+		w.send(a, b, "queued")
+	}
+	w.tick(a)
+	a.svc.Wait()
+	w.clock.Add(time.Hour)
+	next := func() map[[16]byte]int64 {
+		a.svc.mu.Lock()
+		defer a.svc.mu.Unlock()
+		out := map[[16]byte]int64{}
+		for id, it := range a.svc.items {
+			if it.State == StateWaiting {
+				out[id] = it.Next
+			}
+		}
+		return out
+	}
+	a.svc.RetryNow(nil)
+	first := next()
+	w.clock.Add(1500 * time.Millisecond)
+	a.svc.RetryNow(nil)
+	later := 0
+	for id, at := range next() {
+		if at > first[id] {
+			later++
+		}
+	}
+	if len(first) < 100 || later != 0 {
+		t.Fatalf("%d of %d were put off by the second report", later, len(first))
+	}
+}
