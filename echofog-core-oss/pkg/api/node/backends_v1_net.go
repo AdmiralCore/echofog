@@ -135,6 +135,14 @@ func (n *NodeApi) RemoveBootstrapNode(entry string) error {
 	return n.netDomain().RemoveBootstrapNode(entry)
 }
 
+// ForgetRemembered forgets a remembered node, or all of them for "". Protocol 2 only.
+func (n *NodeApi) ForgetRemembered(id string) error {
+	return n.netDomain().ForgetRemembered(id)
+}
+
+// protocol 1 remembers no nodes.
+func (n *v1NetBackend) ForgetRemembered(string) error { return ErrV2NotBuilt }
+
 func (n *NodeApi) RemoveJoinedPeer(peerID string) error {
 	return n.netDomain().RemoveJoinedPeer(peerID)
 }

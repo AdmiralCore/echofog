@@ -726,6 +726,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     }
     return null;
   },
+  ForgetRemembered: (id) => { bootMock.remembered = id ? (bootMock.remembered || []).filter((n) => n.id !== id) : []; return null; },
   RemoveBootstrapNode: (entry) => { bootMock.custom = bootMock.custom.filter((n) => !entry.toLowerCase().endsWith(n.peerId)); return null; },
   SetBootstrapNodeEnabled: (index, on) => {
     const n = bootMock.builtIn.find((x) => x.index === index);

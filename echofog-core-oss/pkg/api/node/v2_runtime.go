@@ -27,6 +27,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/clock"
+	"github.com/echofog/echofog-core/internal/v2/entrymem"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/links"
@@ -213,6 +214,9 @@ type v2Stack struct {
 	mode    app.Mode
 	// dir is the profile's v2 directory (node.json, the bootstrap update file).
 	dir string
+	// mem is the memory of reached nodes, opened once (v2_entry_host.go).
+	memOnce sync.Once
+	mem     *entrymem.Memory
 	// boot is the official entry list and the user's entries (T5.6).
 	boot *bootstrap.Manager
 	// keep redials the runtime while no live sessions remain and watches the interfaces.

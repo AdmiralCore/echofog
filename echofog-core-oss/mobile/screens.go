@@ -11,6 +11,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/mobile/internal/bridge"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
 
 // The allow list of the page: the names of the desktop's App that its screens of the first run, of login,
@@ -43,6 +44,9 @@ type bootstrapStatus struct {
 	Custom   []entryNode `json:"custom"`
 	Peers    int         `json:"peers"`
 	Protocol int         `json:"protocol"`
+	// the nodes remembered, as on the desktop
+	Remembered    []v2api.RememberedNode `json:"remembered,omitempty"`
+	ViaRemembered bool                   `json:"viaRemembered,omitempty"`
 }
 
 // screenMethods builds the allow list over this node.
@@ -53,6 +57,7 @@ func (i *instance) screenMethods() (*bridge.Table, error) {
 		"GetBootstrapNodes":   i.getBootstrapNodes,
 		"AddBootstrapNode":    i.addBootstrapNode,
 		"RemoveBootstrapNode": i.removeBootstrapNode,
+		"ForgetRemembered":    i.forgetRemembered,
 		"CheckBootstrapNode":  i.checkBootstrapNode,
 	}
 	maps.Copy(m, i.loginMethods())
@@ -120,8 +125,14 @@ func (i *instance) getBootstrapNodes() (bootstrapStatus, error) {
 		}
 		st.Custom = append(st.Custom, n)
 	}
+	var memory v2api.BootstrapStatus
+	i.entry.FillMemory(&memory)
+	st.Remembered, st.ViaRemembered = memory.Remembered, memory.ViaRemembered
 	return st, nil
 }
+
+// forgetRemembered forgets a remembered node, or all of them for "".
+func (i *instance) forgetRemembered(id string) error { return i.entry.ForgetRemembered(id) }
 
 // addBootstrapNode keeps the line among the entry nodes and lets the keeper dial it: as on the
 // desktop, a node that does not answer now stays and is tried again.
