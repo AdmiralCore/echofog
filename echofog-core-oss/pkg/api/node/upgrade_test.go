@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 	"github.com/stretchr/testify/require"
 )
@@ -46,7 +49,8 @@ func unpackFixture(t *testing.T) string {
 	}
 }
 
-// waitingLetters counts what the stopped profile still has to send.
+// waitingLetters is what the chat service finds to send in the stopped profile. The service is only made, never run:
+// a run gives a letter up a week after it was written, and the fixture does not grow younger.
 func waitingLetters(t *testing.T, api *NodeApi) int {
 	t.Helper()
 	key, chain, err := api.node.V2Master()
@@ -59,15 +63,27 @@ func waitingLetters(t *testing.T, api *NodeApi) int {
 	st, err := store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey()})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, st.Close()) }()
-	es, err := st.Store(v2node.ChatNamespace).Scan([]byte("out:"), 100)
+	svc, err := chat.NewService(chat.ServiceConfig{Crypto: noCrypto{}, Dir: noDirectory{}, Link: noLink{},
+		Store: st.Store(v2node.ChatNamespace), Now: time.Now})
 	require.NoError(t, err)
-	return len(es)
+	return svc.Stats().Outbox
 }
+
+type noCrypto struct{ chat.Crypto }
+type noDirectory struct{ chat.Directory }
+type noLink struct{ chat.Link }
 
 func dialAgain(t *testing.T, a, b *v2Peer) {
 	t.Helper()
 	d := v2MemDialer{rt: a.rt, peer: b.queue, onPair: a.trackPair}
-	_, _, err := d.Session(context.Background(), b.rt.Self().DeviceID, v2node.DialOpt{})
+	// b's card of today: the one the fixture holds lives a week
+	var card *objects.Card
+	for _, rec := range b.rt.OwnRecords() {
+		if c, err := objects.VerifyCard(rec, time.Now()); err == nil {
+			card = c
+		}
+	}
+	_, _, err := d.Session(context.Background(), b.rt.Self().DeviceID, v2node.DialOpt{Card: card})
 	require.NoError(t, err)
 }
 
