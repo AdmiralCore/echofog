@@ -213,10 +213,14 @@ func (CallKind) EnumDescriptor() ([]byte, []int) {
 }
 
 type RatchetHeader struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RatchetKey    []byte                 `protobuf:"bytes,1,opt,name=ratchet_key,json=ratchetKey,proto3" json:"ratchet_key,omitempty"`
-	Pn            uint32                 `protobuf:"varint,2,opt,name=pn,proto3" json:"pn,omitempty"`
-	N             uint32                 `protobuf:"varint,3,opt,name=n,proto3" json:"n,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	RatchetKey []byte                 `protobuf:"bytes,1,opt,name=ratchet_key,json=ratchetKey,proto3" json:"ratchet_key,omitempty"`
+	Pn         uint32                 `protobuf:"varint,2,opt,name=pn,proto3" json:"pn,omitempty"`
+	N          uint32                 `protobuf:"varint,3,opt,name=n,proto3" json:"n,omitempty"`
+	// Reserved for the periodic post-quantum step (services.md 4.0). A sender leaves both empty;
+	// a receiver authenticates them with the header and otherwise ignores a version it does not know.
+	Pq            []byte `protobuf:"bytes,4,opt,name=pq,proto3" json:"pq,omitempty"`
+	PqVersion     uint32 `protobuf:"varint,5,opt,name=pq_version,json=pqVersion,proto3" json:"pq_version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -268,6 +272,20 @@ func (x *RatchetHeader) GetPn() uint32 {
 func (x *RatchetHeader) GetN() uint32 {
 	if x != nil {
 		return x.N
+	}
+	return 0
+}
+
+func (x *RatchetHeader) GetPq() []byte {
+	if x != nil {
+		return x.Pq
+	}
+	return nil
+}
+
+func (x *RatchetHeader) GetPqVersion() uint32 {
+	if x != nil {
+		return x.PqVersion
 	}
 	return 0
 }
@@ -1947,12 +1965,15 @@ var File_internal_v2_chat_pb_chat_proto protoreflect.FileDescriptor
 
 const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"\n" +
-	"\x1einternal/v2/chat/pb/chat.proto\x12\x0fechofog.v2.chat\"N\n" +
+	"\x1einternal/v2/chat/pb/chat.proto\x12\x0fechofog.v2.chat\"}\n" +
 	"\rRatchetHeader\x12\x1f\n" +
 	"\vratchet_key\x18\x01 \x01(\fR\n" +
 	"ratchetKey\x12\x0e\n" +
 	"\x02pn\x18\x02 \x01(\rR\x02pn\x12\f\n" +
-	"\x01n\x18\x03 \x01(\rR\x01n\"g\n" +
+	"\x01n\x18\x03 \x01(\rR\x01n\x12\x0e\n" +
+	"\x02pq\x18\x04 \x01(\fR\x02pq\x12\x1d\n" +
+	"\n" +
+	"pq_version\x18\x05 \x01(\rR\tpqVersion\"g\n" +
 	"\rSecureMessage\x126\n" +
 	"\x06header\x18\x01 \x01(\v2\x1e.echofog.v2.chat.RatchetHeaderR\x06header\x12\x1e\n" +
 	"\n" +
