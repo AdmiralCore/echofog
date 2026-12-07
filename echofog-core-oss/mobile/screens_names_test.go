@@ -54,7 +54,7 @@ var screenNames = map[string]int{
 	// what a chat tells the user about (PHONE-NOTIFY-2)
 	"AccountCopyOpen": 2, "AccountInvites": 0, "AccountInvitesRevoke": 0,
 	"NoticeShowText": 0, "SetNoticeShowText": 1,
-	"ChatNotify": 1, "SetChatNotify": 2, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
+	"ChatNotify": 1, "SetChatNotify": 2, "ChatLocalNotices": 1, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
 	// settings, storage, logs and the connection report (PHONE-SETTINGS-1)
 	"GetSettings": 0, "SetSettings": 1, "GetStorageUsage": 0, "ClearMediaCache": 0, "SetAutoDownload": 1,
 	"SetMediaLimit": 1, "ConnectionReport": 0, "GetLogs": 1, "GetLogsText": 0, "LogUI": 4,
