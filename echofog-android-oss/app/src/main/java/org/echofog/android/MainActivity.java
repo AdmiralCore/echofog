@@ -851,7 +851,9 @@ public final class MainActivity extends Activity {
                 try {
                     described = Mobile.describeCall(method, value);
                 } catch (Exception e) {
-                    refused = String.valueOf(e.getMessage()); // the core's text for a bad line or link
+                    // the core's text for a bad line or link
+                    refused = CoreText.shown(e.getMessage(), "ru".equals(getString(R.string.language)),
+                            getString(R.string.core_refused));
                 }
                 final String told = described;
                 final String why = refused;

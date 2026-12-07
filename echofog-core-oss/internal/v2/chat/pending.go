@@ -326,6 +326,7 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	refuse := func() ([]byte, uint32, bool) {
 		if !again && l.Plain == nil { // a text that opened and was not saved is nobody's fault
 			s.noteUnauthenticated(device, node, id)
+			s.noteDesync(ctx, node, device, id)
 		}
 		return nil, chatpb.StatusRefused, false
 	}

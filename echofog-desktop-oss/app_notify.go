@@ -56,6 +56,15 @@ func (a *App) SetChatNotify(ref api.ChatRef, mode string) error {
 	return n.SetChatNotify(ref, mode)
 }
 
+// ChatLocalNotices are the service lines of a chat that only this device shows.
+func (a *App) ChatLocalNotices(ref api.ChatRef) ([]api.ChatLocalNotice, error) {
+	n := a.getAPI()
+	if n == nil {
+		return nil, errNodeNotStarted
+	}
+	return n.ChatLocalNotices(ref)
+}
+
 // ChatMutedUntil is the unix time until which the chat is silenced (0: not silenced).
 func (a *App) ChatMutedUntil(ref api.ChatRef) (int64, error) {
 	n := a.getAPI()

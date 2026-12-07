@@ -201,6 +201,7 @@ func (a *App) ChatEvents(st *ChatStates) chat.Events {
 			}
 		},
 		Control: a.OnControl,
+		Renewed: a.SessionRenewed,
 	}
 }
 

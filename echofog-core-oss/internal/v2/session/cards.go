@@ -48,9 +48,10 @@ func badRecord(signerID [32]byte) []byte {
 // arrive on CARD_UPDATE and in handshakes, and their seq must not be forgotten across a
 // restart. A damaged or expired record is skipped on load, never trusted.
 type CardBook struct {
-	mu   sync.Mutex
-	book *objects.CardBook
-	kv   store.KV
+	mu          sync.Mutex
+	onNewDevice func(nodeID [32]byte)
+	book        *objects.CardBook
+	kv          store.KV
 
 	// the ceiling and its bookkeeping (cards_cap.go)
 	maxCards int
@@ -166,11 +167,14 @@ func (b *CardBook) Add(c *objects.Card) (objects.AddResult, error) {
 		return objects.CardIgnored, fmt.Errorf("%w: no card", ErrConfig)
 	}
 	defer b.listTaken(c.NodeID) // after the lock is released
+	tell := func() {}
+	defer func() { tell() }() // after the lock is let go
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	before := b.book.DeviceList(c.NodeID)
 	res, err := b.book.Add(c)
+	tell = b.gainedLocked(c.NodeID, before)
 	if perr := b.persistListLocked(c.NodeID, before); perr != nil {
 		return res, perr
 	}
@@ -196,11 +200,14 @@ func (b *CardBook) AddDeviceList(dl *objects.DeviceList) error {
 		return fmt.Errorf("%w: no device list", ErrConfig)
 	}
 	defer b.listTaken(dl.NodeID) // after the lock is released
+	tell := func() {}
+	defer func() { tell() }() // after the lock is let go
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
 	before := b.book.DeviceList(dl.NodeID)
 	err := b.book.AddDeviceList(dl)
+	tell = b.gainedLocked(dl.NodeID, before)
 	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
 		return err
 	}
@@ -231,6 +238,23 @@ func (b *CardBook) persistListLocked(nodeID [32]byte, before *objects.DeviceList
 		return err
 	}
 	return b.kv.Put(append([]byte{goneRecordType}, nodeID[:]...), raw)
+}
+
+// OnNewDevice sets who is told that an account's device list gained a device. The first list of an account and a
+// renewal of the same devices tell nothing.
+func (b *CardBook) OnNewDevice(fn func(nodeID [32]byte)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.onNewDevice = fn
+}
+
+// gainedLocked is what to call, outside the lock, once the list of nodeID is no longer before.
+func (b *CardBook) gainedLocked(nodeID [32]byte, before *objects.DeviceList) func() {
+	fn, now := b.onNewDevice, b.book.DeviceList(nodeID)
+	if fn == nil || before == nil || now == nil || now == before || !now.HasDeviceBeyond(before) {
+		return func() {}
+	}
+	return func() { fn(nodeID) }
 }
 
 func (b *CardBook) persistMisbehavingLocked() {

@@ -24,6 +24,9 @@ type ChatReaction = v2api.ChatReaction
 
 type ChatRef = v2api.ChatRef
 
+// ChatLocalNotice is a service line of a chat that only this device shows.
+type ChatLocalNotice = v2api.ChatLocalNotice
+
 type ConversationDTO = v2api.ConversationDTO
 
 type ChatPage = v2api.ChatPage

@@ -1962,6 +1962,17 @@ Object.assign(impl, {
     }
     return out;
   },
+  ContactSafety: (peer) => {
+    const ct = contacts.find((x) => x.peer_id === peer);
+    if (!ct) throw new Error('not a contact');
+    return { code: '90968 23599 30034 16854 52739 65524 30725 17138 87214 17649 45324 46678', verified: !!ct.verified };
+  },
+  SetContactVerified: (peer, on) => {
+    const ct = contacts.find((x) => x.peer_id === peer);
+    if (!ct) throw new Error('not a contact');
+    ct.verified = on;
+    return null;
+  },
   SetContactProfile: (peer, alias, avatar) => {
     const ct = contacts.find((x) => x.peer_id === peer);
     if (!ct) throw new Error('not a contact');

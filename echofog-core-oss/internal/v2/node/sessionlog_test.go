@@ -139,11 +139,20 @@ func TestJournalSaysAPathOfASessionFellQuiet(t *testing.T) {
 	defer cancel()
 	p := memcarrier.NewQUIC()
 	qb.push(p.Server)
-	if _, _, err := a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: b.peerCard(t), Carrier: p.Client}); err != nil {
+	_, s, err := a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: b.peerCard(t), Carrier: p.Client})
+	if err != nil {
 		t.Fatalf("session: %v", err)
 	}
 	journalLine(t, journal, "node: session open")
 	p.SetLatency(time.Hour) // nothing crosses any more, and nothing says the carrier is broken
+	// A PING that is not answered is what the path is judged by. It is sent here: the keepalive one
+	// comes after a random wait of up to 24 s, and on a loaded machine that left too little time.
+	pinged := make(chan struct{})
+	go func() {
+		defer close(pinged)
+		_, _ = s.Ping(ctx)
+	}()
+	defer func() { cancel(); <-pinged }()
 	waitFor(t, 45*time.Second, "the journal says the path is quiet", func() bool {
 		return strings.Contains(journal.String(), `msg="node: session path quiet"`)
 	})

@@ -6,6 +6,7 @@
   import { short } from '../format.js';
   import Icon from './ui/Icon.svelte';
   import { t } from '../i18n/index.js';
+  import { contactName } from '../labels.js';
 
   export let ids = [];
   export let contacts = [];
@@ -17,7 +18,7 @@
   let input = '';
   let error = '';
 
-  $: names = Object.fromEntries(contacts.map((c) => [(c.peer_id || '').toLowerCase(), c.alias]));
+  $: names = Object.fromEntries(contacts.map((c) => [(c.peer_id || '').toLowerCase(), contactName(c.alias, $t)]));
   $: pickable = contacts.filter((c) => c.peer_id && !ids.includes(c.peer_id.toLowerCase()));
 
   function set(next) {
@@ -60,7 +61,7 @@
     {#if pickable.length}
       <select on:change={pick} {disabled} aria-label={$t('relay.peers.addContact')}>
         <option value="">{$t('relay.peers.fromContacts')}</option>
-        {#each pickable as c (c.peer_id)}<option value={c.peer_id.toLowerCase()}>{c.alias || short(c.peer_id)}</option>{/each}
+        {#each pickable as c (c.peer_id)}<option value={c.peer_id.toLowerCase()}>{contactName(c.alias, $t) || short(c.peer_id)}</option>{/each}
       </select>
     {/if}
   </div>

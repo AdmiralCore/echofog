@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,8 @@ type Contact struct {
 	Alias   string
 	Added   time.Time
 	Blocked bool
+	// Verified: the user compared the safety code with this contact.
+	Verified bool
 }
 
 type contactRec struct {
@@ -42,14 +45,26 @@ type contactRec struct {
 	Blocked bool   `json:"b,omitempty"`
 	// BlockedAt is when the contact was blocked; a mark made before the time was kept has none.
 	BlockedAt int64 `json:"bt,omitempty"`
+	Verified  bool  `json:"v,omitempty"`
 }
 
 func (r contactRec) contact(node string) Contact {
-	return Contact{Node: node, Device: r.Device, Alias: r.Alias, Added: time.Unix(r.Added, 0), Blocked: r.Blocked}
+	return Contact{Node: node, Device: r.Device, Alias: r.Alias, Added: time.Unix(r.Added, 0), Blocked: r.Blocked, Verified: r.Verified}
 }
 
 // defaultAlias is the name of a contact nobody has named yet.
 func defaultAlias(node string) string { return "Контакт " + node[:6] }
+
+var unnamed = regexp.MustCompile(`^Контакт ([0-9A-Za-z]{6})$`)
+
+// UnnamedContact is the ID inside the name of a contact nobody has named yet, "" for any other name: a screen says
+// such a name in its own language.
+func UnnamedContact(name string) string {
+	if m := unnamed.FindStringSubmatch(name); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // maxContacts is the contact limit in force.
 func (a *App) maxContacts() int {
@@ -231,6 +246,7 @@ func (a *App) DeleteContact(node string) error {
 	if err == nil {
 		a.dropDrafts("d:" + node)
 		a.cancelOffersTo(node)
+		err = a.dropLocalNotices(node)
 	}
 	return err
 }

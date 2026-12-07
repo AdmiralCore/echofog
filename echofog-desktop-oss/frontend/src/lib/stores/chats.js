@@ -6,7 +6,8 @@ import { playEvent } from '../sounds.js';
 import { soundFor, toggleBell, resolveMode } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
 import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
-import { tr } from '../i18n/index.js';
+import { tr, lang } from '../i18n/index.js';
+import { contactName, albumLabel } from '../labels.js';
 import { labelCardLinks } from '../linkcards.js';
 import { clearTransfers, onGroupPost } from './files.js';
 import { saved } from './saved.js';
@@ -165,7 +166,7 @@ export const shown = withoutLookFiles;
 
 const voiceLine = (v) => tr('chats.voice.preview', { t: clockText(v.dur) });
 const linkLabel = (c) => (c.kind === 'device' ? tr('links.deviceLabel') : c.kind === 'group' ? tr('chats.invCard.group') : c.kind === 'contact' ? (c.name ? tr('chats.linkCard.contactNamed', { name: c.name }) : tr('chats.linkCard.contact')) : tr('chats.linkCard.join'));
-export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : parseVoice(m) ? voiceLine(parseVoice(m)) : m.file ? tr('files.lastFile', { name: m.file.name }) : labelCardLinks(m.text, linkLabel));
+export const preview = (m) => (!m ? '' : m.lookFile ? '' : m.deleted ? tr('chats.deletedMsg') : parseVoice(m) ? voiceLine(parseVoice(m)) : m.file ? tr('files.lastFile', { name: m.file.name }) : albumLabel(m, tr) || labelCardLinks(m.text, linkLabel));
 
 // The core's order, oldest first: by Lamport clock; history from before the log (clock 0) by time;
 // then by id, the larger first. Comments in a thread: by clock, then by id.
@@ -214,7 +215,7 @@ function rowOf(d) {
   const group = d.ref.kind === 'group';
   return {
     id: chatIdOf(d.ref), kind: group ? 'group' : 'direct', groupKind: d.kind === 'channel' ? 'channel' : 'group', ref: d.ref,
-    name: d.name || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
+    rawName: d.name || '', name: (group ? d.name : contactName(d.name, tr)) || (group ? d.title : '') || d.ref.id.slice(0, 8), peerId: group ? '' : d.ref.id, pubKey: d.pubKey || '', groupId: group ? d.ref.id : '',
     online: !!d.online, lastSeen: d.lastSeen || 0, presenceHidden: !!d.hidesPresence, byLink: !!d.byLink, blocked: !!d.blocked, request: !!d.request, asks: !!d.asks, myRole: d.role || '', members: d.members || 0,
     avatar: avatarSrc(d.avatar),
     description: group ? d.description || '' : '',
@@ -1018,3 +1019,13 @@ export function closeChats() {
   clearTransfers(); // another profile may log in next
   saved.set([]);
 }
+
+// a switch of the language says again what was worded when it was read: the rows, the lines of calls, the open chat
+let spoken = '';
+lang.subscribe((now) => {
+  const was = spoken;
+  spoken = now;
+  if (!was || was === now || !listening) return;
+  loadChats();
+  if (get(activeId)) reloadOpen();
+});

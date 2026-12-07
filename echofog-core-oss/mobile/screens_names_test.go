@@ -30,7 +30,8 @@ var screenNames = map[string]int{
 	"GetNetworkStatus": 0, "GetAccessStatus": 0, "GetDeviceState": 0, "GetDevices": 0, "LinkDeviceScan": 1, "LinkDeviceConfirm": 3, "MakeDevicePrimary": 0, "TakeOverAccount": 1, "RevokeDevice": 1, "WipeRevokedDevice": 0, "ParseInvite": 1, "JoinInvite": 1,
 	// contacts
 	"GetContacts": 0, "GetContactLink": 0, "AddContactByKey": 2, "DeleteContact": 1, "SetContactProfile": 3, "BlockPeer": 1,
-	"UnblockPeer": 1, "GetBlockedPeers": 0, "AcceptMessageRequest": 2, "DismissMessageRequest": 1,
+	"UnblockPeer": 1, "GetBlockedPeers": 0, "AcceptMessageRequest": 2, "DismissMessageRequest": 1, "ContactSafety": 1,
+	"SetContactVerified": 2,
 	// chats
 	"ChatList": 0, "ChatHistory": 3, "ChatMessage": 2, "ChatSend": 2, "ChatMarkRead": 2, "ChatEdit": 3,
 	"ChatDelete": 2, "ChatReact": 4, "ChatPin": 3, "ChatPins": 1, "ChatSearch": 4,
@@ -54,7 +55,7 @@ var screenNames = map[string]int{
 	// what a chat tells the user about (PHONE-NOTIFY-2)
 	"AccountCopyOpen": 2, "AccountInvites": 0, "AccountInvitesRevoke": 0,
 	"NoticeShowText": 0, "SetNoticeShowText": 1,
-	"ChatNotify": 1, "SetChatNotify": 2, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
+	"ChatNotify": 1, "SetChatNotify": 2, "ChatLocalNotices": 1, "ChatMutedUntil": 1, "SetChatMutedUntil": 2,
 	// settings, storage, logs and the connection report (PHONE-SETTINGS-1)
 	"GetSettings": 0, "SetSettings": 1, "GetStorageUsage": 0, "ClearMediaCache": 0, "SetAutoDownload": 1,
 	"SetMediaLimit": 1, "ConnectionReport": 0, "GetLogs": 1, "GetLogsText": 0, "LogUI": 4,
