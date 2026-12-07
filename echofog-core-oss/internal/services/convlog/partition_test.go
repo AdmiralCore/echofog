@@ -448,7 +448,12 @@ func TestAModeratorsDeletionErasesAfterSevenDays(t *testing.T) {
 		t.Fatal("erased before seven days")
 	}
 	now = now.Add(2 * time.Minute)
-	hidden("after the term") // a read finds the term past
+	// the app started again: the term is on disk, and the first read finds it past
+	mod := s.acc["mod"]
+	l = New(l.st, mod.pub, func(b []byte) ([]byte, error) { return signWith(mod, b), nil })
+	l.SetGroupRules(s.rules)
+	l.SetClock(func() time.Time { return now })
+	hidden("after the term")
 	if textHeld(t, l, s.c, theirs) || textHeld(t, l, s.c, edited) {
 		t.Fatal("not erased after seven days")
 	}

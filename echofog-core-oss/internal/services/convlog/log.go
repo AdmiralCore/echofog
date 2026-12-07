@@ -103,8 +103,10 @@ type Log struct {
 	// dueAt is, by blinded conversation id, when the first event kept back for its date may count (Meta.FutureDue):
 	// a read looks here, so it costs nothing while nothing waits
 	dueAt sync.Map
-	rev   uint64
-	wants *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
+	// eraseAt is, by blinded conversation id, when the first body held after a deletion goes (Meta.EraseDue); 0: none.
+	eraseAt sync.Map
+	rev     uint64
+	wants   *ratelimit.Keyed[types.PeerID] // Wants answered per peer (see wantRate)
 }
 
 type rulesBox struct{ r GroupRules }
@@ -834,14 +836,17 @@ func (t *txn) applyMsg(e *Event, idHex, author string, canInfo bool, store *[]by
 		if fid := v.fileID(); fid != "" {
 			v.GoneFile = fid
 		}
-		if !stripped {
+		erase := t.erasable(idHex, v)
+		if !stripped && erase {
 			if out, err := Encode(Strip(e)); err == nil {
 				*store = out
 			}
 			v.Stripped = true
 		}
 		v.Text, v.Metadata, v.Att, v.Poll = "", "", nil, nil
-		t.stripEdits(v)
+		if erase {
+			t.stripEdits(v)
+		}
 	} else if stripped {
 		v.Withheld = true
 	}
@@ -938,7 +943,7 @@ func (t *txn) applyEdit(e *Event, author string, store *[]byte) error {
 	}
 	v.applyEdit(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Text: body.Text}, evRef{A: author, S: e.Seq})
 	if del, _ := v.deleted(); del {
-		if !Stripped(e) {
+		if !Stripped(e) && t.erasable(target, v) {
 			if out, err := Encode(Strip(e)); err == nil {
 				*store = out
 			}
@@ -969,10 +974,13 @@ func (t *txn) applyDelete(e *Event, author string, rights Rights) error {
 	v.applyDelete(Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs, Mod: mod})
 	if del, _ := v.deleted(); del && v.Present && !v.Stripped {
 		v.GoneFile = v.fileID() // before the body goes: the app removes the copy it received (SEC-REST-1)
-		t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
-		v.Stripped, v.Withheld = true, false
+		v.Withheld = false
 		v.Text, v.Metadata = "", ""
-		t.stripEdits(v)
+		if t.erasable(target, v) {
+			t.strip(eventKey(t.bc, t.l.ba(v.Author), v.Seq))
+			v.Stripped = true
+			t.stripEdits(v)
+		}
 		if v.Pin != nil && v.Pin.On {
 			t.del(pinKey(t.bc, target))
 		}
@@ -1658,7 +1666,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err
@@ -1766,6 +1774,7 @@ func (l *Log) Kept(c Conv) int {
 
 // releaseDue applies the events that were kept back for their date once the date is near (a read finds them due).
 func (l *Log) releaseDue(c Conv) {
+	l.eraseDue(c)
 	v, ok := l.dueAt.Load(l.bc(c.ID))
 	if !ok || l.now().UnixMilli() < v.(int64) {
 		return

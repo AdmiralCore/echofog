@@ -1522,6 +1522,12 @@ as if it had come first: rights to post, to comment, to attach files, to post li
 everybody, the channel, timeouts and cut-offs. A bodyless edit of a message that is not deleted
 changes nothing: it neither empties nor replaces the text.
 
+**When a copy erases a body.** A local rule of storage; nothing of it travels. The author's own
+deletion erases the body at once. Another's deletion (a moderator's) hides the message at once, and a
+copy erases the body 7 days after it first took that deletion, if the deletion still counts then. A
+removal that arrives later and takes the deleter's right away (after a split of the network) shows
+the message again.
+
 **The start.** A group's membership history starts at one event, and the group's id names it. The
 **start commitment** is SHA-256("echofog-group-start-v1" ‖ author key ‖ `seq` ‖ `lamport` ‖ `ts_ms` ‖
 `kind` ‖ SHA-256(body)), numbers big-endian (`seq`, `lamport`, `ts_ms` in 8 bytes, `kind` in 4). It
