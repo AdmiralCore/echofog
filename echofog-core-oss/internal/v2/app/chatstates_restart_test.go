@@ -46,3 +46,30 @@ func TestStatesOfTheOutboxAreToldAfterARestart(t *testing.T) {
 		}
 	}
 }
+
+// A message to a group is a letter per member: they are read as one state, applied once. While one
+// waits the message is queued, and reading it again tells nothing.
+func TestTheLettersOfOneMessageAreRestoredAsOneState(t *testing.T) {
+	held := map[[16]byte]chat.State{
+		msgID(1): chat.StateStale, msgID(2): chat.StateWaiting, // event 1
+		msgID(3): chat.StateFailed, msgID(4): chat.StateStale, // event 2
+	}
+	s := app.NewChatStatesKV(newKV())
+	s.SentStateForTest(msgID(1), eventName(1))
+	s.SentStateForTest(msgID(2), eventName(1))
+	s.SentStateForTest(msgID(3), eventName(2))
+	s.SentStateForTest(msgID(4), eventName(2))
+	s.Saved = func(id [16]byte) (chat.State, string, bool) { return held[id], "why", true }
+	var told []string
+	s.WatchForTest(func(_, state, _ string) { told = append(told, state) })
+	for _, read := range []int{1, 2} {
+		if st, _ := s.StateOf(eventName(1)); st != app.StateOffline || len(told) != 0 {
+			t.Fatalf("read %d: %q, told %v", read, st, told)
+		}
+	}
+	for _, read := range []int{1, 2} {
+		if st, _ := s.StateOf(eventName(2)); st != app.StateStale || len(told) != 1 {
+			t.Fatalf("read %d: %q, told %v", read, st, told)
+		}
+	}
+}
