@@ -76,7 +76,7 @@ func cycles(t *testing.T, n int) (int64, time.Duration) {
 	start := time.Now()
 	cuts := s.m.cutsNow(s.rules, s.c)
 	for i, w := range msgs {
-		if s.m.cutOff(s.rules, s.c, x.id, w.g, w.at, KindMsg) {
+		if s.m.cutOff(s.rules, s.c, x.id, w.g, w.at, KindMsg, 0) {
 			t.Fatalf("message %d of %d does not count", i, n)
 		}
 	}

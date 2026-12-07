@@ -102,8 +102,13 @@ func (m *Manager) loadLinked() {
 	if json.Unmarshal(raw, &lines) != nil {
 		return
 	}
+	var agreed []string
+	if raw, err := m.cfg.KV.Get(consentKey); err == nil {
+		_ = json.Unmarshal(raw, &agreed)
+	}
 	for _, l := range lines {
 		if e, err := LinkLine(l); err == nil && len(m.linked) < LinkedMax {
+			e.Consented = slices.Contains(agreed, e.Line)
 			m.linked = append(m.linked, e)
 		}
 	}
@@ -113,10 +118,18 @@ func (m *Manager) loadLinked() {
 func (m *Manager) setLinkedLocked(next []Entry) error {
 	if m.cfg.KV != nil {
 		lines := make([]string, 0, len(next))
+		agreed := make([]string, 0, len(next))
 		for _, e := range next {
 			lines = append(lines, e.Line)
+			if e.Consented {
+				agreed = append(agreed, e.Line)
+			}
 		}
-		raw, _ := json.Marshal(lines)
+		raw, _ := json.Marshal(agreed)
+		if err := m.cfg.KV.Put(consentKey, raw); err != nil {
+			return fmt.Errorf("bootstrap: saving the consents: %w", err)
+		}
+		raw, _ = json.Marshal(lines)
 		if err := m.cfg.KV.Put(linkKey, raw); err != nil {
 			return fmt.Errorf("bootstrap: saving the nodes from links: %w", err)
 		}
@@ -160,6 +173,38 @@ func (m *Manager) AddFromLink(line string) (Entry, bool, error) {
 		return Entry{}, false, err
 	}
 	return e, true, nil
+}
+
+// NeedsConsent says that line is a node from a link the user has not agreed to dial directly.
+func (m *Manager) NeedsConsent(line string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.cfg.Anonymous && slices.ContainsFunc(m.linked, func(e Entry) bool {
+		return strings.EqualFold(e.Line, line) && !e.Consented
+	})
+}
+
+// Consented says that the user agreed to dial the node of that line.
+func (m *Manager) Consented(line string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.ContainsFunc(m.linked, func(e Entry) bool { return strings.EqualFold(e.Line, line) && e.Consented })
+}
+
+// Consent records that the user agreed to dial the node of a link directly, and returns its entry.
+func (m *Manager) Consent(line string) (Entry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	i := slices.IndexFunc(m.linked, func(e Entry) bool { return strings.EqualFold(e.Line, line) })
+	if i < 0 || m.cfg.Anonymous {
+		return Entry{}, fmt.Errorf("%w: not a node from a link", ErrList)
+	}
+	next := slices.Clone(m.linked)
+	next[i].Consented = true
+	if err := m.setLinkedLocked(next); err != nil {
+		return Entry{}, err
+	}
+	return next[i], nil
 }
 
 // Linked returns the nodes that came with links, oldest first; Enabled is false in anonymous mode,

@@ -366,7 +366,7 @@ func (s *Service) SetMembers(self MemberSelf, h MemberHandler) error {
 		},
 		Control: func(from [32]byte, c *chatpb.Control) {
 			// the address is for contacts alone
-			if s.cfg.IsContact == nil || !s.cfg.IsContact(from) {
+			if !s.Contact(from) {
 				return
 			}
 			if c.GetAddressRequest() != nil {

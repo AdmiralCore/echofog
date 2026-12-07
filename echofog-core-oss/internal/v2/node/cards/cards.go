@@ -148,6 +148,8 @@ type Config struct {
 	Devices []byte
 	// PrekeysHash is SHA-256 of the current prekeys/2 envelope; optional, 32 bytes.
 	PrekeysHash []byte
+	// LANMask is the masking key of the LAN listener, carried by the peer card only (auto-lan.md §5.3).
+	LANMask keys.AKey
 	// Release is the build version, at most 32 bytes.
 	Release string
 	// Shop are links to the operator's page (at most 3, objects.md §3.5).
@@ -322,6 +324,22 @@ func (b *CardBuilder) SetPublicHost(host string) (int, error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+// SetLANMask puts the masking key of the LAN listener into the peer card; nil takes it out. It says whether the card
+// changes.
+func (b *CardBuilder) SetLANMask(k keys.AKey) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if bytes.Equal(b.cfg.LANMask, k) {
+		return false, nil
+	}
+	cfg := cloneConfig(b.cfg)
+	cfg.LANMask = clone(k)
+	if err := b.applyConfig(cfg, false); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SetPublicPort makes the FollowPublic listeners of one transport whose configured port is

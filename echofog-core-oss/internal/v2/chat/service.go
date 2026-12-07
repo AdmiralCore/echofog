@@ -135,9 +135,11 @@ type ServiceConfig struct {
 	Reach Reacher
 	// MailDir remembers the queues contacts announce (Control.mailbox); nil ignores announcements.
 	MailDir MailDirectory
-	// IsContact says whether an account may announce a queue; nil accepts every account that got through
-	// the authentication of a session (the directory is bounded either way).
+	// IsContact says whether an account is a contact that is not blocked: only such a one may announce a queue
+	// or ask for our address in a letter to a member. Nil: nobody is, and the journal says so.
 	IsContact func(node [32]byte) bool
+	// IsBlocked says whether the account is blocked: its announcement of a queue is not kept. Nil: nobody is.
+	IsBlocked func(node [32]byte) bool
 	// Renews says whether a session with this account may be started anew when its letters stop opening:
 	// a contact that is not blocked. Nil: never.
 	Renews func(node [32]byte) bool
@@ -205,14 +207,21 @@ type Service struct {
 	spaces chan struct{}  // ... and those that get news of a space over a session (space.go)
 	work   sync.WaitGroup // the workers Dispatch left running
 	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
-	calls  chan struct{}  // the accounts called for letters in the mailbox at once
-	hedge  time.Duration  // DirectHedge, but for a test
-	wake   chan struct{}  // Woken
-	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
+	// hints are the anchors letters owe, by node; hinting counts the ones asked now (hinted.go).
+	hints     map[[16]byte]*hintAnchor
+	hinting   int
+	hintingAt map[[32]byte]int  // of them, by relay
+	away      map[[16]byte]bool // queues whose anchor refused and has taken nothing since
+	calls     chan struct{}     // the accounts called for letters in the mailbox at once
+	hedge     time.Duration     // DirectHedge, but for a test
+	wake      chan struct{}     // Woken
+	dirMu     sync.Mutex        // one directory lookup for a cache miss at a time
+	pacer     *time.Timer       // wakes for the letters of a return (storm.go)
 
 	mu     sync.Mutex
-	wayc   chan struct{} // closed by RetryNow: a way to an account came
-	ways   uint64        // how many times a way to an account came (RetryNow); an attempt that began before one is stale
+	wayc   chan struct{}          // closed by RetryNow: a way to an account came
+	woke   map[[32]byte]time.Time // when a new address of an account last woke its letters
+	ways   uint64                 // how many times a way to an account came (RetryNow); an attempt that began before one is stale
 	items  map[[16]byte]*item
 	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
@@ -328,7 +337,11 @@ type item struct {
 	Stale    bool       `json:"stale,omitempty"`  // no known address takes it
 	Full     bool       `json:"full,omitempty"`   // every mailbox asked refused it
 	toldFull bool       // Full was told since the start: the window of a new start knows nothing
-	Why      string     `json:"why,omitempty"` // the reason of the last failure
+	// Owed are the queues that should hold the letter and do not yet; OwedAt is when they are looked at next (unix
+	// nanoseconds, hinted.go).
+	Owed   [][16]byte `json:"owed,omitempty"`
+	OwedAt int64      `json:"owed_at,omitempty"`
+	Why    string     `json:"why,omitempty"` // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
 	// Call: a call signal: it goes to every anchor at once and does not leave after Until, unix
@@ -470,6 +483,7 @@ func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.Persona
 	if _, err := rand.Read(id[:]); err != nil {
 		return id, err
 	}
+	s.settleDeferred(to) // a request taken by now: its queue is there for this letter
 	msg := proto.Clone(m).(*chatpb.PersonalMessageProto)
 	msg.Id = hex.EncodeToString(id[:])
 	if s.cfg.CardHash != nil {
@@ -585,6 +599,7 @@ func (s *Service) RetryNow(to *[32]byte) {
 		}
 	} else {
 		due = s.spreadLocked(waiting, now)
+		s.armPaceLocked()
 	}
 	s.mu.Unlock()
 	for _, acct := range due {
@@ -986,7 +1001,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		if q := c.GetMailbox(); q != nil {
 			// where the contact receives mail while away; the newest announcement wins, one that has
 			// ended is ignored
-			if s.cfg.MailDir != nil && (s.cfg.IsContact == nil || s.cfg.IsContact(node)) {
+			if s.cfg.MailDir != nil {
 				var t MailTarget
 				copy(t.Relay[:], q.GetRelay())
 				copy(t.Queue[:], q.GetQueue())
@@ -994,17 +1009,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				t.RelayCard = q.GetRelayCard()
 				// it must end in the future and within a queue's longest life (30 days)
 				if now := s.cfg.Now(); now.Before(t.NotAfter) && !t.NotAfter.After(now.Add(maxQueueLife)) {
-					if old, ok := s.cfg.MailDir.Get(node); !ok || !t.NotAfter.Before(old.NotAfter) {
-						_ = s.cfg.MailDir.Put(node, t)
-					}
-					// and for the device that announced it: the envelope of a device goes to its own queue
-					dk := MailDeviceKey(node, device)
-					if old, ok := s.cfg.MailDir.Get(dk); !ok || !t.NotAfter.Before(old.NotAfter) {
-						_ = s.cfg.MailDir.Put(dk, t)
-						if !ok || old.Queue != t.Queue || old.Relay != t.Relay {
-							s.RetryNow(&node) // what waits for this device goes now
-						}
-					}
+					s.announcedQueue(node, device, t)
 				}
 			}
 			return nil
@@ -1332,4 +1337,13 @@ func (s *Service) Expires(id [16]byte) (time.Time, bool) {
 		return time.Unix(it.Since, 0).Add(mailboxFor), true
 	}
 	return time.Unix(it.Created, 0).Add(outboxLife), true
+}
+
+// Contact says whether the account is a contact, as the host tells it.
+func (s *Service) Contact(node [32]byte) bool {
+	if s.cfg.IsContact == nil {
+		Journal(s.cfg.Log, "contact", "state", "refused", "from", ShortID(node[:]), "reason", "no-contact-check")
+		return false
+	}
+	return s.cfg.IsContact(node)
 }

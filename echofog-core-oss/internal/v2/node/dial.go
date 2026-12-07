@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/clock"
 	"github.com/echofog/echofog-core/internal/v2/mux"
@@ -139,6 +141,17 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 		if opt.Timers != (mux.Timers{}) {
 			extra = append(extra, session.WithTimers(opt.Timers))
 		}
+		if r.onlyByRelay(card, opt) {
+			if opt.relayHop {
+				return nil, ErrRelayRequired
+			}
+			est, err := r.dialViaRelay(ctx, card, local, opt, extra)
+			if err != nil && ctx.Err() == nil {
+				err = fmt.Errorf("%w: %w", ErrRelayRequired, err)
+			}
+			note(est, err)
+			return est, err
+		}
 		if opt.ViaRelay && opt.Carrier == nil && opt.CarrierFunc == nil {
 			est, err := r.dialViaRelay(ctx, card, local, opt, extra)
 			note(est, err)
@@ -170,10 +183,50 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 		r.noteEntrySession(est.SID)
 	}
 	r.rememberCard(est, card, opt.Explicit)
+	r.rememberEntryDial(est, opt)
 	r.keepAnchorCard(est, card)
 	r.bindInitiatorKey(est, card)
 	r.ensureServing(est)
 	return est, r.peerOf(est), nil
+}
+
+// onlyByRelay says that a new connection of this dial may only go through a relay: the route is relay-only and the
+// dial is not one of a node this one works through. Every new session passes here. What the node dials for decides
+// it, never what the card says of its owner; a contact is a contact whatever the purpose. Behind a proxy (where calls are
+// relayed anyway) a dial goes out through it and shows no address, as before.
+func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
+	if r.CallRoute() != route.Relay || r.egress != nil || opt.Carrier != nil || opt.CarrierFunc != nil || opt.CarrierCard != nil {
+		return false
+	}
+	if r.cfg.ChatContacts != nil && slices.Contains(r.cfg.ChatContacts(), card.NodeID) {
+		return true
+	}
+	// a relay to go through, a node its own DHT found, an entry node, a dial under a throwaway identity (an exit), a
+	// mail server of its own
+	return !opt.relayHop && !opt.dhtNode && !opt.EntryNode && !opt.ListEntry && opt.Local == nil && !r.ownMailServer(card.DeviceID)
+}
+
+// namedAddressBarred says that an address the other side named (its anchors) is not to be dialed: the route is
+// relay-only and nothing hides this node's address.
+// NamedAddressBarred says that an address named by someone else is not dialed directly now: the route is relay only
+// and no proxy hides this node.
+func (r *Runtime) NamedAddressBarred() bool { return r.namedAddressBarred() }
+
+func (r *Runtime) namedAddressBarred() bool { return r.RelayOnlyChosen() && r.egress == nil }
+
+// RelayOnlyChosen says that the user connects through relays only. Behind a proxy the call route is relay whatever was
+// chosen (SetCallRoute), so this is not CallRoute. Nothing of the LAN feature runs while it holds, proxy or not; a
+// dial of a named address is barred by it where there is no proxy to take the dial.
+func (r *Runtime) RelayOnlyChosen() bool { return r.relayChosen.Load() }
+
+// ownMailServer says that the device is one this node was set to keep or hand over its mail at.
+func (r *Runtime) ownMailServer(device [32]byte) bool {
+	for _, list := range []func() [][32]byte{r.cfg.MailboxRelays, r.cfg.MailboxVia} {
+		if list != nil && slices.Contains(list(), device) {
+			return true
+		}
+	}
+	return false
 }
 
 // dialIdentity returns the local identity of the handshake: the main one, or the one supplied by

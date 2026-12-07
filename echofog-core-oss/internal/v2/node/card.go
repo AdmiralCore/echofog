@@ -373,6 +373,11 @@ func (r *Runtime) doneWanting(node [32]byte) {
 }
 
 func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
+	if r.namedAddressBarred() {
+		// the card from the DHT needs no dial of an address somebody named
+		r.wantAnchorDHT(a.Node, a.HS[:])
+		return false
+	}
 	for _, addr := range a.Addrs {
 		t := BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])}
 		var opt DialOpt
@@ -403,7 +408,11 @@ func (r *Runtime) OfferLink(account [32]byte, in *chatpb.LinkIntro) error {
 	if !ok {
 		return ErrNoCard
 	}
-	return kd.OfferLink(account, in)
+	if err := kd.OfferLink(account, in); err != nil {
+		return err
+	}
+	r.RetryChat((*NodeID)(&account)) // what waits for it may go by the queue of the link
+	return nil
 }
 
 // SpaceMail is how letters reach this node in a space, for its records in the log of the space: the

@@ -108,13 +108,18 @@ type Config struct {
 	NoVolunteerAnchors bool
 	MailboxVia         func() [][32]byte
 	ChatContacts       func() [][32]byte
-	// ChatRenews is chat.ServiceConfig.Renews.
-	ChatRenews func(node [32]byte) bool
+	// ChatIsContact says whether an account is a contact that is not blocked (chat.ServiceConfig.IsContact and
+	// Renews).
+	ChatIsContact func(node [32]byte) bool
+	// ChatIsBlocked is chat.ServiceConfig.IsBlocked.
+	ChatIsBlocked func(node [32]byte) bool
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 	// MailboxTotalItems and MailboxTotalBytes are what an anchor (a server that holds mail) takes in
 	// all; zero keeps mailbox.AnchorLimits.
 	MailboxTotalItems int
+	// MailboxQueueBytes is what an anchor keeps waiting in the queue of one recipient; zero keeps the default.
+	MailboxQueueBytes int64
 	MailboxTotalBytes int64
 	// MailboxQuotaItemsPerDay is what an anchor takes from one node in a day; zero keeps
 	// mailbox.AnchorLimits.
@@ -336,6 +341,8 @@ type Runtime struct {
 
 	anchorLost    sync.Map    // own anchor that does not answer -> what the last try met (anchors.go)
 	anchorsShared atomic.Bool // two of the mail anchors share a network or provider (anchors.go)
+	seenMu        sync.Mutex
+	seenNets      map[[32]byte]string // the network a dialed session of a device went to (anchors.go)
 
 	cardBook *session.CardBook
 	bindings *session.KeyBindings
@@ -383,6 +390,7 @@ type Runtime struct {
 	// repairing holds the sessions a repair is running for; repairOpt is what a repair dials with.
 	repairing       map[[16]byte]bool
 	sessionCards    map[[16]byte]*objects.Card
+	sessionEntry    map[[16]byte]bool // sessions opened by a dial of an entry: their repairs are such dials too
 	sessionExplicit map[[16]byte]bool // sessions opened by an explicit dial: their repairs stay explicit (JOIN-POLICY-1)
 	repairOpt       DialOpt
 	healthyFn       func(*mux.Session) bool
@@ -415,6 +423,9 @@ type Runtime struct {
 	callAdmit         atomic.Pointer[func([32]byte) bool]
 	callNodes         callNodeBook // device -> account of the call/2 peers seen (modules_call.go)
 	callRoute         atomic.Uint32
+	relayChosen       atomic.Bool // the user chose a relay-only call route (RelayOnlyChosen)
+	lanFeature        atomic.Pointer[LAN]
+	lanPort           atomic.Uint32 // of the LAN listener of a node without one of its own; 0: none
 	callSignals       atomic.Pointer[signalHolder]
 	dht               *dht.Table
 	dhtServer         *dht.Server
@@ -429,6 +440,11 @@ type Runtime struct {
 	knownUp           atomic.Pointer[chat.KnownDir] // the directory of chatDirectory, once built
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
+	mailOut           *chat.MailboxMail         // how letters go to the queues of others; nil without mail
+	singleHops        atomic.Uint64             // letters stored by the mailbox relay with no forwarder
+	secondForwarderAt atomic.Int64              // when another forwarder was last looked for, unix nanoseconds
+	forwarderKick     chan struct{}             // a letter took a single hop: look for a forwarder now
+	forwarderConns    map[[32]byte]mailbox.Conn // the streams that hold the sessions to forwarders; under mu
 	mailRecv          *mailbox.Receiver
 	mailWake          chan struct{} // ends the pause of the mailbox fetch loop (WakeMailbox)
 	mailboxClientOpts func([32]byte) DialOpt
@@ -555,22 +571,23 @@ func New(cfg Config) (*Runtime, error) {
 	}
 
 	r := &Runtime{
-		mailWake:     make(chan struct{}, 1),
-		anchorKick:   make(chan struct{}, 1),
-		egress:       egress,
-		cfg:          cfg,
-		log:          log,
-		events:       events,
-		http:         httpClient,
-		carrierClock: carrierClock,
-		services:     service.NewRegistry(),
-		handlers:     map[[2]uint64]Handler{},
-		binder:       mux.NewBinder(),
-		pathPairs:    map[pathKey]boundPair{},
-		deadPaths:    map[pathKey]struct{}{},
-		live:         map[*mux.Session]struct{}{},
-		repairing:    map[[16]byte]bool{},
-		background:   cfg.Profile.Background,
+		mailWake:      make(chan struct{}, 1),
+		anchorKick:    make(chan struct{}, 1),
+		forwarderKick: make(chan struct{}, 1),
+		egress:        egress,
+		cfg:           cfg,
+		log:           log,
+		events:        events,
+		http:          httpClient,
+		carrierClock:  carrierClock,
+		services:      service.NewRegistry(),
+		handlers:      map[[2]uint64]Handler{},
+		binder:        mux.NewBinder(),
+		pathPairs:     map[pathKey]boundPair{},
+		deadPaths:     map[pathKey]struct{}{},
+		live:          map[*mux.Session]struct{}{},
+		repairing:     map[[16]byte]bool{},
+		background:    cfg.Profile.Background,
 	}
 	r.policy = session.NewPathPolicy(session.PathPolicyConfig{Clock: carrierClock, Online: r.hasNetwork})
 	r.freeze = routepolicy.NewFreezeTracker(carrierClock.Now)
@@ -1549,10 +1566,15 @@ func handshakeServices(offers []service.Offer) []handshake.ServiceOffer {
 	return out
 }
 
-// samplePeer gives the clock the time of the peer of a session this node dialed. Incoming sessions
+// samplePeer takes in what a session this node dialed shows of the peer: the network it is in and, for the
+// clock, its time. Incoming sessions
 // never call it: anyone can open one (handshake.md section 7).
 func (r *Runtime) samplePeer(est *session.Established) {
-	if est == nil || est.Peer == nil || est.PeerTime == 0 {
+	if est == nil || est.Peer == nil {
+		return
+	}
+	r.noteSeenNet(est)
+	if est.PeerTime == 0 {
 		return
 	}
 	r.clock.AddOutgoingSample(est.Remote.Addr(), time.Unix(int64(est.PeerTime), 0))

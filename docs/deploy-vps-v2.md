@@ -239,6 +239,20 @@ by itself; add the key to `server.json` only to change them:
 "relay": { "per_session": 256, "total": 2048 }
 ```
 
+The limits of the mail a node with the `mailbox` role holds for people who are away. These are the
+numbers a server takes by itself; add the key to `server.json` only to change them, then restart the
+node:
+
+```json
+"mail": { "quota_per_recipient": "20MB", "quota_per_sender": "512MB", "max_total": "2GB" }
+```
+
+`quota_per_recipient` is what waits for one recipient, `quota_per_sender` is what is taken in a day
+from one node that hands mail over for its senders, `max_total` is all the mail held. A size is a
+number of bytes or a whole number with `KB`, `MB` or `GB` (steps of 1024). A wrong value stops the
+start with an error that names it. Mail is kept for 14 days; that is not a setting. The node writes
+the limits it runs with to its log at the start (`mailbox: limits`).
+
 For a `ws2` listener behind a CDN, `server.json` can say how the node learns the caller's address.
 Without the key it takes no address for such callers. The example uses the header of Cloudflare;
 the networks in it are documentation placeholders. Replace them with the whole current list that

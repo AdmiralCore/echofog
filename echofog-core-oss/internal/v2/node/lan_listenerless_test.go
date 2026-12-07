@@ -1,0 +1,279 @@
+package node_test
+
+import (
+	"context"
+	"net/netip"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/echofog/echofog-core/internal/v2/call/route"
+	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
+	"github.com/echofog/echofog-core/internal/v2/lan"
+	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
+	rp "github.com/echofog/echofog-core/internal/v2/routepolicy"
+)
+
+// ordinaryPC is a client with no listener of its own on a test segment; marked is what its user said of the network.
+type ordinaryPC struct {
+	*reachClient
+	queue          *carrierQueue
+	dialer         *lanDialer
+	real           bool // real noise3 sockets over loopback
+	marked         atomic.Bool
+	opened, closed atomic.Int32
+}
+
+type countedListener struct {
+	carrier.Listener
+	closed *atomic.Int32
+}
+
+func (l countedListener) Close() error { l.closed.Add(1); return l.Listener.Close() }
+
+func newOrdinaryPC(t *testing.T) *ordinaryPC { return newPC(t, false) }
+
+func newPC(t *testing.T, real bool) *ordinaryPC {
+	t.Helper()
+	p := &ordinaryPC{queue: newCarrierQueue(), dialer: &lanDialer{}, real: real}
+	reg := carrier.NewRegistry()
+	if real {
+		reg.RegisterDialer(objects.SuiteNoise3, realDialer{noise3.NewDialer(noise3.DialerConfig{})})
+	} else {
+		reg.RegisterDialer(objects.SuiteNoise3, p.dialer)
+	}
+	p.reachClient = reachClientWith(t, func(c *node.Config) {
+		c.Registry = reg
+		c.Country = func(netip.Addr) (string, bool) { return "", false }
+		c.NetClass = rp.NetUnknown
+	})
+	return p
+}
+
+func (p *ordinaryPC) startLAN(t *testing.T, seg *segment, other *ordinaryPC, ip string, slot uint16) {
+	t.Helper()
+	addr := netip.MustParseAddr(ip)
+	var listen func(netip.AddrPort) (carrier.Listener, uint16, error)
+	if p.real {
+		// the node's own listener, bound to loopback: the segment's addresses do not exist on this computer
+		listen = func(at netip.AddrPort) (carrier.Listener, uint16, error) {
+			return node.LANListen(p.rt, netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), at.Port()))
+		}
+	}
+	if !p.real {
+		listen = func(at netip.AddrPort) (carrier.Listener, uint16, error) {
+			if at.Addr() != addr {
+				t.Errorf("the listener is bound to %v, not to the address on the network", at.Addr())
+			}
+			p.opened.Add(1)
+			return countedListener{p.queue, &p.closed}, 4101, nil
+		}
+	}
+	l, err := p.rt.StartLAN(node.LANOptions{
+		Listen:   listen,
+		Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
+		Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
+		Own:      func(string) bool { return p.marked.Load() },
+		Marked:   p.marked.Load,
+		Transport: &segTransport{seg: seg, slot: slot, ifc: lan.IfaceInfo{
+			Iface: lan.Iface{Index: 1, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
+			Name:  "lan0", Up: true, NetID: "home"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Stop)
+}
+
+func (p *ordinaryPC) lanMask(t *testing.T) bool {
+	t.Helper()
+	c, err := objects.VerifyCard(mustOwn(t, p.testNode), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Addrs()) != 0 {
+		t.Fatalf("the card names an address: %v", c.Addrs())
+	}
+	return c.Body.GetLanMask() != nil
+}
+
+// pair makes two ordinary computers contacts over a relay, which then goes away.
+func pairOverRelay(t *testing.T, a, b *ordinaryPC) {
+	t.Helper()
+	relay := newReachRelay(t, nil)
+	a.join(t, relay)
+	b.join(t, relay)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	link, _, err := a.rt.ReachLink(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, secret := openLink(t, link)
+	if _, _, err := b.rt.Session(ctx, a.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true}); err != nil {
+		t.Fatalf("meeting over the relay: %v", err)
+	}
+	waitFor(t, 10*time.Second, "the cards of both", func() bool {
+		return node.LANBound(a.rt, b.id.DeviceID) && node.LANBound(b.rt, a.id.DeviceID)
+	})
+	_ = relay.rt.Stop(ctx)
+	for _, n := range []*ordinaryPC{a, b} {
+		for _, est := range node.TableSessions(n.rt) {
+			_ = est.Session.Close()
+		}
+	}
+	waitFor(t, 10*time.Second, "sessions closed", func() bool { return node.OpenSessions(a.rt) == 0 && node.OpenSessions(b.rt) == 0 })
+}
+
+// auto-lan.md §5.3: two ordinary computers on a network both marked find each other and connect; their cards name the
+// masking key and no address.
+func TestLANTwoOrdinaryComputersConnectOnAMarkedNetwork(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a.dialer.target, b.dialer.target = b.queue, a.queue
+	a.marked.Store(true)
+	b.marked.Store(true)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "both cards carry the LAN key", func() bool { return a.lanMask(t) && b.lanMask(t) })
+	pairOverRelay(t, a, b)
+	waitFor(t, 60*time.Second, "a session over the local network", func() bool {
+		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
+	})
+	if len(a.dialer.hosts())+len(b.dialer.hosts()) == 0 {
+		t.Fatal("no dial over the segment")
+	}
+	// leaving the network closes the listener
+	a.marked.Store(false)
+	waitFor(t, 60*time.Second, "the listener closed", func() bool { return a.closed.Load() > 0 })
+}
+
+// Nothing of it on a network nobody marked, nor with a relay-only route: no key in the card, no socket, no dial.
+func TestLANNoKeyAndNoListenerWithoutAMarkOrWithRelayOnly(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a.dialer.target, b.dialer.target = b.queue, a.queue
+	b.marked.Store(true)
+	b.rt.SetCallRoute(route.Relay)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	time.Sleep(3 * time.Second)
+	for name, p := range map[string]*ordinaryPC{"unmarked": a, "relay-only": b} {
+		if p.lanMask(t) || p.opened.Load() != 0 || len(p.dialer.hosts()) != 0 {
+			t.Errorf("%s: key %v, listeners %d, dials %v", name, p.lanMask(t), p.opened.Load(), p.dialer.hosts())
+		}
+	}
+}
+
+// The same with the real noise3 listener and dialer, over the loopback interface.
+func TestLANOrdinaryComputersOverRealSockets(t *testing.T) {
+	a, b := newPC(t, true), newPC(t, true)
+	a.marked.Store(true)
+	b.marked.Store(true)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "both cards carry the LAN key", func() bool { return a.lanMask(t) && b.lanMask(t) })
+	pairOverRelay(t, a, b)
+	waitFor(t, 60*time.Second, "a session over the local network", func() bool {
+		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
+	})
+}
+
+// realDialer is the noise3 dialer with the host of the segment turned into loopback.
+type realDialer struct{ d carrier.Dialer }
+
+func (r realDialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carrier, error) {
+	req.Addr = proto.Clone(req.Addr).(*pb.Addr)
+	req.Addr.Host = "127.0.0.1"
+	return r.d.Dial(ctx, req)
+}
+
+// twoNets is a computer on two networks at once.
+type twoNets struct{ home, other *segTransport }
+
+func (n twoNets) Interfaces() ([]lan.IfaceInfo, error) {
+	return []lan.IfaceInfo{n.home.ifc, n.other.ifc}, nil
+}
+func (n twoNets) Open(i lan.IfaceInfo) (lan.Conn, error) {
+	if i.Index == n.home.ifc.Index {
+		return n.home.Open(i)
+	}
+	return n.other.Open(i)
+}
+
+// With the search switched on for every network, the listener still opens on the marked one alone.
+func TestLANListenerOnlyOnTheMarkedOfTwoNetworks(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	pairOverRelay(t, a, b)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	nic := func(index int, ip, id string, slot uint16) *segTransport {
+		addr := netip.MustParseAddr(ip)
+		return &segTransport{seg: seg, slot: slot, ifc: lan.IfaceInfo{
+			Iface: lan.Iface{Index: index, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
+			Name:  id, Up: true, NetID: id}}
+	}
+	var mu sync.Mutex
+	var bound []string
+	l, err := a.rt.StartLAN(node.LANOptions{
+		Contacts:  func() []node.LANContact { return []node.LANContact{{Device: b.id.DeviceID, Active: time.Now()}} },
+		Settings:  func() lan.Settings { return lan.Settings{Mode: lan.ModeOn} },
+		Own:       func(id string) bool { return id == "home" },
+		Marked:    func() bool { return true },
+		Transport: twoNets{nic(1, "192.168.7.10", "home", 1), nic(2, "10.9.0.10", "cafe", 2)},
+		Listen: func(at netip.AddrPort) (carrier.Listener, uint16, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			bound = append(bound, at.Addr().String())
+			return newCarrierQueue(), 4101, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Stop)
+	waitFor(t, 20*time.Second, "the feature is on", func() bool { return l.State().State == "on" })
+	l.Poke()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bound) != 1 || bound[0] != "192.168.7.10" {
+		t.Fatalf("listeners on %v, want the marked network only", bound)
+	}
+}
+
+// Behind a proxy the call route is relay whatever the user chose. The user's own "relay only" still counts there: with
+// the LAN switch on, a listener runs until that setting is chosen, and not after.
+func TestLANNothingWithRelayOnlyChosenBehindAProxy(t *testing.T) {
+	a, other := newOrdinaryPC(t), newOrdinaryPC(t)
+	pairOverRelay(t, a, other)
+	node.BehindProxy(a.rt) // as with network.proxy set: the pair was made before, the dials are not the subject here
+	var opened, closed atomic.Int32
+	addr := netip.MustParseAddr("192.168.7.10")
+	l, err := a.rt.StartLAN(node.LANOptions{
+		Listen: func(netip.AddrPort) (carrier.Listener, uint16, error) {
+			opened.Add(1)
+			return countedListener{newCarrierQueue(), &closed}, 4101, nil
+		},
+		Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
+		Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeOn, Proxy: true} },
+		Own:      func(string) bool { return true },
+		Marked:   func() bool { return true },
+		Transport: &segTransport{seg: &segment{conns: map[netip.AddrPort]*segConn{}}, slot: 1, ifc: lan.IfaceInfo{
+			Iface: lan.Iface{Index: 1, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
+			Name:  "lan0", Up: true, NetID: "home"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Stop)
+	waitFor(t, 10*time.Second, "the listener with the proxy and no relay-only choice", func() bool { return opened.Load() == 1 })
+	a.rt.SetCallRoute(route.Relay)
+	waitFor(t, 10*time.Second, "the listener closed by the relay-only choice", func() bool { return closed.Load() > 0 })
+}

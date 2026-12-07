@@ -29,6 +29,7 @@ func TestDroppedMemberStillInParentMapCannotRequestAKeyframe(t *testing.T) {
 	// positive control: while the node is a connected member, its keyframe request is served
 	before := b.KeyframesServed()
 	sendSigned(t, b, signers[1], nodes[1].id, signaling.ActionKeyframeRequest, 1, "s1")
+	serveGathered(b)
 	assert.Equal(t, before+1, b.KeyframesServed(), "our connected child's keyframe request was not served")
 
 	// The node is no longer a connected member, but it is still our child on the stream: only the
@@ -49,6 +50,7 @@ func TestDroppedMemberStillInParentMapCannotRequestAKeyframe(t *testing.T) {
 
 	before = b.KeyframesServed()
 	sendSigned(t, b, signers[1], nodes[1].id, signaling.ActionKeyframeRequest, 2, "s1")
+	serveGathered(b)
 	assert.Equal(t, before, b.KeyframesServed(),
 		"a node still in the stream's ParentMap but no longer a member made the broadcaster serve a keyframe")
 }

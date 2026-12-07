@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -168,4 +169,33 @@ func (s *Service) noteCard(ctx context.Context, node [32]byte, hash []byte) {
 	if all := book.Addresses(node); len(live(all.Recovery, s.cfg.Now())) > 0 {
 		s.recover(ctx, all, node, false) // a letter that names the card is no reason to hurry
 	}
+}
+
+// wakeEvery is the least between two wakings of an account's letters by a new address of it.
+const wakeEvery = 10 * time.Second
+
+// addressNow marks the mailbox addresses known of node.
+func (s *Service) addressNow(node [32]byte) []byte {
+	_, book, ok := s.queues()
+	if !ok {
+		return nil
+	}
+	all := book.Addresses(node)
+	return append(addressMark(all.Private), addressMark(all.Recovery)...)
+}
+
+// addressCame sends at once what waits for node: it has a new address.
+func (s *Service) addressCame(node [32]byte) {
+	now := s.cfg.Now()
+	s.mu.Lock()
+	if at, ok := s.woke[node]; ok && now.Sub(at) < wakeEvery {
+		s.mu.Unlock()
+		return
+	}
+	if s.woke == nil || len(s.woke) >= 4096 {
+		s.woke = map[[32]byte]time.Time{}
+	}
+	s.woke[node] = now
+	s.mu.Unlock()
+	s.RetryNow(&node)
 }

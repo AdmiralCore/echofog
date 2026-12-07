@@ -142,6 +142,7 @@ message NodeCard {
   bytes  invite_id = 17;                // scope invite: the invitation's pass_id (8 bytes)
   bytes  devices = 18;                  // the account's current devices/2 envelope; REQUIRED
   ClusterRef cluster = 19;              // operator cluster membership; cluster.md §2
+  MaskKey lan_mask = 20;                // peer scope only: the masking key of the LAN listener (auto-lan.md §5.3)
 }
 
 message HsKey {

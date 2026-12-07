@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -32,8 +33,8 @@ var (
 	// ErrStripped: a copy without a body of an event whose body decides what it does. Not kept.
 	ErrStripped = errors.New("a copy of the event without its body")
 	ErrNotFound = errors.New("not found")
-	// ErrQuota: the author has as many events of unknown kinds in the conversation as they may.
-	ErrQuota = errors.New("quota of events of unknown kinds reached")
+	// ErrQuota: the author has as many events of the sort in the conversation as they may.
+	ErrQuota = errors.New("quota of events of one author reached")
 )
 
 // maxEmojiPerMessage bounds the distinct reactions on one message.
@@ -345,6 +346,7 @@ func (l *Log) Open(c Conv) error {
 
 // txn gathers the writes of one event so they land together.
 type txn struct {
+	woken   []byte // where the event applied as modeWoken is stored
 	l       *Log
 	c       Conv
 	bc      string
@@ -511,6 +513,7 @@ const (
 	modeNew        applyMode = iota // a new event: stored with its effects
 	modeReplay                      // a stored event, applied again by a rebuild
 	modeReplayFork                  // a stored event of an equivocating author, applied again
+	modeWoken                       // a stored event that waited for its message (txn.woken is where it is stored)
 )
 
 // apply applies one verified event: its effects on the views, and the bookkeeping of the version
@@ -547,7 +550,19 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	}
 
 	var err error
-	if e.Kind == KindMember {
+	if !own && (t.c.Kind == KindGroup || e.Kind == KindThread) && waitsForTarget(e) && !t.view(hexRef(e.Target)).Present &&
+		l.rightsAt(t.c, t.bc, authorID, e.Author, at).Member {
+		// it cannot be weighed without the channel of what it acts on: kept without effect until the target
+		// comes (wake)
+		if mode == modeNew && t.meta.Waiting[author] >= MaxWaitingPerAuthor {
+			return fmt.Errorf("%w: operations waiting for their message", ErrQuota)
+		}
+		if t.meta.Waiting == nil {
+			t.meta.Waiting = map[string]uint32{}
+		}
+		t.meta.Waiting[author]++ // a rebuild counts them again, without those whose message came
+		t.put(parkKey(t.bc, hexRef(e.Target), idHex), []byte(idHex))
+	} else if e.Kind == KindMember {
 		err = l.applyMember(t, e, at, raw, mode)
 	} else {
 		rights := l.rightsAt(t.c, t.bc, authorID, e.Author, at)
@@ -555,7 +570,8 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 			return ErrNotParticipant
 		}
 		if t.c.Kind == KindGroup && !own {
-			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).cutOff(rules, t.c, authorID, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind) {
+			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).cutOff(rules, t.c, authorID, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind,
+				eventNeed(e, t.ownsTarget(e, author))) {
 				return ErrNotParticipant // written after their removal, placed before it
 			}
 		}
@@ -564,7 +580,7 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				return ErrForbidden // written during their timeout
 			}
 		}
-		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindThread && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile && e.Kind != KindGroupLook {
+		if t.c.Kind == KindGroup && e.Kind != KindChannel && e.Kind != KindProfile && e.Kind != KindGroupMeta && e.Kind != KindMemberProfile && e.Kind != KindGroupLook {
 			// what the author may do in the channel the event acts in
 			if ch, ok := t.channel(t.eventChannel(e)); ok && len(ch.Overrides) > 0 {
 				if role, _, ok := l.memberAt(t.c, t.bc, authorID, e.Author, at); ok {
@@ -680,6 +696,33 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	return nil
 }
 
+// waitsForTarget: the event acts on a message and is weighed in that message's channel. A tombstone says
+// nothing and does not wait.
+func waitsForTarget(e *Event) bool {
+	if len(e.Target) == 0 {
+		return false
+	}
+	switch e.Kind {
+	case KindDelete, KindPin, KindThread, KindPollClose:
+		return true
+	case KindEdit, KindReact, KindPollVote:
+		return !Stripped(e)
+	}
+	return false
+}
+
+func parkPrefix(bc, target string) []byte { return bs(pfxPark + bc + "/" + target + "/") }
+
+func parkKey(bc, target, id string) []byte { return append(parkPrefix(bc, target), id...) }
+
+func (t *txn) ownsTarget(e *Event, author string) bool {
+	if len(e.Target) == 0 {
+		return false
+	}
+	v := t.view(hexRef(e.Target))
+	return v.Present && v.Author == author
+}
+
 // markFork notes that author signed two different events under seq.
 func (m *Meta) markFork(author string, seq uint64) {
 	if m.Forks == nil {
@@ -714,6 +757,12 @@ func (l *Log) keep(t *txn, e *Event, idHex string, raw, store []byte, mode apply
 	author := writerOf(e)
 	ba := l.ba(author)
 	ekey := eventKey(t.bc, ba, e.Seq)
+	if mode == modeWoken { // counted when it came
+		if !bytes.Equal(store, raw) {
+			t.put(t.woken, store)
+		}
+		return
+	}
 	l.noteTips(t, e, author)
 	links, forked := l.storeLink(t.bc, e)
 	t.head = append(t.head, links...)
@@ -798,6 +847,14 @@ func (l *Log) applyMember(t *txn, e *Event, at pos, raw []byte, mode applyMode) 
 	if mode == modeNew && (e.Lamport <= t.meta.MaxLamport || e.Lamport <= t.meta.HeldLamport) {
 		// it changes who could do what at points already applied or held
 		t.meta.Rebuild = true
+	}
+	if b.Action == MemberDefine && mode == modeNew {
+		for _, k := range m.cutsNow(rules, t.c) {
+			if k.at == at && t.meta.Max[peerHex(k.target)] > 0 && l.anyCutAway(t.c, t.bc, k.target) {
+				t.meta.Rebuild = true
+				break
+			}
+		}
 	}
 	if target, ok := pubToID(b.Member); ok && mode == modeNew {
 		switch b.Action {
@@ -1172,6 +1229,9 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 			t.meta.Rebuild = true
 			l.markRebuild(c, bc)
 		}
+		if e.Kind == KindMsg {
+			l.wake(c, bc, id.String(), ch)
+		}
 		if live && t.meta.Rebuild {
 			if rc, rerr := l.rebuildLocked(c, bc); rerr == nil {
 				rc.Members = ch.Members // what this event did to the members is still news
@@ -1182,6 +1242,77 @@ func (l *Log) ingest(c Conv, raw []byte, live bool) (EventID, bool, error) {
 	l.mu.Unlock()
 	l.notify(ch)
 	return id, err == nil, err
+}
+
+// wake applies the operations that waited for the message id, which is stored now, in log order, and brings
+// ch (what the message's arrival changed) up to date. Only they are weighed: the conversation is not computed
+// again. Call with l.mu held.
+func (l *Log) wake(c Conv, bc, id string, ch *Change) {
+	waiting, err := l.st.FindValues(parkPrefix(bc, id), 0)
+	if err != nil || len(waiting) == 0 {
+		return
+	}
+	type op struct {
+		storedEvent
+		key, mark []byte
+	}
+	var ops []op
+	for _, w := range waiting {
+		o := op{mark: w.Key}
+		raw, err := l.st.Get(indexKey(bc, string(w.Value)))
+		var ie indexEntry
+		if err != nil || json.Unmarshal(raw, &ie) != nil {
+			continue
+		}
+		for _, k := range [][]byte{eventKey(bc, l.ba(ie.A), ie.S), forkKey(bc, string(w.Value))} {
+			if !l.st.Exists(k) {
+				continue
+			}
+			if raw, err := l.st.Get(k); err == nil {
+				if e, eid, err := Decode(raw); err == nil && eid.String() == string(w.Value) {
+					o.storedEvent, o.key = storedEvent{e: e, id: eid, raw: raw}, k
+					break
+				}
+			}
+		}
+		if o.e != nil {
+			ops = append(ops, o)
+		}
+	}
+	sort.Slice(ops, func(i, j int) bool {
+		return pos{ops[i].e.Lamport, ops[i].id.String()}.less(pos{ops[j].e.Lamport, ops[j].id.String()})
+	})
+	t := l.newTxn(c, bc, l.loadMeta(bc, c))
+	for _, o := range ops {
+		t.woken = o.key
+		err := l.apply(t, o.e, o.id, o.raw, false, modeWoken)
+		if err != nil {
+			slog.Debug("convlog: an operation on a message does not count", "conv", c.ID.String()[:8],
+				"kind", o.e.Kind, "event", o.id.String(), "reason", err)
+			t.meta.HeldLamport = max(t.meta.HeldLamport, o.e.Lamport)
+		}
+		if a := peerHex(AuthorID(o.e)); t.meta.Waiting[a] > 0 {
+			t.meta.Waiting[a]--
+		}
+		t.put(indexKey(bc, o.id.String()), l.marker(o.e, err != nil))
+		t.del(o.mark)
+	}
+	if t.commit(nil, "") != nil {
+		l.markRebuild(c, bc) // not written: computed again later
+		return
+	}
+	t.touch(id)
+	now := t.change()
+	seen := map[string]bool{}
+	for _, m := range now.Messages {
+		seen[m.ID] = true
+	}
+	for _, m := range ch.Messages {
+		if !seen[m.ID] {
+			now.Messages = append(now.Messages, m)
+		}
+	}
+	ch.Messages, ch.Meta, ch.Rev = now.Messages, now.Meta, now.Rev
 }
 
 // release takes back the note of the event being applied (see members.note). Call with l.mu held.
@@ -1758,7 +1889,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxQuarantine} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxPark, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err

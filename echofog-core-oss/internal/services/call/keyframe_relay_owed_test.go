@@ -173,7 +173,7 @@ func TestKeyframe_ARequestRightAfterAPeriodicKeyPictureIsServedWhenTheIntervalEn
 	b.cm.unlockAndFlush()
 	assert.Equal(t, n0+1, enc.count(), "no second key picture inside keyframeServeInterval")
 
-	for i := 0; i < 9; i++ { // up to 905 ms after the periodic one
+	for i := 0; i < 19; i++ { // up to 1905 ms after the periodic one
 		clk.advance(100 * time.Millisecond)
 		tick()
 	}

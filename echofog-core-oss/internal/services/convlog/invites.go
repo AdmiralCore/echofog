@@ -71,7 +71,7 @@ func (s *memberState) invite(rules GroupRules, author types.PeerID, at pos, d *I
 		return false
 	}
 	if cur, ok := s.invites[d.N]; ok {
-		if !d.Revoked || cur.Revoked || (author != cur.Issuer && actor.Perms&PermManageRoles == 0) {
+		if !d.Revoked || cur.Revoked || (author != cur.Issuer && (actor.Perms&PermManageRoles == 0 || actor.Rank < s.roles[cur.Issuer].Rank)) {
 			return false
 		}
 		next := *cur

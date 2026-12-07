@@ -725,9 +725,10 @@ func (n *NodeApi) buildV2() (*v2Stack, error) {
 		Kick:    s.kickPublish,
 		ChatDir: n.v2h.ChatDir,
 		// the entry node of a link: into new links, and out of the redeemed ones
-		EntryLine: s.boot.ShareLine,
-		UseEntry:  func(ctx context.Context, line string) { s.entry().UseLinkLine(ctx, line) },
-		Log:       n.Logger,
+		EntryLine:         s.boot.ShareLine,
+		UseEntry:          func(ctx context.Context, line string) { s.entry().UseLinkLine(ctx, line) },
+		Log:               n.Logger,
+		EntryNeedsConsent: s.boot.NeedsConsent,
 		App: app.Config{
 			Store: appKV, Mode: s.mode, Version: v2Version, CallPeer: types.PeerID(s.device.ID()),
 			FileDir: downloads, DiskDir: s.st.Dir(), FileFree: v2FreeSpace,

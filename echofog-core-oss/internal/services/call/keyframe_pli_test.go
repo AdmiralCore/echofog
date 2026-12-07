@@ -37,7 +37,10 @@ func TestKeyframe_AViewerAsksItsPublisherAndTheKeyPictureComes(t *testing.T) {
 
 	n0, s0 := enc.count(), b.cm.KeyframesServed()
 	require.True(t, w1.cm.RequestKeyframe("s"), "the first request is asked")
-	require.Eventually(t, func() bool { return enc.count() == n0+1 }, 5*time.Second, 20*time.Millisecond)
+	require.Eventually(t, func() bool {
+		clk.advance(20 * time.Millisecond) // the window the request is gathered in passes
+		return enc.count() == n0+1
+	}, 5*time.Second, 20*time.Millisecond)
 	assert.Equal(t, s0+1, b.cm.KeyframesServed(), "the publisher served the key picture")
 }
 
