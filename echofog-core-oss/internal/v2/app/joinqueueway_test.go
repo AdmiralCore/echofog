@@ -1,0 +1,88 @@
+package app_test
+
+// The way in through the queue of an admitter (group-invite.md section 1.4): the creator is away from the
+// directory, the maker of the link is off, and the newcomer comes in by the pointer the link carries.
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"sync"
+	"testing"
+
+	"github.com/echofog/echofog-core/internal/v2/app"
+)
+
+// admitMail is the anchors of the world: the cards the admitters left there, and who has fetched which.
+type admitMail struct {
+	mu    sync.Mutex
+	kept  map[[16]byte][32]byte          // token -> the account that left a card under it
+	knows map[[32]byte]map[[32]byte]bool // reader -> accounts it holds an introduction of
+}
+
+// admitRuntime is the node of one account as the app needs it for admission queues.
+type admitRuntime struct {
+	*fakeRuntime
+	m    *admitMail
+	self [32]byte
+}
+
+func admitCard(account [32]byte) (token [16]byte, sum [8]byte) {
+	t := sha256.Sum256(append([]byte("token"), account[:]...))
+	s := sha256.Sum256(append([]byte("card"), account[:]...))
+	copy(token[:], t[:])
+	copy(sum[:], s[:])
+	return token, sum
+}
+
+// AdmitPointer opens this node's admission queue of a group and leaves its card on an anchor.
+func (r admitRuntime) AdmitPointer(_ context.Context, _ string) (anchor [32]byte, token [16]byte, sum [8]byte, err error) {
+	token, sum = admitCard(r.self)
+	r.m.mu.Lock()
+	r.m.kept[token] = r.self
+	r.m.mu.Unlock()
+	return nid(200), token, sum, nil
+}
+
+// OfferAdmit fetches the card a pointer names, and from then on letters to account have a way.
+func (r admitRuntime) OfferAdmit(_ context.Context, account, _ [32]byte, token [16]byte, sum [8]byte) error {
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	if _, want := admitCard(account); r.m.kept[token] != account || sum != want {
+		return errors.New("no card")
+	}
+	if r.m.knows[r.self] == nil {
+		r.m.knows[r.self] = map[[32]byte]bool{}
+	}
+	r.m.knows[r.self][account] = true
+	return nil
+}
+
+func TestTheNewcomerComesInThroughTheAdmissionQueueOfAHiddenCreator(t *testing.T) {
+	m := &admitMail{kept: map[[16]byte][32]byte{}, knows: map[[32]byte]map[[32]byte]bool{}}
+	groupWorldConfig = func(c *app.Config) {
+		c.Runtime = admitRuntime{fakeRuntime: c.Runtime.(*fakeRuntime), m: m, self: c.DoorPub}
+	}
+	t.Cleanup(func() { groupWorldConfig = nil })
+	w, ns, id := adminTeam(t, 3)
+	alice, bob, carol := ns[0], ns[1], ns[2]
+	inv := adminLink(t, w, bob, id, 0)
+
+	off := away(bob)
+	w.drop = func(l gLetter) bool {
+		// the creator is hidden: no directory names her, only her admission queue reaches her
+		if l.from == carol.node && l.to == alice.node {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			return !m.knows[carol.pub][alice.pub]
+		}
+		return off(l)
+	}
+	if _, err := carol.app.JoinGroup(context.Background(), inv.Link); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	if _, in := memberRoles(t, alice, id)[carol.nodeHex()]; !in {
+		t.Fatalf("the newcomer did not come in through the admission queue: %v", memberRoles(t, alice, id))
+	}
+}

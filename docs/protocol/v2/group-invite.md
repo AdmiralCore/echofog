@@ -97,6 +97,46 @@ reached, so it is dialed with `CONNECT.expect` through a relay that offers `boun
 the web form the data of a `:3` link follows `#group/` with the mark `v3_` (the data of a `:2` link
 always begins with `eyJ`). Revoking the invitation also revokes the maker's access pass behind `s`.
 
+### 1.4 Admission queues (`q`)
+
+A hidden node, and often a node without a listener, cannot be found by the directory. A link therefore
+names the ways to those who may let a newcomer in, as pointers to cards (objects.md §10.4).
+
+**Admission card.** A member who may let in (the creator, and who may manage roles) opens a link queue
+of its own for the group (public: a deposit asks proof of work), makes the contact link of objects.md
+§10.1 over it (`card` and `i`, without `s` and `n`) and keeps it on a mail anchor as the full link of a
+short link (§10.4: kept queue by a token, 14 days, a new token after 7). It writes the pointer into its
+reach record of the group's log:
+
+```
+ReachBody.admit = 8   AdmitPointer { bytes anchor = 1 (32); bytes token = 2 (16); bytes sum = 3 (8) }
+```
+
+It writes a new record when the token changes, and closes the queue when it loses the right or leaves.
+A reader ignores the pointer of a member that may not let in.
+
+**In the link.** `:3` gets one more field (`a` is taken by approval):
+
+| field | meaning |
+|---|---|
+| `q` | at most 2 entries `{ "k": <account key, hex>, "p": base64url(anchor ‖ token), "h": base64url(sum) }` |
+
+The maker copies the pointers its log holds: the creator's first, then one other member who may let in
+(not the maker itself). When `q` is not empty the signed digest of §1.3 goes on with
+`count (1 byte) || per entry: k (64 characters) || anchor (32) || token (16) || sum (8)`; without `q`
+it is as before. A link longer than 4096 bytes loses the second entry first, then `d`, then the first.
+
+**Newcomer.** For each entry it fetches the card (§10.4, "Reading"; the card must be of account `k`),
+takes its introduction as of a link it opens, and sends the join message of §2 to `k` as to the maker.
+An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) counts from `k` too.
+
+**Admitter.** A join message that came through the admission queue is read as any other (§2), from a
+stranger too; the answer and the history go to the sender by the introduction its letter carried.
+
+A pointer opens for at least 7 days after the link was made; later the newcomer has only the maker and
+the directory. Whoever holds the link learns the anchor of those named in `q` and can put join messages
+into their queue, at the price of the proof of work; revoking the invitation does not close the queue.
+
 ## 2. The join message `fogjoin2:` (v1)
 
 A newcomer who holds a link asks to be let in with one chat/2 personal message
