@@ -15,6 +15,6 @@ export function codeText(code) {
 /** The list for the screen: this device first, then the one that writes, then the others by when they came. */
 export function deviceRows(list) {
   return (Array.isArray(list) ? list : [])
-    .map((d) => ({ label: d.label || '', primary: !!d.primary, this: !!d.this, added: Number(d.added) || 0 }))
+    .map((d) => ({ id: d.id || '', label: d.label || '', primary: !!d.primary, this: !!d.this, added: Number(d.added) || 0 }))
     .sort((a, b) => (b.this - a.this) || (b.primary - a.primary) || (a.added - b.added));
 }

@@ -68,6 +68,7 @@ type netBackend interface {
 	LinkDeviceConfirm(yes bool, code, password string) error
 	GetRelaySettings() (RelaySettingsDTO, error)
 	MakeDevicePrimary() error
+	RevokeDevice(id string) error
 	GetRelayStatus() (RelayStatus, error)
 	JoinInvite(link string) (string, error)
 	ListPasses() ([]PassView, error)

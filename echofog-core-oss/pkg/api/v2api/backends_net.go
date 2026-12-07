@@ -27,6 +27,7 @@ type AppLayer interface {
 	LinkScan(text string) (string, error)
 	LinkConfirm(ctx context.Context, yes bool, code, password string) error
 	MakeDevicePrimary() error
+	RevokeDevice(id string) error
 	Preview(text string) (app.LinkInfo, error)
 	AddByLink(ctx context.Context, text string) (app.Contact, error)
 	Contacts() ([]app.Contact, error)
@@ -312,7 +313,7 @@ func (b *NetBackend) RemoveJoinedPeer(peerID string) error {
 // GetDeviceState tells whether this device may write to chats or only reads (MULTIDEVICE-1).
 func (b *NetBackend) GetDeviceState() (DeviceStateDTO, error) {
 	s := b.app.DeviceState()
-	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner}, nil
+	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner, Revoked: s.Revoked, Erase: s.Erase}, nil
 }
 
 // GetDevices lists the devices of the account, this one first.
@@ -320,7 +321,7 @@ func (b *NetBackend) GetDevices() ([]DeviceDTO, error) {
 	list := b.app.Devices()
 	out := make([]DeviceDTO, 0, len(list))
 	for _, d := range list {
-		out = append(out, DeviceDTO{Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added})
+		out = append(out, DeviceDTO{ID: d.ID, Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added})
 	}
 	return out, nil
 }
@@ -518,3 +519,6 @@ func (b *NetBackend) RemoveBootstrapNode(entry string) error {
 func (b *NetBackend) ConnectionReport(appVersion string) ConnectionReport {
 	return ConnectionReport{Text: b.app.Report(), Version: appVersion}
 }
+
+// RevokeDevice removes a lost device from the account.
+func (b *NetBackend) RevokeDevice(id string) error { return Err(b.app.RevokeDevice(id)) }

@@ -179,6 +179,8 @@ type MemberInbox struct {
 	Seen    store.KV
 	Now     func() time.Time
 	Handler MemberHandler
+	// Revoked is ServiceConfig.Revoked.
+	Revoked func(account, device [32]byte) bool
 	// Newer is the newest device list held of an account, nil when none.
 	Newer func(node [32]byte) *objects.DeviceList
 	// Control takes a control message of a letter; nil: none is taken.
@@ -239,9 +241,12 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 	}
 	node := letter.Devices.NodeID
 	if b.Newer != nil {
-		if n := b.Newer(node); n != nil && n.Env.Seq > letter.Devices.Env.Seq && !n.Contains(letter.Device) {
+		if n := b.Newer(node); n != nil && n.Newer(letter.Devices) && !n.Contains(letter.Device) {
 			return true, true
 		}
+	}
+	if b.Revoked != nil && b.Revoked(node, letter.Device.ID()) {
+		return true, true
 	}
 	pm, err := chatpb.ParsePersonal(letter.Content)
 	if err != nil || !spaceMail(pm) {
@@ -352,6 +357,7 @@ func (s *Service) SetMembers(self MemberSelf, h MemberHandler) error {
 	}
 	s.members.Store(&memberSide{self: self, inbox: &MemberInbox{
 		Self: s.cfg.Self.Node, Keys: k, Seen: s.cfg.Store, Now: s.cfg.Now, Handler: h,
+		Revoked: s.cfg.Revoked,
 		Newer: func(node [32]byte) *objects.DeviceList {
 			if res, _, ok := s.cachedResolve(node); ok && res != nil {
 				return res.Devices

@@ -1,6 +1,12 @@
 package app
 
 import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
@@ -17,11 +23,25 @@ type DeviceState struct {
 	Primary  bool   // this device is the primary one
 	ReadOnly bool   // this device may not write to chats yet: show Banner and the button
 	Banner   string // the text of the banner; empty when ReadOnly is false
+	Revoked  bool   // this device was removed from the account (DEVICE-REVOKE-1)
+	Erase    bool   // and its profile is a copy made by a link: it is to be erased
+}
+
+// RevokedDeviceText is what a removed device shows.
+const RevokedDeviceText = "Это устройство отключено от аккаунта"
+
+// deviceRevoker is the part of the runtime that removes a lost device (DEVICE-REVOKE-1).
+type deviceRevoker interface {
+	RevokeDevice(key []byte) error
+	Revoked() bool
+	RevokedCopy() bool
 }
 
 // DeviceState reports the role of this device. A runtime that knows no device list is a lone, writing device.
-func (a *App) DeviceState() DeviceState {
-	rt, ok := a.cfg.Runtime.(deviceRuntime)
+func (a *App) DeviceState() DeviceState { return deviceStateOf(a.cfg.Runtime) }
+
+func deviceStateOf(runtime any) DeviceState {
+	rt, ok := runtime.(deviceRuntime)
 	if !ok {
 		return DeviceState{Devices: 1, Primary: true}
 	}
@@ -32,11 +52,15 @@ func (a *App) DeviceState() DeviceState {
 	if st.ReadOnly {
 		st.Banner = ReadOnlyDeviceText
 	}
+	if rv, ok := runtime.(deviceRevoker); ok && rv.Revoked() {
+		st.Revoked, st.Erase, st.ReadOnly, st.Banner = true, rv.RevokedCopy(), true, RevokedDeviceText
+	}
 	return st
 }
 
 // DeviceView is a device of the account for the list of devices in the settings.
 type DeviceView struct {
+	ID      string // the hex of the device key, what RevokeDevice takes
 	Label   string
 	Primary bool
 	This    bool
@@ -56,7 +80,7 @@ func (a *App) Devices() []DeviceView {
 	}
 	var out []DeviceView
 	for _, d := range rt.AccountDevices() {
-		out = append(out, DeviceView{Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added.Unix()})
+		out = append(out, DeviceView{ID: hex.EncodeToString(d.Key), Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added.Unix()})
 	}
 	return out
 }
@@ -68,4 +92,38 @@ func (a *App) MakeDevicePrimary() error {
 		return nil
 	}
 	return rt.MakeDevicePrimary()
+}
+
+// afterRevoke bounds what follows a removal.
+const afterRevoke = 30 * time.Second
+
+// RevokeDevice removes the device named by id (DeviceView.ID) from the account: the lost one.
+func (a *App) RevokeDevice(id string) error {
+	rv, _ := a.cfg.Runtime.(deviceRevoker)
+	if err := revokeByID(rv, id); err != nil {
+		return err
+	}
+	// the removal holds; what the removed copy keeps is ended after it
+	ctx, cancel := context.WithTimeout(context.Background(), afterRevoke)
+	defer cancel()
+	if _, err := a.DeviceRevoked(ctx); err != nil {
+		return fmt.Errorf("app: the device is removed, its invitations are not ended yet: %w", err)
+	}
+	return nil
+}
+
+func revokeByID(rv deviceRevoker, id string) error {
+	key, err := hex.DecodeString(id)
+	if rv == nil || err != nil || len(key) == 0 {
+		return errors.New("app: no such device")
+	}
+	return rv.RevokeDevice(key)
+}
+
+// DeviceRevoked does what follows the removal of a device of the account, and is to be called by whatever removes one,
+// before anything more is written. The spaces have no key of their own and every letter is sealed for one device of the
+// signed list, so nothing new is sealed for a removed device. What it keeps is the copy of the account it was linked
+// with: the invitations in it are ended. It tells how many.
+func (a *App) DeviceRevoked(ctx context.Context) (int, error) {
+	return a.RevokeAccountInvites(ctx)
 }

@@ -157,7 +157,7 @@ func verifyCardAt(b []byte, now *time.Time) (*Card, error) {
 	if len(body.GetDevices()) == 0 {
 		return nil, invalidDevices("missing")
 	}
-	dl, err := verifyDeviceListAt(body.GetDevices(), now)
+	dl, err := verifyCarriedAt(body.GetDevices(), now)
 	if err != nil {
 		return nil, invalidDevices("%v", err)
 	}

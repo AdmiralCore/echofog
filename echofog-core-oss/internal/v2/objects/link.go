@@ -31,13 +31,13 @@ const (
 	webMarkerSlash  = "/join/#join/?"
 	// maxLink bounds the whole link before it is split: the card parameter alone is bounded by
 	// maxCard64, but unknown parameters are ignored and must not cost unbounded work.
-	maxLink       = 16 << 10
+	maxLink       = 48 << 10
 	maxEntryLine  = 512
-	maxCardEnv    = 4096
+	maxCardEnv    = MaxCardEnvelope
 	accessSecretN = 16
-	// maxCard64 bounds the card parameter before decoding (a DEFLATE stream of a 4096-byte card
+	// maxCard64 bounds the card parameter before decoding (a DEFLATE stream of the largest card
 	// is at most a few bytes longer than the card).
-	maxCard64 = 8192
+	maxCard64 = 20480
 	// ExitEpochLen is the length of an exit access generation: in a link (§10.1) and in the
 	// `epoch` field of TCP_CONNECT/UDP_OPEN (services.md §7). One value for the whole system, so
 	// the encoder and the parsers cannot drift apart.
@@ -127,7 +127,7 @@ func encodeLink(card, secret, epoch []byte) (string, error) {
 }
 
 // MaxLinkIntro bounds the decoded parameter i of a link.
-const MaxLinkIntro = 8192
+const MaxLinkIntro = 16384
 
 // EncodeLinkIntro builds a link that also carries an intro (objects.md §10.1).
 func EncodeLinkIntro(card, secret, epoch, intro []byte) (string, error) {

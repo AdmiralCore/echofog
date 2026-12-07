@@ -124,6 +124,18 @@ message Prekeys {
 message DeviceList {
   repeated Device devices = 1;          // <= 16 processed
   uint32 last_lane = 2;                 // the highest lane number ever given out (1..63); never goes down
+  repeated bytes revoked = 3;           // akeys of removed devices, <= 64; only grows
+  uint64 reset_seq = 4;                 // 0: none; the seq of the last takeover of chain (objects.md 6)
+  bytes by = 5;                         // akey of the device that signed the list
+  bytes by_sig = 6;                     // its signature (objects.md 6)
+  repeated ChainEntry chain = 7;        // changes of the primary device, oldest first, <= 32
+}
+message ChainEntry {
+  uint32 kind = 1;                      // 1: handover (signed by from), 2: takeover (signed by to)
+  uint64 seq = 2;                       // the number of the list that made the change
+  bytes from = 3;                       // handover: the primary device before
+  bytes to = 4;                         // the primary device after
+  bytes sig = 5;
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
@@ -131,6 +143,7 @@ message Device {
   uint32 flags = 3;                     // bit 0: primary
   string label = 4;                     // <= 32 bytes
   uint32 lane = 5;                      // the number this device writes the conversation logs under (1..63); 0: none
+  uint64 added_seq = 6;                 // the number of the first list that held the device; never changes
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -206,4 +219,9 @@ message Artifact {
   bytes  sha256 = 3;
   uint64 size = 4;
   string url = 5;                       // https only
+}
+
+// The body of echofog/own-devices/1 (link.md "cards"): the card of one device, sealed for one other device.
+message OwnRecord {
+  bytes sealed = 1;
 }

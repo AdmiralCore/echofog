@@ -210,6 +210,9 @@ func hasDirectAttempt(attempts []carrier.Attempt) bool {
 // plan is raced with happy eyeballs (carrier.Dial); the first carrier is handed to session.Dial,
 // and a suite retry after REJECT{suite} dials the plan again on a fresh carrier.
 func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.LocalIdentity, opt DialOpt, extra []session.DialOption) (*session.Established, error) {
+	if card != nil && r.cardBook.Revoked(card.NodeID, card.DeviceID) {
+		return nil, session.ErrDeviceRevoked
+	}
 	// a failure counts against a pair only while the network the dial began on is still there
 	epoch := r.policy.Epoch()
 	attempts := opt.Attempts
@@ -393,6 +396,13 @@ func (r *Runtime) dial(ctx context.Context, card *objects.Card, local session.Lo
 			}
 		}
 		return nil, err
+	}
+	if est.Peer != nil && r.revokedPeer(est.Peer) {
+		_ = est.Session.Close()
+		if havePair {
+			r.policy.Release(chosenPair)
+		}
+		return nil, session.ErrDeviceRevoked
 	}
 	if havePair {
 		r.policy.Succeeded(chosenPair)

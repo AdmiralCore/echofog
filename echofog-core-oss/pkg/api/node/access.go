@@ -91,6 +91,9 @@ func (n *v1NetBackend) LinkDeviceScan(text string) (string, error) { return "", 
 
 func (n *v1NetBackend) LinkDeviceConfirm(yes bool, code, password string) error { return errLinkV2 }
 
+// RevokeDevice: protocol 1 has no other device.
+func (n *v1NetBackend) RevokeDevice(id string) error { return errLinkV2 }
+
 // MakeDevicePrimary: nothing to do on a lone device.
 func (n *v1NetBackend) MakeDevicePrimary() error { return nil }
 

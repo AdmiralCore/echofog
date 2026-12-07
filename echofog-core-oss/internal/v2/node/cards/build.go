@@ -239,7 +239,7 @@ func validateExitOffer(o *pb.ExitOffer) error {
 }
 
 func checkDeviceList(raw []byte, account, device keys.AKey, now time.Time) error {
-	dl, err := objects.VerifyDeviceList(raw, now)
+	dl, err := objects.VerifyCarriedDeviceList(raw, now)
 	if err != nil {
 		return fmt.Errorf("%w: device list: %v", ErrConfig, err)
 	}

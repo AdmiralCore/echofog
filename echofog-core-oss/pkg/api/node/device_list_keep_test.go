@@ -60,14 +60,15 @@ func TestOwnDeviceListIsKeptOnlyWhileItIsOursAndHasTimeLeft(t *testing.T) {
 		require.Equal(t, [32]byte(other.NodeID()), listOf(t, got, now).NodeID)
 		require.Equal(t, got, kv.records[v2DeviceListRaw], "the new list is kept")
 	})
-	t.Run("another device of the same account: a new list that holds the new device", func(t *testing.T) {
+	t.Run("another device of the same account: it signs nothing into the account's list", func(t *testing.T) {
 		dev2 := listDevice(t)
 		kv := keptWith(first)
 		got, err := ownDeviceList(kv, acc, dev2, now)
 		require.NoError(t, err)
 		require.NotEqual(t, first, got)
-		require.True(t, listOf(t, got, now).Contains(dev2.Public()))
-		require.Equal(t, got, kv.records[v2DeviceListRaw])
+		require.True(t, listOf(t, got, now).Contains(dev2.Public()), "its card names it")
+		require.Nil(t, listOf(t, got, now).By(), "a list of its own settles nothing")
+		require.Equal(t, first, kv.records[v2DeviceListRaw], "the account's list stays")
 	})
 	t.Run("the renewal threshold is ten days before the end", func(t *testing.T) {
 		for name, tc := range map[string]struct {

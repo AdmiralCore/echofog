@@ -24,7 +24,7 @@ import (
 )
 
 const (
-	maxLinkText = 16 << 10 // objects.maxLink: a longer link is never valid
+	maxLinkText = 48 << 10 // objects.maxLink: a longer link is never valid
 	webMarker   = "/join/#join"
 	trimTail    = ".,;:!?)]}>\"'»…"
 )
@@ -237,7 +237,7 @@ func UserMessage(err error) string {
 	case errors.Is(err, ErrLinkOff):
 		return "Привязка устройств здесь недоступна"
 	case errors.Is(err, node.ErrNotCaughtUp):
-		return "Это устройство ещё не получило всю историю основного: сделать его основным пока нельзя"
+		return "Роль основного передаёт само основное устройство"
 	case errors.Is(err, identity.ErrLanesExhausted):
 		return "Лимит привязок исчерпан"
 	case errors.Is(err, convlog.ErrReadOnlyDevice):

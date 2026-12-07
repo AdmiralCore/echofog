@@ -33,6 +33,7 @@ func restoreStand(t *testing.T, lostGaveTheLink bool, whileLost string) (entry, 
 	restored = restoredV2Peer(t, "restored", c.mnemonic)
 	asClient(restored)
 	restored.start()
+	takeOverAccount(t, restored)
 	joinEntry(t, restored, entry)
 	require.Equal(t, c.wantNode(), restored.wantNode(), "the same account")
 	contacts, err := restored.api.GetContacts()

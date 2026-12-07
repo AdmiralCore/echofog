@@ -157,7 +157,7 @@ message QueueRef {
 }
 ```
 
-The parser refuses the whole `Inner` when: `intro` is longer than **4096** bytes as sent; an object is
+The parser refuses the whole `Inner` when: `intro` is longer than **16384** bytes as sent; an object is
 missing, or `anchors` is above 640; a queue is missing, has another role than its field says, an anchor
 or a queue ID of a wrong length, or no end; the meeting secret is not 16 bytes.
 
@@ -200,7 +200,7 @@ sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) 
 
 | Field | Limit | A letter that breaks it |
 |---|---|---|
-| `devices` | a valid, unexpired devices/2 object, ≤ 6144 bytes | is refused whole |
+| `devices` | a valid devices/2 object (unexpired unless a device signed it, objects.md §6), ≤ 10752 bytes | is refused whole |
 | `device` | an Ed25519 akey that the list names | is refused whole |
 | `content` | 1..49152 bytes | is refused whole |
 | `sig` | verifies over the bytes above | is refused whole |

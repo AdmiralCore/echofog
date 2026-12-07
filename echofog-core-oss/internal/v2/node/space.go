@@ -256,7 +256,7 @@ func (r *Runtime) keepCard(card *objects.Card) {
 	if _, err := r.cardBook.Add(card); err != nil {
 		r.log.Debug("node: a card was not kept", "err", err)
 	}
-	dl, err := objects.VerifyDeviceList(card.Body.GetDevices(), r.carrierClock.Now())
+	dl, err := objects.VerifyCarriedDeviceList(card.Body.GetDevices(), r.carrierClock.Now())
 	if err != nil || dl.NodeID != card.NodeID {
 		return
 	}
