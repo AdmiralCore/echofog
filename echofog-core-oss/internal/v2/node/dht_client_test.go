@@ -50,7 +50,7 @@ func TestRoutingTableDoesNotBlockSessionAcceptance(t *testing.T) {
 		// About half of all devices fall into the bucket of the farthest half: 120 cards fill it
 		// for certain, and the next ones ask for a check.
 		for i := 0; i < 120; i++ {
-			c := thirdPartyCard(t, fmt.Sprintf("bucket-filler-%d", i), fmt.Sprintf("11.%d.%d.1", i/250, i%250), 4430)
+			c := thirdPartyCard(t, fmt.Sprintf("bucket-filler-%d", i), fmt.Sprintf("%d.%d.0.1", 11+i/250, i%250), 4430)
 			tbl.AddFromSession(c)
 		}
 	}()

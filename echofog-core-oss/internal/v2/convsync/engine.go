@@ -59,6 +59,8 @@ type Directory interface {
 
 // Config configures an Engine.
 type Config struct {
+	// Jitter draws the pauses of silent members apart; nil: the pauses as they are.
+	Jitter func(time.Duration) time.Duration
 	// Pub is the account's Ed25519 public key; Sign signs with its private key.
 	Pub  [32]byte
 	Sign func([]byte) ([]byte, error)
@@ -115,12 +117,13 @@ type Engine struct {
 	passed  map[string]bool           // events already passed on, bounded
 	greeted map[[32]byte]time.Time    // the last comparison a session with the account started
 	news    newsState                 // announcements and the check of active groups
-	rounds  roundState                // the comparisons by the clock (rounds.go)
-	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
-	waiting []func()                  // letters that wait for a place there
-	stopped bool                      // Stop was called: nothing is checked or repeated
-	cardq   cardAsks                  // the questions to the neighbours for a card (cardask.go)
-	parked  parkedLetters             // letters that wait for the card of the anchor of their member (waiting.go)
+	jitter  func(time.Duration) time.Duration
+	rounds  roundState    // the comparisons by the clock (rounds.go)
+	aside   chan struct{} // bounds the letters being sent aside (letters.go)
+	waiting []func()      // letters that wait for a place there
+	stopped bool          // Stop was called: nothing is checked or repeated
+	cardq   cardAsks      // the questions to the neighbours for a card (cardask.go)
+	parked  parkedLetters // letters that wait for the card of the anchor of their member (waiting.go)
 }
 
 // New opens the log.
@@ -133,6 +136,7 @@ func New(cfg Config) (*Engine, error) {
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
 		greeted: map[[32]byte]time.Time{},
 		news:    newNewsState(),
+		jitter:  cfg.Jitter,
 		rounds:  newRoundState(),
 		aside:   make(chan struct{}, asideSends),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
@@ -481,7 +485,9 @@ func (e *Engine) compare(ctx context.Context, c convlog.Conv, pub [32]byte, unse
 	e.learn(pub)
 	node := NodeOf(pub)
 	e.askSync(ctx, node, c, unsent)
-	e.greet(ctx, c, node)
+	if !e.log.Large(c) {
+		e.greet(ctx, c, node) // a large log is asked by its Hello, which tells the member what we hold too
+	}
 }
 
 // greet tells the account behind node the digest of one conversation: it asks for what it lacks.
@@ -522,7 +528,7 @@ func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {
 // askSync asks the account behind node for what we lack in c; unsent, when not nil, is called when
 // the request did not leave.
 func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv, unsent func()) {
-	m := e.log.Want(c)
+	m := e.log.Ask(c)
 	b, err := convlog.EncodeSync(m)
 	if err == nil {
 		dlSync("out", node, m, len(b))

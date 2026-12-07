@@ -48,8 +48,8 @@ func (l *Log) Hello(convs []Conv) *Sync {
 	defer l.mu.Unlock()
 	h := &Hello{}
 	for _, c := range convs {
-		id := c.ID
-		h.Items = append(h.Items, &HelloItem{Conv: id[:], Digest: l.digestLocked(c, l.bc(c.ID))})
+		bc := l.bc(c.ID)
+		h.Items = append(h.Items, helloItem(c, l.loadMeta(bc, c), l.tips(bc), false))
 	}
 	return &Sync{M: &Sync_Hello{Hello: h}}
 }
@@ -86,12 +86,8 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 			l.mu.Lock()
 			bc := l.bc(c.ID)
 			meta, tips := l.loadMeta(bc, c), l.tips(bc)
-			same := bytes.Equal(digestOf(meta, tips), it.Digest)
-			want := wantOf(c, meta, tips, meta.bareFloors())
+			out = append(out, answerHello(c, meta, tips, meta.bareFloors(), it)...)
 			l.mu.Unlock()
-			if !same {
-				out = append(out, want)
-			}
 		}
 		return out
 	case *Sync_Ihave:
@@ -100,7 +96,7 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 			return nil
 		}
 		if l.Behind(c, x.Ihave.GetHave()) {
-			return []*Sync{l.Want(c)}
+			return []*Sync{l.Ask(c)}
 		}
 		return nil
 	case *Sync_Want:
@@ -111,7 +107,7 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 		if !l.wants.AllowAt(from, 1, l.now()) {
 			return nil
 		}
-		return l.answer(c, x.Want.GetHave())
+		return l.answer(c, x.Want.GetHave(), authorRange{x.Want.GetFrom(), x.Want.GetTo()})
 	case *Sync_Events:
 		c, ok := l.resolve(from, x.Events.GetConv(), groups)
 		if !ok || !l.Participant(c, from) {
@@ -128,17 +124,20 @@ func (l *Log) HandleSync(from types.PeerID, m *Sync, groups Resolver) []*Sync {
 		bc := l.bc(c.ID)
 		meta, tips := l.loadMeta(bc, c), l.tips(bc)
 		progressed := !bytes.Equal(digestOf(meta, tips), before)
-		var want *Sync
+		var want []*Sync
 		// more pages, or an event just taken names one we lack. A page that held nothing we could
 		// take would only come again.
 		if progressed && (x.Events.GetMore() || hasGaps(tips)) {
-			// the next page goes on from what is held: asking again from below a tombstone would only repeat the page
-			want = wantOf(c, meta, tips, nil)
+			// the next page goes on from what is held (no floors): asking again from below a tombstone would only
+			// repeat the page. A log grown large on a whole answer compares buckets, unless it has such tombstones.
+			if r := (authorRange{x.Events.GetFrom(), x.Events.GetTo()}); r.whole() && large(meta, tips) && len(meta.Bare) == 0 {
+				want = []*Sync{askFor(c, meta, tips, nil)}
+			} else {
+				want = wantParts(c, meta, tips, nil, r)
+			}
 		}
 		l.mu.Unlock()
-		if want != nil {
-			return []*Sync{want}
-		}
+		return want
 	}
 	return nil
 }
@@ -156,28 +155,15 @@ func (l *Log) Want(c Conv) *Sync {
 func wantOf(c Conv, meta *Meta, tips map[string]*authorTips, floors map[string]uint64) *Sync {
 	w := &Want{Conv: append([]byte(nil), c.ID[:]...)}
 	for _, author := range authorsOf(meta, tips) {
-		b, err := hex.DecodeString(author)
-		if err != nil {
-			continue
+		if have := haveOf(meta, tips, floors, author); have != nil {
+			w.Have = append(w.Have, have)
 		}
-		have := &Have{Author: b, Seq: haveSeq(meta, floors, author), State: tips[author].state()}
-		var gaps []chainHash
-		if t := tips[author]; t != nil {
-			gaps = t.gaps
-		}
-		for _, h := range gaps {
-			if len(have.Missing) == maxMissing {
-				break
-			}
-			have.Missing = append(have.Missing, append([]byte(nil), h[:]...))
-		}
-		w.Have = append(w.Have, have)
 	}
 	return &Sync{M: &Sync_Want{Want: w}}
 }
 
 // answer sends the asker every event we hold above what it has, author by author.
-func (l *Log) answer(c Conv, have []*Have) []*Sync {
+func (l *Log) answer(c Conv, have []*Have, asked authorRange) []*Sync {
 	theirs := map[string]uint64{}
 	states := map[string][]byte{}
 	var missing []chainHash
@@ -196,17 +182,24 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 	l.mu.Unlock()
 
 	var out []*Sync
-	page := &Events{Conv: append([]byte(nil), c.ID[:]...)}
+	newPage := func() *Events { return &Events{Conv: append([]byte(nil), c.ID[:]...), From: asked.from, To: asked.to} }
+	page := newPage()
+	extra := asked.size()
 	fits := l.sizes().sync
 	size, total := 0, 0 // the events of the page, as they are encoded in it
 	flush := func() {
 		if len(page.Events) > 0 {
 			out = append(out, &Sync{M: &Sync_Events{Events: page}})
 		}
-		page = &Events{Conv: append([]byte(nil), c.ID[:]...)}
+		page = newPage()
 		size = 0
 	}
+	unsound, seen := false, l.damageSeen()
 	add := func(raw []byte) bool {
+		if !sound(c, raw, true) {
+			unsound = true // not handed on; set aside below
+			return true
+		}
 		if total+len(raw) > syncAnswerBytes {
 			return false
 		}
@@ -216,10 +209,10 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 			if size+len(raw) > syncPageBytes {
 				flush()
 			}
-		case !fitsPage(fits, eventBytes(len(raw))):
+		case !fitsPage(fits, eventBytes(len(raw))+extra):
 			l.oversized(c, raw, "an event fits no message, a comparison leaves it out")
 			return true
-		case !fitsPage(fits, size+n):
+		case !fitsPage(fits, size+n+extra):
 			flush()
 		}
 		page.Events = append(page.Events, raw)
@@ -236,7 +229,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		if entries, err := l.st.FindValues(memberPrefix(bc), 0); err == nil {
 			for _, en := range entries {
 				e, _, err := Decode(en.Value)
-				if err != nil || e.Seq <= theirs[peerHex(AuthorID(e))] {
+				if err != nil || e.Seq <= theirs[peerHex(AuthorID(e))] || !asked.hasHex(peerHex(AuthorID(e))) {
 					continue
 				}
 				if !add(en.Value) {
@@ -252,7 +245,7 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 			break
 		}
 		from := theirs[author]
-		if max <= from {
+		if max <= from || !asked.hasHex(author) {
 			continue
 		}
 		ba := l.ba(author)
@@ -274,11 +267,26 @@ func (l *Log) answer(c Conv, have []*Have) []*Sync {
 		}
 	}
 	if !full {
-		full = !l.answerTips(bc, tips, theirs, states, missing, sent, add)
+		of := tips
+		if !asked.whole() {
+			of = map[string]*authorTips{}
+			for author, t := range tips {
+				if asked.hasHex(author) {
+					of[author] = t
+				}
+			}
+		}
+		full = !l.answerTips(bc, of, theirs, states, missing, sent, add)
 	}
 	flush()
 	if full && len(out) > 0 {
 		out[len(out)-1].GetEvents().More = true
+	}
+	if unsound || l.damageSeen() != seen {
+		l.mu.Lock()
+		ch := l.mendLocked(c, bc, unsound)
+		l.mu.Unlock()
+		l.notify(ch)
 	}
 	return out
 }

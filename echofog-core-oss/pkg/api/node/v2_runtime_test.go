@@ -172,9 +172,15 @@ func restoredV2Peer(t *testing.T, name, phrase string) *v2Peer {
 
 func newV2PeerAs(t *testing.T, name string, identify func(*NodeApi) (string, error)) *v2Peer {
 	t.Helper()
+	return newV2PeerIn(t, name, t.TempDir(), identify)
+}
+
+// newV2PeerIn is a peer whose profile lies in root.
+func newV2PeerIn(t *testing.T, name, root string, identify func(*NodeApi) (string, error)) *v2Peer {
+	t.Helper()
 	cfg := config.DefaultConfig("")
 	cfg.Protocol = config.ProtocolV2
-	cfg.Storage.DatabasePath = filepath.Join(t.TempDir(), "db")
+	cfg.Storage.DatabasePath = filepath.Join(root, "db")
 	nd := coreNode.NewNode(context.Background(), cfg, name)
 	t.Cleanup(nd.Cancel)
 	api := NewNodeApi(nd)

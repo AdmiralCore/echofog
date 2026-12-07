@@ -238,7 +238,7 @@ func (r *Runtime) ensureServing(est *session.Established) {
 		defer r.forgetAdmitted(est)
 		r.onPassSession(est)
 		peer := r.peerOf(est)
-		r.noteSession(peer.Card)
+		r.noteSession(est, peer.Card)
 		r.notePeerSession(peer, est.Remote)
 		r.wg.Add(1)
 		go r.greaseLoop(est.Session)

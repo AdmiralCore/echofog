@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import files from '../src/lib/i18n/ns/files.js';
-import { failKey } from '../src/lib/filefail.js';
+import { failKey, stallKey } from '../src/lib/filefail.js';
 
 // The reasons the core names (internal/v2/app, FileErr*). Anything else it says is English meant for a log.
 const KNOWN = [
@@ -22,4 +22,9 @@ test('a failed transfer says why in the words of the window, never in those of t
     assert.ok(files.ru[key], `ru ${key}`);
     assert.match(files.ru[key], /[а-яё]/i, key);
   }
+});
+
+test('a download that waits for room says so, not that the contact is away', () => {
+  assert.equal(stallKey({ error: 'disk-full' }), 'files.stalledDisk');
+  assert.equal(stallKey({ error: '' }), 'files.stalled');
 });

@@ -151,6 +151,54 @@ type link struct {
 	pending map[uint64]chan *pb.CallSignal
 
 	openMu sync.Mutex
+
+	// what was sent lately, and the stream it last went into: said again on the next stream
+	sent   []sentSignal
+	sentOn Stream
+}
+
+type sentSignal struct {
+	raw []byte
+	at  time.Time
+}
+
+// A path that stopped carrying is noticed in a few seconds: what was sent that long ago is sent again on
+// the next one. The receiver drops what it already has by msg_id.
+const (
+	resendWindow = 5 * time.Second
+	resendMax    = 128
+)
+
+// stranded: the stream stays on a path the session left (mux.Stream.Stranded).
+func stranded(st Stream) bool {
+	s, ok := st.(interface{ Stranded() bool })
+	return ok && s.Stranded()
+}
+
+func (l *link) remember(raw []byte, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for len(l.sent) > 0 && (len(l.sent) >= resendMax || now.Sub(l.sent[0].at) > resendWindow) {
+		l.sent = l.sent[1:]
+	}
+	l.sent = append(l.sent, sentSignal{raw, now})
+}
+
+// owed is what goes into st before the signal at hand: nothing, unless the stream changed. The one used
+// before may have lost its path without this side knowing yet (the peer opens the next one as well).
+func (l *link) owed(st Stream) [][]byte {
+	l.mu.Lock()
+	prev := l.sentOn
+	l.sentOn = st
+	var out [][]byte
+	for _, s := range l.sent[:max(0, len(l.sent)-1)] {
+		out = append(out, s.raw)
+	}
+	l.mu.Unlock()
+	if prev == nil || prev == st {
+		return nil
+	}
+	return out
 }
 
 // ServiceStats counts what the service refused before it parsed it, and the signals that came
@@ -430,9 +478,23 @@ func (s *Service) sendStream(ctx context.Context, p Peer, raw []byte) error {
 	if s.isClosed() {
 		return ErrClosed
 	}
+	l := s.link(p.Device)
+	l.remember(raw, s.cfg.Now())
+	l.mu.Lock()
+	old := l.stream
+	l.mu.Unlock()
+	if old != nil && stranded(old) {
+		l.detach(old)
+		go func() { _ = old.Close() }() // its path may not take even this
+	}
 	st, err := s.streamFor(ctx, p.Device)
 	if err != nil {
 		return err
+	}
+	for _, again := range l.owed(st) {
+		if err := st.WriteFrame(TypeSignal, 0, again); err != nil {
+			return err
+		}
 	}
 	return st.WriteFrame(TypeSignal, 0, raw)
 }
