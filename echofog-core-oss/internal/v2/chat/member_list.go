@@ -11,6 +11,7 @@ import (
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
 // The device lists of the members (services.md 4.2.2): a sender puts its list into every letter to a member
@@ -19,6 +20,7 @@ import (
 // sender's list whole, so neither waits for anything.
 const (
 	memberListKey = "mllist:"
+	memberLastKey = "mllast:" // the list of the highest seq that came from an account
 	// memberListFor is how long a list is kept: no longer than a devices/2 object is valid.
 	memberListFor = 30 * 24 * time.Hour
 	memberHasKey  = "mlhas:"
@@ -108,12 +110,43 @@ func (b *MemberInbox) mayHold(w *listWait, device string) bool {
 	return own < maxHeldPerDevice && len(w.letters) < maxHeldPerAccount && all < maxHeld
 }
 
-// await notes a letter whose list is unknown. true: it is of nobody known, and its anchor may drop it. A
-// letter of a member stays with its anchor, held here too while there is a place.
+// forged says whether the letter is of a key that is no device of the account: by the newest list held, when
+// that list is not older than the one the letter says it is of.
+func (b *MemberInbox) forged(missing *chatpb.MissingList) bool {
+	raw, err := b.Seen.Get([]byte(memberLastKey + hex.EncodeToString(missing.Account.Key())))
+	if err != nil {
+		return false
+	}
+	dl, err := objects.VerifyDeviceList(raw, b.Now())
+	return err == nil && missing.Seq <= dl.Env.Seq && !dl.Contains(missing.Device)
+}
+
+// keepLast notes list as the newest of its account.
+func (b *MemberInbox) keepLast(list []byte) {
+	dl, err := objects.VerifyDeviceList(list, b.Now())
+	if err != nil {
+		return
+	}
+	key := []byte(memberLastKey + hex.EncodeToString(dl.Account.Key()))
+	if raw, err := b.Seen.Get(key); err == nil {
+		if had, err := objects.VerifyDeviceList(raw, b.Now()); err == nil && had.Env.Seq > dl.Env.Seq {
+			return
+		}
+	}
+	_ = b.Seen.PutTTL(key, list, memberListFor)
+}
+
+// await notes a letter whose list is unknown. true: its anchor may drop it, as it is of nobody known or of
+// no device of its account. Any other letter of a member stays with its anchor, held here too while there is a
+// place.
 func (b *MemberInbox) await(ctx context.Context, envelope []byte, missing *chatpb.MissingList) (ack bool) {
 	var pub [32]byte
 	copy(pub[:], missing.Account.Key())
 	if !b.Handler.Member(pub) {
+		return true
+	}
+	if b.forged(missing) {
+		slog.Warn("delivery: a letter under a member's name dropped", "reason", "forged-device", "member", hex.EncodeToString(pub[:4]))
 		return true
 	}
 	// by the account, whatever hash is named: a forged letter takes no place among the waits of others
@@ -165,6 +198,7 @@ func (b *MemberInbox) gotList(node [32]byte, list []byte) {
 	if !had {
 		_ = b.Seen.Delete(askKey(node))
 	}
+	b.keepLast(list)
 	w := b.waits[node]
 	if w == nil {
 		return

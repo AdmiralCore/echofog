@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -23,6 +24,9 @@ func newStrangePair(t *testing.T) *memberPair {
 	}
 	sum := sha256.Sum256(list)
 	if err := p.inbox.Seen.Delete([]byte(memberListKey + listID(keys.New(keys.Ed25519, p.pub[:]).ID(), sum[:]))); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.inbox.Seen.Delete([]byte(memberLastKey + hex.EncodeToString(p.pub[:]))); err != nil {
 		t.Fatal(err)
 	}
 	return p
