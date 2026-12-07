@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"errors"
-	"maps"
+	"fmt"
 	"testing"
 	"time"
 
@@ -380,8 +380,9 @@ func TestTakeoverNoticesAreBounded(t *testing.T) {
 	}
 }
 
-// A second takeover within a day is not kept: its number stays free, and nothing is shown for it.
-func TestASecondTakeoverWithinADayIsNotKept(t *testing.T) {
+// Two takeovers an hour apart: every copy keeps both and ends in one state whatever the order, and the group names
+// one of them.
+func TestTwoTakeoversInAnHourAreKeptAndNamedOnce(t *testing.T) {
 	owner, x := newAccount(t), newMulti(t)
 	rules := testRules{founder: owner.id}
 	c := Group("twice")
@@ -390,17 +391,39 @@ func TestASecondTakeoverWithinADayIsNotKept(t *testing.T) {
 	one, two := x.device(t, rules, 1), x.device(t, rules, 2)
 	ingest(t, one.log, c, start)
 	ingest(t, two.log, c, start)
+	hourAgo := time.Now().Add(-time.Hour)
+	one.log.now = func() time.Time { return hourAgo }
 	first := record(t, one, c, x.list(t, 5, 5, nil, one))
+	ingest(t, two.log, c, first)
 	second := record(t, two, c, x.list(t, 6, 6, []dev{one}, two))
-	l := groupReplica(t, newAccount(t), rules)
-	ingest(t, l, c, start, first)
-	before, _ := l.Meta(c)
-	if _, _, err := l.Ingest(c, second); !errors.Is(err, ErrQuota) {
-		t.Fatalf("the second takeover: %v", err)
+	late, lateID := say(t, one.log, c, "from the device taken from")
+	var states []string
+	for _, order := range [][][]byte{{first, second, late}, {second, late, first}, {late, second, first}} {
+		l := groupReplica(t, newAccount(t), rules)
+		ingest(t, l, c, start)
+		for _, raw := range order {
+			if _, _, err := l.Ingest(c, raw); errors.Is(err, ErrQuota) {
+				t.Fatalf("a takeover is not kept: %v", err)
+			}
+		}
+		l.RebuildIfNeeded(c)
+		page, _, err := l.History(c, "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, m := range page {
+			ids = append(ids, m.ID)
+		}
+		meta, _ := l.Meta(c)
+		_, said := l.Message(c, lateID)
+		if said || notices(t, l, c) != 1 {
+			t.Fatalf("the removed device wrote: %v, notices %d", said, notices(t, l, c))
+		}
+		states = append(states, fmt.Sprint(ids, meta.VV, len(l.membersOf(l.bc(c.ID)).records)))
 	}
-	after, _ := l.Meta(c)
-	if notices(t, l, c) != 1 || !maps.Equal(before.VV, after.VV) {
-		t.Fatalf("notices %d, %v -> %v", notices(t, l, c), before.VV, after.VV)
+	if states[0] != states[1] || states[0] != states[2] {
+		t.Fatalf("the copies differ: %q", states)
 	}
 }
 
