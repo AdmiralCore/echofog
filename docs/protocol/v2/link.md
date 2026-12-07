@@ -60,10 +60,19 @@ A card is kept only when the signature holds, the key is in the signed list `dev
 
 - The main device puts its card into the package of the link. The new device, once its real node is up, writes its card to
   the queue named there; the main device keeps it and sends its own again if it has changed since the package.
-- A device whose queue, anchors or prekeys change makes a card with a higher `seq` and writes it to every device it has a
-  card of.
+- A device whose queue, anchors or prekeys change, and every device once in 7 days, makes a card with a higher `seq` and
+  writes it to every device it has a card of.
 - The wire of a card is `metadata = "fogd1|" ‖ base64(card)` of a chat/2 letter ([sync.md](sync.md)). A device sends its
   own card only: one that arrives from another device key is dropped.
+- **The record in the DHT**, for when no queue leads there any more: each device with other devices on its list stores its
+  card as `echofog/own-devices/1` (lifetime ≤ 30 days). The signing key of the record is an Ed25519 seed
+  `HKDF-SHA256(account seed, info = "echofog/own-devices/1 sign" ‖ 0x00 ‖ device key)`, one per device, so only the
+  account can tell where to look or whose it is. The body is `OwnRecord{sealed}`: a 24-byte nonce and XChaCha20-Poly1305
+  of the card under `HKDF-SHA256(account seed, info = "echofog/own-devices/1 seal")`, the device key as associated data.
+  A device looks up the record of another when it has no card of it, the card cannot be read, is older than 8 days, or no
+  queue of it took a letter (once in 10 minutes at most), and takes the card as any other.
+- Everything on this channel, lists included, is taken only from a device on the receiver's present list. A removed one
+  is still written to, once, and is not heard.
 - A linked device has the card of the main one and the main one has the cards of all. Two linked devices do not yet get
   each other's cards.
 
@@ -71,15 +80,17 @@ A card is kept only when the signature holds, the key is in the signed list `dev
 
 The main device signs `devices/2` that names the lost key in `revoked` ([objects.md](objects.md) §6), with a number above
 the newest it knows, publishes it, and writes it to every other device **and to the removed one**, into the queue of its
-card: `metadata = "fogd1list|" ‖ base64(list)`. A list is taken by its signature.
+card: `metadata = "fogd1list|" ‖ base64(list)`. It is taken by the rules of [objects.md](objects.md) §6.
 
 - Whoever signs a later list carries `revoked` and `reset_seq` on: a device that had not heard of the removal cannot undo
   it by renewing an older list, which the others sign over.
 - A removed device signs nothing, reads and writes no more, says so, and a profile made by a link erases itself. It is
   removed only as [objects.md](objects.md) §6 says. A linked device that is simply not in the newest list reads nothing
-  new and waits; a profile made from the recovery phrase adds itself again.
+  new and waits; a profile made from the recovery phrase adds itself again, and the main device does not take that list:
+  it is added by a link, or takes the account over with a reset.
 - The main device does not yet put back a device that an older or a foreign list dropped without removing it.
 - A removed device learns of it when the newer list reaches it: from its queue (at once while it is online), or from the
   DHT or a session. One that never gave a card is told by the latter two only.
 - Limit: every device holds the account key (variant A). Removal cuts the lost device off for honest software; whoever
-  extracted the key can still sign lists of their own.
+  extracted the key can still sign lists of their own. The rules of the signing device stop a removed device from adding
+  devices; they do not stop a **reset** signed with a device key made for it.

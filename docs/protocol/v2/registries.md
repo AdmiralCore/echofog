@@ -201,6 +201,7 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/prekeys/2` | chat prekey bundle (PQXDH) | 6144 | 30 days | objects.md §5 |
 | `echofog/devices/2` | device list (multi-device, later use) | 4096 | 30 days | objects.md §6 |
 | `echofog/anchors/1` | the anchors an account receives mail on | 508 (envelope ≤ 640) | 30 days | objects.md §6a |
+| `echofog/own-devices/1` | the card of one device for the others, sealed | 5000 (envelope ≤ 6144) | 30 days | link.md, cards |
 | `echofog/mailbox-hint/2` | mailbox rendezvous hint | 6144 (envelope ≤ 6400) | 6 hours | objects.md §7 |
 | `echofog/name/2` | crypto-username binding (format only; not stored in the v2 DHT) | 512 (envelope ≤ 768) | 30 days | objects.md §8 |
 | `echofog/release/2` | release manifest with co-signatures | 20000 | 400 days | objects.md §9 |

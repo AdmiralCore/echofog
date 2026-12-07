@@ -311,8 +311,11 @@ message Prekeys {
 ```
 message DeviceList {
   repeated Device devices = 1;          // ≤ 16
-  repeated bytes revoked = 2;           // akeys of removed devices, ≤ 64
-  uint64 reset_seq = 3;                 // 0: none; ≤ seq
+  reserved 2;                           // last_lane (lanes of the conversation logs)
+  repeated bytes revoked = 3;           // akeys of removed devices, ≤ 64
+  uint64 reset_seq = 4;                 // 0: none; ≤ seq
+  bytes by = 5;                         // akey of the device that signed the list
+  bytes by_sig = 6;                     // its signature
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
@@ -346,6 +349,22 @@ does not know the device.
 - A device is removed when a list of the account names its key in `revoked`; or when the first list it was ever in has a
   `seq` below the `reset_seq` of a list that lacks it, and it was in no list that carried that reset. So a device added
   after a reset is removed by name only. Each device remembers the `seq` of the first list that held it.
+
+**The signing device.** Every device of an account holds the account key, so a list also names the device that signed it:
+`by_sig` is that device key's signature over `"echofog/devices-by/1" ‖ 0x00 ‖ node ID (32) ‖ u64(seq) ‖ u64(not_after) ‖
+body`, the body being the canonical encoding without `by_sig`. A `by` with a signature that does not hold makes the list
+invalid. A client's list carries both; the list of a server node need not.
+
+A device decides whether a newer list of **its own** account replaces the one it holds (kept even past its term: it still
+says which devices there are). Contacts do not apply these rules.
+
+1. A list whose `by` is among the removed keys is never taken.
+2. A device that is alone in its list and never removed anybody takes any list.
+3. The same devices, removals and reset: taken; if the primary flag moved, only with `by` among those devices.
+4. A higher `reset_seq`: taken from any `by` (the owner of the phrase takes the account back).
+5. Anything else: only with `by` the primary device of the list held.
+
+A device that refuses a list signs its own again with a number above it.
 
 ## 6a. Anchors (`echofog/anchors/1`)
 
