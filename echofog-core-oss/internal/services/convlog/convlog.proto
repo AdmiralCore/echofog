@@ -269,11 +269,17 @@ message Hello {
 message HelloItem {
   bytes conv   = 1;
   bytes digest = 2;  // 16 bytes over each author's highest contiguous number and state (services.md §10)
+  // of a log too large to be named in one Want: 64 digests of 16 bytes, one per bucket of authors (services.md §11.4)
+  bytes buckets = 3;
+  bool  reply   = 4;  // the sender asks for the other side's Hello in return
 }
 
 message Want {
   bytes           conv = 1;
   repeated Have   have = 2;
+  // the authors this Want is about: from <= author < to, by bytes; empty is no bound. Authors outside are not asked.
+  bytes from = 3;
+  bytes to   = 4;
 }
 
 message Have {
@@ -288,6 +294,9 @@ message Have {
 message Events {
   bytes          conv   = 1;
   repeated bytes events = 2;  // encoded Event messages
+  // the range of the Want this answers (Want.from, Want.to), so that the rest is asked for in it
+  bytes from = 4;
+  bytes to   = 5;
   bool           more   = 3;
 }
 

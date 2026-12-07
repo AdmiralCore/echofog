@@ -12,8 +12,8 @@ export function callErrorMessage(err, tr) {
     const raw = (err && (err.message || String(err))) || '';
     if (notBuilt(err, raw)) return tr('call.err.unavailable');
     if (BUSY.test(raw)) return tr('call.err.busy');
-    // A message the core wrote for people: a Russian sentence, kept as it is.
-    if (/^[А-Яа-яЁё]/.test(raw)) return raw;
+    // A message the core wrote for people: coded, or a Russian sentence, kept as it is.
+    if (err?.code || /^[А-Яа-яЁё]/.test(raw)) return raw;
     return tr('call.err.failed');
 }
 
@@ -24,7 +24,7 @@ export function streamErrorMessage(err, tr, fallback = 'call.err.streamFailed') 
     if (/insufficient upload|upload bandwidth is too low|needs \d+ kbps/i.test(raw)) return tr('call.err.streamUpload');
     if (/not in a call|not in call/i.test(raw)) return tr('call.err.notInCall');
     if (/no local stream|stream .*not (found|registered)|no stream/i.test(raw)) return tr('call.err.streamGone');
-    // A message the core wrote for people: a Russian sentence, kept as it is.
-    if (/^[А-Яа-яЁё]/.test(raw)) return raw;
+    // A message the core wrote for people: coded, or a Russian sentence, kept as it is.
+    if (err?.code || /^[А-Яа-яЁё]/.test(raw)) return raw;
     return tr(fallback);
 }

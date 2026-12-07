@@ -26,6 +26,26 @@ const (
 	MaxDatagram               = 1452 // MUX_DATAGRAM payload maximum (registries.md §1)
 )
 
+// Limits against a peer that reads slowly or not at all (wire.md §10). The windows of flow control
+// are granted by the peer, so they do not bound what this side holds; these do.
+const (
+	DefaultWriteQueue       = 4 << 20 // bytes of a connection waiting to be written
+	DefaultStreamWriteQueue = 1 << 20 // of them, bytes of one stream
+	// DefaultSlowReader is how long a write may go without getting on before what it writes to is closed.
+	DefaultSlowReader = 2 * time.Minute
+	// DefaultOpenTimeout is how long a stream the peer opened may say nothing.
+	DefaultOpenTimeout = 30 * time.Second
+)
+
+// ErrSlowReader ends a connection or a stream whose peer took nothing for too long.
+var ErrSlowReader = errors.New("mux: slow-reader")
+
+// DefaultStreamIdle is how long a stream of requests may carry none.
+const DefaultStreamIdle = 5 * time.Minute
+
+// ErrSilent ends a stream on which the peer says nothing.
+var ErrSilent = errors.New("mux: silent stream")
+
 var (
 	ErrConnClosed       = errors.New("mux: connection closed")
 	ErrTooManyStreams   = errors.New("mux: too many open streams")
@@ -83,6 +103,11 @@ type ConnConfig struct {
 	DatagramQueue  int
 	// DatagramQueueBytes bounds the bytes of the receive queue (0 = DefaultDatagramQueueBytes).
 	DatagramQueueBytes int
+	// WriteQueue and StreamWriteQueue bound the bytes waiting to be written (0 = the defaults);
+	// SlowReader closes a connection that takes nothing for this long (0 = DefaultSlowReader).
+	WriteQueue       int
+	StreamWriteQueue int
+	SlowReader       time.Duration
 	// DatagramMaxAge, when set, drops a datagram that waited longer than this to be written.
 	DatagramMaxAge time.Duration
 	// OnViolation, if set, is called once when the peer breaks a mux rule.
@@ -109,6 +134,15 @@ func (c *ConnConfig) fill() {
 	}
 	if c.DatagramQueueBytes == 0 {
 		c.DatagramQueueBytes = DefaultDatagramQueueBytes
+	}
+	if c.WriteQueue == 0 {
+		c.WriteQueue = DefaultWriteQueue
+	}
+	if c.StreamWriteQueue == 0 {
+		c.StreamWriteQueue = DefaultStreamWriteQueue
+	}
+	if c.SlowReader == 0 {
+		c.SlowReader = DefaultSlowReader
 	}
 }
 
@@ -147,7 +181,8 @@ type Conn struct {
 	consumed   uint64
 	advertised uint64 // consumed at the last MUX_MAX_DATA
 	ctrlQ      [][]byte
-	dataQ      [][]byte
+	dataQ      []queuedFrame
+	queued     int // bytes in dataQ
 	dgramQ     [][]byte
 	dgramPeak  int // the most dgramQ held since DatagramQueue was asked
 	// carrierName is what the connection travels in (SetCarrierName)
@@ -170,6 +205,12 @@ type Conn struct {
 	wake         chan struct{}
 	done         chan struct{}
 	lastRecv     atomic.Int64
+}
+
+// queuedFrame is one frame of dataQ; s is the stream whose data it is, if its bytes count for one.
+type queuedFrame struct {
+	b []byte
+	s *connStream
 }
 
 // NewConn starts a mux connection on rw.
@@ -387,6 +428,30 @@ func (c *Conn) ReceiveDatagram(ctx context.Context) ([]byte, error) {
 
 const writeBatch = 64 << 10
 
+// A write is given out in steps, and the time a peer may take nothing counts anew at each: what
+// is slow but moves is kept. The carrier step is above an ordinary batch, so those stay whole.
+const (
+	stallStep   = writeBatch
+	carrierStep = 2 * writeBatch
+)
+
+// writeSteps writes b to w, restarting the stall timer at every step.
+func writeSteps(w io.Writer, b []byte, stall *time.Timer, d time.Duration) error {
+	defer stall.Stop()
+	for len(b) > 0 {
+		stall.Reset(d)
+		n, err := w.Write(b[:min(carrierStep, len(b))])
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
 // agedDatagramBatch bounds the datagrams of one write of a queue with a maximum age: the rest stays
 // in the queue, where it can still be dropped, and stream data takes the other half of the write.
 const agedDatagramBatch = writeBatch / 2
@@ -431,6 +496,10 @@ func (c *Conn) takeDatagramsLocked(buf *[]byte) {
 
 func (c *Conn) writeLoop() {
 	var buf []byte
+	// a peer that takes no step of a write for this long reads too slowly to be kept
+	stall := time.AfterFunc(c.cfg.SlowReader, func() { c.fail(fmt.Errorf("mux: carrier write: %w", ErrSlowReader)) })
+	stall.Stop()
+	defer stall.Stop()
 	for {
 		c.mu.Lock()
 		for len(c.ctrlQ) == 0 && len(c.dataQ) == 0 && len(c.dgramQ) == 0 && len(c.plainBacklog) == 0 && c.err == nil {
@@ -450,7 +519,7 @@ func (c *Conn) writeLoop() {
 			c.plainBacklog = nil
 			c.writing = true
 			c.mu.Unlock()
-			_, err := c.rw.Write(b)
+			err := writeSteps(c.rw, b, stall, c.cfg.SlowReader)
 			c.mu.Lock()
 			c.writing = false
 			c.cond.Broadcast()
@@ -471,8 +540,13 @@ func (c *Conn) writeLoop() {
 		c.takeDatagramsLocked(&buf)
 		n := 0
 		for n < len(c.dataQ) && len(buf) < writeBatch {
-			buf = append(buf, c.dataQ[n]...)
-			c.dataQ[n] = nil
+			f := c.dataQ[n]
+			buf = append(buf, f.b...)
+			c.queued -= len(f.b)
+			if f.s != nil {
+				f.s.queued -= len(f.b)
+			}
+			c.dataQ[n] = queuedFrame{}
 			n++
 		}
 		c.dataQ = c.dataQ[n:]
@@ -480,11 +554,11 @@ func (c *Conn) writeLoop() {
 		c.mu.Unlock()
 		var err error
 		if len(buf) > 0 {
+			var w io.Writer = c.rw
 			if rec != nil {
-				_, err = rec.Write(buf)
-			} else {
-				_, err = c.rw.Write(buf)
+				w = rec
 			}
+			err = writeSteps(w, buf, stall, c.cfg.SlowReader)
 		}
 		c.mu.Lock()
 		c.writing = false
@@ -510,11 +584,18 @@ func (c *Conn) StartSealing(s *Sealer, pathID uint64) {
 	if c.rec != nil {
 		return
 	}
-	for _, q := range [][][]byte{c.ctrlQ, c.dgramQ, c.dataQ} {
+	for _, q := range [][][]byte{c.ctrlQ, c.dgramQ} {
 		for _, b := range q {
 			c.plainBacklog = append(c.plainBacklog, b...)
 		}
 	}
+	for _, f := range c.dataQ {
+		c.plainBacklog = append(c.plainBacklog, f.b...)
+		if f.s != nil {
+			f.s.queued -= len(f.b)
+		}
+	}
+	c.queued = 0
 	c.ctrlQ, c.dgramQ, c.dataQ = c.ctrlQ[:0], c.dgramQ[:0], nil
 	c.dgramAt, c.dgramCls = c.dgramAt[:0], c.dgramCls[:0]
 	c.rec = &RecordConn{rw: c.rw, sealOut: s, sealIn: s, pathID: pathID}
@@ -567,8 +648,19 @@ func (c *Conn) queueCtrl(b []byte) {
 	c.signal()
 }
 
-func (c *Conn) queueData(b []byte) {
-	c.dataQ = append(c.dataQ, b)
+func (c *Conn) queueData(b []byte) { c.queueStream(nil, b) }
+
+// queueStream queues a frame of dataQ. Stream data waits for room before it gets here; what does
+// not (resets of refused streams, FINs) closes the connection if it piles up unread.
+func (c *Conn) queueStream(s *connStream, b []byte) {
+	c.dataQ = append(c.dataQ, queuedFrame{b, s})
+	c.queued += len(b)
+	if s != nil {
+		s.queued += len(b)
+	}
+	if c.queued > 2*c.cfg.WriteQueue {
+		go c.fail(fmt.Errorf("mux: write queue: %w", ErrSlowReader))
+	}
 	c.signal()
 }
 
@@ -852,6 +944,7 @@ type connStream struct {
 	// guarded by c.mu
 	announced     bool
 	credit        uint64 // send credit
+	queued        int    // bytes of this stream in dataQ
 	sendDone      bool   // FIN sent or reset
 	recvLimit     uint64
 	recvd         uint64
@@ -926,7 +1019,9 @@ func (s *connStream) Write(p []byte) (int, error) {
 	written := 0
 	for len(p) > 0 {
 		c.mu.Lock()
-		for (s.credit == 0 || c.connCredit == 0) && s.reset == nil && !s.sendDone && c.err == nil {
+		// the peer grants the credit; the room in the queue is ours
+		for (s.credit == 0 || c.connCredit == 0 || c.queued >= c.cfg.WriteQueue || s.queued >= c.cfg.StreamWriteQueue) &&
+			s.reset == nil && !s.sendDone && c.err == nil {
 			if expired(s.wdl) {
 				c.mu.Unlock()
 				return written, ErrDeadline
@@ -950,7 +1045,7 @@ func (s *connStream) Write(p []byte) (int, error) {
 		s.credit -= n
 		c.connCredit -= n
 		s.announced = true
-		c.queueData(frame.AppendFrame(nil, frame.Frame{Type: frame.TypeMuxStream,
+		c.queueStream(s, frame.AppendFrame(nil, frame.Frame{Type: frame.TypeMuxStream,
 			Payload: frame.MuxStream{StreamID: s.id, Data: p[:n]}.Append(nil)}))
 		c.mu.Unlock()
 		p = p[n:]

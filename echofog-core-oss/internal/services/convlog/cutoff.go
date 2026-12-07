@@ -27,6 +27,7 @@ const metaClean = 1
 // heal drops the bodyless copies a build before this one kept, so that sync asks for their numbers
 // again and the full events apply.
 func (l *Log) heal(c Conv) {
+	l.mend(c)
 	l.mu.Lock()
 	ch := l.healLocked(c, l.bc(c.ID))
 	l.mu.Unlock()

@@ -65,7 +65,8 @@ type peerKey struct {
 
 type peerRound struct {
 	answered, asked time.Time
-	silent          int // requests without an answer since the last one
+	silent          int           // requests without an answer since the last one
+	wait            time.Duration // the pause drawn at the last request (waitFor)
 	// theirs is the digest of the space the member holds, as far as it told: in a comparison, or by
 	// answering that nothing is new; asking is ours at the last request to it
 	theirs, asking []byte
@@ -332,6 +333,23 @@ func pause(silent int) time.Duration {
 	return 6 * time.Hour
 }
 
+// NetworkReturned forgets the silence of the members: while the network was away it was ours.
+func (e *Engine) NetworkReturned() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, p := range e.rounds.peers {
+		p.silent, p.wait = 0, 0
+	}
+}
+
+// waitFor is pause drawn apart.
+func (e *Engine) waitFor(silent int) time.Duration {
+	if e.jitter == nil {
+		return pause(silent)
+	}
+	return e.jitter(pause(silent))
+}
+
 // mayAsk says whether a request for a comparison of c may go to a member now, and notes it as waiting
 // for an answer; beyond lets it past the requests of the day. undo takes the note back when the
 // request did not leave. Over a session it costs nothing: nothing waits and nothing is counted.
@@ -344,7 +362,7 @@ func (e *Engine) mayAsk(c convlog.Conv, pub [32]byte, beyond bool) (undo func(),
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	p := e.peerLocked(peerKey{c.ID, pub})
-	if p.silent > 0 && now.Sub(p.asked) < AnswerWait+pause(p.silent) {
+	if p.silent > 0 && now.Sub(p.asked) < AnswerWait+p.wait {
 		return nil, false
 	}
 	day := e.rounds.asks[c.ID]
@@ -356,15 +374,16 @@ func (e *Engine) mayAsk(c convlog.Conv, pub [32]byte, beyond bool) (undo func(),
 		return nil, false
 	}
 	day.n++
-	asked, silent := p.asked, p.silent
+	asked, silent, wait := p.asked, p.silent, p.wait
 	p.asked, p.asking = now, ours
 	p.silent++
+	p.wait = e.waitFor(p.silent)
 	return func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		day.n--
 		if p.asked.Equal(now) && p.silent == silent+1 {
-			p.asked, p.silent = asked, silent
+			p.asked, p.silent, p.wait = asked, silent, wait
 		}
 	}, true
 }

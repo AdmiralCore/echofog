@@ -38,8 +38,9 @@ without the DHT goes through the mailbox hint (`MailDirectory`, kept locally) ex
 no proxy is configured (Tor and SOCKS5 force the relay call route), the node's visibility is not Anonymous, and the call route
 is not relay-only. When it does not hold, step 2 is **not
 attempted**: no connection is opened, no address is revealed; the directory goes to step 3 or returns the error (the send retries
-later). A live session does not change this: BUNDLE_GET is served on direct paths only, and a node that may not connect
-directly does not use the session for it either.
+later). A session there already is changes this: the node asks over it (a relayed one too) and opens nothing, because the
+contact sees nothing it did not see. Who is answered is the server's rule (services.md §4.4: a direct session, or a
+relayed one that was admitted by a pass or opened with one).
 
 A DHT failure after step 1 or 2 succeeded is not an error of the send.
 

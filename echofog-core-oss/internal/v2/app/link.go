@@ -219,9 +219,9 @@ func UserMessage(err error) string {
 	var timeout *convlog.TimeoutError
 	switch {
 	case errors.Is(err, devlink.ErrExpired):
-		return "Срок приглашения истёк: покажите новый код на устройстве, которое привязывается"
+		return "Срок приглашения истёк: покажите новое приглашение на устройстве, которое привязывается"
 	case errors.Is(err, devlink.ErrReplay):
-		return "Это приглашение уже использовано: покажите новый код на устройстве, которое привязывается"
+		return "Это приглашение уже использовано: покажите новое приглашение на устройстве, которое привязывается"
 	case errors.Is(err, devlink.ErrInvite):
 		return "Это не приглашение для привязки устройства"
 	case errors.Is(err, ErrNotPrimaryDevice):

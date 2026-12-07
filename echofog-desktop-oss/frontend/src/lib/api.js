@@ -1,6 +1,7 @@
 import { tr } from './i18n/index.js';
 import { log } from './uilog.js';
 import { isNoRightError } from './rights.js';
+import { worded } from './coreerr.js';
 
 // The core's "not built" answer (ErrV2NotBuilt). Screens hide what is not there yet; whatever still
 // gets through is said in plain words, with a code for the screens that have a line of their own.
@@ -25,7 +26,7 @@ export const App = new Proxy({}, {
         // refusal that still comes goes to the debug log
         if (isNoRightError(err)) log.debug('api', 'the core refused: no right', { method: String(name) });
         else log.warn('api', 'call to the core failed', { method: String(name), err });
-        throw err;
+        throw worded(err, tr);
       });
     };
   },
@@ -42,7 +43,9 @@ export function openURL(url) {
 }
 
 export function errText(err, fallback = tr('shell.somethingWrong')) {
-  return (err && (err.message || String(err))) || fallback;
+  const text = (err && (err.message || String(err))) || fallback;
+  // the core refuses a profile of a newer build before it touches it (store.ErrSchemaNewer)
+  return /schema is newer than this build/.test(text) ? tr('shell.profileNewer') : text;
 }
 
 // waitForBridge resolves once the Wails runtime has attached (or after the timeout).

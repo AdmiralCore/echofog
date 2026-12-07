@@ -87,7 +87,7 @@ peerInfo.subscribe(() => { if (poll) soon(); });
 // the core's own words (Russian, from the node) are shown as they are; others give the generic line
 function problem(err) {
   const raw = (err && (err.message || String(err))) || '';
-  return /[а-яё]/i.test(raw) ? raw : tr('call.stage.failed');
+  return err?.code || /[а-яё]/i.test(raw) ? raw : tr('call.stage.failed');
 }
 
 async function act(fn) {

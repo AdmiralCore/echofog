@@ -190,7 +190,9 @@ func (e *Engine) writeAway(c convlog.Conv, members [][32]byte, pm *chatpb.Person
 // nothingNew is the answer to a request that came by mail and found nothing: an empty page, so that
 // the one who asked does not wait, and knows that we are here. Over a session silence costs nothing.
 func (e *Engine) nothingNew(from, pub [32]byte, m *convlog.Sync, replies []*convlog.Sync) (*convlog.Sync, bool) {
-	if len(replies) > 0 || m.GetWant() == nil || e.cfg.Letters == nil || e.live(from) {
+	w := m.GetWant()
+	if len(replies) > 0 || w == nil || len(w.From)+len(w.To) > 0 || e.cfg.Letters == nil || e.live(from) {
+		// a part of a large log: it was asked after the Hello that already showed us here
 		return nil, false
 	}
 	c, ok := e.groupOf(m)

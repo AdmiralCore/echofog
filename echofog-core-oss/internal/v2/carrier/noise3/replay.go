@@ -1,6 +1,7 @@
 package noise3
 
 import (
+	"encoding/hex"
 	"log/slog"
 	mrand "math/rand/v2"
 	"sync"
@@ -37,6 +38,11 @@ type replayCache struct {
 	// the same generation.
 	persisting bool
 	again      bool
+	// prefix goes before the names of the stored parts: the filters of several masking keys share a store.
+	prefix string
+	// since is when a shared filter came into being in this process; zero for a private one. An Init
+	// stamped before it is refused: the stored filter may miss what was taken just before a restart.
+	since int64
 	// writeDone wakes a blocking flush once the write in flight has finished.
 	writeDone *sync.Cond
 	// onError receives persistence errors; nil logs them. A failed write keeps the generation
@@ -45,7 +51,57 @@ type replayCache struct {
 }
 
 func newReplayCache(kv KV, now time.Time, rnd *mrand.Rand) *replayCache {
-	r := &replayCache{set: &bloomSet{lastRotate: now}, kv: kv, rnd: rnd}
+	return openReplayCache(kv, "", now, rnd)
+}
+
+// The filter of a masking key that is kept (it has a store) is one for all listeners of the process that take
+// Inits for that key: the answers of a flow are keyed by the Init and the masking key alone, so an Init taken
+// twice, on whatever address, makes two flows that seal with the same keys from packet number 0.
+var shared = struct {
+	sync.Mutex
+	m map[[32]byte]*sharedReplay
+}{m: map[[32]byte]*sharedReplay{}}
+
+type sharedReplay struct {
+	cache *replayCache
+	users int
+}
+
+// acquireReplay returns the filter for the masking key with this public value. Without a store the key lives no
+// longer than its listener (a hole punch draws a fresh one), and the filter is the listener's own.
+func acquireReplay(public [32]byte, kv KV, now time.Time) *replayCache {
+	if kv == nil {
+		return newReplayCache(nil, now, nil)
+	}
+	shared.Lock()
+	defer shared.Unlock()
+	s := shared.m[public]
+	if s == nil {
+		c := openReplayCache(kv, "k"+hex.EncodeToString(public[:8])+"/", now, nil)
+		c.since = now.Unix()
+		s = &sharedReplay{cache: c}
+		shared.m[public] = s
+	}
+	s.users++
+	return s.cache
+}
+
+// releaseReplay writes the filter out and forgets it when nobody uses it any more.
+func releaseReplay(public [32]byte, c *replayCache, now time.Time) {
+	c.flush(now)
+	shared.Lock()
+	defer shared.Unlock()
+	if s := shared.m[public]; s != nil && s.cache == c {
+		if s.users--; s.users <= 0 {
+			delete(shared.m, public)
+		}
+	}
+}
+
+func (r *replayCache) name(part []byte) []byte { return append([]byte(r.prefix), part...) }
+
+func openReplayCache(kv KV, prefix string, now time.Time, rnd *mrand.Rand) *replayCache {
+	r := &replayCache{set: &bloomSet{lastRotate: now}, kv: kv, rnd: rnd, prefix: prefix}
 	r.writeDone = sync.NewCond(&r.mu)
 	r.nextFlush = now.Add(r.drawFlush())
 	if kv != nil {
@@ -57,10 +113,10 @@ func newReplayCache(kv KV, now time.Time, rnd *mrand.Rand) *replayCache {
 // load restores the filter; any missing or damaged part leaves an empty filter.
 func (r *replayCache) load(now time.Time) {
 	kv := r.kv
-	if ok, err := kv.Has([]byte(bloomKey)); err != nil || !ok {
+	if ok, err := kv.Has(r.name([]byte(bloomKey))); err != nil || !ok {
 		return
 	}
-	meta, err := kv.Get([]byte(bloomKey))
+	meta, err := kv.Get(r.name([]byte(bloomKey)))
 	if err != nil {
 		return
 	}
@@ -69,10 +125,10 @@ func (r *replayCache) load(now time.Time) {
 		return
 	}
 	for i := range loaded.gens {
-		if ok, err := kv.Has(genKey(i)); err != nil || !ok {
+		if ok, err := kv.Has(r.name(genKey(i))); err != nil || !ok {
 			continue
 		}
-		data, err := kv.Get(genKey(i))
+		data, err := kv.Get(r.name(genKey(i)))
 		if err != nil || loaded.gens[i].unmarshal(data) != nil {
 			loaded.gens[i].clear()
 		}
@@ -158,7 +214,7 @@ func (r *replayCache) persistLocked() {
 		var parts []part
 		for i := range r.set.gens {
 			if g := &r.set.gens[i]; g.dirty {
-				parts = append(parts, part{gen: i, key: genKey(i), data: g.marshal(), ver: g.ver})
+				parts = append(parts, part{gen: i, key: r.name(genKey(i)), data: g.marshal(), ver: g.ver})
 			}
 		}
 		meta := r.set.metaMarshal()
@@ -178,7 +234,7 @@ func (r *replayCache) persistLocked() {
 			}
 			r.mu.Unlock()
 		}
-		if err := kv.PutTTL([]byte(bloomKey), meta, replayTTL); err != nil {
+		if err := kv.PutTTL(r.name([]byte(bloomKey)), meta, replayTTL); err != nil {
 			r.report(err)
 		}
 		r.mu.Lock()

@@ -2067,9 +2067,12 @@ func (x *Hello) GetItems() []*HelloItem {
 }
 
 type HelloItem struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Conv          []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
-	Digest        []byte                 `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"` // 16 bytes over each author's highest contiguous number and state (services.md §10)
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Conv   []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
+	Digest []byte                 `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"` // 16 bytes over each author's highest contiguous number and state (services.md §10)
+	// of a log too large to be named in one Want: 64 digests of 16 bytes, one per bucket of authors (services.md §11.4)
+	Buckets       []byte `protobuf:"bytes,3,opt,name=buckets,proto3" json:"buckets,omitempty"`
+	Reply         bool   `protobuf:"varint,4,opt,name=reply,proto3" json:"reply,omitempty"` // the sender asks for the other side's Hello in return
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2118,10 +2121,27 @@ func (x *HelloItem) GetDigest() []byte {
 	return nil
 }
 
+func (x *HelloItem) GetBuckets() []byte {
+	if x != nil {
+		return x.Buckets
+	}
+	return nil
+}
+
+func (x *HelloItem) GetReply() bool {
+	if x != nil {
+		return x.Reply
+	}
+	return false
+}
+
 type Want struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Conv          []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
-	Have          []*Have                `protobuf:"bytes,2,rep,name=have,proto3" json:"have,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Conv  []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
+	Have  []*Have                `protobuf:"bytes,2,rep,name=have,proto3" json:"have,omitempty"`
+	// the authors this Want is about: from <= author < to, by bytes; empty is no bound. Authors outside are not asked.
+	From          []byte `protobuf:"bytes,3,opt,name=from,proto3" json:"from,omitempty"`
+	To            []byte `protobuf:"bytes,4,opt,name=to,proto3" json:"to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2166,6 +2186,20 @@ func (x *Want) GetConv() []byte {
 func (x *Want) GetHave() []*Have {
 	if x != nil {
 		return x.Have
+	}
+	return nil
+}
+
+func (x *Want) GetFrom() []byte {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *Want) GetTo() []byte {
+	if x != nil {
+		return x.To
 	}
 	return nil
 }
@@ -2248,10 +2282,13 @@ func (x *Have) GetLane() []byte {
 }
 
 type Events struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Conv          []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
-	Events        [][]byte               `protobuf:"bytes,2,rep,name=events,proto3" json:"events,omitempty"` // encoded Event messages
-	More          bool                   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Conv   []byte                 `protobuf:"bytes,1,opt,name=conv,proto3" json:"conv,omitempty"`
+	Events [][]byte               `protobuf:"bytes,2,rep,name=events,proto3" json:"events,omitempty"` // encoded Event messages
+	// the range of the Want this answers (Want.from, Want.to), so that the rest is asked for in it
+	From          []byte `protobuf:"bytes,4,opt,name=from,proto3" json:"from,omitempty"`
+	To            []byte `protobuf:"bytes,5,opt,name=to,proto3" json:"to,omitempty"`
+	More          bool   `protobuf:"varint,3,opt,name=more,proto3" json:"more,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2296,6 +2333,20 @@ func (x *Events) GetConv() []byte {
 func (x *Events) GetEvents() [][]byte {
 	if x != nil {
 		return x.Events
+	}
+	return nil
+}
+
+func (x *Events) GetFrom() []byte {
+	if x != nil {
+		return x.From
+	}
+	return nil
+}
+
+func (x *Events) GetTo() []byte {
+	if x != nil {
+		return x.To
 	}
 	return nil
 }
@@ -3054,22 +3105,28 @@ const file_internal_services_convlog_convlog_proto_rawDesc = "" +
 	"\x05event\x18\x03 \x01(\fR\x05event\x12\x14\n" +
 	"\x05heads\x18\x04 \x03(\fR\x05heads\"1\n" +
 	"\x05Hello\x12(\n" +
-	"\x05items\x18\x01 \x03(\v2\x12.convlog.HelloItemR\x05items\"7\n" +
+	"\x05items\x18\x01 \x03(\v2\x12.convlog.HelloItemR\x05items\"g\n" +
 	"\tHelloItem\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
-	"\x06digest\x18\x02 \x01(\fR\x06digest\"=\n" +
+	"\x06digest\x18\x02 \x01(\fR\x06digest\x12\x18\n" +
+	"\abuckets\x18\x03 \x01(\fR\abuckets\x12\x14\n" +
+	"\x05reply\x18\x04 \x01(\bR\x05reply\"a\n" +
 	"\x04Want\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12!\n" +
-	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\"t\n" +
+	"\x04have\x18\x02 \x03(\v2\r.convlog.HaveR\x04have\x12\x12\n" +
+	"\x04from\x18\x03 \x01(\fR\x04from\x12\x0e\n" +
+	"\x02to\x18\x04 \x01(\fR\x02to\"t\n" +
 	"\x04Have\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\fR\x06author\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x14\n" +
 	"\x05state\x18\x03 \x01(\fR\x05state\x12\x18\n" +
 	"\amissing\x18\x04 \x03(\fR\amissing\x12\x12\n" +
-	"\x04lane\x18\x05 \x01(\fR\x04lane\"H\n" +
+	"\x04lane\x18\x05 \x01(\fR\x04lane\"l\n" +
 	"\x06Events\x12\x12\n" +
 	"\x04conv\x18\x01 \x01(\fR\x04conv\x12\x16\n" +
 	"\x06events\x18\x02 \x03(\fR\x06events\x12\x12\n" +
+	"\x04from\x18\x04 \x01(\fR\x04from\x12\x0e\n" +
+	"\x02to\x18\x05 \x01(\fR\x02to\x12\x12\n" +
 	"\x04more\x18\x03 \x01(\bR\x04more\"\x8c\x01\n" +
 	"\tPixelBody\x12%\n" +
 	"\x03set\x18\x01 \x01(\v2\x11.convlog.PixelSetH\x00R\x03set\x12%\n" +

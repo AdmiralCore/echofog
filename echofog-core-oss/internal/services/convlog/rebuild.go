@@ -107,6 +107,12 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 		for _, en := range entries {
 			e, id, err := Decode(en.Value)
 			if err != nil {
+				// left under its key, the copy a peer hands over would look like a second event under its number
+				if _, ok := l.st.(storage.Salvager); ok {
+					if err := l.quarantine(bc, en); err != nil {
+						return err
+					}
+				}
 				continue
 			}
 			evs = append(evs, storedEvent{e: e, id: id, raw: en.Value, fork: fork})

@@ -46,7 +46,7 @@ func TestABareNewestVoteIsAskedForAgain(t *testing.T) {
 	if got := wantSeq(t, victim, w.c, w.x); got >= mh.VV[author] {
 		t.Fatalf("asks from %d, the honest node holds %d", got, mh.VV[author])
 	}
-	for _, m := range honest.answer(w.c, victim.Want(w.c).GetWant().GetHave()) {
+	for _, m := range honest.answer(w.c, victim.Want(w.c).GetWant().GetHave(), authorRange{}) {
 		for _, raw := range m.GetEvents().GetEvents() {
 			_, _, _ = victim.Ingest(w.c, raw)
 		}
