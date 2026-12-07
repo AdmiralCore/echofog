@@ -367,6 +367,12 @@ func (t *tx) unqueue(seq uint64) {
 	t.queued--
 }
 
+// removed reports a name the operator took away that is not free again yet.
+func (t *tx) removed(name string, now time.Time) bool {
+	e := t.entry(name)
+	return e != nil && e.Removed && now.Before(e.freeAt())
+}
+
 // waitedFor reports a name another account waits for.
 func (t *tx) waitedFor(name string, by keys.AKey) bool {
 	var h held
@@ -400,7 +406,8 @@ func (s *Server) drain(now time.Time) {
 			t.unqueue(binary.BigEndian.Uint64(q[0].Key[2:]))
 			a := t.account(c.Account)
 			a.Waiting = 0
-			if !expired && !t.reserved(c.Body.GetName()) {
+			// the operator may have reserved or removed the name while the claim waited
+			if !expired && !t.reserved(c.Body.GetName()) && !t.removed(c.Body.GetName(), now) {
 				t.take(c, w.Claim, &a, now)
 				a.FromQueue = true
 			}
@@ -673,7 +680,7 @@ func (s *Server) Remove(name string) error {
 		t.release(e, now)
 		t.pending["x/"+Skeleton(name)] = raw
 	}
-	return t.commit()
+	return s.operator(t, "remove", name)
 }
 
 // Reserve keeps a name, and what looks like it, from being taken. Whoever holds it keeps it.
@@ -685,7 +692,7 @@ func (s *Server) Reserve(name string) error {
 	defer s.mu.Unlock()
 	t := s.begin()
 	t.write("r/"+Skeleton(name), name)
-	return t.commit()
+	return s.operator(t, "reserve", name)
 }
 
 // Unreserve takes back a Reserve. The names built into the server are not the operator's to free.
@@ -698,5 +705,14 @@ func (s *Server) Unreserve(name string) error {
 		return store.ErrNotFound
 	}
 	t.drop("r/" + Skeleton(name))
-	return t.commit()
+	return s.operator(t, "unreserve", name)
+}
+
+// operator writes what the operator asked for and says so in the journal: names of lookups are never there.
+func (s *Server) operator(t *tx, do, name string) error {
+	err := t.commit()
+	if err == nil {
+		s.cfg.Log.Info("names: the operator", "do", do, "name", name)
+	}
+	return err
 }
