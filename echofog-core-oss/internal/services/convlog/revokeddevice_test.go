@@ -317,3 +317,87 @@ func TestTheRecordCarriesTheKeysOfTheDevices(t *testing.T) {
 		t.Fatalf("the record: %v", err)
 	}
 }
+
+// takeovers are n records of x, each a takeover of its own.
+func takeovers(t *testing.T, x multi, rules testRules, c Conv, start []byte, n int) (out [][]byte) {
+	t.Helper()
+	p := x.device(t, rules, 1)
+	ingest(t, p.log, c, start)
+	for i := 0; i < n; i++ {
+		out = append(out, record(t, p, c, x.list(t, uint64(5+i), uint64(5+i), nil, p)))
+	}
+	return out
+}
+
+func notices(t *testing.T, l *Log, c Conv) (n int) {
+	t.Helper()
+	page, _, err := l.History(c, "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range page {
+		if m.Metadata == TakeoverMetadata {
+			n++
+		}
+	}
+	return n
+}
+
+// A record of one who is no member where it stands shows nothing and costs nothing; a member's takeovers are not
+// named without end.
+func TestTakeoverNoticesAreBounded(t *testing.T) {
+	for name, banned := range map[string]bool{"banned": true, "member": false} {
+		t.Run(name, func(t *testing.T) {
+			owner, x := newAccount(t), newMulti(t)
+			rules := testRules{founder: owner.id}
+			c := Group("notices")
+			lo := groupReplica(t, owner, rules)
+			start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+			l := groupReplica(t, newAccount(t), rules)
+			ingest(t, l, c, start)
+			want := maxTakeoverNotices
+			recs := takeovers(t, x, rules, c, start, 5)
+			if banned {
+				want = 0
+				ingest(t, l, c, member(t, lo, c, &MemberBody{Action: MemberBan, Member: x.pub}))
+			}
+			rebuilt := false
+			l.OnChange(func(ch Change) { rebuilt = rebuilt || ch.Rebuilt })
+			for _, raw := range recs {
+				_, _, _ = l.Ingest(c, raw)
+			}
+			if got := notices(t, l, c); got != want {
+				t.Errorf("%d notices, want %d", got, want)
+			}
+			if rebuilt {
+				t.Error("the conversation was computed again")
+			}
+		})
+	}
+}
+
+// An ordinary removal takes nothing away: the conversation is not computed again for it.
+func TestARemovalThatTakesNothingDoesNotRebuild(t *testing.T) {
+	owner, x := newAccount(t), newMulti(t)
+	rules := testRules{founder: owner.id}
+	c := Group("cheap")
+	lo := groupReplica(t, owner, rules)
+	start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+	p, s := x.device(t, rules, 1), x.device(t, rules, 2)
+	ingest(t, p.log, c, start)
+	ingest(t, s.log, c, start)
+	l := groupReplica(t, newAccount(t), rules)
+	ingest(t, l, c, start)
+	for i := 0; i < 20; i++ {
+		raw, _ := say(t, s.log, c, "before")
+		ingest(t, p.log, c, raw)
+		ingest(t, l, c, raw)
+	}
+	rec := record(t, p, c, x.list(t, 2, 0, []dev{s}, p))
+	rebuilt := false
+	l.OnChange(func(ch Change) { rebuilt = rebuilt || ch.Rebuilt })
+	ingest(t, l, c, rec)
+	if rebuilt {
+		t.Fatal("computed again")
+	}
+}
