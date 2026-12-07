@@ -308,10 +308,7 @@ func (l *Log) HistoryIn(c Conv, channel, cursor string, limit int) ([]Message, s
 	if channel == "" {
 		return l.History(c, cursor, limit)
 	}
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), chanOrderPrefix(bc, channel), cursor, limit)
+	return l.pageOf(c, chanOrderPrefix(l.bc(c.ID), channel), cursor, limit)
 }
 
 // MarkReadIn is MarkRead for one channel ("" for the main one).

@@ -250,10 +250,12 @@ func (s *Store) sealValue(key, value []byte) ([]byte, error) {
 func (s *Store) openValue(key, raw []byte) ([]byte, error) {
 	nonceSize := s.aead.NonceSize()
 	if len(raw) < nonceSize+s.aead.Overhead() {
+		s.damaged.Add(1)
 		return nil, ErrValueDamaged
 	}
 	value, err := s.aead.Open(nil, raw[:nonceSize], raw[nonceSize:], key)
 	if err != nil {
+		s.damaged.Add(1)
 		return nil, ErrValueDamaged
 	}
 	return value, nil

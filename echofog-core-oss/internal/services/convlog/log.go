@@ -1525,23 +1525,33 @@ func (l *Log) page(bc, conv string, prefix []byte, cursor string, limit int) ([]
 	return out, next, nil
 }
 
+// pageOf is page under the lock of the views. A damaged record met on the way is put right and the page read again.
+func (l *Log) pageOf(c Conv, prefix []byte, cursor string, limit int) ([]Message, string, error) {
+	read := func() ([]Message, string, error) {
+		l.views.RLock()
+		defer l.views.RUnlock()
+		return l.page(l.bc(c.ID), c.ID.String(), prefix, cursor, limit)
+	}
+	seen := l.damageSeen()
+	msgs, next, err := read()
+	if l.damageSeen() != seen {
+		l.mend(c)
+		msgs, next, err = read()
+	}
+	return msgs, next, err
+}
+
 // History returns a page of a conversation, newest message first; pass the returned cursor to
 // get the page before it ("" when there is none). Thread messages are not in it (see Thread).
 func (l *Log) History(c Conv, cursor string, limit int) ([]Message, string, error) {
 	l.releaseDue(c)
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), orderPrefix(bc), cursor, limit)
+	return l.pageOf(c, orderPrefix(l.bc(c.ID)), cursor, limit)
 }
 
 // Thread returns a page of the thread under root, oldest first.
 func (l *Log) Thread(c Conv, root EventID, cursor string, limit int) ([]Message, string, error) {
 	l.releaseDue(c)
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), threadPrefix(bc, root.String()), cursor, limit)
+	return l.pageOf(c, threadPrefix(l.bc(c.ID), root.String()), cursor, limit)
 }
 
 // Pins returns the pinned messages, most recently pinned first.
@@ -1585,10 +1595,18 @@ func (l *Log) Meta(c Conv) (Meta, bool) {
 
 // Conversations lists every conversation, most recently active first.
 func (l *Log) Conversations() ([]Meta, error) {
-	l.mendList()
 	entries, err := l.st.FindValues([]byte(pfxMeta), 0)
 	if err != nil {
 		return nil, err
+	}
+	if st, ok := l.st.(storage.Salvager); ok {
+		// the read above has met any damaged one
+		if unclean, seen := st.Damage(); unclean || seen > 0 {
+			l.mendList()
+			if entries, err = l.st.FindValues([]byte(pfxMeta), 0); err != nil {
+				return nil, err
+			}
+		}
 	}
 	out := make([]Meta, 0, len(entries))
 	for _, e := range entries {

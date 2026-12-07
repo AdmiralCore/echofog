@@ -59,6 +59,46 @@ func (l *Log) noteWho(m Meta) {
 	}
 }
 
+// nameOf finds who the conversation at bc is: by the record of it, and for a direct chat by an event of the other
+// side.
+func (l *Log) nameOf(st storage.Salvager, bc string) (Conv, bool) {
+	if raw, err := l.st.Get(whoKey(bc)); err == nil {
+		var c Conv
+		if json.Unmarshal(raw, &c) == nil && l.bc(c.ID) == bc {
+			return c, true
+		}
+	}
+	events, _, err := st.Salvage(bs(pfxEvent + bc + "/"))
+	if err != nil {
+		return Conv{}, false
+	}
+	for _, en := range events {
+		e, _, err := Decode(en.Value)
+		if err != nil {
+			continue
+		}
+		if author := AuthorID(e); author != l.self {
+			if c := DM(l.self, author); bytes.Equal(e.Conv, c.ID[:]) && l.bc(c.ID) == bc {
+				return c, true
+			}
+		}
+	}
+	return Conv{}, false
+}
+
+// restoring keeps a conversation in the list when its counters could not be computed again yet: it is marked, and
+// the sync and the next rebuild fill it. Call with l.mu held.
+func (l *Log) restoring(c Conv, bc string) {
+	if raw, err := l.st.Get(metaKey(bc)); err == nil && json.Valid(raw) {
+		return
+	}
+	m := newMeta(c)
+	m.Rebuild, m.Restoring = true, true
+	if raw, err := json.Marshal(m); err == nil {
+		_ = l.st.Set(metaKey(bc), raw)
+	}
+}
+
 // mendList sets right the conversations whose counter record is damaged, so that they are listed again.
 func (l *Log) mendList() {
 	st, ok := l.st.(storage.Salvager)
@@ -76,24 +116,35 @@ func (l *Log) mendList() {
 	}
 	for _, k := range damaged {
 		bc := string(k[len(pfxMeta):])
-		raw, err := l.st.Get(whoKey(bc))
-		var c Conv
-		if err != nil || json.Unmarshal(raw, &c) != nil || l.bc(c.ID) != bc {
-			slog.Warn("convlog: a conversation is damaged beyond naming", "err", err)
+		c, ok := l.nameOf(st, bc)
+		if !ok {
+			slog.Warn("convlog: a conversation is damaged beyond naming")
 			continue
 		}
 		l.mu.Lock()
 		l.mended.Delete(bc)
 		l.mendLocked(c, bc, false) // no notice: the caller reads the list next
+		l.restoring(c, bc)
 		l.mu.Unlock()
 	}
 }
 
-// mend looks over the stored records of c once in the life of the Log. Only a storage that can tell a damaged
-// record from a missing one is looked over.
+// damageSeen is how many damaged values the storage has met.
+func (l *Log) damageSeen() uint64 {
+	if st, ok := l.st.(storage.Salvager); ok {
+		_, n := st.Damage()
+		return n
+	}
+	return 0
+}
+
+// mend looks over the stored records of c when there is a reason to: the last run ended without closing the store,
+// or a read has met a damaged value since c was looked over. After a clean stop the records are read as they are
+// used, and not all of them for nothing. Only a storage that can tell a damaged record from a missing one is
+// looked over.
 func (l *Log) mend(c Conv) {
 	bc := l.bc(c.ID)
-	if _, done := l.mended.Load(bc); done {
+	if at, done := l.mended.Load(bc); done && l.damageSeen() <= at.(uint64) {
 		return
 	}
 	l.mu.Lock()
@@ -109,8 +160,22 @@ func (l *Log) mendLocked(c Conv, bc string, verify bool) *Change {
 	if !ok || (c.Kind == KindGroup && l.groupRules() == nil) {
 		return nil // nothing to weigh it by yet: looked at again
 	}
-	if _, done := l.mended.Load(bc); done && !verify {
-		return nil
+	if !verify {
+		unclean, seen := st.Damage()
+		at, done := l.mended.Load(bc)
+		if done && seen <= at.(uint64) {
+			return nil
+		}
+		if !done && !unclean {
+			// the counters are looked at always: written over a damaged record they would start from nothing
+			if l.st.Exists(metaKey(bc)) {
+				_, _ = l.st.Get(metaKey(bc))
+			}
+			if _, seen = st.Damage(); seen == 0 {
+				l.mended.Store(bc, seen)
+				return nil
+			}
+		}
 	}
 	// blinded ids have one length: the prefix is this conversation's record alone
 	_, lostMeta, err := st.Salvage(metaKey(bc))
@@ -153,12 +218,12 @@ func (l *Log) mendLocked(c Conv, bc string, verify bool) *Change {
 		drop = append(drop, damaged...)
 		lostMember = lostMember || (pfx == pfxMember && len(damaged) > 0)
 	}
-	for _, k := range [][]byte{profileKey(bc), soundKey(bc), groupMetaKey(bc), groupLookKey(bc), closeKey(bc)} {
+	for _, k := range [][]byte{profileKey(bc), soundKey(bc), groupMetaKey(bc), groupLookKey(bc), closeKey(bc), whoKey(bc)} {
 		if _, damaged, err := st.Salvage(k); err == nil {
 			drop = append(drop, damaged...)
 		}
 	}
-	l.mended.Store(bc, true)
+	l.mended.Store(bc, l.damageSeen())
 	if !broken && len(bad) == 0 && len(drop) == 0 {
 		return nil
 	}
@@ -180,6 +245,7 @@ func (l *Log) mendLocked(c Conv, bc string, verify bool) *Change {
 	}
 	meta := l.loadMeta(bc, c)
 	meta.Rebuild = true // run again after a stop
+	meta.Restoring = broken
 	raw, err := json.Marshal(meta)
 	if err != nil || l.st.Set(metaKey(bc), raw) != nil {
 		l.mended.Delete(bc)

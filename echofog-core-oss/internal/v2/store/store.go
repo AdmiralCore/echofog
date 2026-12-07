@@ -89,9 +89,11 @@ type Options struct {
 
 // Store is one profile's database. Its methods are safe for concurrent use.
 type Store struct {
-	dir  string
-	db   *badger.DB
-	aead cipher.AEAD
+	unclean bool          // the run before did not close it (unclean.go)
+	damaged atomic.Uint64 // values met that did not open
+	dir     string
+	db      *badger.DB
+	aead    cipher.AEAD
 
 	// closing refuses new operations from the first moment of Close: they must not queue behind
 	// an operation that the engine holds.
@@ -234,6 +236,7 @@ func Open(opts Options) (*Store, error) {
 	if s.closeTimeout <= 0 {
 		s.closeTimeout = defaultCloseTimeout
 	}
+	s.markUnclean()
 	s.wg.Add(1)
 	go s.gcLoop()
 	return s, nil
