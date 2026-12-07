@@ -17,6 +17,17 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/objects"
 )
 
+// ownWorld is what ownPair built, for a test that adds a device to it.
+type ownWorld struct {
+	w     *mailboxWorld
+	seeds identity.ThrowawaySeeds
+}
+
+var ownWorlds = map[*testing.T]ownWorld{}
+
+func mailWorldOf(t *testing.T) *mailboxWorld               { return ownWorlds[t].w }
+func identitySeedsOf(t *testing.T) identity.ThrowawaySeeds { return ownWorlds[t].seeds }
+
 // ownPair is a main device and a linked one of one account, each with its own queues on a mailbox server and nothing
 // else between them: no directory (DHT) and no session (MULTIDEVICE-OWN-CHANNEL).
 func ownPair(t *testing.T) (a, b *mailNode) {
@@ -33,6 +44,8 @@ func ownPair(t *testing.T) (a, b *mailNode) {
 	}
 	second.Account = first.Account
 	w := newMailboxWorld(t)
+	ownWorlds[t] = ownWorld{w: w, seeds: first}
+	t.Cleanup(func() { delete(ownWorlds, t) })
 	listSeq = 1
 	newIdentity = func() (*identity.Throwaway, error) { return identity.ThrowawayFromSeeds(first) }
 	a = chatOn(t, w, w.m, w.qF)
