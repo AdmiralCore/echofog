@@ -28,6 +28,10 @@ const (
 	namesLineFile = "names-line.txt"
 )
 
+// namesRejoin is the pause between the joins of a name server: it is asked through relays only, so
+// a lost session with a relay must come back without a restart.
+var namesRejoin = 30 * time.Second
+
 type namesKey struct {
 	Version int    `json:"version"`
 	Seed    string `json:"seed"`

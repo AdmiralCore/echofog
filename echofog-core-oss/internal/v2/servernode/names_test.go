@@ -201,6 +201,17 @@ func TestEntryPrintsTheNamesLineOfTheList(t *testing.T) {
 // A client asks through a relay only (names.md §6): the name server joins the relay by its
 // bootstrap lines and is dialled by a client that holds a session with the same relay.
 func TestANameServerIsReachedThroughARelay(t *testing.T) {
+	reachThroughRelay(t, false)
+}
+
+// The relay may be away: a name server that joined it only once at start would stay unreachable.
+func TestANameServerJoinsARelayThatCameBack(t *testing.T) {
+	defer servernode.SetNamesRejoin(time.Second)()
+	reachThroughRelay(t, true)
+}
+
+func reachThroughRelay(t *testing.T, relayLate bool) {
+	t.Helper()
 	// a relay with a cover, as an official one: its entry lines are enough to join it
 	relayDir, _ := coverProfile(t)
 	relay, _ := startServer(t, relayDir)
@@ -208,11 +219,22 @@ func TestANameServerIsReachedThroughARelay(t *testing.T) {
 	for _, l := range entryOf(t, relayDir) {
 		cfg.Bootstrap = append(cfg.Bootstrap, l)
 	}
+	if relayLate {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := relay.Close(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	dir := filepath.Join(t.TempDir(), "names")
 	if _, err := servernode.Init(dir, cfg); err != nil {
 		t.Fatal(err)
 	}
 	srv, _ := startServer(t, dir)
+	if relayLate {
+		time.Sleep(3 * time.Second) // the join of the start has failed by now
+		relay, _ = startServer(t, relayDir)
+	}
 	cardOf := func(s *servernode.Server) *objects.Card {
 		raw, err := s.PeerCard(context.Background())
 		if err != nil {
