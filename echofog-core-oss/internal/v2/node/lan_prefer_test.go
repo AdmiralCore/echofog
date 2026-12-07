@@ -191,8 +191,9 @@ func TestLANPathJoinsADirectSessionThroughTheInternet(t *testing.T) {
 				c.Profile = node.DefaultProfile(node.PlatformDesktop)
 			})
 	}
-	a := mk(qa, &lanDialer{target: qb, from: netip.MustParseAddr("192.168.7.10")}, 4101)
-	b := mk(qb, &lanDialer{target: qa, from: netip.MustParseAddr("192.168.7.20")}, 4102)
+	da := &lanDialer{target: qb, from: netip.MustParseAddr("192.168.7.10")}
+	db := &lanDialer{target: qa, from: netip.MustParseAddr("192.168.7.20")}
+	a, b := mk(qa, da, 4101), mk(qb, db, 4102)
 	a.start(t)
 	b.start(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -241,4 +242,25 @@ func TestLANPathJoinsADirectSessionThroughTheInternet(t *testing.T) {
 	if !onLAN(a, b) || !onLAN(b, a) {
 		t.Fatal("it did not stay on the network")
 	}
+	// the path it has is used, not another one dialed every few seconds
+	if n := len(da.hosts()) + len(db.hosts()); n > 2 {
+		t.Errorf("%d dials over the network for one path", n)
+	}
+}
+
+// The side that only answered a probe has no address to dial yet (auto-lan.md §5.2), but the other is on its network: a
+// path to it there is one over the local network, to be named so and sent on. Found by the live run: one of the two
+// moved and the other did not.
+func TestLANKnowsAContactItOnlyHeardAProbeOf(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a.dialer.target = b.queue
+	a.marked.Store(true)
+	pairOverRelay(t, a, b)
+	a.startLAN(t, &segment{conns: map[netip.AddrPort]*segConn{}}, b, "192.168.7.10", 1)
+	at := netip.MustParseAddr("192.168.7.20")
+	node.LANHeard(a.rt, b.id.DeviceID, at)
+	waitFor(t, 10*time.Second, "the contact counts as on the own network", func() bool {
+		return node.LANOnOwnNetwork(a.rt, b.id.DeviceID, at)
+	})
+	quietFor(t, a, "nothing but a probe was heard")
 }
