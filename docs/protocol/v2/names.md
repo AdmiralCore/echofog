@@ -53,6 +53,11 @@ takes a claim only if the signature verifies, `server` is itself, `issued` is wi
 every claim it has taken from the account, released and removed ones included (§11); a claim that is not findable and has a
 `reach` is invalid.
 
+**The same claim again, with the queue of §7.** A claim equal byte for byte to the one waiting in the queue for that account, or
+to one taken from the queue that is still the account's newest, is answered (`queued`, or `ok` with the record) without the two
+checks on `issued`; this takes nothing anew, so a claim since replaced or released gets `stale`. Any other claim of the account
+that passes the checks replaces the waiting one.
+
 Rules:
 
 - **One name per account.** A claim for another name replaces the old one.
