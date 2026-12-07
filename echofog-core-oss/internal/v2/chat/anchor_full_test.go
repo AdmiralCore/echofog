@@ -77,7 +77,7 @@ func TestALetterInAMailboxStaysSoWhenTheRepeatFindsItFull(t *testing.T) {
 	m.set(func() { m.refuse[1], m.refuse[2] = ErrQueueFull, ErrQueueFull })
 	w.later(a, 25*time.Hour)
 	w.later(a, time.Minute)
-	if st := status(a, id); st != StateMailbox {
-		t.Fatalf("%v", st)
+	if st, why, _ := a.svc.Detail(id); st != StateMailbox || a.status[id] != StateMailbox {
+		t.Fatalf("%v %q, told %v", st, why, a.status[id])
 	}
 }
