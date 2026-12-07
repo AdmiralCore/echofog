@@ -565,3 +565,26 @@ func DeliverOwnWireFromQueueForTest(r *Runtime, queue string, device [32]byte, m
 	return r.ownWires(nil)(chat.Incoming{From: [32]byte(r.identity.NodeID), Device: device,
 		Envelope: sha256.Sum256(blob), Message: &chatpb.PersonalMessageProto{Metadata: metadata}})
 }
+
+// HasSessionForTest says the session table holds a session with the device that has not ended.
+func (r *Runtime) HasSessionForTest(id DeviceID) bool {
+	for _, e := range r.table.Sessions() {
+		if e.Peer.DeviceID != [32]byte(id) {
+			continue
+		}
+		select {
+		case <-e.Session.Done():
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// HeldListForTest is the device list the card book holds of the account, nil: none.
+func (r *Runtime) HeldListForTest(account NodeID) []byte {
+	if dl := r.cardBook.DeviceList([32]byte(account)); dl != nil {
+		return dl.Env.Raw
+	}
+	return nil
+}

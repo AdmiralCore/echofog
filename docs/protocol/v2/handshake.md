@@ -386,6 +386,7 @@ message Reject {
   uint32 max = 3;
   string detail = 4;                    // ≤ 200 bytes UTF-8
   uint32 retry_after = 5;               // seconds
+  bytes  devices = 6;                   // ≤ 16 KiB, only with detail "device-revoked" (§8)
 }
 ```
 
@@ -462,6 +463,11 @@ message 1 for either key. Initiators always use `hs_key`.
   decision uses the raw clock (§7).
 - As a `REJECT` frame on stream 0 before Noise (public nodes only): `suite`, `overloaded`.
 - As a `REJECT` frame after message 3: `banned`, `rate-limited`, `card-invalid`, `policy`.
+  `policy` with `detail` `device-revoked`: the account of the initiator removed its device (objects.md §6). It
+  carries in `devices` the signed `devices/2` envelope the responder holds (left out if longer than 16 KiB).
+  The initiator checks it like any list of its own account (signature, account, the rules of objects.md §6) and
+  applies it to itself; a list of another account is ignored. This is how a removed device learns of it from any
+  contact it still dials.
 
 ## 9. After the handshake
 

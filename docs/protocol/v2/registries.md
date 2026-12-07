@@ -24,7 +24,7 @@ is given by the service of the stream they appear on (§4).
 | 0x02 | HS_HELLO | H | suite offer | 64 | handshake.md §3 |
 | 0x03 | HS_MSG | H | one Noise message | 16384 | handshake.md §4 |
 | 0x04 | HS_RETRY | H | puzzle challenge | 32 | handshake.md §6 |
-| 0x05 | REJECT | H, S | `Reject` protobuf | 512 | handshake.md §8 |
+| 0x05 | REJECT | H, S | `Reject` protobuf | 16896 (512 before and inside the handshake) | handshake.md §8 |
 | 0x06 | PING | S | `u64` opaque | 8 | wire.md §7 |
 | 0x07 | PONG | S | `u64` echoed | 8 | wire.md §7 |
 | 0x08 | GOAWAY | S | `GoAway` protobuf | 256 | wire.md §7 |

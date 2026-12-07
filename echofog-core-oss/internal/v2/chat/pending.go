@@ -225,6 +225,10 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	if status, transient := s.introduceOthers(ownLetter, l.Node, in.Intro); status != chatpb.StatusOK {
 		return nil, status, transient, false
 	}
+	// a removed device may still hold a ratchet with this one: nothing of it is taken, and so nothing is answered
+	if s.cfg.Revoked != nil && s.cfg.Revoked(l.Node, l.Device, 0) {
+		return nil, chatpb.StatusRefused, false, false
+	}
 
 	old, have := s.pendingGet(l.hash)
 	have = have && old.Node == l.Node

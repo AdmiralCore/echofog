@@ -611,6 +611,7 @@ func New(cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node: card book: %w", err)
 	}
+	r.cardBook.SetOnList(func(account [32]byte) { go r.dropRevoked(account) })
 	r.abuse, err = session.NewAbuseLog(cfg.Store.Store(session.AbuseNamespace))
 	if err != nil {
 		return nil, fmt.Errorf("node: abuse log: %w", err)

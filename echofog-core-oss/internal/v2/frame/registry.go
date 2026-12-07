@@ -81,7 +81,7 @@ var sessionTypes = map[uint64]TypeInfo{
 	TypeHsHello:      {"HS_HELLO", 64, WherePreHS, 0},
 	TypeHsMsg:        {"HS_MSG", 16384, WherePreHS, 0},
 	TypeHsRetry:      {"HS_RETRY", 32, WherePreHS, 0},
-	TypeReject:       {"REJECT", 512, WherePreHS | WhereControl, 0},
+	TypeReject:       {"REJECT", 512 + MaxRejectDevices, WherePreHS | WhereControl, 0},
 	TypePing:         {"PING", 8, WhereControl, 0},
 	TypePong:         {"PONG", 8, WhereControl, 0},
 	TypeGoAway:       {"GOAWAY", 256, WhereControl, 0},
