@@ -3,12 +3,14 @@ package convlog
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/echofog/echofog-core/internal/storage"
+	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 // A stored record can be damaged: a power cut, a bad sector, another program. What is derived from the events is
@@ -16,6 +18,76 @@ import (
 // sync asks the others for it like for any one it lacks.
 
 const pfxQuarantine = "cl/zz/" // bc/<the key it had> -> the bytes that read but do not check, or nothing
+
+// The list of conversations is made of their counter records, which are also the only place that says who a
+// conversation is with: events carry its id alone. So that is kept a second time, once, under pfxWho.
+const pfxWho = "cl/w/" // bc -> Conv
+
+func whoKey(bc string) []byte { return bs(pfxWho + bc) }
+
+// whoEntry is the record of who c is, when it is not stored yet.
+func (l *Log) whoEntry(c Conv, bc string) (storage.Entry, bool) {
+	if _, ok := l.st.(storage.Salvager); !ok || l.st.Exists(whoKey(bc)) {
+		return storage.Entry{}, false
+	}
+	raw, err := json.Marshal(c)
+	return storage.Entry{Key: whoKey(bc), Value: raw}, err == nil
+}
+
+// noteWho writes the record for a conversation stored before there was one.
+func (l *Log) noteWho(m Meta) {
+	var c Conv
+	switch m.Kind {
+	case KindGroup:
+		c = Group(m.Group)
+	case KindDM:
+		raw, err := hex.DecodeString(m.Peer)
+		var p types.PeerID
+		if err != nil || len(raw) != len(p) {
+			return
+		}
+		copy(p[:], raw)
+		c = DM(l.self, p)
+	default:
+		return
+	}
+	if c.ID.String() != m.Conv {
+		return
+	}
+	if e, ok := l.whoEntry(c, l.bc(c.ID)); ok {
+		_ = l.st.Set(e.Key, e.Value)
+	}
+}
+
+// mendList sets right the conversations whose counter record is damaged, so that they are listed again.
+func (l *Log) mendList() {
+	st, ok := l.st.(storage.Salvager)
+	if !ok {
+		return
+	}
+	good, damaged, err := st.Salvage(bs(pfxMeta))
+	if err != nil {
+		return
+	}
+	for _, en := range good {
+		if !json.Valid(en.Value) {
+			damaged = append(damaged, en.Key)
+		}
+	}
+	for _, k := range damaged {
+		bc := string(k[len(pfxMeta):])
+		raw, err := l.st.Get(whoKey(bc))
+		var c Conv
+		if err != nil || json.Unmarshal(raw, &c) != nil || l.bc(c.ID) != bc {
+			slog.Warn("convlog: a conversation is damaged beyond naming", "err", err)
+			continue
+		}
+		l.mu.Lock()
+		l.mended.Delete(bc)
+		l.mendLocked(c, bc, false) // no notice: the caller reads the list next
+		l.mu.Unlock()
+	}
+}
 
 // mend looks over the stored records of c once in the life of the Log. Only a storage that can tell a damaged
 // record from a missing one is looked over.
