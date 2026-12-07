@@ -110,17 +110,18 @@ func TestALetterTheSecondAnchorMissedIsBroughtToIt(t *testing.T) {
 	}
 }
 
-// slowAnchor is the mailbox whose first anchor, once hung, answers nothing until it is let go, as a forwarding relay
-// that cannot reach it.
+// slowAnchor is the mailbox whose anchor of queue (the first when not set), once hung, answers nothing until it is let
+// go, as a forwarding relay that cannot reach it.
 type slowAnchor struct {
 	*anchors
+	queue    byte
 	hung     atomic.Pointer[chan struct{}]
 	inflight atomic.Int32
 	most     atomic.Int32
 }
 
 func (s *slowAnchor) DepositTo(ctx context.Context, t MailTarget, env []byte) error {
-	if hold := s.hung.Load(); hold != nil && t.Queue[0] == 1 {
+	if hold := s.hung.Load(); hold != nil && t.Queue[0] == max(s.queue, 1) {
 		n := s.inflight.Add(1)
 		defer s.inflight.Add(-1)
 		if n > s.most.Load() {
@@ -193,5 +194,49 @@ func TestACallAndAReceiptOweNothing(t *testing.T) {
 		if len(it.Owed) != 0 {
 			t.Errorf("a %s owes %d queues", name, len(it.Owed))
 		}
+	}
+}
+
+// The second anchor is dead and fifty letters are on their way to it: neither they nor a letter typed now wait for it.
+func TestADeadSecondAnchorHoldsNoLetter(t *testing.T) {
+	w := newWorld(t)
+	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{},
+		book: PeerAddresses{Private: []MailTarget{queue(1), queue(2)}, Recovery: []MailTarget{queue(9)}}}
+	slow := &slowAnchor{anchors: m, queue: 2}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.Addresses, sc.Reach = slow, m, m }
+	a := w.newPeer()
+	w.tune = nil
+	b := w.newPeer()
+	w.down[b.self.Device] = true
+	hold := make(chan struct{})
+	slow.hung.Store(&hold)
+	defer func() { close(hold); a.svc.Wait() }()
+	for range 50 {
+		w.send(a, b, "old")
+	}
+	tick := func() {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.tick(a)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("the pass waits for the dead anchor")
+		}
+	}
+	tick()
+	w.clock.Add(SecondAnchorAfter + time.Second)
+	tick() // the second anchor of the fifty is due
+	before := len(m.at(1))
+	if before != 50 {
+		t.Fatalf("%d of 50 on the live anchor", before)
+	}
+	id := w.send(a, b, "new")
+	tick()
+	if len(m.at(1)) != before+1 || status(a, id) != StateMailbox {
+		t.Errorf("the new letter: %v, %d new on the live anchor", status(a, id), len(m.at(1))-before)
 	}
 }
