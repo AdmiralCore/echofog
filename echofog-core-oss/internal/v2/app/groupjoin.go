@@ -5,23 +5,30 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	mrand "math/rand/v2"
 	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 )
 
 // joinAskMin is the least time between two join messages of one group, however they are asked for; the
 // first of the early repeats may come 30 % sooner (joinqueue.go).
 const joinAskMin = time.Minute
 
+// nobodyAfter is how long every join message may stay undelivered before the wait says that nobody who
+// may let us in is there.
+const nobodyAfter = 8 * time.Second
+
 type joinState struct {
-	mu    sync.Mutex
-	asked map[string]time.Time // group: when its join message went out last
-	early map[string]earlyAsk  // group: the next of its first repeats
-	stop  context.CancelFunc
-	done  chan struct{}
+	mu     sync.Mutex
+	nobody map[string]bool      // group: the wait was last told as "nobody is there"
+	asked  map[string]time.Time // group: when its join message went out last
+	early  map[string]earlyAsk  // group: the next of its first repeats
+	stop   context.CancelFunc
+	done   chan struct{}
 }
 
 // pendingUntil is the time (unix seconds) up to which the join message of this record is repeated: a
@@ -54,6 +61,57 @@ func (r groupRec) dropAt() int64 {
 		from = r.Joined / 1000
 	}
 	return from + int64(requestTTL/time.Second)
+}
+
+// nobodyThere says that none of the join messages of a waiting record has arrived, nobodyAfter or more
+// after the link was taken. A message the outbox knows nothing of counts as arrived: we do not know.
+func (a *App) nobodyThere(r groupRec) bool {
+	now := a.cfg.Clock.Now()
+	if r.pendingUntil() == 0 || r.waitOver(now) || now.Sub(time.UnixMilli(r.Joined)) < nobodyAfter {
+		return false
+	}
+	out, ok := a.cfg.Chat.(chatOutbox)
+	if !ok {
+		return false
+	}
+	for _, h := range r.Asks {
+		raw, err := hex.DecodeString(h)
+		if err != nil || len(raw) != 16 {
+			return false
+		}
+		if st, known := out.Status([16]byte(raw)); !known || st == chat.StateDelivered {
+			return false
+		}
+	}
+	return len(r.Asks) > 0
+}
+
+// tellNobody writes to the journal and tells the screen when a wait begins or stops being one that
+// nobody can answer.
+func (a *App) tellNobody() {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return
+	}
+	for _, id := range b.ids() {
+		r, ok := b.rec(id)
+		c := convlog.Group(id)
+		is := ok && a.nobodyThere(r) && cv.Log().Open(c) == nil && !cv.Log().Participant(c, cv.Log().Self())
+		a.jr.mu.Lock()
+		was := a.jr.nobody[id]
+		if a.jr.nobody == nil {
+			a.jr.nobody = map[string]bool{}
+		}
+		a.jr.nobody[id] = is
+		a.jr.mu.Unlock()
+		if is == was {
+			continue
+		}
+		if is {
+			chat.Journal(nil, "join waits: nobody who may let in is there", "space", chat.ShortID(c.ID[:]), "asked", len(r.Asks))
+		}
+		a.emitGroup(GroupEvent{Kind: "requests", Group: id}) // no From: the list is read again, nothing rings
+	}
 }
 
 // joinDelay is the time to the next repeat for a random r in [0, 1]: joinRetry ±20 % (AD13).
@@ -153,6 +211,7 @@ func (a *App) startJoinRetry() {
 				case <-beat.C:
 					a.retryEarlyJoins(ctx)
 					a.serveJoinQueue(ctx)
+					a.tellNobody()
 				}
 			}
 		}

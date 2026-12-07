@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	crand "crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -200,6 +201,8 @@ type Server struct {
 	cidOrder []cidStamp
 	day      int64
 	dayBytes map[[32]byte]uint64
+	dayAddr  map[[32]byte]uint64 // the same by address, under addrSalt: new keys do not make a new day
+	addrSalt [32]byte
 	buckets  map[[32]byte]*bucket
 	pruned   time.Time // last sweep of idle buckets
 	// Rendezvous registrations (AD19): rdvDays is the index of their expiry. rdvOf holds each
@@ -271,11 +274,13 @@ func NewServer(cfg ServerConfig) *Server {
 	if cfg.Delay == nil {
 		cfg.Delay = uniformDelay
 	}
-	return &Server{cfg: cfg, clk: cfg.Clock,
+	s := &Server{cfg: cfg, clk: cfg.Clock,
 		circuits: map[uint64]*circuit{}, perSess: map[[16]byte]int{}, perIP: map[netip.Addr]int{}, perSessD: map[[16]byte]int{}, perIPD: map[netip.Addr]int{},
-		perPair: map[pairKey]int{}, perPairD: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
+		perPair: map[pairKey]int{}, perPairD: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, dayAddr: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
 		rdv: map[[32]byte][][32]byte{}, rdvOf: map[[32]byte]map[[32]byte]registration{},
 		rdvDays: map[uint32]map[regKey]struct{}{}}
+	_, _ = crand.Read(s.addrSalt[:]) // never fails
+	return s
 }
 
 // Stats returns the counters.
@@ -1132,9 +1137,10 @@ func (s *Server) account(c *circuit, sender [32]byte, n uint64, datagram bool) (
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if d := now.Unix() / 86400; d != s.day {
-		s.day, s.dayBytes = d, map[[32]byte]uint64{}
+		s.day, s.dayBytes, s.dayAddr = d, map[[32]byte]uint64{}, map[[32]byte]uint64{}
 	}
-	if s.dayBytes[sender]+n > lim.PerPeerDay {
+	from := s.addrDayKey(c, sender)
+	if s.dayBytes[sender]+n > lim.PerPeerDay || s.dayAddr[from]+n > addrDayFactor*lim.PerPeerDay {
 		if datagram {
 			c.bytes.Add(^(n - 1))
 		}
@@ -1155,10 +1161,31 @@ func (s *Server) account(c *circuit, sender [32]byte, n uint64, datagram bool) (
 			return verdictDrop, 0
 		}
 		s.dayBytes[sender] += n
+		s.dayAddr[from] += n
 		return verdictOK, 0
 	}
 	s.dayBytes[sender] += n
+	s.dayAddr[from] += n
 	return verdictOK, b.take(now, float64(n))
+}
+
+// addrDayFactor is how many nodes' days of traffic one address may send: as a network's share of the mailbox
+// quota, enough for several people behind one address.
+const addrDayFactor = 3
+
+// addrDayKey is what the day of the sender's address is counted under. All ends whose address is not known
+// share one count.
+func (s *Server) addrDayKey(c *circuit, sender [32]byte) (key [32]byte) {
+	p := c.a.peer
+	if c.b.peer.Node == sender {
+		p = c.b.peer
+	}
+	if ip, known := sourceOf(p); known {
+		m := hmac.New(sha256.New, s.addrSalt[:])
+		m.Write(ip.AsSlice())
+		m.Sum(key[:0])
+	}
+	return key
 }
 
 // pruneBucketsLocked drops the buckets that have refilled: they behave exactly like no bucket.

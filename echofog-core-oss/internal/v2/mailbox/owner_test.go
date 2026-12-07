@@ -24,7 +24,7 @@ func onDisk(t *testing.T, kv store.KV, id []byte) bool {
 	return false
 }
 
-func ownerWorld(t *testing.T) (Config, Peer, QueueCreate) {
+func ownerWorld(t testing.TB) (Config, Peer, QueueCreate) {
 	t.Helper()
 	tw, err := identity.NewThrowaway()
 	if err != nil {

@@ -1,6 +1,11 @@
 package node
 
-import "time"
+import (
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/session"
+)
 
 // What follows a change of the network the platform reported (NetworkChanged): the same network
 // back after a while without one counts as a change. Nothing here touches a timer of a session.
@@ -48,7 +53,11 @@ func (r *Runtime) hasNetwork() bool {
 // path is not what the node is connected by: it ends now, not when its grace is over, so that
 // whoever needs the peer, or counts the sessions, dials at once. Then whoever waits is woken and,
 // when the pauses were lifted, the contacts whose session was lost are called back (netcalls.go).
-func (r *Runtime) afterNetworkChange(lifted bool) {
+//
+// What waits for the peer of a session that moved goes at once and in its order: the pause drawn
+// after a return keeps many nodes from calling one place together, and no call is needed here. A
+// relay is the way to everybody, so what goes through it keeps the pause.
+func (r *Runtime) afterNetworkChange(lifted bool, moved []*session.Established) {
 	if table := r.table; table != nil {
 		for _, est := range table.Sessions() {
 			if est == nil || est.Session == nil {
@@ -63,6 +72,12 @@ func (r *Runtime) afterNetworkChange(lifted bool) {
 		}
 	}
 	r.wakeWaiting()
+	for _, est := range moved { // after the wake, which draws the pauses
+		if est.Peer != nil && est.Peer.Flags&objects.FlagRelay == 0 {
+			account := NodeID(est.Peer.NodeID)
+			r.RetryChat(&account)
+		}
+	}
 	if lifted {
 		r.callBack()
 	}

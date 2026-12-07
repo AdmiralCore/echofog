@@ -41,7 +41,8 @@ in its own dialog first.
   searches the history it has loaded.
 - Settings, storage, log and report (PHONE-SETTINGS-1): `GetSettings`, `SetSettings` (the socket knobs of a computer: read gives plain values, a save is refused in words), `GetStorageUsage`, `ClearMediaCache`, `SetAutoDownload`, `SetMediaLimit`, `ConnectionReport` (the anonymous report of the app layer), `GetLogs`, `GetLogsText` (the node's own log ring, scrubbed of addresses and ids), `LogUI`. `ExportLogs` and `SaveConnectionReport` are the host's: the core makes a file of its own text (the host-only command `export_path`, kind `logs` or `report`, under `export/`, the newest four kept), the user chooses in the host's dialog between a place for it and the system's sharing (ACTION_SEND with the end of the text), and the page is told the file's name. Whatever text the page sends with the call is not read. `BuildDevReport` and `ShowDevReport` are a computer's (a zip on the desktop); the window does not offer them on a phone.
 - Way into the network: `GetCountry`, `SetCountry`*, `GetBootstrapNodes`, `AddBootstrapNode`*,
-  `RemoveBootstrapNode`*, `CheckBootstrapNode`, `RevokeContactLink`*.
+  `RemoveBootstrapNode`*, `CheckBootstrapNode`, `RevokeContactLink`*, `ForgetRemembered` (a node ID, or
+  "" for all remembered nodes: it only takes a fallback away, as forgetting a space takes only the copy).
 - Spaces: `ListGroups`, `CreateGroup`, `InspectGroupInvite`, `JoinGroup`*, `RetryPendingJoins`, `LeaveGroup`*,
   `ForgetGroup`, `ListGroupMembers`, `AddGroupMember`, `SetGroupRole`, `TransferGroupOwnership`*,
   `RemoveGroupMember`*, `UnbanGroupMember`, `GroupBans`, `GroupTimeout`, `GroupRoles`, `GroupRoleSave`,
@@ -52,7 +53,7 @@ in its own dialog first.
   `ChatChannelPlace`, `ChatCategoriesSetup`, `ChatMainChannel`, `ChatMainChannelSave`, `ChatGroupPhoto`,
   `ChatThreads`, `ChatThread`, `ChatThreadTitle`, `ChatFollow`, `ChatFollowing`, `ChatAttachments`.
   Not listed: `DeleteGroup` (it takes the app password), files and paths, calls of groups and voice rooms.
-- Calls of two: `InviteToCall`, `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
+- Calls of two: `InviteToCall`, `DeclineCall` (the host's "decline" buttons), `JoinRoom` (also how an invitation is accepted), `SubmitCallAnswer`, `LeaveRoom`,
   `GetCallSlots`, `GetCallRoster`, `RequestCallKeyframe`, `RestartCallBridge`, `RebuildCallBridge`. The phone is
   a leaf of a call tree. No call starts without the user's yes on a button of the host: `InviteToCall` is held until
   the host's dialog is answered; the page's microphone and `JoinRoom` are covered by that yes, by "accept" of an

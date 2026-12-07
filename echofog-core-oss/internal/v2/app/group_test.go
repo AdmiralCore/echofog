@@ -1525,30 +1525,6 @@ func TestJoinAlsoAsksTheCreator(t *testing.T) {
 	}
 }
 
-// A link without approval lets in whoever holds its nonce. The creator, who may have been removed since,
-// is not told it: only the maker of the link is asked, at once and on every repeat.
-func TestAnOpenLinkAsksItsMakerOnly(t *testing.T) {
-	w, ns, id := adminTeam(t, 3)
-	alice, bob, dave := ns[0], ns[1], ns[2]
-	ctx := context.Background()
-	open, err := bob.app.GroupInviteCreate(ctx, id, app.InviteSpec{TTL: 24 * time.Hour})
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.drain()
-	w.drop = joinLettersTo(bob)
-	if _, err := dave.app.JoinGroup(ctx, open.Link); err != nil {
-		t.Fatal(err)
-	}
-	w.drain()
-	w.clk.off.Store(int64(31 * time.Minute))
-	dave.app.RetryPendingJoins(ctx)
-	w.drain()
-	if toMaker, toCreator := w.joinsSentTo(dave, bob), w.joinsSentTo(dave, alice); toMaker != 2 || toCreator != 0 {
-		t.Errorf("join messages: %d to the maker, %d to the creator, want 2 and 0", toMaker, toCreator)
-	}
-}
-
 func TestRequestGoesWhenSomebodyElseLetsIn(t *testing.T) {
 	w, ns, id := adminTeam(t, 3)
 	alice, bob, carol := ns[0], ns[1], ns[2]

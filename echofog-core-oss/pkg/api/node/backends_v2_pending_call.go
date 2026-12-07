@@ -67,6 +67,8 @@ func (v2PendingCall) KeepRoomCallAlive(groupID, room, callID, coordinator string
 	return ErrV2NotBuilt
 }
 
+func (v2PendingCall) DeclineCall(string) error { return nil }
+
 func (v2PendingCall) LeaveCall() error {
 	return ErrV2NotBuilt
 }
