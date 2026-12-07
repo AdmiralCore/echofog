@@ -481,7 +481,9 @@ func (e *Engine) compare(ctx context.Context, c convlog.Conv, pub [32]byte, unse
 	e.learn(pub)
 	node := NodeOf(pub)
 	e.askSync(ctx, node, c, unsent)
-	e.greet(ctx, c, node)
+	if !e.log.Large(c) {
+		e.greet(ctx, c, node) // a large log is asked by its Hello, which tells the member what we hold too
+	}
 }
 
 // greet tells the account behind node the digest of one conversation: it asks for what it lacks.
@@ -522,7 +524,7 @@ func (e *Engine) PeerUp(ctx context.Context, peer [32]byte) {
 // askSync asks the account behind node for what we lack in c; unsent, when not nil, is called when
 // the request did not leave.
 func (e *Engine) askSync(ctx context.Context, node [32]byte, c convlog.Conv, unsent func()) {
-	m := e.log.Want(c)
+	m := e.log.Ask(c)
 	b, err := convlog.EncodeSync(m)
 	if err == nil {
 		dlSync("out", node, m, len(b))
