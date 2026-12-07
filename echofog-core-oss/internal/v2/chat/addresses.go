@@ -136,9 +136,15 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	fresh := it.Posted == 0 || !bytes.Equal(it.Boxed, envMark(env)) || since >= DepositEvery
 	second := !fresh && !it.Second && len(targets) > 1 && since >= SecondAnchorAfter
 	gone := slices.Clone(it.Gone)
+	if second && it.letter() && now.Before(s.anchorLocked(targets[1].Relay).until) {
+		// known to be away: the letter does not wait for it, it owes it
+		it.Second, second = true, false
+		s.oweLocked(it, targets[1:], gone, now)
+		_ = s.persist(it)
+	}
 	s.mu.Unlock()
 	if !fresh && !second {
-		s.bringOwed(ctx, qm, it, targets, env)
+		s.bringOwed(ctx, qm, it, targets)
 		return true
 	}
 	stored, why := -1, whyNoAddress
@@ -188,6 +194,11 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		it.Why = why
 		if it.Stale {
 			it.Why = whyStale
+		}
+		if second && it.letter() && !allGone {
+			it.Second = true
+			s.refusedLocked(s.anchorLocked(targets[1].Relay))
+			s.oweLocked(it, targets[1:], gone, now)
 		}
 	case fresh:
 		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0 || it.Call, envMark(env)

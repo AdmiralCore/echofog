@@ -7,6 +7,7 @@ package chat
 // letter expires.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	mrand "math/rand/v2"
@@ -15,12 +16,49 @@ import (
 	"time"
 )
 
-// hintCap is the longest pause between two askings of an anchor that stays away.
-const hintCap = 15 * time.Minute
+// The askings are made apart from the passes over the outbox: an anchor that does not answer takes a forwarding relay
+// 15 s, and the letters of an account are worked on one at a time. An anchor is asked by one worker, and after a
+// refusal it is left alone for a growing pause, whatever the number of letters that owe it.
+
+const (
+	// hintCap is the longest pause between two askings of an anchor that stays away.
+	hintCap = 15 * time.Minute
+	// hintWorkers bounds the anchors asked at once.
+	hintWorkers = 8
+)
+
+// hintAnchor is what is known of an anchor that letters owe.
+type hintAnchor struct {
+	busy  bool
+	fails int
+	until time.Time // not asked before
+}
+
+// anchorLocked is the state of the anchor of node. s.mu is held.
+func (s *Service) anchorLocked(node [32]byte) *hintAnchor {
+	if s.hints == nil {
+		s.hints = map[[32]byte]*hintAnchor{}
+	}
+	a := s.hints[node]
+	if a == nil {
+		if len(s.hints) >= maxTrackedDevices {
+			clear(s.hints) // full: an anchor that is away is asked once more
+		}
+		a = &hintAnchor{}
+		s.hints[node] = a
+	}
+	return a
+}
+
+// refusedLocked leaves the anchor alone for a pause that grows with every refusal in a row. s.mu is held.
+func (s *Service) refusedLocked(a *hintAnchor) {
+	a.fails++
+	a.until = s.cfg.Now().Add(s.hintPause(a.fails))
+}
 
 // oweLocked notes that the queues of before did not take the letter. s.mu is held.
 func (s *Service) oweLocked(it *item, before []MailTarget, gone [][16]byte, now time.Time) {
-	it.Owed, it.OwedTries, it.OwedAt = nil, 0, 0
+	it.Owed, it.OwedAt = nil, 0
 	if !it.letter() || it.Call {
 		return // a receipt or a sync is made again when it is wanted; a call goes to every anchor at once
 	}
@@ -59,7 +97,7 @@ func (s *Service) boundOwedLocked(to [32]byte) {
 			mine++
 		}
 		if kept >= maxOwed || it.To == to && mine > maxOwedPerAccount {
-			it.Owed, it.OwedAt, it.OwedTries = nil, 0, 0
+			it.Owed, it.OwedAt = nil, 0
 			_ = s.persist(it)
 			s.dlOut(it, "hint-dropped", "mailbox", "queue-bound")
 			continue
@@ -68,43 +106,83 @@ func (s *Service) boundOwedLocked(to [32]byte) {
 	}
 }
 
-// bringOwed asks the queues the letter owes, when their time has come.
-func (s *Service) bringOwed(ctx context.Context, qm QueueMail, it *item, targets []MailTarget, env []byte) {
+// bringOwed starts the asking of the anchors the letter owes, when its time has come, and does not wait for it.
+func (s *Service) bringOwed(ctx context.Context, qm QueueMail, it *item, targets []MailTarget) {
 	now := s.cfg.Now()
 	s.mu.Lock()
-	owed := slices.Clone(it.Owed)
-	due := len(owed) > 0 && now.UnixNano() >= it.OwedAt
-	s.mu.Unlock()
-	if !due {
+	defer s.mu.Unlock()
+	if len(it.Owed) == 0 || now.UnixNano() < it.OwedAt {
 		return
 	}
-	var left, gone [][16]byte
+	next := now.Add(s.hintPause(0)) // looked at again by then, whatever happens
 	for _, t := range targets {
-		if !slices.Contains(owed, t.Queue) {
+		if !slices.Contains(it.Owed, t.Queue) {
 			continue
+		}
+		a := s.anchorLocked(t.Relay)
+		switch {
+		case now.Before(a.until):
+			next = a.until
+		case !a.busy && s.hinting < hintWorkers:
+			a.busy = true
+			s.hinting++
+			s.tails.Add(1)
+			go s.bring(ctx, qm, t, a)
+		}
+	}
+	it.OwedAt = next.UnixNano()
+	_ = s.persist(it)
+}
+
+// bring deposits in the queue t every letter that owes it, the oldest first, until none is left or the anchor refuses.
+func (s *Service) bring(ctx context.Context, qm QueueMail, t MailTarget, a *hintAnchor) {
+	defer s.tails.Done()
+	defer func() {
+		s.mu.Lock()
+		a.busy = false
+		s.hinting--
+		s.mu.Unlock()
+	}()
+	for ctx.Err() == nil {
+		s.mu.Lock()
+		var it *item
+		for _, o := range s.items {
+			if o.active() && slices.Contains(o.Owed, t.Queue) && bytes.Equal(o.Boxed, envMark(o.Env)) &&
+				(it == nil || o.Seq < it.Seq) {
+				it = o
+			}
+		}
+		var env []byte
+		if it != nil {
+			env = it.Env
+		}
+		s.mu.Unlock()
+		if it == nil {
+			return
 		}
 		dctx, cancel, err := s.inTime(ctx, it)
 		if err == nil {
 			err = s.dlDeposit(it, qm.DepositTo(dctx, t, env))
 		}
 		cancel()
-		switch {
-		case err == nil:
+		gone := errors.Is(err, ErrNoQueue)
+		s.mu.Lock()
+		if err != nil && !gone {
+			s.refusedLocked(a)
+			s.mu.Unlock()
+			return
+		}
+		a.fails, a.until = 0, time.Time{}
+		if s.items[it.ID] == it && it.active() {
+			it.Owed = slices.DeleteFunc(it.Owed, func(q [16]byte) bool { return q == t.Queue })
+			if gone {
+				it.Gone = append(it.Gone, t.Queue)
+			}
+			_ = s.persist(it)
+		}
+		s.mu.Unlock()
+		if !gone {
 			s.dlOut(it, "mailbox", "mailbox", "deposited")
-		case errors.Is(err, ErrNoQueue):
-			gone = append(gone, t.Queue)
-		default:
-			left = append(left, t.Queue)
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.items[it.ID] != it || !it.active() {
-		return
-	}
-	it.Gone = append(it.Gone, gone...)
-	it.Owed = left
-	it.OwedTries++
-	it.OwedAt = now.Add(s.hintPause(it.OwedTries)).UnixNano()
-	_ = s.persist(it)
 }
