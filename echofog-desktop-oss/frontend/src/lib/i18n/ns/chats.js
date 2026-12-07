@@ -281,7 +281,7 @@ export default {
     'chats.invCard.open': 'Open',
     'chats.invCard.expired': 'expired',
     'chats.invCard.until': 'until {when}',
-    'chats.invCard.sent': 'You invited to the group “{name}”',
+    'chats.invCard.sent': 'You sent an invitation to the group “{name}”',
     'chats.linkCard.contact': 'Contact',
     'chats.linkCard.contactNamed': 'Contact {name}',
     'chats.linkCard.join': 'Link to join',
