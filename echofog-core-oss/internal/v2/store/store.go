@@ -91,6 +91,9 @@ type Options struct {
 	// not at all.
 	FreeSpace  func(dir string) (uint64, error)
 	SpaceEvery time.Duration
+	// ArmLater lets every write through until Arm: a node whose disk is full must still start, so that it can say so
+	// and room can be made from it. The writes of a start are few and small.
+	ArmLater bool
 }
 
 // Store is one profile's database. Its methods are safe for concurrent use.
@@ -239,7 +242,7 @@ func Open(opts Options) (*Store, error) {
 		aead: aead,
 		done: make(chan struct{}),
 
-		space: spaceGuard{free: opts.FreeSpace, every: opts.SpaceEvery, reserve: uint64(2*badgerOpts.MemTableSize) + spaceReserve},
+		space: spaceGuard{free: opts.FreeSpace, every: opts.SpaceEvery, reserve: uint64(2*badgerOpts.MemTableSize) + spaceReserve, off: opts.ArmLater},
 
 		closeTimeout: opts.CloseTimeout,
 		log:          opts.Log,

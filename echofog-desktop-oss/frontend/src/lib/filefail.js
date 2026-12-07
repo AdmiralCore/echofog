@@ -13,6 +13,11 @@ export function failKey(xfer) {
   return key === 'files.fail.restart' && xfer.dir === 'in' ? 'files.fail.restartIn' : key;
 }
 
+/** What a download that waits is waiting for. */
+export function stallKey(xfer) {
+  return xfer.error === 'disk-full' ? 'files.stalledDisk' : 'files.stalled';
+}
+
 /** Whether this device stopped serving a file it posted in a space. */
 export function withdrawn(xfer, mine) {
   return !!mine && !!xfer?.group && (!!xfer.cleared || xfer.error === 'expired: nobody took the file');

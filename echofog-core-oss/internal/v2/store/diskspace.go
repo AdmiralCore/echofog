@@ -20,8 +20,16 @@ type spaceGuard struct {
 	reserve uint64
 
 	mu   sync.Mutex
+	off  bool // not armed yet
 	at   time.Time
 	full bool
+}
+
+// Arm ends the grace of Options.ArmLater.
+func (s *Store) Arm() {
+	s.space.mu.Lock()
+	defer s.space.mu.Unlock()
+	s.space.off = false
 }
 
 // room says whether a write may go ahead. An answer that cannot be had does not stop it.
@@ -31,6 +39,9 @@ func (g *spaceGuard) room(dir string) error {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.off {
+		return nil
+	}
 	if g.at.IsZero() || time.Since(g.at) >= g.every {
 		n, err := g.free(dir)
 		g.full, g.at = err == nil && n < g.reserve, time.Now()
