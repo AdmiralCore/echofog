@@ -711,8 +711,9 @@ The side that hears it, while it holds: sends no keepalive PING, no probe PING f
 does not take silence for a failing path; abandons a path only after 2.5 gaps without authenticated traffic (and never
 sooner than the usual path-dead time). PONG answers go as always; the media of a call keeps its call timers.
 
-The side in standby starts its PING gap at 25 s and grows it by half after each answered PING up to 120 s; an
-unanswered one steps back. It reads its mailbox queues with FETCH_MANY `wait` up to 120 s (services.md 5.1).
+The side in standby starts its PING gap at 25 s and grows it by half after each answered PING up to 105 s; an
+unanswered one steps back. It counts the gap from what it last heard, and abandons a path whose PING brought nothing two
+gaps after that and no later than 120 s. It reads its mailbox queues with FETCH_MANY `wait` up to 120 s (services.md 5.1).
 
 ## 8. Paths
 

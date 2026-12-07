@@ -232,7 +232,11 @@ type path struct {
 	minRTT      time.Duration // the lowest rtt measured on the path
 	keepalive   time.Duration
 	toldStandby bool // the peer was told on this path that we are in the background
-	pings       map[[8]byte]*pingWait
+	// bgAsked is when the last keepalive PING of the background went (unix nanoseconds; zero: none), bgWait how long
+	// its answer is waited for. Under s.mu.
+	bgAsked int64
+	bgWait  time.Duration
+	pings   map[[8]byte]*pingWait
 	// failing: the path was the active path and missed a PONG or went silent with traffic
 	// outstanding; it stays a standby path until it recovers or dies (wire.md §8.3).
 	failing      bool
@@ -1472,6 +1476,9 @@ func (s *Session) tick(now time.Time) {
 		silent := now.Sub(last)
 		s.mu.Lock()
 		dead := s.pathDeadLocked(p)
+		if s.bgUnanswered(p, now) {
+			dead = silent // asked in the background and not answered
+		}
 		s.mu.Unlock()
 		if silent >= dead {
 			// Dead: abandoned (PATH_ABANDON on another path when there is one).
@@ -1556,10 +1563,16 @@ func (s *Session) tick(now time.Time) {
 		every := p.keepalive
 		if s.bgOn && !calling {
 			every = s.bgKA.next() // the interval learns while the path waits
+			// what is sent keeps the NAT but tells nothing of the path: the PING goes by what was last heard, once
+			idle = now.Sub(last)
+			if p.bgAsked != 0 && p.lastRecv.Load() < p.bgAsked {
+				idle = 0
+			}
 		}
 		if idle >= every && (s.peerQuiet == 0 || calling) {
 			if s.bgOn && !calling {
 				bgGap = every
+				p.bgAsked, p.bgWait = now.UnixNano(), bgAnswerWait(every)
 			}
 			p.keepalive = s.keepaliveGapLocked()
 			probe = true
