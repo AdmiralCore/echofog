@@ -59,22 +59,21 @@ func newTwoRelays(t *testing.T, calleeCfg func(*node.Config)) *twoRelays {
 	return w
 }
 
-// usedRelay is the relay that carried the CONNECT.
+// usedRelay is the relay whose circuit carries the session. Both may have taken a CONNECT: the one
+// asked first can refuse, when the registration of the callee has not reached it yet.
 func (w *twoRelays) usedRelay(t *testing.T) int {
 	t.Helper()
-	used := -1
+	device := w.caller.rt.RelayUsedForTest(w.callee.id.DeviceID)
 	for i, r := range w.relays {
-		if r.rt.RelayConnectsForTest() > 0 {
-			used = i
+		if r.id.DeviceID == device {
+			return i
 		}
 	}
-	if used < 0 {
-		t.Fatal("no relay took the CONNECT")
-	}
-	return used
+	t.Fatal("the session goes through neither relay")
+	return -1
 }
 
-// killRelay ends the relay that carried the CONNECT: both clients lose their lines to it.
+// killRelay ends the relay that carries the session: both clients lose their lines to it.
 func (w *twoRelays) killRelay(t *testing.T) (other int) {
 	t.Helper()
 	used := w.usedRelay(t)
