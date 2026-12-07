@@ -64,3 +64,32 @@ func FuzzOpen(f *testing.F) {
 		}
 	})
 }
+
+// A record above maxRecord is not read although it is good JSON; one under it is. Neither is written
+// over at the start, nor is anything beside it.
+func TestTheLimitOfTheRecord(t *testing.T) {
+	sized := func(size int) []byte {
+		one := node{Device: make([]byte, 32), LastOK: start.Unix()}
+		raw, err := json.Marshal([]node{one})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the role takes what is missing: its field is written already, empty
+		one.Role = strings.Repeat("r", size-len(raw))
+		if raw, err = json.Marshal([]node{one}); err != nil || len(raw) != size || !json.Valid(raw) {
+			t.Fatalf("%d bytes, %v", len(raw), err)
+		}
+		return raw
+	}
+	for _, c := range []struct{ size, nodes int }{{maxRecord - 1, 1}, {maxRecord + 1, 0}} {
+		raw := sized(c.size)
+		store := kv{string(recordKey): raw, "beside": []byte("kept")}
+		m := Open(store, func() time.Time { return start })
+		if n := len(m.List()); n != c.nodes {
+			t.Fatalf("%d bytes: %d nodes, want %d", c.size, n, c.nodes)
+		}
+		if !bytes.Equal(store[string(recordKey)], raw) || string(store["beside"]) != "kept" || len(store) != 2 {
+			t.Fatalf("%d bytes: the store was written", c.size)
+		}
+	}
+}
