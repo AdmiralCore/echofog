@@ -113,3 +113,54 @@ func TestARelayOnlyRouteNeverDialsAContact(t *testing.T) {
 		t.Fatalf("%d direct dials", n)
 	}
 }
+
+// What a card says of its owner decides nothing: a person who calls their node a server is not dialed either. Only a
+// dial of an entry node, or of another node this one works through, goes out itself.
+func TestARelayOnlyRouteDoesNotBelieveTheRoleOfACard(t *testing.T) {
+	var dials atomic.Int32
+	var contacts atomic.Pointer[[][32]byte]
+	guest := reachClientWith(t, func(cfg *node.Config) {
+		cfg.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			return nil, errors.New("the test lets nothing out")
+		}
+		cfg.ChatContacts = func() [][32]byte {
+			if c := contacts.Load(); c != nil {
+				return *c
+			}
+			return nil
+		}
+	})
+	guest.rt.SetCallRoute(route.Relay)
+	server := newTestNodeFull(t, cards.Hidden, false, nil, nil, func(cc *cards.Config) { cc.Role = objects.RoleServer }, nil)
+	server.start(t)
+	card := server.peerCard(t)
+	if card.Role() != objects.RoleServer || len(card.Addrs()) == 0 {
+		t.Fatal("not a server card with an address: the test proves nothing")
+	}
+	dial := func(opt node.DialOpt) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		opt.Card = card
+		_, _, err := guest.rt.Session(ctx, server.id.DeviceID, opt)
+		return err
+	}
+	refused := func(when string, opt node.DialOpt) {
+		t.Helper()
+		if err := dial(opt); !errors.Is(err, node.ErrRelayRequired) || dials.Load() != 0 {
+			t.Errorf("%s: %v, %d direct dials", when, err, dials.Load())
+			dials.Store(0)
+		}
+	}
+	refused("a link the user opened", node.DialOpt{Explicit: true})
+	refused("a dial for a person", node.DialOpt{})
+
+	contacts.Store(&[][32]byte{[32]byte(server.id.NodeID)})
+	refused("a contact named as an entry node", node.DialOpt{EntryNode: true, ListEntry: true, Explicit: true})
+
+	contacts.Store(nil)
+	_ = dial(node.DialOpt{EntryNode: true, ListEntry: true, Explicit: true})
+	if dials.Load() == 0 {
+		t.Error("an entry node was not dialed")
+	}
+}
