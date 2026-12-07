@@ -1683,11 +1683,12 @@ copy keeps at most 128 records of one author in a conversation. The primary devi
 group it is in when its list removes a device or was made by a takeover, and again when the list of a
 group that holds a record changes (a device linked afterwards counts only once a record names it).
 
-**The rule.** Once a record of an account removes a device, an event of that account in that group,
+**The rule.** From the first record of an account in a group on, an event of that account in it,
 membership events included, counts only if
 - `device_sig` verifies under a key that a record lists for the event's lane and that no record removes; or
 - it is in the causal past (§10) of `seen` of every record that removes its signer (of every record that
-  removes any device, when the event has no signature that verifies).
+  the account, when the event has no signature that verifies). A device signature is therefore required
+  even when one device is left: a device that has been one of several keeps its lane and goes on signing.
 
 So what a removed device signed before its removal stays, what it signs afterwards has no effect, and the
 order of arrival does not matter: a record that comes late takes the effects back. The start of a group

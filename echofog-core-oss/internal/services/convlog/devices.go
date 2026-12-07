@@ -116,18 +116,20 @@ func (m *members) pastOfRecord(r *deviceRecord) map[chainHash]bool {
 }
 
 // deviceCut reports whether the records of author take away the event with full hash h that says d of its device.
-// More records only take more away from a removed device: it counts for what every record that removes it had seen.
+// Without the signature of a device that stays, an event counts only for what the records had seen: every record
+// that removes its signer, or every record at all when no signature verifies. More records only take more away.
 func (m *members) deviceCut(author types.PeerID, h chainHash, d deviceMark) bool {
 	removed := map[string]bool{}
-	removes := false
+	recorded := false
 	for _, r := range m.records {
 		if r.author == author {
+			recorded = true
 			for _, k := range r.removed {
-				removed[k], removes = true, true
+				removed[k] = true
 			}
 		}
 	}
-	if !removes {
+	if !recorded {
 		return false
 	}
 	signer := ""
@@ -141,7 +143,7 @@ func (m *members) deviceCut(author types.PeerID, h chainHash, d deviceMark) bool
 		return false
 	}
 	for _, r := range m.records {
-		if r.author != author || len(r.removed) == 0 {
+		if r.author != author {
 			continue
 		}
 		applies := signer == ""
