@@ -88,7 +88,9 @@ func saveLinkCards(kv store.KV, name string, all []linkCardQueue) error {
 }
 
 // PutLinkCard puts blob where the short form of the link named name finds it: on an anchor of this
-// node. The same blob put lately is not sent again.
+// node that is in the signed list, whose card the readers of the same list hold. With no such anchor
+// there is no short form: a reader could not find another one without the DHT. The same blob put
+// lately is not sent again.
 func (r *Runtime) PutLinkCard(ctx context.Context, name string, blob []byte) (anchor [32]byte, token [16]byte, err error) {
 	recv := r.mailReceiver()
 	if recv == nil {
@@ -106,7 +108,7 @@ func (r *Runtime) PutLinkCard(ctx context.Context, name string, blob []byte) (an
 	err = ErrNoCard
 	for _, device := range recv.Anchors() {
 		card := r.cardBook.Latest(device)
-		if card == nil {
+		if card == nil || !r.listedAnchor(card.NodeID) {
 			continue
 		}
 		i := slices.IndexFunc(all, func(q linkCardQueue) bool {

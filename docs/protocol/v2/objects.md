@@ -596,7 +596,8 @@ the short link: the anchor is not told the access secret. A link is short when i
 carries no `card`. A reader of the long form only refuses it.
 
 **Where `full` lies.** In a *kept* queue ([services.md](services.md) §5.2) on a mail anchor of the
-owner, one item per version of the link:
+owner that is in the signed anchor list (handshake.md), whose card readers of that list hold; with no
+such anchor the long link is handed out. One item per version of the link:
 
 ```
 queue = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-queue", L = 16)

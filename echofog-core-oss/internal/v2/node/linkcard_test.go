@@ -24,6 +24,13 @@ func TestTheCardOfAShortLinkIsFetchedFromTheAnchorUntilItIsDropped(t *testing.T)
 	defer cancel()
 	sumOf := func(blob []byte) [8]byte { s := sha256.Sum256(blob); return [8]byte(s[:8]) }
 	first, second := []byte("the full link"), []byte("the full link, a day later")
+	if _, _, err := a.rt.PutLinkCard(ctx, "contact", first); err == nil {
+		t.Fatal("a card went to an anchor a reader could not find")
+	}
+	relay := w.m.publicCard(t)
+	if _, err := a.rt.ApplyAnchorList(1, []node.SignedAnchor{{Node: relay.NodeID, HS: [32]byte(relay.HsKey.Key())}}); err != nil {
+		t.Fatal(err)
+	}
 	anchor, token, err := a.rt.PutLinkCard(ctx, "contact", first)
 	if err != nil {
 		t.Fatal(err)
