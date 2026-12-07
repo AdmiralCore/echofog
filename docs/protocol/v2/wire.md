@@ -771,6 +771,12 @@ PATH_BIND_OK  payload = path_id(varint)
   for 5 s (half of the 10 s above) sends a **probe PING** on that path at once, whatever its idle
   timer says; the PONG deadline above then decides. Without the probe, a one-way sender would
   mark a healthy path as failing. A node that has no data outstanding sends no probe.
+- **A call through a relay.** A relay that hangs closes nothing. While datagrams go on the active
+  path and it is a relay path, the probe PING is sent after 1 s of silence, and a second one 0.4 s
+  later if nothing has come. Here one late PONG does not make the path failing: it takes two PINGs in
+  a row without an answer (the first past the deadline above, the second past half of it), and
+  anything that comes on the path after a PING was sent takes that PING out of the count. The
+  10 s rule above stays. Nothing changes on the wire.
 - Resuming a stream across paths (the successor of v1 TCP rotation against flow-freezing) is a later
   feature, `stream-resume` (reserved, [registries.md](registries.md) §5).
 
@@ -858,7 +864,8 @@ not even when every other path is gone.
   finish their proofs at different times.
 - **Afterwards.** While a relay path stands beside it, such a path is asked after 1.5 s of silence
   with data outstanding (after 0.5 s while a call goes on it). If it becomes failing and another
-  path takes over, it has to be proven again.
+  path takes over, it has to be proven again. The fast check is not only for such
+  paths: a call on a relay path has its own (§8.3, "A call through a relay").
 
 ### 8.7 DGRAM_ATTACH (feature `relay-datagram`)
 
