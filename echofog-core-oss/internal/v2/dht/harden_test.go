@@ -315,3 +315,76 @@ func TestHardenAgreedRecordFoundAmongHostile(t *testing.T) {
 		}
 	}
 }
+
+// Cards in the answers of a lookup take no place in the table: only a node that has answered us itself, on a
+// session, gets one. A newer card of a node already held replaces the old one.
+func TestHardenCardsFromAnswersTakeNoPlace(t *testing.T) {
+	rnd := newRand(72)
+	net := newFakeNet(t, 80, 40, true, rnd)
+	reader := newTestClient(t, net, 7910, rnd, nil)
+	before := reader.table.Len()
+	if _, err := reader.FindNode(ctxT(t), [32]byte{0x42}); err != nil {
+		t.Fatal(err)
+	}
+	if n := reader.table.Len(); n != before {
+		t.Fatalf("the answers put %d new cards into the table", n-before)
+	}
+
+	now := time.Unix(1_700_000_000, 0)
+	tbl := newTable(t, nil, &now)
+	held := buildCard(t, 500, 1, now, objects.ScopePublic, 0, testAddr("40.1.0.1", 443))
+	tbl.AddFromSession(held)
+	client, err := NewClient(ClientConfig{Self: testSelf, Table: tbl, Transport: &endlessTransport{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.cfg.Learn(buildCard(t, 500, 2, now, objects.ScopePublic, 0, testAddr("40.2.0.1", 443)))
+	if c := tbl.Card(DeviceID(held.DeviceID)); c == nil || c.Addrs()[0].GetHost() != "40.2.0.1" {
+		t.Fatal("the newer card of a held node did not replace the old one")
+	}
+}
+
+// A newcomer whose address got taken while the dead entry was being checked does not get the place; the newest
+// node kept aside that still fits does.
+func TestHardenSpareTakesThePlaceTheNewcomerCannot(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	pg := &hookPinger{}
+	tbl, err := Open(Config{Self: testSelf, Now: func() time.Time { return now }, Pinger: pg})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(tbl.Stop)
+	for i := 0; i < K; i++ {
+		if !tbl.AddFromSession(cardInBucket(t, testSelf, 0, uint64(300+i), now, testAddr(fmt.Sprintf("%d.4.0.1", 60+i), 443))) {
+			t.Fatalf("own %d rejected", i)
+		}
+	}
+	aside := cardInBucket(t, testSelf, 0, 4000, now, testAddr("90.4.0.1", 443))
+	tbl.AddFromSession(aside)
+	if tbl.Has(DeviceID(aside.DeviceID)) {
+		t.Fatal("a newcomer got into a full bucket of live nodes")
+	}
+
+	newcomer := cardInBucket(t, testSelf, 0, 4001, now, testAddr("91.4.0.1", 443))
+	pg.fail = func() { tbl.AddFromSession(cardInBucket(t, testSelf, 1, 4002, now, testAddr("91.4.0.1", 443))) }
+	tbl.AddFromSession(newcomer)
+	if tbl.Has(DeviceID(newcomer.DeviceID)) {
+		t.Fatal("two entries share an address")
+	}
+	if !tbl.Has(DeviceID(aside.DeviceID)) {
+		t.Fatal("the place of the dead entry stayed empty although a node was kept aside")
+	}
+}
+
+// hookPinger answers until fail is set; the next ping runs it once and fails.
+type hookPinger struct{ fail func() }
+
+func (p *hookPinger) Ping(context.Context, *objects.Card) error {
+	if p.fail == nil {
+		return nil
+	}
+	f := p.fail
+	p.fail = nil
+	f()
+	return errors.New("no answer")
+}
