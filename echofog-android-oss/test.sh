@@ -27,6 +27,8 @@ cd "$here/app/src"
   main/java/org/echofog/android/CoreLifecycle.java \
   main/java/org/echofog/android/CoreState.java \
   main/java/org/echofog/android/Alerts.java \
+  main/java/org/echofog/android/ChatNotices.java \
+  main/java/org/echofog/android/NoticeQueue.java \
   main/java/org/echofog/android/FetchRun.java \
   main/java/org/echofog/android/ConnectionChoice.java \
   main/java/org/echofog/android/SealedBlob.java \

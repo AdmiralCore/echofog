@@ -44,6 +44,7 @@ type Pair struct {
 
 	loss    *atomic.Uint64 // math.Float64bits of the datagram drop probability
 	latency *atomic.Int64  // nanoseconds
+	delay   *atomic.Int64  // nanoseconds; native pairs only
 	drop    func()
 }
 
@@ -133,6 +134,10 @@ func (p *Pair) SetLatency(d time.Duration) {
 	}
 	p.latency.Store(int64(d))
 }
+
+// SetDelay makes everything sent arrive d later, without limiting the rate (SetLatency holds each delivery
+// behind the one before it, so a busy line backs up). Native pairs only.
+func (p *Pair) SetDelay(d time.Duration) { p.delay.Store(int64(d)) }
 
 // Drop disconnects both sides abruptly: pending reads and writes fail and Done closes.
 func (p *Pair) Drop() { p.drop() }

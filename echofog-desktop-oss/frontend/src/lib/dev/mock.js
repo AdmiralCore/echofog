@@ -882,6 +882,8 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GroupInviteRevoke: (gid, n) => { const i = (groupInvites[gid] || []).find((x) => x.n === n); if (i) i.revoked = true; return null; },
   GetContacts: () => contacts,
   GetPrivacy: () => ({ ...privacyMock.privacy }),
+  NoticeShowText: () => !!privacyMock.noticeText,
+  SetNoticeShowText: (on) => { privacyMock.noticeText = !!on; return null; },
   GetReadReceipts: () => privacyMock.receipts !== false,
   SetReadReceipts: (on) => { privacyMock.receipts = !!on; return null; },
   SetPrivacy: (p) => {

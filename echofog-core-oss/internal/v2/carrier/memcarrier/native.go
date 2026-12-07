@@ -27,10 +27,12 @@ type frame struct {
 	id   uint64
 	data []byte
 	code uint64
+	at   time.Time // when it was sent, for Pair.SetDelay
 }
 
 type nativeLink struct {
 	latency *atomic.Int64
+	delay   atomic.Int64 // nanoseconds, Pair.SetDelay
 	once    sync.Once
 	eps     [2]*endpoint
 }
@@ -57,6 +59,7 @@ func newNativePair(cfg config, loss *atomic.Uint64, latency *atomic.Int64) *Pair
 		Server:  lossyCarrier{Carrier: server, loss: loss},
 		loss:    loss,
 		latency: latency,
+		delay:   &link.delay,
 		drop:    link.drop,
 	}
 }
@@ -120,7 +123,7 @@ func (e *endpoint) OpenStream(ctx context.Context) (mux.RawStream, error) {
 	e.nextID += 4
 	s := newStream(e, id)
 	e.streams[id] = s
-	e.queue = append(e.queue, frame{kind: frameOpen, id: id})
+	e.push(frame{kind: frameOpen, id: id})
 	e.cond.Broadcast()
 	e.mu.Unlock()
 	return s, nil
@@ -169,7 +172,7 @@ func (e *endpoint) SendDatagram(d []byte) error {
 	if e.err != nil {
 		return e.err
 	}
-	e.queue = append(e.queue, frame{kind: frameDatagram, data: cp})
+	e.push(frame{kind: frameDatagram, data: cp})
 	e.cond.Broadcast()
 	return nil
 }
@@ -255,8 +258,23 @@ func (e *endpoint) sendLoop() {
 				return
 			}
 		}
+		if d := time.Duration(e.link.delay.Load()); d > 0 {
+			t := time.NewTimer(time.Until(f.at.Add(d)))
+			select {
+			case <-t.C:
+			case <-e.done:
+				t.Stop()
+				return
+			}
+		}
 		e.peer.deliver(f)
 	}
+}
+
+// push queues a frame for delivery; e.mu is held.
+func (e *endpoint) push(f frame) {
+	f.at = time.Now()
+	e.queue = append(e.queue, f)
 }
 
 func (e *endpoint) deliver(f frame) {
@@ -392,7 +410,7 @@ func (s *nstream) Write(p []byte) (int, error) {
 	}
 	data := append([]byte(nil), p...)
 	s.mu.Unlock()
-	e.queue = append(e.queue, frame{kind: frameData, id: s.id, data: data})
+	e.push(frame{kind: frameData, id: s.id, data: data})
 	e.cond.Broadcast()
 	return len(p), nil
 }
@@ -411,7 +429,7 @@ func (s *nstream) CloseWrite() error {
 	}
 	s.sendDone = true
 	s.mu.Unlock()
-	e.queue = append(e.queue, frame{kind: frameFIN, id: s.id})
+	e.push(frame{kind: frameFIN, id: s.id})
 	e.cond.Broadcast()
 	return nil
 }
@@ -426,7 +444,7 @@ func (s *nstream) Close() error {
 	s.mu.Lock()
 	if !s.sendDone && s.reset == nil {
 		s.sendDone = true
-		e.queue = append(e.queue, frame{kind: frameFIN, id: s.id})
+		e.push(frame{kind: frameFIN, id: s.id})
 	}
 	s.readAbandoned = true
 	s.buf = nil
@@ -454,7 +472,7 @@ func (s *nstream) Reset(code uint64) {
 	s.buf = nil
 	s.cond.Broadcast()
 	s.mu.Unlock()
-	e.queue = append(e.queue, frame{kind: frameReset, id: s.id, code: code})
+	e.push(frame{kind: frameReset, id: s.id, code: code})
 	e.cond.Broadcast()
 }
 

@@ -781,7 +781,15 @@ func (a *App) accept(parent context.Context, id string) (Transfer, error) {
 	x.running = true
 	x.finished = make(chan struct{})
 	offer := x.offer
+	interrupted := x.rec.State == FileActive && !x.rec.Voice
 	s.mu.Unlock()
+
+	if interrupted {
+		// the file may be in place already: a kill between its rename and the writing of "done"
+		if path, ok := files.Finished(a.cfg.FileDir, offer, a.pathTaken); ok {
+			return a.endFound(x, path)
+		}
+	}
 
 	st, err := files.OpenFileStore(a.cfg.FileDir, offer, a.cfg.FileFree)
 	s.mu.Lock()
@@ -813,6 +821,38 @@ func (a *App) accept(parent context.Context, id string) (Transfer, error) {
 	s.mu.Unlock()
 	a.emit(t)
 	go a.run(ctx, x, st)
+	return t, nil
+}
+
+// pathTaken says whether a transfer already owns path: the file of one download is not another's.
+func (a *App) pathTaken(path string) bool {
+	a.fx.mu.Lock()
+	defer a.fx.mu.Unlock()
+	for _, y := range a.fx.m {
+		if y.rec.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// endFound writes down the download whose file was found in place; accept holds its slot.
+func (a *App) endFound(x *xfer, path string) (Transfer, error) {
+	s := &a.fx
+	s.mu.Lock()
+	x.running = false
+	close(x.finished)
+	if final(x.rec.State) {
+		s.mu.Unlock()
+		return Transfer{}, ErrBadState
+	}
+	x.rec.State, x.rec.Path, x.rec.Done, x.rec.Error, x.stalled, x.resume = FileDone, path, x.rec.Size, "", false, false
+	x.rec.Access = a.now().UnixMilli()
+	a.save(x)
+	t := snap(x)
+	s.mu.Unlock()
+	a.emit(t)
+	a.enforceMediaLimit(x)
 	return t, nil
 }
 

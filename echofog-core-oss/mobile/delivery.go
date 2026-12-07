@@ -12,8 +12,8 @@ import (
 // Delivery without a push service (docs/design/android-client.md §3): the app runs one fetch of the
 // mailbox from a scheduled job, and shows a notification when an event says a message came.
 
-// newMessageEvent is the whole event: it holds nothing of the message, not even its chat. The app
-// compares the text.
+// newMessageEvent is the signal of a new message. The event the app gets is this object with the chat
+// added (noticeOfMessage in notify.go): the app reads kind and loud.
 const newMessageEvent = `{"kind":"message.new","source":"chat"}`
 
 // newMentionEvent is the same for a message that names the user, or answers in a thread the user
@@ -49,6 +49,9 @@ type newsRules struct {
 	now     func() time.Time
 	alert   func(convlog.Message) string // App.ChatAlert: the user's own, mutes, modes, mentions
 	blocked func(author string) bool
+	// show: the user chose names and text in notifications (off unless chosen). who names an author.
+	show func() bool
+	who  func(author string) string
 }
 
 // signalOf is the signal a change of a chat gives: newMessageEvent, newMentionEvent (the user is named),
@@ -59,8 +62,15 @@ type newsRules struct {
 // silenced, and unread (a reply in a followed thread is not counted as unread, and is loud). A
 // blocked sender gives no signal.
 func signalOf(c app.ConvChange, r newsRules) string {
+	signal, _ := newsOf(c, r)
+	return signal
+}
+
+// newsOf is signalOf with the message the signal is about.
+func newsOf(c app.ConvChange, r newsRules) (string, convlog.Message) {
+	var about convlog.Message
 	if c.Conversation.Blocked {
-		return ""
+		return "", about
 	}
 	unread := c.Conversation.Unread > 0 || c.Conversation.Mentions > 0
 	oldest := r.now().Add(-maxNewsAge).UnixMilli()
@@ -81,14 +91,14 @@ func signalOf(c app.ConvChange, r newsRules) string {
 			continue
 		}
 		if c.Conversation.Asks {
-			return newRequestEvent
+			return newRequestEvent, m
 		}
 		if alert == app.AlertLoud {
-			return newMentionEvent
+			return newMentionEvent, m
 		}
-		signal = newMessageEvent // a later message of the same change may still name the user
+		signal, about = newMessageEvent, m // a later message of the same change may still name the user
 	}
-	return signal
+	return signal, about
 }
 
 // blockedAuthors answers whether the author of a message, named by peer id, is a blocked contact.
@@ -115,8 +125,8 @@ func blockedAuthors(contacts func() ([]app.Contact, error), nodeOf func(string) 
 // onChat passes a change of a chat to the app, followed by the signal of a new message.
 func (i *instance) onChat(c app.ConvChange, r newsRules) {
 	i.ev.emit(chatEvent(c))
-	if signal := signalOf(c, r); signal != "" {
-		i.ev.emit(signal)
+	if signal, m := newsOf(c, r); signal != "" {
+		i.ev.emit(noticeOfMessage(signal, c, m, r))
 	}
 }
 

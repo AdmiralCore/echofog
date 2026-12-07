@@ -46,3 +46,8 @@ func (c *Crypto) ageKeysForTest(t *testing.T, d time.Duration) {
 		}
 	}
 }
+
+// failJITForTest makes the handing out of one-time prekeys fail as a full table does.
+func (c *Crypto) failJITForTest(err error) {
+	c.jit = func() (*keymanager.PublicBundle, error) { return nil, err }
+}

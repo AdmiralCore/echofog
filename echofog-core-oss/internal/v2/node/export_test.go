@@ -369,6 +369,12 @@ func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byt
 // AnnounceQueuesForTest tells the contacts about the current queue as the fetch loop does after a round.
 func (r *Runtime) AnnounceQueuesForTest() { r.announceQueues() }
 
+// DeadRelaysForTest is how many IDs of relays whose circuit died are being avoided now.
+func (r *Runtime) DeadRelaysForTest() int {
+	dead, _ := r.relayc.dead.Active(r.clock.Now())
+	return len(dead)
+}
+
 // RelayConnectsForTest is how many CONNECT the node's relay has taken.
 func (r *Runtime) RelayConnectsForTest() uint64 { return r.relaySrv.Stats().Connects.Load() }
 
@@ -455,3 +461,6 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 
 // CurrentDeviceListForTest is the device list the runtime would publish now.
 func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDeviceList(r.clock.Now()) }
+
+// MailboxLimited exposes the rule of the receiver's long poll to the tests.
+func MailboxLimited(bg Background) bool { return mailboxLimited(bg) }

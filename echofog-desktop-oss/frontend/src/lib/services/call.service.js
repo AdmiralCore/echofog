@@ -6,6 +6,8 @@ import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callTag } from '../calltag.js';
+import { onPhone } from '../platform.js';
+import { cameraConstraints, cameraQualityId, cameraProblem, nextFacing, openCamera, putCameraTrack, videoSent, watchSending } from '../phonecamera.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
@@ -86,6 +88,9 @@ function freshState(prev = {}) {
     reported: {},
     screenStreamId: null,
     cameraStreamId: null,
+    cameraFacing: prev.cameraFacing || 'user', // the side a phone's camera faces
+    cameraHd: !!prev.cameraHd, // a phone sends 360p, 720p by the user's choice
+    cameraProblem: '', // why the camera is not on: denied | busy | none | failed
     devices: prev.devices || { mics: [], cams: [], outs: [] },
     micDeviceId: prev.micDeviceId ?? loadPrefs().mic ?? '',
     camDeviceId: prev.camDeviceId ?? loadPrefs().cam ?? '',
@@ -407,6 +412,9 @@ class CallService {
     // the core notices a broken loopback first, often long before the page does
     EventsOn('call:media_link', ({ up } = {}) => (up ? this.linkUp() : this.link?.lost()));
     EventsOn('call:roster', (r) => this.applyRoster(r));
+    // the host: the window went behind others, or the camera cannot be kept: the call goes on without a picture
+    EventsOn('call:camera_off', () => { if (get(callState).isCameraOn) this.stopCamera(); });
+    EventsOn('call:camera_denied', () => callState.update((s) => ({ ...s, cameraProblem: 'denied' })));
     // the phone lost events: the roster and the slots as the core holds them now
     EventsOn('call:resync', ({ roster, slots } = {}) => {
       if (!this.pc) return;
@@ -1220,8 +1228,14 @@ class CallService {
   async startCamera() {
     if (!this.pc) return;
     const s = get(callState);
-    const q = this.quality(s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId);
+    const q = this.quality(cameraQualityId({
+      phone: onPhone(), hd: s.cameraHd, fallback: s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId,
+    }));
     this.cameraQ = q;
+    callState.update((c) => ({ ...c, cameraProblem: '', streamError: '' }));
+    // an old picture still held (a flip, a quick off and on) would make the new open fail as "busy"
+    if (this.camera) this.camera.getTracks().forEach((t) => { t.onended = null; t.stop(); });
+    this.camera = null;
     const streamId = 'camera_' + Date.now();
     try {
       await app().StartStream(streamId, 'camera', q.id);
@@ -1231,17 +1245,13 @@ class CallService {
       return;
     }
     try {
-      this.camera = await navigator.mediaDevices.getUserMedia({
-        video: {
-          deviceId: s.camDeviceId ? { exact: s.camDeviceId } : undefined,
-          width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.fps, max: q.fps },
-        },
-        audio: false,
-      });
+      this.camera = await openCamera((c) => navigator.mediaDevices.getUserMedia(c), cameraConstraints({
+        phone: onPhone(), facing: s.cameraFacing, quality: q, deviceId: s.camDeviceId,
+      }));
     } catch (err) {
       log.warn('camera', 'camera did not open', errAttrs(err, { streamId, device: s.camDeviceId ? 'chosen' : 'default' }));
       await app().StopScreenShare?.(streamId);
-      callState.update((c) => ({ ...c, streamError: tr('call.err.camera') }));
+      callState.update((c) => ({ ...c, streamError: tr('call.err.camera'), cameraProblem: cameraProblem(err?.name) }));
       return;
     }
     const track = this.camera.getVideoTracks()[0];
@@ -1250,7 +1260,8 @@ class CallService {
       this.stopCamera();
     };
     try {
-      await this.tx.camera.sender.replaceTrack(track);
+      const put = await putCameraTrack(this.tx.camera, track);
+      if (!put.sends) log.warn('camera', 'the camera line was negotiated without sending', { direction: put.direction, current: put.current });
     } catch (err) {
       log.error('camera', 'could not put the camera into the call', errAttrs(err, { streamId }));
       await this.stopCamera();
@@ -1259,9 +1270,57 @@ class CallService {
     await applySenderQuality(this.tx.camera.sender, q);
     const cs = track.getSettings?.() || {};
     log.info('camera', 'camera on', { streamId, width: cs.width, height: cs.height, fps: cs.frameRate });
+    this.watchCameraSend(streamId, track);
     videoStreams.update((v) => ({ ...v, 'local:camera': this.camera }));
     callState.update((c) => ({ ...c, isCameraOn: true, cameraStreamId: streamId }));
     this.refreshDevices();
+  }
+
+  // After the camera went on, say what really leaves: a camera that sends nothing (no frames from the device, no
+  // H264 encoder in the webview, a line that is not sending) must be in the log, not only "camera on".
+  async watchCameraSend(streamId, track) {
+    const pc = this.pc;
+    const tx = this.tx?.camera;
+    try {
+      const { problem, sent } = await watchSending({
+        read: () => videoSent(pc, tx.sender),
+        track,
+        alive: () => this.pc === pc && this.camera?.getVideoTracks()[0] === track,
+      });
+      if (problem === null) return;
+      const info = { streamId, packets: sent.packets, codec: sent.codec, encoder: sent.encoder, limit: sent.limit,
+        direction: tx.direction, current: tx.currentDirection, muted: track.muted, state: track.readyState };
+      if (!problem) log.info('camera', 'camera is sending', info);
+      else {
+        log.error('camera', 'camera is on but nothing is sent', info);
+        callState.update((c) => ({ ...c, cameraProblem: problem }));
+      }
+    } catch (e) {
+      log.warn('camera', 'could not read what the camera sends', errAttrs(e, { streamId }));
+    }
+  }
+
+  /** A phone: the other side of the camera (front, rear), at once when it is on. */
+  async flipCamera() {
+    callState.update((c) => ({ ...c, cameraFacing: nextFacing(c.cameraFacing) }));
+    if (get(callState).isCameraOn) {
+      await this.stopCamera();
+      await this.startCamera();
+    }
+  }
+
+  /** A phone: 720p instead of 360p, at once when the camera is on. */
+  async setCameraHd(on) {
+    callState.update((c) => ({ ...c, cameraHd: !!on }));
+    if (get(callState).isCameraOn) {
+      await this.stopCamera();
+      await this.startCamera();
+    }
+  }
+
+  /** The page of the app in the system's settings, where a refused camera is allowed (the host opens it). */
+  openCameraSettings() {
+    return window.__efandroid?.openSettings?.();
   }
 
   async stopCamera() {
@@ -1274,7 +1333,7 @@ class CallService {
       await safeCall('StopScreenShare', id);
     }
     videoStreams.update((v) => { const n = { ...v }; delete n['local:camera']; return n; });
-    callState.update((c) => ({ ...c, isCameraOn: false, cameraStreamId: null }));
+    callState.update((c) => ({ ...c, isCameraOn: false, cameraStreamId: null, cameraProblem: c.isCameraOn ? '' : c.cameraProblem }));
   }
 
   // --- watching ----------------------------------------------------------------------------

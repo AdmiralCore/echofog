@@ -57,7 +57,7 @@ func pid(b byte) types.PeerID { return types.PeerID{b, b, b} }
 
 func newRig(t *testing.T, guard bool) *rig {
 	t.Helper()
-	r := &rig{svc: &fakeSvc{}, self: pid(1), got: make(chan delivered, 16), now: time.UnixMilli(1_700_000_000_000)}
+	r := &rig{svc: &fakeSvc{}, self: pid(1), got: make(chan delivered, 16), now: time.UnixMilli(rigNow)}
 	cfg := Config{
 		Self: r.self, Service: r.svc, Context: t.Context(), Now: func() time.Time { return r.now },
 		Deliver: func(from [32]byte, v1 []byte) {
@@ -86,6 +86,9 @@ func v1env(t *testing.T, sender types.PeerID, a signaling.SignalAction, p any) [
 	}
 	return b
 }
+
+// rigNow is the clock of a new rig: a forwarded signal signed far from it is not taken.
+const rigNow = int64(1_700_000_000_000)
 
 func mkManifest() *tree.TreeManifest {
 	return &tree.TreeManifest{CallID: "c1", Epoch: 1, Coordinator: pid(2), Timestamp: 5}
@@ -135,7 +138,7 @@ func TestOwnSignalIsSentAsCallSignal(t *testing.T) {
 
 func TestFloodedSignalIsForwardedByteForByte(t *testing.T) {
 	r := newRig(t, false)
-	origin := &pb.CallSignal{Action: pb.Action_ACTION_TREE_MANIFEST, CallId: "c1", Sender: idb(pid(2)), MsgId: 77, Epoch: 1, Timestamp: 5,
+	origin := &pb.CallSignal{Action: pb.Action_ACTION_TREE_MANIFEST, CallId: "c1", Sender: idb(pid(2)), MsgId: 77, Epoch: 1, Timestamp: rigNow,
 		Payload: &pb.CallSignal_TreeManifest{TreeManifest: &pb.TreeManifest{CallId: "c1", Epoch: 1, Coordinator: idb(pid(2))}}}
 	raw := r.inbound(t, pid(3), origin)
 	d, ok := r.take(t)

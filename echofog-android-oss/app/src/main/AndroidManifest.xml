@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- the camera of a call: asked when the user turns it on, from a window in front only -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- an incoming call over the lock screen, where the system allows the app that -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
@@ -94,11 +98,15 @@
         <receiver
             android:name=".RingReceiver"
             android:exported="false" />
+        <!-- "reply" and "read" of the app's own notifications -->
+        <receiver
+            android:name=".NoticeReceiver"
+            android:exported="false" />
 
         <!-- runs while a call runs, and no longer -->
         <service
             android:name=".CallService"
             android:exported="false"
-            android:foregroundServiceType="microphone" />
+            android:foregroundServiceType="microphone|camera" />
     </application>
 </manifest>

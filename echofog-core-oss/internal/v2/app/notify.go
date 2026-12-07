@@ -124,6 +124,23 @@ func (a *App) setNotify(ref ChatRef, mode string) error {
 	return p.SetMode(c.ID, ref.Channel, m)
 }
 
+const noticeShowKey = "notice/show-text"
+
+// NoticeShowText reports whether a notification of a message may name its chat and author and hold its
+// text; off unless turned on.
+func (a *App) NoticeShowText() bool {
+	v, err := a.cfg.Store.Get([]byte(noticeShowKey))
+	return err == nil && len(v) > 0
+}
+
+// SetNoticeShowText turns names and text in notifications on or off.
+func (a *App) SetNoticeShowText(on bool) error {
+	if !on {
+		return a.cfg.Store.Delete([]byte(noticeShowKey))
+	}
+	return a.cfg.Store.Put([]byte(noticeShowKey), []byte{1})
+}
+
 // ChatAlert says how loud a message of a chat is for this user: a message that names the user, and a
 // reply in a followed thread, is loud whatever the mode; the rest follows the channel's mode; the
 // user's own messages are none.
