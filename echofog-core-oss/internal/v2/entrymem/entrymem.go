@@ -32,6 +32,9 @@ const (
 
 var recordKey = []byte("nodes")
 
+// maxRecord is far above what Max nodes take: a larger record is not read.
+const maxRecord = 256 << 10
+
 // KV is what the memory needs of the profile store.
 type KV interface {
 	Get(key []byte) ([]byte, error)
