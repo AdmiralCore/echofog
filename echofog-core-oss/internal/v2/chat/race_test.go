@@ -25,6 +25,7 @@ type ways struct {
 	opened, calls int
 	urgent        int    // the sends that were marked urgent
 	marks         []byte // of each send, in order: 'p' a page, 'l' any other
+	noPages       bool   // catch-up gets no turn: nothing of it is written
 }
 
 // markLocked notes how a send was marked. l.mu is held.
@@ -54,6 +55,10 @@ func (l *ways) wait(ctx context.Context, ch chan struct{}) error {
 func (l *ways) DeliverOpen(ctx context.Context, device [32]byte, env []byte) (uint32, error) {
 	l.mu.Lock()
 	open, hang, broken := l.open[device], l.hang[device], l.broken
+	if l.noPages && classOf(ctx) == classBulk {
+		l.mu.Unlock()
+		return 0, ErrNotConnected
+	}
 	if open {
 		l.opened++
 		l.markLocked(ctx)
@@ -80,6 +85,10 @@ func (l *ways) DeliverOpen(ctx context.Context, device [32]byte, env []byte) (ui
 func (l *ways) Deliver(ctx context.Context, device [32]byte, env []byte) (uint32, error) {
 	l.mu.Lock()
 	gate := l.gate[device]
+	if l.noPages && classOf(ctx) == classBulk {
+		l.mu.Unlock()
+		return 0, ErrPaceFull
+	}
 	l.calls++
 	l.markLocked(ctx)
 	l.mu.Unlock()
