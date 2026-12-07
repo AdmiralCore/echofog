@@ -16,7 +16,9 @@ Status: specification, no code. The service number 9 `names` ([registries.md](re
   them skip them. They count only inside a list that passes §2 there (embedded or fetched). At most 4 lines. A build without such
   a line has no names features and shows none.
 - **One writer.** Names are unique, so one server (`role=primary`) accepts claims. A `copy` serves lookups and search from
-  records the primary signed and never signs a record itself.
+  records the primary signed and never signs a record itself. While the primary does not answer, registering and every other
+  change **wait** (the app keeps the wish and tries again, and says so), and lookups and search go to the copy. A record lives 7
+  days (§4), so after that long without the primary the copy has nothing to answer.
 - **Rotation of the names key.** A list names the old and the new key; records are accepted under either; a later list drops
   the old one.
 
@@ -58,11 +60,19 @@ Rules:
   its newest claim is older than 30 days, or `reach` needs refreshing (below).
 - **Release and expiry.** After a release or the end of the term the name is not given to **another** account for 90 days (its
   skeleton too); the former holder can take it back.
-- **`reach`.** The account key alone does not reach somebody without a public listener. With `findable` the claim carries the
-  contact link the app shows its owner, without `n=`. Its card and its introduction expire sooner than the name, so the app
-  sends a fresh claim before the earliest of their terms ends (in practice every few days while it runs). A link of a hidden
-  node is an invitation: publishing it lets anybody who finds the name connect. The app makes a separate invitation for this
-  use and revokes it when *findable* is switched off.
+- **`reach`.** The account key alone does not reach somebody without a public listener, so with `findable` the claim carries a
+  contact link. It leads through our relays and rendezvous only and **names no address of its owner**, whatever kind of node
+  the owner is:
+  - an invitation link as a reach-only node makes it ([drafts/reach-card.md](drafts/reach-card.md) §2, §3): a card of scope
+    `invite` with `s`, **without addresses and masking keys**, reached by the rendezvous ID of the invitation at the official
+    relays (a node with a listener registers it there too);
+  - `i=` with anchors that are relays of the signed list;
+  - an optional `n=`, an entry line of the signed list ([bootstrap-list.md](bootstrap-list.md) §5).
+
+  The server refuses (`invalid`) a claim whose card has an address or a masking key or whose anchors are not relays of its
+  list; the client checks the same (§8). The app makes an invitation of its own for this use and revokes it when *findable* is
+  switched off. Its terms are shorter than the name's, so the app sends a fresh claim before the earliest of them ends (in
+  practice every few days while it runs). Publishing an invitation lets anybody who finds the name connect.
 
 ## 4. The record (what the server signs)
 
@@ -97,7 +107,8 @@ name to an account that never claimed it. It can still bind a name to an account
 `status`: 0 ok, 1 taken (also for a skeleton and the 90 days), 2 reserved, 3 bad-name, 4 too-soon (`retry_at`), 5 puzzle,
 6 rate, 7 stale, 8 invalid. Timeout 10 s per request.
 
-**LOOKUP** answers a record only for a name whose holder is findable. A name that is not held, one held by somebody not
+**LOOKUP** answers a record only for a name whose holder is findable: with the switch off a person is not found by the
+exact name either. A name that is not held, one held by somebody not
 findable and a released one give the same empty answer. (Whether a name is free is learnt only by claiming it, at the price of
 a puzzle.)
 
@@ -133,9 +144,14 @@ The server sees no client address (§6), so limits by address do not exist. What
 ## 8. The client's checks and pinning
 
 A record is used only if all hold: its signature is by a names key of the list in force; it is within its term; the claim inside
-verifies under the account key it names, is of kind 1, is for the name asked, names this server and says findable and not
-release; `reach`, if present, passes every check of a contact link and its card belongs to that account. `n=` in it is ignored.
-Anything else is "not found", logged without the name.
+verifies under the account key it names, is of kind 1, is for the name asked, names the primary server of the list and says
+findable and not release; `reach`, if present, passes every check of a contact link, its card belongs to that account and has
+no address and no masking key, and its anchors are relays of the list. Anything else is "not found", logged without the name.
+
+**A node named by another's link needs consent.** As with every link ([bootstrap-list.md](bootstrap-list.md) §5 and the
+"relay only" rule), a node that only `reach` names (its `n=`) is not dialed until the searcher agrees: the app says
+`entry-needs-consent` and asks («Подключиться» / «Отмена»), and remembers the answer for that node. The searcher's own entries
+and the signed list need no question.
 
 - **Adding** a contact from a record pins the **account key**, as from any link. The app keeps beside it: the name, the server's
   key, `checked`.
@@ -154,6 +170,8 @@ Anything else is "not found", logged without the name.
 - Registration states what it publishes and asks a choice with no preselection for it to be on: «Меня можно найти по имени» /
   "People can find me by name". **Off by default.** Off: no `reach` is sent, the server drops the one it had, LOOKUP and SEARCH
   answer nothing.
+- While the primary server does not answer, registration says «Сервер регистрации сейчас недоступен. Изменение будет
+  отправлено, когда он ответит» / "The registration server is not answering. The change will be sent when it does".
 - Search: an exact `@name` is looked up as typed; a prefix of 3 or more characters is searched. Requests go out when the user
   confirms the search, not on each key press.
 - Settings: the name, the switch, when it was renewed, rename (with the date from which it is allowed), release.
@@ -165,7 +183,7 @@ Anything else is "not found", logged without the name.
 | A name server (or a thief of the names key) | give another key for a name to somebody who has not pinned it; hide, refuse or remove names; see every claim, lookup and search text | read messages; change a pinned contact; bind a name to a victim's key the victim never claimed | pinning, the warning of §8, the safety code |
 | The relay | see that an address talks to the name server, when and how much | read the requests | end-to-end session |
 | Relay and name server of **one operator** | match a request to an address by time and size | — | stated to the user; volunteers' relays are preferred when there are any |
-| A stranger | collect the findable names slowly, and their contact links; write to those people | see people who did not switch *findable* on, or learn that they exist, short of paying a puzzle per claim attempt | off by default, §7; the user's contact-request controls |
+| A stranger | collect the findable names slowly, and their contact links (which name no address of the owner); write to those people | see people who did not switch *findable* on, or learn that they exist, short of paying a puzzle per claim attempt | off by default, §7; the user's contact-request controls |
 | A squatter | take names nobody holds, one per account, at a puzzle each | take a held name, a reserved one, a look-alike | §2, §7 |
 | An impostor | register a name that resembles a person's | have one with the same skeleton | §2; the safety code |
 
