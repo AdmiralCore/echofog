@@ -427,6 +427,8 @@ type Runtime struct {
 	files             *files.Server
 	chatKeys          *chatcrypto.Crypto
 	mailOut           *chat.MailboxMail // how letters go to the queues of others; nil without mail
+	singleHops        atomic.Uint64     // letters stored by the mailbox relay with no forwarder
+	secondForwarderAt atomic.Int64      // when another forwarder was last looked for, unix nanoseconds
 	mailRecv          *mailbox.Receiver
 	mailWake          chan struct{} // ends the pause of the mailbox fetch loop (WakeMailbox)
 	mailboxClientOpts func([32]byte) DialOpt

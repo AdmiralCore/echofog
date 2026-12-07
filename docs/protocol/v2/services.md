@@ -353,6 +353,8 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
 
 ### 5.2 Queues
 
+- A relay does not keep the node ID of a queue's owner: it keeps `HMAC-SHA256(local salt,
+  "mailbox-owner" ‖ 0x00 ‖ node ID)`. The salt never leaves the relay.
 - The recipient creates queues on its mailbox relays: random 16-byte `queue`, an Ed25519 `auth_key`
   per queue, `ttl` ≤ 30 days. Contacts learn `(M, queue)` inside end-to-end messages; a `public` queue
   is advertised in the `mailbox-hint/2` object for first contact.
@@ -377,6 +379,11 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
 
 1. The sender picks F (any relay it trusts, normally one of its own guards or servers) and sends
    `FORWARD{relay = M, sealed}`.
+   **F is not M** while the sender has another forwarding relay at hand: F learns who writes, M to
+   whom. Among the others F is of another operator than M where cards name one, else of another network
+   (IPv4 /16, IPv6 /32), else any. With no other relay, or after the others failed (never beside one
+   that is only slow), the envelope goes to M itself and is not held back: the sender notes
+   `single-hop-mail` and connects a second mail relay for the letters to come.
    ```
    sealed = eph(32) ‖ ChaCha20-Poly1305(k, nonce 0^12, aad = eph, DEPOSIT body)
    k      = HKDF-SHA256(ikm = X25519(eph_sk, hs_M), salt = empty,

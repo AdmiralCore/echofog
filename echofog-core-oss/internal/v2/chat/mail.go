@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -378,6 +379,17 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	if len(via) == 0 {
 		return ErrNoRelays
 	}
+	// The relay of the queue does not forward while another can (services.md 5.3): it would learn
+	// who writes. It takes the envelope itself when there is no other, or when the others did not.
+	others := slices.DeleteFunc(slices.Clone(via), func(v [32]byte) bool { return v == t.Relay })
+	itself := len(others) < len(via)
+	if len(others) > 0 && m.Prefer != nil {
+		others = m.Prefer(t.Relay, t.RelayCard, others)
+	}
+	if len(others) == 0 {
+		others, itself = [][32]byte{t.Relay}, false
+	}
+	via = others
 	type answer struct {
 		st  uint32
 		err error
@@ -385,7 +397,7 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	}
 	hctx, stop := context.WithCancel(ctx)
 	defer stop()
-	answers := make(chan answer, len(via))
+	answers := make(chan answer, len(via)+1)
 	launch := func(v [32]byte) {
 		go func() {
 			to := mailbox.Target{Relay: t.Relay, HS: hs, Queue: t.Queue[:], RelayCard: t.RelayCard}
@@ -414,6 +426,10 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			launch(via[next])
 			next++
 			pending++
+		} else if pending == 0 && itself { // never beside another one: slowness is no reason
+			itself = false
+			launch(t.Relay)
+			pending++
 		}
 	}
 	for pending > 0 {
@@ -430,6 +446,9 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 			}
 			switch a.st {
 			case mailbox.StatusStored:
+				if a.via == t.Relay && m.SingleHop != nil {
+					m.SingleHop(t.Relay)
+				}
 				return nil
 			case mailbox.StatusUnknownQueue:
 				return fmt.Errorf("%w: %w", ErrNoQueue, mailbox.ErrUnknownQueue)
