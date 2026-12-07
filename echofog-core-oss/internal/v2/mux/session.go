@@ -1499,15 +1499,21 @@ func (s *Session) tick(now time.Time) {
 		if calling {
 			probeAfter = min(probeAfter, tm.CallProbe)
 		}
-		if s.callOnRelayLocked(p, now) {
+		relayCall := s.callOnRelayLocked(p, now)
+		if relayCall {
 			probeAfter = min(probeAfter, tm.RelayCallProbe)
 		}
 		pongDeadline := max(tm.PongMin, 3*p.rtt)
 		overdue, pinging := false, len(p.pings) > 0
+		var sent []time.Time
 		for _, w := range p.pings {
+			sent = append(sent, w.sent)
 			if now.Sub(w.sent) > pongDeadline {
 				overdue = true
 			}
+		}
+		if relayCall {
+			overdue = relayCallDead(sent, last, now, pongDeadline)
 		}
 		outstanding := pinging || lastSend.After(last)
 		probe := false
@@ -1539,6 +1545,8 @@ func (s *Session) tick(now time.Time) {
 			// The mux has no acknowledgements: data outstanding is checked with a PING, whose
 			// PONG deadline then decides.
 			probe = true
+		case relayCall && lastSend.After(last) && len(sent) == 1 && now.Sub(sent[0]) >= relayCallRetry && !last.After(sent[0]):
+			probe = true // the second PING of relayCallDead
 		}
 		idle := now.Sub(last)
 		if ls := now.Sub(lastSend); ls < idle {
