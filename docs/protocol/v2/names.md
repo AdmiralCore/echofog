@@ -108,7 +108,7 @@ name to an account that never claimed it. It can still bind a name to an account
 | 0x47 | FOUND | `{ uint64 req = 1; repeated string names = 2; bool more = 3; uint32 status = 4; uint64 retry_at = 5; }` ≤ 20 names | 1024 |
 
 `status`: 0 ok, 1 taken (also for a skeleton and the 90 days), 2 reserved, 3 bad-name, 4 too-soon (`retry_at`), 5 puzzle,
-6 rate, 7 stale, 8 invalid. RECORD and FOUND use 0, 5 and 6. Timeout 10 s per request.
+6 rate, 7 stale, 8 invalid, 9 queued (§7). RECORD and FOUND use 0, 5 and 6. Timeout 10 s per request.
 
 An answer that is not status 0 says **nothing about the name**: the app says that the server is busy and when to try again,
 never "not found", and changes nothing of what it keeps about a contact.
@@ -142,14 +142,18 @@ The server sees no client address (§6), so limits by address do not exist. What
   the claim, the name or the prefix. Defaults: 22 bits for a new name or a rename, 12 for any other claim, 16 for a search, 14
   for a lookup; the server raises them under load, never above 26. A client refuses a puzzle above 26.
 - **Per session:** 1 claim, or 10 lookups, or 5 searches.
-- **Global:** a bound on new names per hour (default 100) and on lookups and searches per second; over it, `rate` with
-  `retry_at`.
+- **Registrations get dearer with their rate.** For a new name or a rename `bits` follows the new names of the last hour: up
+  to 100, 22; over 100, 23; over 200, 24; over 400, 25; over 800, 26.
+- **An emergency bound, with a queue.** Over 1000 new names in the last hour a claim that passed every check is not refused but
+  **queued**: `queued` with `retry_at`, and the name is held for that account in the order of arrival. Sending the same claim
+  again answers `queued` or, once it is taken, `ok` with the record. The queue holds at most 10000 claims, each for at most 24
+  hours; only when it is full is the answer `rate`.
+- **Lookups and searches** have a global bound per second; over it, `rate` with `retry_at`.
 - **Per relay:** the relay's own limits on circuits to one target apply.
 - Reserved names, look-alikes, one name per account and the 30 and 90 days (§2, §3). Accounts are free, so none of this stops a
   determined squatter; the operator can remove a record by hand, and the answer is then the empty one.
-- **What stays open.** 22 bits are under a second of one computer: one person can fill the hourly bound on new names, and then
-  nobody else registers until the next hour. The server raises the bits when the bound is half spent; that makes it dearer, not
-  impossible.
+- **What stays open.** 26 bits are seconds of one computer, so a determined person can still keep registrations dear and the
+  queue busy. Names already held, lookups and renewals are not touched by that.
 
 ## 8. The client's checks and pinning
 
@@ -171,10 +175,12 @@ and the signed list need no question.
 - **The mark.** The contact card says «Имя подтверждено сервером EchoFog, {дата}» / "Name confirmed by the EchoFog server,
   {date}" with `@name`, the date of the last record that named the same account. It goes when a later check says otherwise, not
   when a check could not be made. This is not the safety-code mark: «Проверено» is set only by the user comparing codes.
-- **Checking again is the user's choice.** By default the app looks a contact's name up only when the user presses «Проверить
-  имя» / "Check the name" on the card. A switch «Проверять имена контактов» / "Check contacts' names", **off by default**, makes
-  it check each once a week, one session each, at random times; beside it the app says what the servers can see (§10).
-- **A name that moves.** If a check finds that a name now leads to **another** account, nothing is replaced: the contact keeps
+- **Checking again.** The app never goes through its contacts. A contact's name is looked up only when the user opens that
+  contact's card, or when a search of the user's returns that name, and at most once in 7 days per contact. Each such check is
+  a session of its own with one LOOKUP, under its own throwaway identity, through a relay (§6). What a name is not asked about
+  is not hidden from the user: the mark carries its date. A key that changes under a name does not move the contact whether or
+  not it is noticed: that is what pinning is for.
+- **A name that moves.** If such a check finds that a name now leads to **another** account, nothing is replaced: the contact keeps
   its key and its history, loses the name mark and gets a local line «Имя @name теперь ведёт на другой ключ. Это может быть
   другой человек» / "@name now leads to a different key. It may be someone else". Adding the new key warns the same way, and
   says so when the old contact had a verified safety code. Nothing is ever written to by name: messages go to the pinned key.
@@ -197,15 +203,15 @@ and the signed list need no question.
 |---|---|---|---|
 | A name server (or a thief of the names key) | give another key for a name to somebody who has not pinned it; hide, refuse or remove names; see every claim, lookup and search text | read messages; change a pinned contact; bind a name to a victim's key the victim never claimed | pinning, the warning of §8, the safety code |
 | The relay | see that an address talks to the name server, when and how much | read the requests | end-to-end session |
-| Relay and name server of **one operator** | match a request to an address by time and size: a claim ties the account and its name to the address it was sent from; checks of contacts' names show which names an address asks about, over time **its list of acquaintances** | see it from the content of a request alone | stated to the user; checks are off unless asked for (§8); volunteers' relays are preferred when there are any |
+| Relay and name server of **one operator** | match a request to an address by time and size: a claim ties the account and its name to the address it was sent from; checks of contacts' names show which names an address asks about, over time **its list of acquaintances** | see it from the content of a request alone | stated to the user; contacts are checked one at a time, when the user looks at one, at most once a week (§8); volunteers' relays are preferred when there are any |
 | A stranger | collect the findable names slowly, and their contact links (which name no address of the owner); write to those people | see people who did not switch *findable* on, or learn that they exist, short of paying a puzzle per claim attempt | off by default, §7; the user's contact-request controls |
 | A squatter | take names nobody holds, one per account, at a puzzle each | take a held name, a reserved one, a look-alike | §2, §7 |
 | An impostor | register a name that resembles a person's | have one with the same skeleton | §2; the safety code |
 
 What the user is told at registration: the server keeps the name and the account key; with the switch on it also keeps the
 contact link and shows it to whoever asks for the name; the name server and the relays are run by the project, which could by
-timing connect the name with the address it was registered from, and, if contacts' names are checked, learn which names are
-checked from there; releasing removes the record but cannot take back what others have already seen.
+timing connect the name with the address it was registered from, and learn which names are looked up from there, a contact's
+included when its card is opened; releasing removes the record but cannot take back what others have already seen.
 
 ## 11. Storage on the server
 
