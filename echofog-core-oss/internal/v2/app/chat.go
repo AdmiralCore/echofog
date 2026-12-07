@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -331,9 +332,44 @@ func (s *ChatStates) markRead(event string, peer [32]byte) bool {
 // StateOf is the state of an event, if this node sent it.
 func (s *ChatStates) StateOf(eventID string) (string, bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	st, ok := s.state[eventID]
+	var msgs [][16]byte
+	if st == StateOffline && s.Saved != nil {
+		msgs = slices.Clone(s.msgs[eventID])
+	}
+	s.mu.Unlock()
+	if len(msgs) == 0 {
+		return st, ok
+	}
+	// queued as far as the marks go, which keep less than the outbox does over a restart
+	for _, msg := range msgs {
+		s.restore(msg)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st, ok = s.state[eventID]
 	return st, ok
+}
+
+// restore takes the state the chat service holds for a message and tells it with its reason.
+func (s *ChatStates) restore(msg [16]byte) {
+	held, why, ok := s.Saved(msg) // asks the chat service: before our lock
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	ev, v, changed := s.statusLocked(msg, held)
+	if !changed {
+		s.mu.Unlock()
+		return
+	}
+	if s.why == nil {
+		s.why = map[string]string{}
+	}
+	s.why[ev] = why
+	tell := s.tellLocked(s.to[msg], ev, v)
+	s.mu.Unlock()
+	tell()
 }
 
 // OnStatus takes a status change of a chat/2 message. A delivered message never goes back.

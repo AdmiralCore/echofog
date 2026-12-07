@@ -198,8 +198,8 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	var appMu sync.RWMutex
 	var ap *app.App
 	getApp := func() *app.App { appMu.RLock(); defer appMu.RUnlock(); return ap }
-	states := app.NewChatStatesKV(st.Store("v2/app/delivery")) // "delivered" survives a restart (STORE-1)
-	states.Why = LazyChat{ref}.Why
+	states := app.NewChatStatesKV(st.Store("v2/app/delivery"))        // "delivered" survives a restart (STORE-1)
+	states.Why, states.Saved = LazyChat{ref}.Why, LazyChat{ref}.Saved // an outbox keeps more than the marks
 
 	// A node without a listener keeps the passes of the contacts who may come in through its entry node
 	// and makes the contact link (drafts/reach-card.md §2); a node with one has the manager of its
