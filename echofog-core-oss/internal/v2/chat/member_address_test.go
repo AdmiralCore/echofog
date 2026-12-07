@@ -40,3 +40,24 @@ func TestAnAddressRequestInAMemberLetterIsAnswered(t *testing.T) {
 	}
 	t.Error("no letter with the introduction goes to the one who asked")
 }
+
+// Somebody who is not a contact, or a host that cannot tell, gets no address.
+func TestAnAddressRequestOfAStrangerInAMemberLetterIsNotAnswered(t *testing.T) {
+	for name, check := range map[string]func([32]byte) bool{"stranger": func([32]byte) bool { return false }, "nobody to ask": nil} {
+		e := newKenv(t)
+		base := e.w.tune
+		e.w.tune = func(sc *ServiceConfig) {
+			base(sc)
+			sc.IsContact = check
+		}
+		a, b := e.w.newPeer(), e.w.newPeer()
+		if err := a.svc.SetMembers(MemberSelf{}, &memberSink{member: true}); err != nil {
+			t.Fatal(err)
+		}
+		a.svc.members.Load().inbox.Control(b.self.Node, &chatpb.Control{Kind: &chatpb.Control_AddressRequest{
+			AddressRequest: &chatpb.AddressRequest{Nonce: make([]byte, chatpb.AddressNonceLen)}}})
+		if n := a.svc.Stats().Outbox; n != 0 {
+			t.Errorf("%s: %d letters", name, n)
+		}
+	}
+}
