@@ -16,8 +16,8 @@ func TestStopKeepingTheLog(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.log")
 	prev := slog.Default()
 	t.Cleanup(func() { logging.Close(); slog.SetDefault(prev) })
-	logging.Setup(logging.Options{FilePath: path})
 	n := newModeNode(t, config.ProtocolV2)
+	logging.Setup(logging.Options{FilePath: path}) // after the node, which sets the log up for itself
 	require.NoError(t, n.Start())
 	n.StopKeepingLog()
 	slog.Info("after the stop")
