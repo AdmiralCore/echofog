@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -259,5 +260,59 @@ func TestACopyTooBigForTheChannelIsLeftOut(t *testing.T) {
 	}
 	if len(pk.Copy) != 0 || string(pk.Root) != "the root of the tree" || string(pk.List) != "the new list" {
 		t.Fatalf("the package: copy %d bytes, root %q, list %q", len(pk.Copy), pk.Root, pk.List)
+	}
+}
+
+// GUEST-BOOTSTRAP: the role is asked again at the "yes". A device that handed the account over between the scan and the answer
+// gives no root, lists nothing and sends nothing.
+func TestADeviceThatStoppedBeingPrimaryDoesNotAnswer(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	ch := &linkChan{}
+	alice.app.SetLinkChannelForTest(ch)
+	asked := 0
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { asked++; return []byte("the root of the tree"), nil })
+	pending, err := devlink.Begin([]byte("k"), alice.world.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
+		t.Fatal(err)
+	}
+	alice.rig.rt.mu.Lock()
+	alice.rig.rt.role = &identity.Role{Listed: true, Devices: 2}
+	alice.rig.rt.mu.Unlock()
+	if err := alice.app.LinkConfirm(context.Background(), true); !errors.Is(err, app.ErrNotPrimaryDevice) {
+		t.Fatalf("a device that only reads answered: %v", err)
+	}
+	alice.rig.rt.mu.Lock()
+	linked := len(alice.rig.rt.linked)
+	alice.rig.rt.mu.Unlock()
+	if asked != 0 || linked != 0 {
+		t.Fatalf("the root was asked %d times, %d devices listed", asked, linked)
+	}
+}
+
+func TestALockedProfileSaysToUnlock(t *testing.T) {
+	_, ns, _, _ := aliceWithHerLife(t)
+	alice := ns[0]
+	alice.app.SetLinkChannelForTest(&linkChan{})
+	alice.app.SetLinkRootForTest(func() ([]byte, error) { return nil, fmt.Errorf("%w: identity is locked", app.ErrLinkLocked) })
+	pending, err := devlink.Begin([]byte("k"), alice.world.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.app.LinkScan(pending.Invitation().String()); err != nil {
+		t.Fatal(err)
+	}
+	err = alice.app.LinkConfirm(context.Background(), true)
+	if err == nil || app.UserMessage(err) != "Разблокируйте профиль" {
+		t.Fatalf("a locked profile: %v", err)
+	}
+	alice.rig.rt.mu.Lock()
+	linked := len(alice.rig.rt.linked)
+	alice.rig.rt.mu.Unlock()
+	if linked != 0 {
+		t.Fatalf("%d devices listed with no root", linked)
 	}
 }

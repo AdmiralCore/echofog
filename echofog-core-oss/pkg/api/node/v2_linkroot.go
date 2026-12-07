@@ -1,12 +1,18 @@
 package node
 
+import (
+	"fmt"
+
+	"github.com/echofog/echofog-core/internal/v2/app"
+)
+
 // v2LinkRoot gives the device link the root of the account's key tree: the key and the chain code the desktop profile keeps,
 // 64 bytes, as a linked profile takes them (Node.RecoverFromRoot). The app asks for it only after the person's "yes" and wipes
-// it. A locked identity gives an error.
+// it. A locked identity gives app.ErrLinkLocked.
 func (n *NodeApi) v2LinkRoot() ([]byte, error) {
 	key, chain, err := n.node.V2Master()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", app.ErrLinkLocked, err)
 	}
 	defer zero(key)
 	defer zero(chain)

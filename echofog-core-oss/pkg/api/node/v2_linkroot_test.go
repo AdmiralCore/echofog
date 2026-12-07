@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/echofog/echofog-core/internal/config"
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 )
 
@@ -28,4 +30,28 @@ func TestTheDesktopCanLinkADevice(t *testing.T) {
 	got, err := identity.FromMaster(root[:32], root[32:], identity.DefaultAccount)
 	require.NoError(t, err)
 	require.Equal(t, want.NodeID(), got.NodeID(), "the root is not of this account")
+}
+
+// A PC profile made by a link hands over the same root as the one it was made from; a profile that is not unlocked hands over
+// nothing and says why.
+func TestTheRootOfALinkedAndOfALockedProfile(t *testing.T) {
+	main, linked, locked := newFacadeNode(t, config.ProtocolV2), newFacadeNode(t, config.ProtocolV2), newFacadeNode(t, config.ProtocolV2)
+	t.Cleanup(func() { // Windows does not remove the temporary folder of an open database
+		for _, a := range []*NodeApi{main, linked} {
+			if a.node.Storage != nil {
+				a.node.Storage.Close()
+			}
+		}
+	})
+	_, err := main.Register("первый пароль", "")
+	require.NoError(t, err)
+	want, err := main.v2LinkRoot()
+	require.NoError(t, err)
+	require.NoError(t, linked.node.RecoverFromRoot(append([]byte(nil), want...), []byte("другой пароль")))
+	got, err := linked.v2LinkRoot()
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+
+	_, err = locked.v2LinkRoot()
+	require.ErrorIs(t, err, app.ErrLinkLocked)
 }

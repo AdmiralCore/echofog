@@ -18,6 +18,8 @@ import (
 var (
 	// ErrLinkOff reports a node that cannot link a device: no channel, or a runtime that holds no device list.
 	ErrLinkOff = errors.New("app: linking a device is not available here")
+	// ErrLinkLocked reports a host whose keys are locked: it has no root to hand over (LinkRoot wraps it).
+	ErrLinkLocked = errors.New("app: the profile is locked")
 	// ErrNoLinking reports a confirmation with nothing to confirm.
 	ErrNoLinking = errors.New("app: no device is being linked")
 )
@@ -76,6 +78,10 @@ func (a *App) LinkConfirm(ctx context.Context, yes bool) error {
 	}
 	if !yes {
 		return nil
+	}
+	// asked again: the account may have been handed to another device since the scan
+	if st := a.DeviceState(); st.ReadOnly || !st.Primary {
+		return ErrNotPrimaryDevice
 	}
 	// a failure before the package is on the channel leaves the linking as it was, so that "yes" can be said again: the device
 	// is in the list (listing it twice changes nothing), and the invitation is not used up for nothing
