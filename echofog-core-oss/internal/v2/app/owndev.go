@@ -210,13 +210,36 @@ func (a *App) applySync(ctx context.Context, m syncMsg) {
 			_ = cv.Log().MarkReadIn(c, ref.Channel, eid) // a message not here yet is read when it comes and is read again
 		}
 	case "mute":
-		_ = a.muteUntil(ref, m.Until)
+		if a.muteUntil(ref, m.Until) == nil {
+			a.tellPrefs(ctx, ref)
+		}
 	case "rule":
-		_ = a.setNotify(ref, m.Mode)
+		if a.setNotify(ref, m.Mode) == nil {
+			a.tellPrefs(ctx, ref)
+		}
 	case "call":
 		if a.ring != nil && len(m.Call) > 0 && len(m.Call) <= 128 {
 			a.ring.Elsewhere(m.Call)
 		}
+	}
+}
+
+// tellPrefs tells the window that the choices of ref changed without it.
+func (a *App) tellPrefs(ctx context.Context, ref ChatRef) {
+	c, err := a.resolve(ctx, ref, false)
+	if err != nil {
+		return
+	}
+	cv, err := a.convs()
+	if err != nil {
+		return
+	}
+	meta, ok := cv.Log().Meta(c)
+	if !ok {
+		return
+	}
+	if e, ok := a.entry(c, meta); ok && !e.hidden {
+		a.publishChat(ConvChange{Ref: ref, Conversation: e, Prefs: true})
 	}
 }
 

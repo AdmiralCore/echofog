@@ -376,7 +376,7 @@ func (b *MsgBackend) convChange(c app.ConvChange) ConvChange {
 		}
 	}
 	return ConvChange{Ref: chatRef(c.Ref), Conversation: b.row(p, c.Conversation, info), Messages: b.fillCan(c.Ref, p.msgs(c.Messages)),
-		Reload: c.Reload, Rev: c.Rev}
+		Reload: c.Reload, Rev: c.Rev, Prefs: c.Prefs}
 }
 
 // ---- the calls of v1 that have no more to say ---------------------------------------------------------------
