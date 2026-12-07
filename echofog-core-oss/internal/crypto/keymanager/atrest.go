@@ -38,6 +38,11 @@ const (
 	// asked for it is about to use it. When only such prekeys fill the table, no more are handed out.
 	JITMinAge = time.Hour
 
+	// JITHeldFor: a handed-out prekey evicted to make room is kept this much longer, only to open an init that
+	// names it (one that lay in a mailbox); it is never handed out again.
+	JITHeldFor    = 24 * time.Hour
+	jitHeldPrefix = "jheld:"
+
 	spkCurrentKey = "spk:current"
 	spkOldPrefix  = "spk:old:"
 	opkPrefix     = "opk:"
@@ -160,7 +165,9 @@ func (am *AccountManager) OpenOPK(pub [32]byte) (*memguard.Enclave, error) {
 	if err != nil {
 		name = append([]byte(jitOPKPrefix), pub[:]...)
 		if data, err = am.storage.Get(name); err != nil {
-			return nil, ErrOPKNotFound
+			if data, name, err = am.heldOPK(pub); err != nil {
+				return nil, ErrOPKNotFound
+			}
 		}
 	}
 	plain, err := am.open(name, data, 32)
@@ -178,17 +185,106 @@ func (am *AccountManager) OpenOPK(pub [32]byte) (*memguard.Enclave, error) {
 	return nil, ErrOPKNotFound
 }
 
+// heldOPK is the sealed record of an evicted prekey that is still held, with its name; one held past JITHeldFor is
+// wiped from the store.
+func (am *AccountManager) heldOPK(pub [32]byte) (data, name []byte, err error) {
+	name = append([]byte(jitHeldPrefix), pub[:]...)
+	if data, err = am.storage.Get(name); err != nil {
+		return nil, nil, err
+	}
+	plain, err := am.open(name, data, -1)
+	if err != nil || len(plain) != 40 {
+		memguard.WipeBytes(plain)
+		return nil, nil, ErrOPKNotFound
+	}
+	evicted := time.Unix(int64(binary.BigEndian.Uint64(plain[:8])), 0)
+	memguard.WipeBytes(plain)
+	if time.Since(evicted) > JITHeldFor {
+		_ = am.storage.Delete(name)
+		return nil, nil, ErrOPKNotFound
+	}
+	return data, name, nil
+}
+
+// holdOPK moves a handed-out prekey that is evicted to the held ones, dated now.
+func (am *AccountManager) holdOPK(key []byte, now time.Time) {
+	defer func() { _ = am.storage.Delete(key) }()
+	data, err := am.storage.Get(key)
+	if err != nil {
+		return
+	}
+	plain, err := am.open(key, data, -1)
+	defer memguard.WipeBytes(plain)
+	if err != nil || len(plain) != 40 {
+		return // nothing readable to hold
+	}
+	name := append([]byte(jitHeldPrefix), key[len(jitOPKPrefix):]...)
+	held := timedSecret(now, plain[8:])
+	defer memguard.WipeBytes(held)
+	sealed, err := am.seal(name, held)
+	if err == nil {
+		err = am.storage.Set(name, sealed)
+	}
+	if err != nil {
+		slog.Warn("failed to hold an evicted prekey", "err", err)
+	}
+}
+
+// trimHeldLocked wipes the held prekeys past JITHeldFor and, past MaxJITOPKs of them, the oldest. Caller holds am.opkMu.
+func (am *AccountManager) trimHeldLocked(now time.Time) {
+	entries, err := am.storage.FindValues([]byte(jitHeldPrefix), 0)
+	if err != nil {
+		return
+	}
+	type aged struct {
+		key []byte
+		at  time.Time
+	}
+	kept := make([]aged, 0, len(entries))
+	for _, e := range entries {
+		plain, err := am.open(e.Key, e.Value, -1)
+		var at time.Time
+		if err == nil && len(plain) == 40 {
+			at = time.Unix(int64(binary.BigEndian.Uint64(plain[:8])), 0)
+		}
+		memguard.WipeBytes(plain)
+		if now.Sub(at) > JITHeldFor {
+			_ = am.storage.Delete(e.Key)
+			continue
+		}
+		kept = append(kept, aged{e.Key, at})
+	}
+	if len(kept) > MaxJITOPKs {
+		sort.Slice(kept, func(i, j int) bool { return kept[i].at.Before(kept[j].at) })
+		for _, k := range kept[:len(kept)-MaxJITOPKs] {
+			_ = am.storage.Delete(k.key)
+		}
+	}
+}
+
 // DeleteOPK uses up a one-time prekey: a second session with it is impossible.
 func (am *AccountManager) DeleteOPK(pub [32]byte) error {
+	// A sweep moves a handed-out key to the held ones under this lock: look and erase under it too,
+	// or a key used up during the move stays among the held.
+	am.opkMu.Lock()
+	defer am.opkMu.Unlock()
+	handedOut := false
 	if jit := append([]byte(jitOPKPrefix), pub[:]...); am.storage.Exists(jit) {
-		am.opkMu.Lock()
-		defer am.opkMu.Unlock()
 		if err := am.storage.Delete(jit); err != nil {
 			return err
 		}
 		if am.jitCount > 0 {
 			am.jitCount--
 		}
+		handedOut = true
+	}
+	if held := append([]byte(jitHeldPrefix), pub[:]...); am.storage.Exists(held) {
+		if err := am.storage.Delete(held); err != nil {
+			return err
+		}
+		handedOut = true
+	}
+	if handedOut {
 		return nil
 	}
 	return am.storage.Delete(append([]byte(opkPrefix), pub[:]...))
@@ -289,10 +385,13 @@ func (am *AccountManager) sweepJITLocked(now time.Time) {
 		sort.Slice(kept, func(i, j int) bool { return kept[i].created.Before(kept[j].created) })
 		drop := 0
 		for drop < len(kept)-MaxJITOPKs/2 && now.Sub(kept[drop].created) >= JITMinAge {
-			_ = am.storage.Delete(kept[drop].key)
+			am.holdOPK(kept[drop].key, now)
 			drop++
 		}
 		kept = kept[drop:]
+		if drop > 0 {
+			am.trimHeldLocked(now)
+		}
 	}
 	am.jitCount, am.jitCounted = len(kept), true
 }
@@ -312,7 +411,7 @@ func (am *AccountManager) purgeOld() {
 		prefix string
 		keep   time.Duration
 		legacy int
-	}{{opkPrefix, OPKRetention, 32}, {jitOPKPrefix, JITOPKRetention, -1}, {spkOldPrefix, SignedPreKeyRetention, 40}} {
+	}{{opkPrefix, OPKRetention, 32}, {jitOPKPrefix, JITOPKRetention, -1}, {jitHeldPrefix, JITHeldFor, -1}, {spkOldPrefix, SignedPreKeyRetention, 40}} {
 		entries, err := am.storage.FindValues([]byte(p.prefix), 0)
 		if err != nil {
 			continue

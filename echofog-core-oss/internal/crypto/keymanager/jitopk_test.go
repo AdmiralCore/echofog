@@ -94,7 +94,7 @@ func TestHandedOutPrekeysAreCapped(t *testing.T) {
 	if n := countPrefix(st, jitOPKPrefix); n > MaxJITOPKs || n != acc.StoredJITOPKs() {
 		t.Fatalf("%d handed-out prekeys stored (counted %d), cap %d", n, acc.StoredJITOPKs(), MaxJITOPKs)
 	}
-	if _, err := acc.OpenOPK(first); err == nil {
+	if acc.storage.Exists(append([]byte(jitOPKPrefix), first[:]...)) {
 		t.Fatal("the oldest handed-out prekey goes first")
 	}
 	for _, pub := range published.OneTimeKeys {
@@ -212,5 +212,111 @@ func TestTheTableIsRefilledBeforeItIsFull(t *testing.T) {
 	}
 	if n := countPrefix(st, jitOPKPrefix); n > MaxJITOPKs/2+1 {
 		t.Fatalf("%d handed-out prekeys stored at 80 %% fill, want at most half the table", n)
+	}
+}
+
+// A prekey evicted to make room still opens the init that names it for a day (it may have lain in a mailbox), then it is
+// gone; used once, it is gone at once (PREKEY-EXHAUST-1b).
+func TestAnEvictedPrekeyIsHeldForADay(t *testing.T) {
+	acc, st := testAccount(t)
+	acc.StoredJITOPKs()
+	start := time.Now().Add(-2 * time.Hour)
+	first := storeAgedJIT(t, acc, start)
+	for i := 1; i < MaxJITOPKs*8/10; i++ {
+		storeAgedJIT(t, acc, start.Add(time.Duration(i)*time.Millisecond))
+	}
+	acc.jitCount = MaxJITOPKs * 8 / 10
+	if _, err := acc.CreateJITBundle(); err != nil {
+		t.Fatal(err)
+	}
+	if acc.storage.Exists(append([]byte(jitOPKPrefix), first[:]...)) {
+		t.Fatal("the oldest was not evicted")
+	}
+	if _, err := acc.OpenOPK(first); err != nil {
+		t.Fatalf("a prekey evicted a moment ago does not open an init: %v", err)
+	}
+	if err := acc.DeleteOPK(first); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := acc.OpenOPK(first); err == nil {
+		t.Fatal("a used prekey opens again")
+	}
+	if n := countPrefix(st, jitHeldPrefix); n > MaxJITOPKs {
+		t.Fatalf("%d prekeys held, cap %d", n, MaxJITOPKs)
+	}
+}
+
+func TestAHeldPrekeyIsGoneAfterADay(t *testing.T) {
+	acc, st := testAccount(t)
+	var pub [32]byte
+	priv := make([]byte, 32)
+	_, _ = rand.Read(pub[:])
+	_, _ = rand.Read(priv)
+	for _, c := range []struct {
+		age  time.Duration
+		open bool
+	}{{2 * time.Hour, true}, {25 * time.Hour, false}} {
+		name := append([]byte(jitHeldPrefix), pub[:]...)
+		sealed, err := acc.seal(name, timedSecret(time.Now().Add(-c.age), priv))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := acc.storage.Set(name, sealed); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := acc.OpenOPK(pub); (err == nil) != c.open {
+			t.Fatalf("evicted %v ago: opens=%v, want %v", c.age, err == nil, c.open)
+		}
+	}
+	if countPrefix(st, jitHeldPrefix) != 0 {
+		t.Fatal("a prekey held past its day stays in the store")
+	}
+}
+
+// usedWhileHeld runs a function in the middle of the move of a prekey to the held ones.
+type usedWhileHeld struct {
+	*mockStorage
+	during func(pub [32]byte) // the prekey being moved
+}
+
+func (s *usedWhileHeld) Set(k, v []byte) error {
+	if f := s.during; f != nil && strings.HasPrefix(string(k), jitHeldPrefix) {
+		s.during = nil
+		var pub [32]byte
+		copy(pub[:], k[len(jitHeldPrefix):])
+		f(pub)
+	}
+	return s.mockStorage.Set(k, v)
+}
+
+// A prekey used up while the sweep is moving it to the held ones is gone: it must not open a second init.
+func TestAPrekeyUsedUpDuringASweepOpensNoMore(t *testing.T) {
+	acc, st := testAccount(t)
+	acc.StoredJITOPKs()
+	start := time.Now().Add(-2 * time.Hour)
+	for i := 0; i < MaxJITOPKs*8/10; i++ {
+		storeAgedJIT(t, acc, start)
+	}
+	acc.jitCount = MaxJITOPKs * 8 / 10
+	var moved [32]byte
+	used := make(chan error, 1)
+	acc.storage = &usedWhileHeld{mockStorage: st, during: func(pub [32]byte) {
+		moved = pub
+		go func() { used <- acc.DeleteOPK(pub) }()
+		time.Sleep(200 * time.Millisecond) // the use-up is under way, the move is not over
+	}}
+	if _, err := acc.CreateJITBundle(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-used:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no prekey was moved, or the use-up hangs")
+	}
+	if _, err := acc.OpenOPK(moved); err == nil {
+		t.Fatal("a used one-time prekey opens again")
 	}
 }
