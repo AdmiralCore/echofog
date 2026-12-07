@@ -184,13 +184,14 @@ type Service struct {
 	work   sync.WaitGroup // the workers Dispatch left running
 	tails  sync.WaitGroup // what a pass did not wait for: the second way of a letter, calls (race.go)
 	// hints are the anchors letters owe, by node; hinting counts the ones asked now (hinted.go).
-	hints   map[[32]byte]*hintAnchor
-	hinting int
-	away    map[[16]byte]bool // queues whose anchor refused and has taken nothing since
-	calls   chan struct{}     // the accounts called for letters in the mailbox at once
-	hedge   time.Duration     // DirectHedge, but for a test
-	wake    chan struct{}     // Woken
-	dirMu   sync.Mutex        // one directory lookup for a cache miss at a time
+	hints     map[[16]byte]*hintAnchor
+	hinting   int
+	hintingAt map[[32]byte]int  // of them, by relay
+	away      map[[16]byte]bool // queues whose anchor refused and has taken nothing since
+	calls     chan struct{}     // the accounts called for letters in the mailbox at once
+	hedge     time.Duration     // DirectHedge, but for a test
+	wake      chan struct{}     // Woken
+	dirMu     sync.Mutex        // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
 	wayc   chan struct{} // closed by RetryNow: a way to an account came

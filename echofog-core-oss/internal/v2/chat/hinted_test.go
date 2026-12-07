@@ -335,3 +335,33 @@ func TestAFullQueueOfOneAccountPausesNoOther(t *testing.T) {
 		t.Errorf("%d letters of y on its second anchor, on the relay where x's queue is full", len(m.at(4)))
 	}
 }
+
+// A relay that is silent does not take every worker, however many accounts have a queue there.
+func TestASilentRelayTakesOnlyItsShareOfTheWorkers(t *testing.T) {
+	w := newWorld(t)
+	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{}}
+	slow := &slowAnchor{anchors: m, queue: 2, late: true}
+	book := &perAccount{anchors: m, of: map[[32]byte][]MailTarget{}}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.Addresses, sc.Reach = slow, book, m }
+	a := w.newPeer()
+	w.tune = nil
+	hold := make(chan struct{})
+	slow.hung.Store(&hold)
+	for i := range byte(hintPerRelay + 3) {
+		p := w.newPeer()
+		w.down[p.self.Device] = true
+		first, second := queue(1), queue(2)
+		first.Queue[1], second.Queue[1] = i, i
+		book.of[p.self.Node] = []MailTarget{first, second}
+		w.send(a, p, "to each")
+	}
+	w.tick(a)
+	w.clock.Add(SecondAnchorAfter + time.Second)
+	w.tick(a)
+	time.Sleep(200 * time.Millisecond) // the askings that may start have started
+	if n := slow.most.Load(); n != hintPerRelay {
+		t.Errorf("%d askings of one relay at once, want %d", n, hintPerRelay)
+	}
+	close(hold)
+	a.svc.Wait()
+}

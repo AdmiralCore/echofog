@@ -17,42 +17,46 @@ import (
 )
 
 // The askings are made apart from the passes over the outbox: an anchor that does not answer takes a forwarding relay
-// 15 s, and the letters of an account are worked on one at a time. An anchor is asked by one worker, and after a
-// refusal it is left alone for a growing pause, whatever the number of letters that owe it.
+// 15 s, and the letters of an account are worked on one at a time. What is kept of an anchor is kept of one account on
+// it, which is its queue there: a queue is asked by one worker, and after a refusal it is left alone for a growing
+// pause, whatever the number of letters that owe it. The queues of others on the same relay go on: a refusal may be
+// of one queue alone, as a full one.
 
 const (
 	// hintCap is the longest pause between two askings of an anchor that stays away.
 	hintCap = 15 * time.Minute
-	// hintWorkers bounds the anchors asked at once.
-	hintWorkers = 8
+	// hintWorkers bounds the queues asked at once, and hintPerRelay those of one relay, so that a relay that is silent
+	// does not take them all.
+	hintWorkers  = 8
+	hintPerRelay = 4
 )
 
-// hintAnchor is what is known of an anchor that letters owe.
+// hintAnchor is what is known of a queue that letters owe.
 type hintAnchor struct {
 	busy  bool
 	fails int
 	until time.Time // not asked before
 }
 
-// anchorLocked is the state of the anchor of node. s.mu is held.
-func (s *Service) anchorLocked(node [32]byte) *hintAnchor {
+// anchorLocked is the state of the queue q. s.mu is held.
+func (s *Service) anchorLocked(q [16]byte) *hintAnchor {
 	if s.hints == nil {
-		s.hints = map[[32]byte]*hintAnchor{}
+		s.hints = map[[16]byte]*hintAnchor{}
 	}
-	a := s.hints[node]
+	a := s.hints[q]
 	if a == nil {
 		if len(s.hints) >= maxTrackedDevices {
-			clear(s.hints) // full: an anchor that is away is asked once more
+			clear(s.hints) // full: a queue that refuses is asked once more
 		}
 		a = &hintAnchor{}
-		s.hints[node] = a
+		s.hints[q] = a
 	}
 	return a
 }
 
-// refusedLocked leaves the anchor of t alone for a pause that grows with every refusal in a row. s.mu is held.
+// refusedLocked leaves the queue of t alone for a pause that grows with every refusal in a row. s.mu is held.
 func (s *Service) refusedLocked(t MailTarget) {
-	a := s.anchorLocked(t.Relay)
+	a := s.anchorLocked(t.Queue)
 	a.until = s.cfg.Now().Add(s.hintPause(a.fails))
 	a.fails++
 	if s.away == nil || len(s.away) >= maxTrackedDevices {
@@ -61,17 +65,17 @@ func (s *Service) refusedLocked(t MailTarget) {
 	s.away[t.Queue] = true
 }
 
-// tookLocked notes that the anchor of t took a letter. s.mu is held.
+// tookLocked notes that the queue of t took a letter. s.mu is held.
 func (s *Service) tookLocked(t MailTarget) {
-	if a := s.hints[t.Relay]; a != nil {
+	if a := s.hints[t.Queue]; a != nil {
 		a.fails, a.until = 0, time.Time{}
 	}
 	delete(s.away, t.Queue)
 }
 
-// pausedLocked says whether the anchor of t refused and is not asked yet. s.mu is held.
+// pausedLocked says whether the queue of t refused and is not asked yet. s.mu is held.
 func (s *Service) pausedLocked(t MailTarget) bool {
-	a := s.hints[t.Relay]
+	a := s.hints[t.Queue]
 	return a != nil && s.cfg.Now().Before(a.until)
 }
 
@@ -137,13 +141,17 @@ func (s *Service) bringOwed(ctx context.Context, qm QueueMail, it *item, targets
 		if !slices.Contains(it.Owed, t.Queue) {
 			continue
 		}
-		a := s.anchorLocked(t.Relay)
+		a := s.anchorLocked(t.Queue)
 		switch {
 		case now.Before(a.until):
 			next = a.until
-		case !a.busy && s.hinting < hintWorkers:
+		case !a.busy && s.hinting < hintWorkers && s.hintingAt[t.Relay] < hintPerRelay:
 			a.busy = true
 			s.hinting++
+			if s.hintingAt == nil {
+				s.hintingAt = map[[32]byte]int{}
+			}
+			s.hintingAt[t.Relay]++
 			s.tails.Add(1)
 			go s.bring(ctx, qm, t, a)
 		}
@@ -159,6 +167,9 @@ func (s *Service) bring(ctx context.Context, qm QueueMail, t MailTarget, a *hint
 	free := func() {
 		a.busy = false
 		s.hinting--
+		if s.hintingAt[t.Relay]--; s.hintingAt[t.Relay] <= 0 {
+			delete(s.hintingAt, t.Relay)
+		}
 	}
 	for {
 		s.mu.Lock()
