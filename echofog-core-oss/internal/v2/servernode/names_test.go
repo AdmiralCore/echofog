@@ -1,6 +1,7 @@
 package servernode_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -169,5 +170,91 @@ func TestAHiddenNodeIsNoNameServer(t *testing.T) {
 	cfg.Visibility = ""
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// entryOf runs `v2 entry` on a profile and returns the lines it prints for the signed list.
+func entryOf(t *testing.T, dir string) []string {
+	t.Helper()
+	var out, errOut bytes.Buffer
+	if code := servernode.Main([]string{"entry", "--data", dir}, nil, &out, &errOut); code != 0 {
+		t.Fatalf("entry: %d %s", code, errOut.String())
+	}
+	return strings.FieldsFunc(out.String(), func(r rune) bool { return r == 10 || r == 13 })
+}
+
+func TestEntryPrintsTheNamesLineOfTheList(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "node")
+	if _, err := servernode.Init(dir, namesConfig(t)); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := startServer(t, dir)
+	var found bool
+	for _, l := range entryOf(t, dir) {
+		found = found || l == srv.NamesLine()
+	}
+	if !found || srv.NamesLine() == "" {
+		t.Fatalf("`v2 entry` does not print %q", srv.NamesLine())
+	}
+}
+
+// A client asks through a relay only (names.md §6): the name server joins the relay by its
+// bootstrap lines and is dialled by a client that holds a session with the same relay.
+func TestANameServerIsReachedThroughARelay(t *testing.T) {
+	// a relay with a cover, as an official one: its entry lines are enough to join it
+	relayDir, _ := coverProfile(t)
+	relay, _ := startServer(t, relayDir)
+	cfg := namesConfig(t)
+	for _, l := range entryOf(t, relayDir) {
+		cfg.Bootstrap = append(cfg.Bootstrap, l)
+	}
+	dir := filepath.Join(t.TempDir(), "names")
+	if _, err := servernode.Init(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := startServer(t, dir)
+	cardOf := func(s *servernode.Server) *objects.Card {
+		raw, err := s.PeerCard(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := objects.VerifyCard(raw, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	rc, nc := cardOf(relay), cardOf(srv)
+
+	client := newClient(t)
+	client.Register(names.Spec(), func(_ context.Context, _ node.Peer, st *mux.Stream) { st.Reset(frame.CodeServiceUnsupported) })
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if _, _, err := client.Session(ctx, node.DeviceID(rc.DeviceID), node.DialOpt{Card: rc}); err != nil {
+		t.Fatalf("session with the relay: %v", err)
+	}
+	for {
+		_, st, err := client.Open(ctx, node.DeviceID(nc.DeviceID), service.Names, node.DialOpt{Card: nc, ViaRelay: true})
+		if err == nil {
+			st.SetLimiter(names.Spec().Versions[names.Version].Limiter())
+			b, err := objects.Marshal(&namespb.Hello{Req: 1, Purpose: names.PurposeLookup})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.WriteFrame(names.TypeHello, 0, b); err != nil {
+				t.Fatal(err)
+			}
+			_ = st.SetReadDeadline(time.Now().Add(20 * time.Second))
+			f, err := st.ReadFrame()
+			if err != nil || f.Type != names.TypePuzzle {
+				t.Fatalf("no puzzle through the relay: %#x %v", f.Type, err)
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("the name server was not reached through the relay: %v", err)
+		case <-time.After(time.Second):
+		}
 	}
 }
