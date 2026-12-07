@@ -115,6 +115,7 @@ func TestALetterTheSecondAnchorMissedIsBroughtToIt(t *testing.T) {
 type slowAnchor struct {
 	*anchors
 	queue    byte
+	late     bool // once let go it takes what it held, as a slow anchor that is alive
 	hung     atomic.Pointer[chan struct{}]
 	inflight atomic.Int32
 	most     atomic.Int32
@@ -131,7 +132,9 @@ func (s *slowAnchor) DepositTo(ctx context.Context, t MailTarget, env []byte) er
 		case <-*hold:
 		case <-ctx.Done():
 		}
-		return errAway
+		if !s.late {
+			return errAway
+		}
 	}
 	return s.anchors.DepositTo(ctx, t, env)
 }
@@ -265,16 +268,29 @@ func TestANewLetterDoesNotWaitForAnAnchorKnownToBeDead(t *testing.T) {
 	}
 }
 
-// The bound is on what is owed to an anchor that refuses: every letter still reaches a second anchor that answers.
-func TestLettersToALiveSecondAnchorAreNotBounded(t *testing.T) {
+// The bound is on what is owed to an anchor that refuses: every letter still reaches a second anchor that is only slow.
+func TestLettersToASlowSecondAnchorAreNotBounded(t *testing.T) {
 	defer func(n, all int) { maxOwedPerAccount, maxOwed = n, all }(maxOwedPerAccount, maxOwed)
 	maxOwedPerAccount, maxOwed = 3, 3
-	w, a, b, m := away(t)
+	w := newWorld(t)
+	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{},
+		book: PeerAddresses{Private: []MailTarget{queue(1), queue(2)}, Recovery: []MailTarget{queue(9)}}}
+	slow := &slowAnchor{anchors: m, queue: 2, late: true}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.Addresses, sc.Reach = slow, m, m }
+	a := w.newPeer()
+	w.tune = nil
+	b := w.newPeer()
+	w.down[b.self.Device] = true
+	hold := make(chan struct{})
+	slow.hung.Store(&hold)
 	for range 8 {
 		w.send(a, b, "both")
 	}
-	w.later(a, 0)
-	w.later(a, SecondAnchorAfter+time.Second)
+	w.tick(a)
+	w.clock.Add(SecondAnchorAfter + time.Second)
+	w.tick(a)
+	close(hold)
+	a.svc.Wait()
 	if len(m.at(2)) != 8 {
 		t.Errorf("%d of 8 on the second anchor", len(m.at(2)))
 	}
