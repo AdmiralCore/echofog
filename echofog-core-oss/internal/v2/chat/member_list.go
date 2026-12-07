@@ -38,6 +38,13 @@ const (
 	listAskEvery = 8 * time.Hour
 	// listAnswerEvery is the least time between two answers to one account.
 	listAnswerEvery = 20 * time.Second
+	// What is left unacknowledged with the anchors for want of a list is bounded, per sender and in all: past
+	// that a letter is acknowledged and dropped, and the request for the list tells its sender.
+	memberHeldKey    = "mlheld"
+	maxHeldPerSender = 8
+	maxHeld          = 32
+	heldFor          = 7 * 24 * time.Hour // an item lives no longer on its anchor
+	heldEntry        = 32 + 32 + 8        // the sender, the box, when
 	// What waits is bounded; a letter over it stays with its anchor and comes again.
 	maxListWaits   = 64
 	maxListLetters = 16
@@ -89,18 +96,53 @@ func (b *MemberInbox) heldList(account keys.AKey, hash []byte) []byte {
 	return raw
 }
 
-// await keeps a letter whose list is unknown. false: it never will be taken.
-func (b *MemberInbox) await(ctx context.Context, envelope []byte, missing *chatpb.MissingList) (ack bool) {
+// heldBoxes are the entries of the letters left unacknowledged that have not died, without those of drop.
+func (b *MemberInbox) heldBoxes(drop *[32]byte) (out []byte) {
+	v, err := b.Seen.Get([]byte(memberHeldKey))
+	if err != nil {
+		return nil
+	}
+	for ; len(v) >= heldEntry; v = v[heldEntry:] {
+		at := time.Unix(int64(binary.BigEndian.Uint64(v[64:])), 0)
+		if b.Now().Sub(at) < heldFor && (drop == nil || [32]byte(v) != *drop) {
+			out = append(out, v[:heldEntry]...)
+		}
+	}
+	return out
+}
+
+// mayHold says whether the box of a sender may be left on its anchor, and counts it.
+func (b *MemberInbox) mayHold(sender, box [32]byte) bool {
+	held, own := b.heldBoxes(nil), 0
+	for e := held; len(e) > 0; e = e[heldEntry:] {
+		if [32]byte(e[32:]) == box {
+			return true
+		}
+		if [32]byte(e) == sender {
+			own++
+		}
+	}
+	if own >= maxHeldPerSender || len(held)/heldEntry >= maxHeld {
+		return false
+	}
+	held = append(append(held, sender[:]...), box[:]...)
+	held = binary.BigEndian.AppendUint64(held, uint64(b.Now().Unix()))
+	return b.Seen.PutTTL([]byte(memberHeldKey), held, heldFor) == nil
+}
+
+// await keeps a letter whose list is unknown. true: it is not kept, and its anchor may drop it.
+func (b *MemberInbox) await(ctx context.Context, envelope []byte, box [32]byte, missing *chatpb.MissingList) (ack bool) {
 	var pub [32]byte
 	copy(pub[:], missing.Account.Key())
 	if !b.Handler.Member(pub) {
 		return true
 	}
+	keep := b.mayHold(missing.Account.ID(), box)
 	key := listID(missing.Account.ID(), missing.Hash)
 	w := b.waits[key]
 	if w == nil {
 		if len(b.waits) >= maxListWaits {
-			return false
+			return !keep
 		}
 		if b.waits == nil {
 			b.waits = map[string]*listWait{}
@@ -110,6 +152,10 @@ func (b *MemberInbox) await(ctx context.Context, envelope []byte, missing *chatp
 		if b.Wake != nil {
 			b.Wake()
 		}
+	}
+	if !keep {
+		slog.Warn("delivery: a letter of a member refused", "reason", "need-devices-list", "member", hex.EncodeToString(pub[:4]))
+		return true
 	}
 	if at, ok := mailbox.StoredAt(ctx, envelope); ok && at.After(w.wrote) {
 		w.wrote = at
@@ -132,7 +178,8 @@ func (b *MemberInbox) gotList(node [32]byte, list []byte) {
 	if err := b.Seen.PutTTL([]byte(memberListKey+key), list, memberListFor); err != nil {
 		return
 	}
-	_ = b.Seen.Delete([]byte(memberAskKey + key))
+	_ = b.Seen.Delete(askKey(node))
+	_ = b.Seen.PutTTL([]byte(memberHeldKey), b.heldBoxes(&node), heldFor)
 	w := b.waits[key]
 	if w == nil {
 		return
@@ -211,10 +258,12 @@ func (b *MemberInbox) unconfirmed(node [32]byte) func(seq uint64) bool {
 	}
 }
 
-// mayAsk says whether the list is to be asked for now, and counts the request. The count is kept in the store:
-// a node that restarts does not start over.
-func (b *MemberInbox) mayAsk(key string, wrote, now time.Time) bool {
-	k := []byte(memberAskKey + key)
+func askKey(node [32]byte) []byte { return []byte(memberAskKey + hex.EncodeToString(node[:])) }
+
+// mayAsk says whether the sender is to be asked for its list now, and counts the request: by the sender, whatever
+// hash its letters name. The count is kept in the store: a node that restarts does not start over.
+func (b *MemberInbox) mayAsk(node [32]byte, wrote, now time.Time) bool {
+	k := askKey(node)
 	var first, last time.Time
 	var n byte
 	if v, err := b.Seen.Get(k); err == nil && len(v) == 17 {
@@ -252,7 +301,7 @@ func (b *MemberInbox) Due(now time.Time) []ListMail {
 			}
 			continue
 		}
-		if b.mayAsk(key, w.wrote, now) {
+		if b.mayAsk(keys.New(keys.Ed25519, w.pub[:]).ID(), w.wrote, now) {
 			w.asked = true
 			out = append(out, ListMail{Pub: w.pub, Want: w.hash})
 		}
