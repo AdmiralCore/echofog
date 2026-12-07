@@ -49,6 +49,7 @@ export default {
     'net.reason.other': 'not connected',
     'shell.me': 'me',
     'shell.somethingWrong': 'Something went wrong',
+    'shell.profileNewer': 'This profile was made by a newer version of EchoFog. Update the app: the data is untouched.',
     'shell.notInVersion': 'Not available in this version yet',
   },
   ru: {
@@ -100,6 +101,7 @@ export default {
     'net.reason.other': 'нет подключения',
     'shell.me': 'я',
     'shell.somethingWrong': 'Что-то пошло не так',
+    'shell.profileNewer': 'Профиль создан более новой версией EchoFog. Обновите приложение: данные не изменены.',
     'shell.notInVersion': 'Пока недоступно в этой версии',
   },
 };
