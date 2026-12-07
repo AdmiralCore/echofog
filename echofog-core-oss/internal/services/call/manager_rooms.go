@@ -214,6 +214,7 @@ func (m *CallManager) leaveRoomLocked(room *ActiveRoomState, notify bool) {
 	m.signedOnly, m.stageJudge = false, nil
 	m.stageMuted.Store(false)
 	m.voiceConstant.Store(false) // the next call's answer says it anew
+	m.micMuted.Store(false)
 
 	m.logger.Info("Left call room", "call_id", calllog.Call(room.CallID), "was_coord", room.IsCoordinator,
 		"duration", time.Since(room.startedAt).Round(time.Second).String())

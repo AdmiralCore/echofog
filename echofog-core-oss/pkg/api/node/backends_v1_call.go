@@ -121,6 +121,11 @@ func (n *NodeApi) SetUploadCapacity(kbps int) error {
 	return n.callDomain().SetUploadCapacity(kbps)
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (n *NodeApi) SetMicMuted(muted bool) {
+	n.callDomain().SetMicMuted(muted)
+}
+
 func (n *NodeApi) SetVADState(speaking bool, audioDb float64) {
 	n.callDomain().SetVADState(speaking, audioDb)
 }

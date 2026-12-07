@@ -82,10 +82,29 @@ func (m *CallManager) SetVADState(speaking bool, audioDb float32) {
 	m.unlockAndFlush()
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (m *CallManager) SetMicMuted(muted bool) { m.micMuted.Store(muted) }
+
+// bigRoom is the size above which a closed microphone sends no voice at all. Whoever watches the link learns that it
+// is closed, not when its owner speaks; in a smaller call the stream goes on.
+const bigRoom = 8
+
+func (m *CallManager) closedInABigRoom() bool {
+	if !m.micMuted.Load() {
+		return false
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.activeRoom != nil && len(m.activeRoom.ConnectedPeers) > bigRoom
+}
+
 // PublishAudio sends one encoded audio unit (an RTP packet from the UI) to the room.
 func (m *CallManager) PublishAudio(payload []byte) error {
 	if m.stageMuted.Load() {
 		return nil // a listener in a stage: the core sends nothing, not even silence (stage.md §6.1)
+	}
+	if m.closedInABigRoom() {
+		return nil
 	}
 	if m.whispering.Load() {
 		// the one road of the microphone into the room: no speech leaves while a whisper goes on
