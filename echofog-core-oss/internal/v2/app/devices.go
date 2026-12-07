@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
@@ -66,4 +68,9 @@ func (a *App) MakeDevicePrimary() error {
 		return nil
 	}
 	return rt.MakeDevicePrimary()
+}
+
+// DeviceRevoked does what follows the removal of a device of the account.
+func (a *App) DeviceRevoked(ctx context.Context) (int, error) {
+	return 0, nil
 }

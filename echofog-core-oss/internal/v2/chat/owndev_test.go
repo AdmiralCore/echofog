@@ -131,3 +131,26 @@ func TestAnOwnCopyOfALoneDeviceGoesNowhere(t *testing.T) {
 	}
 	_ = context.Background
 }
+
+// The copies follow the device list at once: nothing is queued for a device that has just left it, and one that has
+// just come is written to without a wait.
+func TestOwnCopiesFollowTheListAtOnce(t *testing.T) {
+	w := newWorld(t)
+	a := w.newPeer()
+	a2 := w.newSibling(a)
+	listed := [][32]byte{a.self.Device, a2.self.Device}
+	a.svc.cfg.OwnDevices = func() [][32]byte { return listed }
+	if n := a.svc.SendOwn(ownCopy("before"), time.Hour); n != 1 {
+		t.Fatalf("%d queued, want 1", n)
+	}
+	w.clock.Add(time.Second)
+	listed = [][32]byte{a.self.Device}
+	if n := a.svc.SendOwn(ownCopy("after"), time.Hour); n != 0 {
+		t.Fatalf("%d queued for a device that left the list", n)
+	}
+	w.clock.Add(time.Second)
+	listed = [][32]byte{a.self.Device, a2.self.Device}
+	if n := a.svc.SendOwn(ownCopy("again"), time.Hour); n != 1 {
+		t.Fatalf("%d queued for a device that came back, want 1", n)
+	}
+}
