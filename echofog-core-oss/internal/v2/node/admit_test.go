@@ -1,13 +1,22 @@
 package node_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/service"
 )
 
 // A stranger who holds nothing but the pointer of an admission queue writes to its owner, and the
@@ -64,5 +73,79 @@ func TestAStrangerWritesThroughTheAdmissionQueue(t *testing.T) {
 	case <-told:
 		t.Fatal("a join request was told as a word by a link")
 	case <-time.After(time.Second):
+	}
+}
+
+// The anchor of an admission queue does not learn who writes into it: the deposit comes through a relay,
+// under an identity made for it, and the anchor is never dialed directly.
+func TestADepositIntoAnAdmissionQueueIsAStrangersToTheAnchor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes real seconds")
+	}
+	var dials, direct atomic.Int32
+	relay := newReachRelay(t, nil)
+	anchor := &reachClient{testNode: newTestNodeFull(t, cards.Visible, true, []carrier.Listener{newCarrierQueue()}, nil, nil, nil)}
+	anchor.start(t)
+	writer := reachClientWith(t, func(cfg *node.Config) {
+		cfg.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			dials.Add(1)
+			return nil, errors.New("the test lets nothing out")
+		}
+		// the node has the mail client of the delivery: the anchor of the queue is also what it knows
+		cfg.MailboxRelays = func() [][32]byte { return [][32]byte{[32]byte(anchor.id.DeviceID)} }
+	})
+	writer.rt.OnDirectDialForTest(func(c *objects.Card) {
+		if c.DeviceID == [32]byte(anchor.id.DeviceID) {
+			direct.Add(1)
+		}
+	})
+	spec, ok := service.Builtin(service.Mailbox)
+	if !ok {
+		t.Fatal("no mailbox service")
+	}
+	asked := make(chan node.Peer, 16)
+	// the writer may use this anchor for its own mail too: only the stream that carries the letter counts
+	letter := []byte("let me in, said nobody in particular")
+	anchor.rt.Register(spec, func(_ context.Context, p node.Peer, st *mux.Stream) {
+		for range 8 {
+			f, err := st.ReadFrame()
+			if err != nil {
+				break
+			}
+			if bytes.Contains(f.Payload, letter) {
+				asked <- p
+				break
+			}
+		}
+		_ = st.CloseWrite()
+	})
+	anchor.join(t, relay)
+	writer.join(t, relay)
+	card := anchor.publicCard(t)
+	if err := writer.rt.IngestPeerCard(card.Env.Raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.rt.ApplyAnchorList(1, []node.SignedAnchor{{Node: card.NodeID, HS: [32]byte(card.HsKey.Key())}}); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// the anchor of this test takes nothing: only who it saw matters
+	err := writer.rt.DepositToAdmitForTest(ctx, card.NodeID, card.DeviceID, [16]byte{1}, letter)
+	select {
+	case p := <-asked:
+		if p.Node == writer.id.NodeID || p.Device == writer.id.DeviceID {
+			t.Fatal("the anchor saw the writer itself")
+		}
+		if p.Path != mux.PathRelay {
+			t.Fatalf("the deposit came by the path %v, not through a relay", p.Path)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("nothing came to the anchor: %v", err)
+	}
+	time.Sleep(time.Second)
+	if n := dials.Load() + direct.Load(); n != 0 {
+		t.Fatalf("%d direct dials", n)
 	}
 }

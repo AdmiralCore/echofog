@@ -130,7 +130,8 @@ it is as before. A link longer than 4096 bytes loses the second entry first, the
 
 **Newcomer.** For each entry it fetches the introduction (§10.4, "Reading"; it must be of account `k`),
 takes it as that of a link it opens, and sends the join message of §2 to `k` as to the maker.
-An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) of a link without approval counts from the maker only; of a link with approval from `k` too.
+An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) of a link without approval counts from the maker only; of a link with approval from the
+creator and from `k` too.
 
 **What the anchor sees.** An anchor of `q` never learns the newcomer's node ID. The newcomer reads the
 pointer and deposits the join message under a one-time identity, as a hidden node: it reaches the
@@ -156,12 +157,12 @@ A newcomer who holds a link asks to be let in with one chat/2 personal message
 
 at most 2048 bytes. It is not shown as a chat message.
 
-**To whom.** To every account the link names: the maker of the invitation (`i`) and the creator of the
-group (`genesis.creator_pub`) when that is another account. Whichever of them is there answers; the
+**To whom.** To every account the link names: the maker of the invitation (`i`), the creator of the
+group (`genesis.creator_pub`) and the account `k` of every entry of `q` (section 1.4), one copy each. Whichever of them is there answers; the
 invitation is an event of the group's log, so any member can check it. A creator who has left the group
 or was removed since learns the nonce this way; it does not answer, and a ban or the revocation of the
-link keeps it out. A link names nobody else: while both are away the newcomer waits, and when no copy
-has arrived after 8 s the node says that nobody who may let it in is there.
+link keeps it out. A link names nobody else: while all of them are away the newcomer waits, and when no
+copy has arrived after 8 s the node says that nobody who may let it in is there.
 
 **When.** At once when the newcomer joins. The one exception is a node that holds the history and the
 invitation already (it was in the group before) and joins by a link without approval: it writes its join
@@ -202,11 +203,12 @@ which everything above holds except that `p` is banned sends `p` one chat/2 mess
 `"fogjoinno2:" || {"v":1,"g":"<group_id>","n":"<nonce>"}`, at most 2048 bytes, once in 10 minutes for one
 group and key (the table is bounded). It names no ban, no moderator and no reason; the sender is
 authenticated by chat/2 like every message. The newcomer takes it only from the maker of the invitation it
-holds or the creator, for the invitation it holds, and while it is not in the
-group; then it stops repeating the join message and shows the wait as refused, until the person removes
+holds and, when the link asks for approval, also from the creator or from `k` of an entry of `q`; for the
+invitation it holds, and while it is not in the group; then it stops repeating the join message and shows the wait as refused, until the person removes
 the line. Any other message of that prefix is dropped without an answer. A request that waits for approval,
 or is dropped for any other reason, still gets no answer (AD20); that a banned key learns of its ban is
 accepted.
 
-A hidden node publishes no records ([dht.md](dht.md) section 7), so a newcomer who does not know it
-cannot reach it with a join message.
+A hidden node publishes no records ([dht.md](dht.md) section 7): a newcomer who does not know it reaches
+it only by what the link carries, the way to the maker (`c`, section 1.3) or an admission queue (`q`,
+section 1.4).
