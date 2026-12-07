@@ -196,6 +196,7 @@ func (r *Runtime) registerChat() {
 		Store:    r.cfg.Store.Store(ChatNamespace),
 		Now:      r.clock.Now,
 		Events:   r.cfg.ChatEvents,
+		Revoked:  r.cardBook.Revoked,
 		OwnPeers: ownPeers{r},
 		OwnCarry: r.carryContactList,
 		OwnDevices: func() (out [][32]byte) {

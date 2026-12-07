@@ -58,6 +58,8 @@ type CardBook struct {
 	touched  map[string]uint64 // card record key -> when it was added or used last
 	tick     uint64
 	now      func() time.Time
+
+	onList func(account [32]byte) // revoked.go
 }
 
 // OpenCardBook opens the card book over a store namespace and restores cards, device lists and
@@ -163,6 +165,7 @@ func (b *CardBook) Add(c *objects.Card) (objects.AddResult, error) {
 	if b == nil || c == nil || c.Env == nil {
 		return objects.CardIgnored, fmt.Errorf("%w: no card", ErrConfig)
 	}
+	defer b.listTaken(c.NodeID) // after the lock is released
 	b.mu.Lock()
 	defer b.mu.Unlock()
 
@@ -192,6 +195,7 @@ func (b *CardBook) AddDeviceList(dl *objects.DeviceList) error {
 	if b == nil || dl == nil || dl.Env == nil {
 		return fmt.Errorf("%w: no device list", ErrConfig)
 	}
+	defer b.listTaken(dl.NodeID) // after the lock is released
 	b.mu.Lock()
 	defer b.mu.Unlock()
 

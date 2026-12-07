@@ -114,6 +114,8 @@ type ServiceConfig struct {
 	Intro func() *chatpb.Intro
 	// CardHash names the version of our card in every personal message; nil or a nil result: none.
 	CardHash func() []byte
+	// Revoked says the account removed the device; nil: no device is refused.
+	Revoked func(account, device [32]byte) bool
 	// OwnDevices lists the other devices of this account (owndev.go); nil: the directory is asked.
 	OwnDevices func() [][32]byte
 	// OwnPeers reaches the other devices of this account by the cards they gave, never by the directory

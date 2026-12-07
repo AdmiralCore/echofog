@@ -109,6 +109,8 @@ var (
 	// ErrBanned means the authenticated peer device is banned for abuse (Limits); the session was
 	// closed.
 	ErrBanned = errors.New("session: peer device is banned")
+	// ErrDeviceRevoked reports a peer whose account removed its device.
+	ErrDeviceRevoked = errors.New("session: peer device is removed from its account")
 	// ErrDialCycle means a dial made inside another one would wait for a dial that waits for it.
 	ErrDialCycle = errors.New("session: the dial waits for itself")
 )

@@ -402,6 +402,12 @@ removed devices (a removed key signs nothing that is taken). Whoever **extracted
 key and sign a takeover with it; readers that see it take it. A reader meeting an account for the first time cannot tell
 which of two holders of the key is the owner.
 
+**What a removed device is refused.** A receiver that counts a device of an account as removed (above: a list it
+accepted named the key in `revoked`, or a takeover left the device out) takes nothing from the device: no session
+(it refuses after message 3, ends a live one with `GOAWAY` `device-revoked` and dials none), no letter and no
+ratchet message. A list that merely lacks a device refuses nobody. Queues of the account that the removed device knows are
+not closed by this: whoever holds them still reads what is put there.
+
 ## 6a. Anchors (`echofog/anchors/1`)
 
 The mailbox relays (anchors) an account receives mail on.
