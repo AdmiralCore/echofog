@@ -16,6 +16,7 @@ import (
 	"math/bits"
 	"math/rand"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -146,6 +147,8 @@ type bucket struct {
 	// nextRefresh is when a lookup into this bucket is due. It is drawn from uniform(10,15)
 	// minutes, or uniform(45,75) under low_power.
 	nextRefresh time.Time
+	// spare holds newcomers waiting for a place, see keepSpareLocked.
+	spare []*entry
 	// checking guards the single liveness check a bucket may have in flight (dht.md §5).
 	checking bool
 }
@@ -239,8 +242,8 @@ func Open(cfg Config) (*Table, error) {
 }
 
 // AddFromSession adds or updates the card of an authenticated session. This is the only source
-// that may replace a card without a higher seq (dht.md §5): the handshake proved that the device
-// is reachable at the address in its own card.
+// that may replace a card without a higher seq (dht.md §5). The caller passes an accepted session
+// only when the card names the address the connection came from.
 func (t *Table) AddFromSession(card *objects.Card) bool { return t.add(card, true) }
 
 // AddFromCard adds a card learned from the DHT or PEX. A new device may be added; an existing
@@ -273,6 +276,7 @@ func (t *Table) add(card *objects.Card, session bool) bool {
 		if old != nil {
 			t.deleteKnownLocked(old)
 		}
+		dropSpare(t.buckets[t.bucketOf(id)], id)
 		t.beginWriteLocked()
 		t.deleteEntry(id)
 		t.endWrite()
@@ -340,28 +344,10 @@ func (t *Table) add(card *objects.Card, session bool) bool {
 		return true
 	}
 
-	// A full bucket gives a place of a /16 that holds more than its share to a node of another /16, without a ping
-	// only when that node is on an authenticated session of ours: a card from an answer is anybody's word, and goes
-	// the ordinary way below.
-	var over *entry
-	if session {
-		over = t.overRepresentedLocked(b, cand)
-	}
-	if v := over; v != nil {
-		removed := t.deleteKnownLocked(v)
-		state := cand.state()
-		t.insertLocked(b, cand)
-		t.beginWriteLocked()
-		if removed != nil {
-			t.deleteEntry(removed.device)
-		}
-		t.persist(state)
-		t.endWrite()
-		return true
-	}
-
 	// A full bucket replaces its least recently confirmed entry only after that entry fails a
-	// ping, and only one such check may run per bucket (dht.md §5, V4).
+	// ping, and only one such check may run per bucket (dht.md §5, V4). Nobody takes the place of
+	// an entry otherwise, session or not: keys and card addresses cost an attacker nothing.
+	t.keepSpareLocked(b, cand)
 	if t.pinger == nil || b.checking {
 		t.mu.Unlock()
 		return false
@@ -421,6 +407,8 @@ func (t *Table) checkAndReplace(b *bucket, victim *entry, victimCard *objects.Ca
 				state := cand.state()
 				t.insertLocked(b, cand)
 				added = &state
+			} else {
+				added = t.promoteLocked(b)
 			}
 		}
 	}
@@ -536,28 +524,50 @@ func privateWide(p netip.Prefix) bool {
 	return false
 }
 
-// overRepresentedLocked picks the entry a full bucket gives up for cand: the oldest of the public /16 that holds
-// more than its 2 places, when cand is not from that /16. nil when the bucket has no such /16.
-func (t *Table) overRepresentedLocked(b *bucket, cand *entry) *entry {
-	var victim *entry
-	most := maxPerUnitPerBucket
-	for _, e := range b.entries { // oldest confirmed first
-		for _, w := range e.wide {
-			if privateWide(w) || hasPrefix(cand.wide, w) {
-				continue
-			}
-			n := 0
-			for _, o := range b.entries {
-				if hasPrefix(o.wide, w) {
-					n++
-				}
-			}
-			if n > most {
-				victim, most = e, n
+// maxSpare is how many newcomers a full bucket keeps aside for the places of entries that fail a check. They
+// live in memory only and are not part of the table: nothing asks them or returns them.
+const maxSpare = 8
+
+// keepSpareLocked remembers a newcomer a full bucket has no place for, newest last, at most
+// maxPerUnitPerBucket of one diversity unit.
+func (t *Table) keepSpareLocked(b *bucket, cand *entry) {
+	dropSpare(b, cand.device)
+	for _, unit := range cand.units {
+		n := 0
+		for _, e := range b.spare {
+			if hasPrefix(e.units, unit) {
+				n++
 			}
 		}
+		if n >= maxPerUnitPerBucket {
+			return
+		}
 	}
-	return victim
+	if len(b.spare) >= maxSpare {
+		b.spare = slices.Delete(b.spare, 0, 1)
+	}
+	b.spare = append(b.spare, cand)
+}
+
+func dropSpare(b *bucket, id DeviceID) {
+	b.spare = slices.DeleteFunc(b.spare, func(e *entry) bool { return e.device == id })
+}
+
+// promoteLocked gives a free place of the bucket to the newest spare that still fits. The returned state is to
+// be persisted; nil when nobody was promoted.
+func (t *Table) promoteLocked(b *bucket) *entryState {
+	for len(b.entries) < K && len(b.spare) > 0 {
+		e := b.spare[len(b.spare)-1]
+		b.spare = b.spare[:len(b.spare)-1]
+		if t.index[e.device] != nil || t.cold[e.device] != nil || !t.fitsLocked(e, nil) {
+			continue
+		}
+		// Snapshot before insert: the in-memory cap may trim the entry at once.
+		state := e.state()
+		t.insertLocked(b, e)
+		return &state
+	}
+	return nil
 }
 
 func hasPrefix(list []netip.Prefix, want netip.Prefix) bool {
@@ -992,8 +1002,12 @@ func (t *Table) Prune(ctx context.Context) {
 				t.sortBucketLocked(c.idx)
 			default:
 				t.deleteKnownLocked(c.e)
+				added := t.promoteLocked(b)
 				t.beginWriteLocked()
 				t.deleteEntry(c.e.device)
+				if added != nil {
+					t.persist(*added)
+				}
 				t.endWrite()
 				continue
 			}

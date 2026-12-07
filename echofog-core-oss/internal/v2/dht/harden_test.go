@@ -45,6 +45,7 @@ func TestHardenSixteenPerBucket(t *testing.T) {
 	}
 	for i := 0; i < K-2; i++ {
 		c := cardInBucket(t, testSelf, 0, uint64(100+i), now, testAddr(fmt.Sprintf("%d.1.0.1", 40+i), 443))
+		now = now.Add(time.Second) // the oldest is checked first: the newcomers must not tie with it
 		tbl.AddFromSession(c)
 		honest = append(honest, c)
 	}
