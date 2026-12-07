@@ -26,6 +26,20 @@ const (
 	MaxDatagram               = 1452 // MUX_DATAGRAM payload maximum (registries.md §1)
 )
 
+// Limits against a peer that reads slowly or not at all (wire.md §10). The windows of flow control
+// are granted by the peer, so they do not bound what this side holds; these do.
+const (
+	DefaultWriteQueue       = 4 << 20 // bytes of a connection waiting to be written
+	DefaultStreamWriteQueue = 1 << 20 // of them, bytes of one stream
+	// DefaultSlowReader is how long a write may take nothing before what it writes to is closed.
+	DefaultSlowReader = 2 * time.Minute
+	// DefaultOpenTimeout is how long a stream the peer opened may say nothing.
+	DefaultOpenTimeout = 30 * time.Second
+)
+
+// ErrSlowReader ends a connection or a stream whose peer took nothing for too long.
+var ErrSlowReader = errors.New("mux: slow-reader")
+
 var (
 	ErrConnClosed       = errors.New("mux: connection closed")
 	ErrTooManyStreams   = errors.New("mux: too many open streams")
@@ -83,6 +97,11 @@ type ConnConfig struct {
 	DatagramQueue  int
 	// DatagramQueueBytes bounds the bytes of the receive queue (0 = DefaultDatagramQueueBytes).
 	DatagramQueueBytes int
+	// WriteQueue and StreamWriteQueue bound the bytes waiting to be written (0 = the defaults);
+	// SlowReader closes a connection that takes nothing for this long (0 = DefaultSlowReader).
+	WriteQueue       int
+	StreamWriteQueue int
+	SlowReader       time.Duration
 	// DatagramMaxAge, when set, drops a datagram that waited longer than this to be written.
 	DatagramMaxAge time.Duration
 	// OnViolation, if set, is called once when the peer breaks a mux rule.

@@ -124,6 +124,12 @@ type Config struct {
 	LowPower   bool
 	Timers     Timers
 	OnAbuse    func(Abuse)
+	// WriteStall closes a stream that takes nothing of a write for this long (0 =
+	// DefaultSlowReader); OpenTimeout one the peer opened and says nothing on (0 =
+	// DefaultOpenTimeout). OnStall is told why such a stream was closed.
+	WriteStall  time.Duration
+	OpenTimeout time.Duration
+	OnStall     func(reason string)
 	// OnControl receives control-stream frames for other layers: OBSERVED_ADDR, CARD_UPDATE,
 	// PUNCH_OFFER, PUNCH_SYNC (each only when its feature was negotiated).
 	OnControl func(pathID uint64, f frame.Frame)
