@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/echofog/echofog-core/pkg/api/v2api"
 )
@@ -32,8 +31,9 @@ func nearbyStatus(t *testing.T) (st v2api.LANStatus) {
 	return st
 }
 
-// auto-lan.md §8.2: no socket of nearby contacts before the user marks the network, every socket goes through
-// the host's binding, and the app off screen is on no network.
+// auto-lan.md §8.2: the network is the one the host names, a mark of it makes it the user's own, its sockets go
+// through the host's binding, and the app off screen is on no network. That nothing is opened without a mark is
+// tested with the shared rules (v2api): with no contacts, as here, the feature opens nothing at all.
 func TestNearbyContactsOfThePhone(t *testing.T) {
 	cb := &wifiCallbacks{appCallbacks: *newAppCallbacks()}
 	startApp(t, t.TempDir(), cb, &xorStore{}, "")
@@ -42,17 +42,22 @@ func TestNearbyContactsOfThePhone(t *testing.T) {
 	if st := nearbyStatus(t); st.Network != "other" || !st.Temporary || st.Mode != "auto" {
 		t.Fatalf("before the mark: %+v", st)
 	}
-	time.Sleep(time.Second) // the first ticks
-	if n := cb.bound.Load(); n != 0 {
-		t.Fatalf("%d sockets on a network that is not marked", n)
-	}
 	if _, err := Call("SetLANNetwork", `[true]`); err != nil {
 		t.Fatal(err)
 	}
-	for end := time.Now().Add(10 * time.Second); cb.bound.Load() == 0; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("no socket on the marked network: %+v", nearbyStatus(t))
-		}
+	if n := cb.bound.Load(); n != 0 {
+		t.Fatalf("%d sockets with nobody to look for", n)
+	}
+	// the transport the feature was given; the address is not this machine's, so only the binding is looked at
+	ifc, ok := cur.nearbyNetwork()
+	if !ok {
+		t.Fatal("no network")
+	}
+	if conn, err := cur.nearbyTransport().Open(ifc); err == nil {
+		_ = conn.Close()
+	}
+	if cb.bound.Load() == 0 {
+		t.Fatal("a socket was opened without the host's binding")
 	}
 	if st := nearbyStatus(t); st.Network != "own" {
 		t.Fatalf("after the mark: %+v", st)

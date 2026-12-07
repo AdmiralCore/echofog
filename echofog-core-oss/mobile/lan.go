@@ -145,13 +145,18 @@ func (i *instance) startNearby() {
 		return
 	}
 	opt := i.nearby.side.Options()
-	opt.Transport = lan.NetTransport{List: i.nearbyInterfaces, Control: i.bindNearby}
+	opt.Transport = i.nearbyTransport()
 	f, err := i.rt.StartLAN(opt)
 	if err != nil {
 		slog.Warn("nearby contacts are off", "err", err)
 		return
 	}
 	i.nearby.feature = f
+}
+
+// nearbyTransport is the UDP transport over the network the host names, every socket bound to it by the host.
+func (i *instance) nearbyTransport() lan.NetTransport {
+	return lan.NetTransport{List: i.nearbyInterfaces, Control: i.bindNearby}
 }
 
 func (i *instance) bindNearby(fd uintptr) error { return i.cb.BindNearby(int(fd)) }
