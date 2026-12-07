@@ -258,7 +258,7 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/release-cosign/2` | co-signature input prefix of a release manifest | objects.md §9 |
 | `echofog/relay2/rendezvous` | rendezvous ID of an unlisted node at a relay | services.md §6.3 |
 | `echofog/mailbox2/pow` | proof of work of a public-queue deposit | services.md §5.2 |
-| `echofog/names1/puzzle` | proof of work of a name claim or search | names.md §7 |
+| `echofog/names1/puzzle` | proof of work of a name claim, lookup or search | names.md §7 |
 | `echofog/call2/unit` | hash prefix of a media unit in a batch authenticator | services.md §9.3 |
 | `echofog/call2/batch` | signature input prefix of a batch authenticator | services.md §9.3 |
 | `echofog/chat2/pqxdh` | HKDF info prefix of a PQXDH session key | services.md §4.0 |
