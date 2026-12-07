@@ -285,6 +285,7 @@ type item struct {
 	Attempts  int      `json:"attempts"`
 	Next      int64    `json:"next"` // unix nanoseconds
 	ForceInit bool     `json:"force_init,omitempty"`
+	Resealed  int      `json:"resealed,omitempty"` // how often a refused envelope of it was sealed anew
 	Control   bool     `json:"control,omitempty"`
 	Receipt   bool     `json:"receipt,omitempty"`
 	Wire      bool     `json:"wire,omitempty"`   // the wire of another service, not a letter of a person
