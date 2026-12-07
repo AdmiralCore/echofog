@@ -25,11 +25,13 @@ func (r *rig) wrappedBytes() int {
 func bigManifest(t *testing.T, msgID uint64, size int) (*pb.CallSignal, []byte) {
 	t.Helper()
 	m := &pb.CallSignal{
-		Action:  pb.Action_ACTION_TREE_MANIFEST,
-		CallId:  strings.Repeat("c", size),
-		Sender:  idb(pid(2)),
-		MsgId:   msgID,
-		Payload: &pb.CallSignal_TreeManifest{TreeManifest: &pb.TreeManifest{CallId: "c1", Epoch: 1, Coordinator: idb(pid(2))}},
+		Action: pb.Action_ACTION_TREE_MANIFEST,
+		CallId: strings.Repeat("c", size),
+		Sender: idb(pid(2)),
+		MsgId:  msgID,
+		// signed now, or the bridge drops it
+		Timestamp: rigNow,
+		Payload:   &pb.CallSignal_TreeManifest{TreeManifest: &pb.TreeManifest{CallId: "c1", Epoch: 1, Coordinator: idb(pid(2))}},
 	}
 	raw, err := call.Encode(m, nil, nil)
 	if err != nil {
@@ -71,7 +73,7 @@ func TestWrapperCacheIsBoundedByBytes(t *testing.T) {
 func TestWrapperCacheRefreshesWhileTheSignalKeepsArriving(t *testing.T) {
 	r := newRig(t, false)
 	origin := &pb.CallSignal{
-		Action: pb.Action_ACTION_TREE_MANIFEST, CallId: "c1", Sender: idb(pid(2)), MsgId: 77, Epoch: 1, Timestamp: 5,
+		Action: pb.Action_ACTION_TREE_MANIFEST, CallId: "c1", Sender: idb(pid(2)), MsgId: 77, Epoch: 1, Timestamp: rigNow,
 		Payload: &pb.CallSignal_TreeManifest{TreeManifest: &pb.TreeManifest{CallId: "c1", Epoch: 1, Coordinator: idb(pid(2))}},
 	}
 	r.inbound(t, pid(3), origin)
