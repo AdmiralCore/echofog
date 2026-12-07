@@ -54,6 +54,13 @@ type Callbacks interface {
 	// LocalAddrs returns the device's addresses, one IP literal per line. It replaces
 	// net.Interfaces, which Android 11+ blocks.
 	LocalAddrs() string
+	// NearbyNetwork names the Wi-Fi network nearby contacts may be looked for on, as JSON
+	// {"id","name","index","address","prefix"} (IPv4); "" when there is none or the app is not on screen. The id is
+	// the same each time the phone is on the same network; one that starts with "tmp:" is not remembered.
+	NearbyNetwork() string
+	// BindNearby ties a socket of nearby contacts to that Wi-Fi network (Network.bindSocket). A non-nil error
+	// refuses the socket.
+	BindNearby(fd int) error
 	// OnEvent receives one event as a JSON object (events.go). It is called from one goroutine, in
 	// order; a slow callback loses the oldest events, never blocks the core.
 	OnEvent(eventJSON string)
@@ -120,6 +127,8 @@ type instance struct {
 	boot   *bootstrap.Manager
 	entry  *v2api.Entry
 	keeper *v2api.Keeper
+	// nearby is looking for contacts on the local network (lan.go).
+	nearby lanSide
 	// life is held for reading by every call that touches the instance and for writing by stop, so
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
@@ -191,6 +200,7 @@ func (i *instance) start(ctx context.Context) error {
 	}
 	i.startCalls()
 	i.startKeeper()
+	i.startNearby()
 	i.takeLinkCopy() // the copy that came with a device link, once
 	i.store.Arm()
 	return nil
@@ -230,6 +240,7 @@ func (i *instance) stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	i.stopCalls()
+	i.stopNearby()
 	err := i.app.Stop(ctx)
 	i.close()
 	return err
@@ -310,6 +321,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	if cb != nil {
 		prof.Protect = func(fd uintptr) error { return cb.Protect(int(fd)) }
 		prof.LocalAddrs = func() []netip.Addr { return parseAddrs(cb.LocalAddrs()) }
+		prof.BindLAN = func(fd uintptr) error { return cb.BindNearby(int(fd)) }
 		local = prof.LocalAddrs()
 	}
 
@@ -479,6 +491,7 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	a.SetMessagePolicy(i.privacy.writers)
 	i.boot = openEntries(kv, c.Runtime.Clock().Now)
 	i.entry = v2api.NewEntry(v2api.EntryConfig{Runtime: c.Runtime, Boot: i.boot, Host: phoneHost{kv}})
+	i.openNearby(kv)
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) {
@@ -508,6 +521,7 @@ func (i *instance) close() {
 		return
 	}
 	i.stopCalls()
+	i.stopNearby()
 	logging.Close()
 	for _, c := range i.cancels {
 		c()

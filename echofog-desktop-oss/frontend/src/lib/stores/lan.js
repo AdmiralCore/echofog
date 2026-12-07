@@ -1,6 +1,5 @@
 import { writable, get } from 'svelte/store';
 import { App, on } from '../api.js';
-import { offers } from '../platform.js';
 import { lanAvailable, lanMarkable, lanChecked, isNearby, nearKind, lanBanner } from '../lan.js';
 
 export { lanAvailable, lanMarkable, lanChecked, isNearby, nearKind, lanBanner };
@@ -13,7 +12,7 @@ export const lan = writable({ mode: 'auto', state: 'unavailable', locked: '', ne
 export async function refreshLan() {
   try {
     const st = await App.GetLANDiscovery();
-    lan.set({ mode: st.mode || 'auto', state: st.state || 'unavailable', locked: st.locked || '', network: st.network || '', nearby: st.nearby || [], outside: Number(st.outside) || 0 });
+    lan.set({ mode: st.mode || 'auto', state: st.state || 'unavailable', locked: st.locked || '', network: st.network || '', temporary: !!st.temporary, nearby: st.nearby || [], outside: Number(st.outside) || 0 });
   } catch (_) {
     /* the node is not started, or a core without the feature */
   }
@@ -31,7 +30,6 @@ export async function setLanOn(on_) {
 let stop = null;
 /** Starts following the core: an event of a contact appearing or leaving, and a slow re-read for the state. */
 export function startLan() {
-  if (!offers('lan')) return () => {};
   if (stop) return stop;
   refreshLan();
   const off = on('lan:nearby', () => refreshLan());

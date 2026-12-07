@@ -323,6 +323,7 @@ func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.C
 			// The address answered with a valid ack on the node's own link: it is not "foreign", and a node
 			// without internet has no country at all, so the country policy must not cut it (auto-lan.md §5.2).
 			Explicit: true,
+			lanLink:  true,
 		}, r.liveMainSession(peer))
 		cancel()
 		if err == nil {

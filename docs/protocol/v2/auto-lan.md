@@ -23,8 +23,7 @@ whole feature is one switch and is **off** where anonymity is promised (§8); (G
 are bounded (§7.3).
 
 Non-goals: hiding from the link itself that *some* EchoFog-like UDP traffic exists (§6.3); working through Wi-Fi client
-isolation or a segment that drops multicast (§9); phones (platforms.md: multicast needs a lock on Android; not built into
-mobile cores); Bluetooth or any non-IP link (AUTO-4); moving a session that already runs over the internet onto the
+isolation or a segment that drops multicast (§9); iOS; on Android anything but IPv4 on a Wi-Fi network while the app is on screen (§8.2); Bluetooth or any non-IP link (AUTO-4); moving a session that already runs over the internet onto the
 local path (the "nearby" mark is shown, nothing is re-dialed); marketing claims beyond §11.
 
 ## 2. Terms
@@ -296,7 +295,8 @@ Setting `network.lan_discovery` ∈ `auto` (default) | `on` | `off`, stored in t
 | OS says the network is **public** (Windows `NetworkListManager` category, NetworkManager connectivity zone) | `auto` = off on that interface, marked or not |
 | a **full-tunnel VPN / TUN** (`tunmode`) is up | `auto` = off (presence on the LAN while the user chose a tunnel is not wanted); `on` keeps it, bound to the real interface only |
 | the UDP port cannot be bound, the group cannot be joined, or the OS refuses multicast | **silent degradation**: the feature stays off for that interface, the switch shows "unavailable on this network", nothing else is affected |
-| a network is identified by a hash of the **hardware address of its default gateway**, never by its name | where it cannot be read (no default route, macOS, mobile systems) the network cannot be marked and `auto` is off; the profile keeps the last 32 marks, no name or address in a log |
+| a network is identified by a hash of the **hardware address of its default gateway**, never by its name | where it cannot be read (no default route, macOS, iOS) the network cannot be marked and `auto` is off; the profile keeps the last 32 marks, no name or address in a log |
+| **Android** (no gateway address to read, and the network name needs the location permission) | the identifier is a hash of the IPv4 gateway, prefix length, DNS servers, search domains and the IPv6 link-local gateway. When that gateway is built from a hardware address (`…ff:fe…`) the mark is kept; otherwise the connection's handle goes into the hash and the mark is held in memory only, until the network is left. A captive-portal network is public |
 | user `off` | nothing opens |
 
 Hidden/unlisted visibility does **not** disable it: only contacts can read it. Turning the switch off or
@@ -311,6 +311,14 @@ each tick; there is no state that survives it.
   90 s without), **`lan.path`** `{contact, local: bool}` when a session over the local address starts or ends, and
   **`lan.state`** `{state: on|off|locked|unavailable, reason}`. No event carries an IP, a port, a tag or a nonce.
 - The status call returns the same state; nothing here changes an existing field, so older UIs ignore it.
+
+### 8.2 Android
+
+Only on a Wi-Fi network, IPv4, and only while a window of the app is on screen; the host's own hotspot and the
+background are not covered. A Wi-Fi network without internet is not the system's default one, so every socket
+of the feature (beacons, the listener of §5.3, the dial of §5.2) is bound to the Wi-Fi network
+(`Network.bindSocket`). The multicast lock is held only while such a socket exists. Permissions:
+`ACCESS_WIFI_STATE` and `CHANGE_WIFI_MULTICAST_STATE`, neither asked of the user.
 
 ## 9. Product behaviour (what the UI may and may not claim)
 

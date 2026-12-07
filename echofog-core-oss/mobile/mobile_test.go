@@ -37,6 +37,9 @@ func (f *fakeCallbacks) Protect(int) error  { f.protected.Add(1); return nil }
 func (f *fakeCallbacks) LocalAddrs() string { return "127.0.0.1\n" }
 func (f *fakeCallbacks) OnEvent(string)     {}
 
+func (f *fakeCallbacks) NearbyNetwork() string { return "" }
+func (f *fakeCallbacks) BindNearby(int) error  { return nil }
+
 // reality2Source adapts a bound reality2 listener to node.ListenerSource.
 type reality2Source struct{ ln carrier.Listener }
 

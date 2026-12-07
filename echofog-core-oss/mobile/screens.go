@@ -62,6 +62,7 @@ func (i *instance) screenMethods() (*bridge.Table, error) {
 	maps.Copy(m, i.privacyMethods())
 	maps.Copy(m, i.settingsMethods())
 	maps.Copy(m, i.callMethods())
+	maps.Copy(m, i.nearbyMethods())
 	return bridge.New(m)
 }
 
