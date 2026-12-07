@@ -152,6 +152,8 @@ type GroupInfo struct {
 	PendingUntil int64
 	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
 	PendingExpired bool
+	// PendingNobody: none of the join messages has reached anybody: no member who may let us in is there.
+	PendingNobody bool
 	// Ended: this node was removed from the group ("removed"), banned from it ("banned") or its entry was
 	// refused by the one who was asked ("refused"); it stays in the list until it is removed from there.
 	Ended  string
