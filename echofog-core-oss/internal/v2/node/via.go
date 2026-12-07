@@ -1,0 +1,60 @@
+package node
+
+import (
+	"net"
+	"net/netip"
+
+	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/session"
+)
+
+// Over what a session sends, as the connection report names it. ViaLAN is a direct path to a contact found on a
+// network the user marked, at an address of that network.
+const (
+	ViaLAN    = "lan"
+	ViaDirect = "direct"
+	ViaRelay  = "relay"
+)
+
+// viaNow looks at the path in use: a session may start through a relay and move to a direct path.
+func (r *Runtime) viaNow(peer DeviceID, est *session.Established) string {
+	kind, at := est.Kind, est.Remote.Addr()
+	if est.Session != nil {
+		if id, k, ok := est.Session.ActivePath(); ok {
+			kind = k
+			if c, ok := est.Session.CarrierOfPath(id); ok {
+				if ra, ok := c.(interface{ RemoteAddr() net.Addr }); ok && ra.RemoteAddr() != nil {
+					if p, err := netip.ParseAddrPort(ra.RemoteAddr().String()); err == nil {
+						at = p.Addr()
+					}
+				}
+			}
+		}
+	}
+	if kind == mux.PathRelay {
+		return ViaRelay
+	}
+	if l := r.lanFeature.Load(); l != nil && l.onOwnNetwork(peer, at) {
+		return ViaLAN
+	}
+	return ViaDirect
+}
+
+// onOwnNetwork says that discovery found the device and the address is of a marked network.
+func (l *LAN) onOwnNetwork(peer DeviceID, at netip.Addr) bool {
+	l.nearMu.Lock()
+	near := l.near[peer] != nil
+	l.nearMu.Unlock()
+	if !near || !at.IsValid() {
+		return false
+	}
+	at = at.Unmap().WithZone("")
+	for _, ifc := range l.mgr.MarkedInterfaces() {
+		for _, p := range ifc.Prefixes {
+			if p.Contains(at) {
+				return true
+			}
+		}
+	}
+	return false
+}

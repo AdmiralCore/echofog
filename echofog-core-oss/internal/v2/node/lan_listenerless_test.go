@@ -3,6 +3,7 @@ package node_test
 import (
 	"context"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -135,6 +136,14 @@ func pairOverRelay(t *testing.T, a, b *ordinaryPC, whileUp ...func()) {
 	waitFor(t, 10*time.Second, "sessions closed", func() bool { return node.OpenSessions(a.rt) == 0 && node.OpenSessions(b.rt) == 0 })
 }
 
+// vias is how the node names the paths of its sessions, joined.
+func vias(p *ordinaryPC) (out string) {
+	for _, s := range p.rt.Status().Sessions {
+		out += s.Via
+	}
+	return out
+}
+
 // auto-lan.md §5.3: two ordinary computers on a network both marked find each other and connect; their cards name the
 // masking key and no address.
 func TestLANTwoOrdinaryComputersConnectOnAMarkedNetwork(t *testing.T) {
@@ -146,13 +155,23 @@ func TestLANTwoOrdinaryComputersConnectOnAMarkedNetwork(t *testing.T) {
 	a.startLAN(t, seg, b, "192.168.7.10", 1)
 	b.startLAN(t, seg, a, "192.168.7.20", 2)
 	waitFor(t, 10*time.Second, "both cards carry the LAN key", func() bool { return a.lanMask(t) && b.lanMask(t) })
-	pairOverRelay(t, a, b)
+	pairOverRelay(t, a, b, func() {
+		for _, s := range a.rt.Status().Sessions {
+			if s.Device == b.id.DeviceID && s.Via != node.ViaRelay {
+				t.Errorf("the session through the relay is named %q", s.Via)
+			}
+		}
+	})
 	waitFor(t, 60*time.Second, "a session over the local network", func() bool {
 		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
 	})
 	if len(a.dialer.hosts())+len(b.dialer.hosts()) == 0 {
 		t.Fatal("no dial over the segment")
 	}
+	// the side that dialed: the stand-in carrier of the accepting side has a loopback address, not one of the segment
+	waitFor(t, 10*time.Second, "the path is named as one over the own network", func() bool {
+		return strings.Contains(vias(a)+" "+vias(b), node.ViaLAN)
+	})
 	// leaving the network closes the listener
 	a.marked.Store(false)
 	waitFor(t, 60*time.Second, "the listener closed", func() bool { return a.closed.Load() > 0 })
