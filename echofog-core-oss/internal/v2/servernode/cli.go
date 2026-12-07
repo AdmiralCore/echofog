@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -318,6 +319,17 @@ func cmdEntry(args []string, env func(string) string, out, errOut io.Writer) err
 	}
 	for _, l := range lines {
 		fmt.Fprintln(out, l)
+	}
+	if slices.Contains(cfg.Roles, roleNames) {
+		line, err := readLimited(filepath.Join(*data, namesLineFile), 1<<10)
+		switch {
+		case os.IsNotExist(err):
+			fmt.Fprintln(errOut, "warning: no #names line yet: start the node once, it makes its names key then")
+		case err != nil:
+			return err
+		default:
+			fmt.Fprintln(out, strings.TrimSpace(string(line)))
+		}
 	}
 	if cfg.Visibility == "hidden" || cfg.Cover == "" {
 		fmt.Fprintln(errOut, "warning: this node has no public card (no cover or hidden), so the line above is an address only:")

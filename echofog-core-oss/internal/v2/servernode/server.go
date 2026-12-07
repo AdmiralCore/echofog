@@ -307,7 +307,8 @@ func sealDeviceList(account *identity.Account, device *identity.Device, idf *ide
 type Server struct {
 	sources []node.ListenerSource // as given to the runtime
 	// namesLine is the line of the signed list of a name server.
-	namesLine string
+	namesLine  string
+	stopRejoin context.CancelFunc
 
 	dir     string
 	cfg     *Config
@@ -981,9 +982,22 @@ func (s *Server) dialBootstrap(ctx context.Context) {
 	if len(entries) == 0 {
 		return
 	}
+	join := func(ctx context.Context, entries []bootstrap.Entry) bootstrap.Report {
+		return bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+	}
+	var stop context.Context
+	if slices.Contains(s.cfg.Roles, roleNames) {
+		s.mu.Lock()
+		stop, s.stopRejoin = context.WithCancel(ctx)
+		s.mu.Unlock()
+		ctx = stop
+	}
 	go func() {
-		rep := bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+		rep := join(ctx, entries)
 		s.log.Info("bootstrap finished", "entries", len(entries), "joined", rep.Joined, "failed", rep.Failed)
+		if stop != nil {
+			s.rejoin(stop, entries, join)
+		}
 	}()
 }
 
@@ -1015,6 +1029,9 @@ func (s *Server) Close(ctx context.Context) error {
 	}
 	s.closed = true
 	srv := s.http
+	if s.stopRejoin != nil {
+		s.stopRejoin()
+	}
 	s.mu.Unlock()
 	var errs []error
 	if srv != nil {

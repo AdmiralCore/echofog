@@ -1,6 +1,7 @@
 package servernode
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -104,4 +105,34 @@ func (s *Server) NamesLine() string { return s.namesLine }
 // namesOffer is what the card of a name server says it serves.
 func namesOffer() *pb.ServiceOffer {
 	return &pb.ServiceOffer{Id: uint32(service.Names), Versions: []uint32{uint32(names.Version)}}
+}
+
+// rejoin joins again every entry that has no session, until ctx ends. An entry that names no device
+// is a bare address: it never gives a session, so it is not tried again.
+func (s *Server) rejoin(ctx context.Context, entries []bootstrap.Entry, join func(context.Context, []bootstrap.Entry) bootstrap.Report) {
+	tick := time.NewTicker(namesRejoin)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		var lost []bootstrap.Entry
+		for _, e := range entries {
+			dev := e.Device
+			if e.Kind == bootstrap.KindCard {
+				dev = e.Card.DeviceID
+			}
+			if e.Kind == bootstrap.KindAddr {
+				continue
+			}
+			if _, up := s.rt.SessionEnd(node.DeviceID(dev)); !up {
+				lost = append(lost, e)
+			}
+		}
+		if len(lost) > 0 {
+			join(ctx, lost)
+		}
+	}
 }
