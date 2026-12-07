@@ -464,7 +464,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) {
-			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer)})
+			chatSubscriber(i, c, newsRules{now: i.clock.Now, alert: a.ChatAlert, blocked: blockedAuthors(a.Contacts, a.NodeOfPeer),
+				show: a.NoticeShowText, who: authorName(a.Contacts, a.NodeOfPeer)})
 		}),
 		i.watchPresence(),
 	)

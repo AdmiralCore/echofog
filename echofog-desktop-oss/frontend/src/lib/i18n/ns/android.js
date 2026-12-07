@@ -1,6 +1,9 @@
 // The settings that exist in the Android app only.
 export default {
   en: {
+    'android.noticesTitle': 'Notifications',
+    'android.noticesText': 'Show name and text',
+    'android.noticesTextHint': 'Message text will be visible on the lock screen and to Android.',
     'android.connTitle': 'Stay connected',
     'share.title': 'Send to',
     'share.search': 'Search chats',
@@ -24,6 +27,9 @@ export default {
     'android.connHint': 'Messages arrive at once. There is a permanent notification and more battery use. Without it the app looks for messages about every 15 minutes.',
   },
   ru: {
+    'android.noticesTitle': 'Уведомления',
+    'android.noticesText': 'Показывать имя и текст',
+    'android.noticesTextHint': 'Текст сообщений будет виден на экране блокировки и в системе Android',
     'android.connTitle': 'Держать связь',
     'share.title': 'Кому отправить',
     'share.search': 'Поиск по чатам',

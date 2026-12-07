@@ -14,6 +14,8 @@ import java.io.File;
 import java.net.InetAddress;
 import mobile.Callbacks;
 import mobile.Mobile;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
@@ -119,6 +121,26 @@ final class CoreHost implements Bridge.Core {
         Mobile.start(config(context, as), callbacks(context), new KeystoreSecretStore());
         state.coreStarted(as); // once for each start that succeeded
         watchNetwork();
+        Context from = context;
+        // answers given from a notification while nothing ran; a thread of its own: it waits for sends
+        new Thread(() -> {
+            try {
+                life.await(START_WAIT_SECONDS); // this step ends the start: wait until it is told
+                NoticeReceiver.flush(from);
+            } catch (Exception ignored) {
+                // the next start tries again
+            }
+        }, "echofog-queued").start();
+    }
+
+    /** Whether the core is up. */
+    boolean running() {
+        try {
+            life.await(0);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** The window is in front of the user, or not. */
@@ -191,7 +213,20 @@ final class CoreHost implements Bridge.Core {
     @Override
     public String call(String method, String args) throws Exception {
         life.await(START_WAIT_SECONDS);
-        return Mobile.call(method, args);
+        String out = Mobile.call(method, args);
+        if ("ChatMarkRead".equals(method)) {
+            readInWindow(args); // the user has the chat open: its notification goes
+        }
+        return out;
+    }
+
+    private void readInWindow(String args) {
+        try {
+            JSONObject ref = new JSONArray(args).getJSONObject(0);
+            MessageNotice.forget(context, ref.getString("kind") + "|" + ref.getString("id") + "|" + ref.optString("channel", ""));
+        } catch (JSONException e) {
+            Log.w(TAG, "a read mark without a chat");
+        }
     }
 
     /** An event of the host itself for the page, if one is there. */
@@ -266,10 +301,14 @@ final class CoreHost implements Bridge.Core {
                 CallHost.get().event(json);
                 switch (Alerts.of(json, state.windowVisible())) {
                     case MESSAGE:
-                        MessageNotice.message(context);
+                        if (!MessageNotice.chat(context, json)) {
+                            MessageNotice.message(context);
+                        }
                         break;
                     case MENTION:
-                        MessageNotice.mention(context);
+                        if (!MessageNotice.chat(context, json)) {
+                            MessageNotice.mention(context);
+                        }
                         break;
                     case REQUEST:
                         MessageNotice.request(context);

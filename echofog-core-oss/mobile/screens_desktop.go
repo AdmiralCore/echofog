@@ -102,6 +102,8 @@ func (i *instance) chatMethods() map[string]any {
 		"SetChatNotify":         chats.SetChatNotify,
 		"ChatMutedUntil":        chats.ChatMutedUntil,
 		"SetChatMutedUntil":     chats.SetChatMutedUntil,
+		"NoticeShowText":        func() bool { return i.app.NoticeShowText() },
+		"SetNoticeShowText":     i.app.SetNoticeShowText,
 		"GetReadReceipts":       func() bool { return i.app.ReadReceipts() },
 		"SetReadReceipts":       i.app.SetReadReceipts,
 		"ChatEdit":              chats.ChatEdit,
