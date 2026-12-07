@@ -96,3 +96,49 @@ func TestWithEveryAnchorRefusingTheLetterIsToldAsNotDelivered(t *testing.T) {
 		t.Fatal("a refusal was taken for a lost address")
 	}
 }
+
+// After a restart the window knows nothing: the next refused try tells it again.
+func TestAfterARestartTheUndeliveredLetterIsToldAgain(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1], m.refuse[2] = ErrQueueFull, ErrQueueFull })
+	id := w.send(a, b, "again")
+	w.later(a, 0)
+	a.restart0(w, m)
+	a.evMu.Lock()
+	delete(a.status, id)
+	a.evMu.Unlock()
+	w.later(a, 10*time.Minute)
+	if got := a.status[id]; got != StateStale {
+		t.Fatalf("the window was told %v", got)
+	}
+}
+
+// A call signal is of no use later: it is not told as a letter that waits.
+func TestARefusedCallSignalIsNotToldAsUndelivered(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1], m.refuse[2] = ErrQueueFull, ErrQueueFull })
+	id, err := a.svc.Send(context.Background(), b.self.Node, &chatpb.PersonalMessageProto{Timestamp: 1_800_000_000,
+		Call: &chatpb.CallSignal{CallId: "0123456789abcdef", Kind: chatpb.CallKind_CALL_KIND_INVITE, Coordinator: a.self.Device[:]}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.later(a, 0)
+	if st, why, ok := a.svc.Detail(id); !ok || st == StateStale || why == whyFull {
+		t.Fatalf("%v %q %v", st, why, ok)
+	}
+}
+
+// What a direct attempt says meanwhile does not take the place of the reason that is shown.
+func TestTheShownReasonIsNotOverwritten(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1], m.refuse[2] = ErrQueueFull, ErrQueueFull })
+	id := w.send(a, b, "kept")
+	w.later(a, 0)
+	a.svc.mu.Lock()
+	it := a.svc.items[id]
+	a.svc.mu.Unlock()
+	a.svc.why(it, whyNotFound)
+	if st, why, _ := a.svc.Detail(id); st != StateStale || why != whyFull {
+		t.Fatalf("%v %q", st, why)
+	}
+}
