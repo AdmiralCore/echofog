@@ -236,7 +236,7 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 
 func (b *MemberInbox) takeLocked(ctx context.Context, envelope []byte) (mine, ack bool) {
 	m, err := chatpb.ParseSealedEnvelope(envelope)
-	if err != nil || len(m.GetKem()) == 0 {
+	if err != nil || len(m.GetKem()) == 0 || b.Keys == nil {
 		return false, false
 	}
 	if string(m.GetTo()) != string(b.Self[:]) {
@@ -253,7 +253,7 @@ func (b *MemberInbox) takeLocked(ctx context.Context, envelope []byte) (mine, ac
 	}
 	plain, err := b.open(m)
 	if err != nil {
-		return true, true
+		return false, false // not sealed to the keys of a member: a personal letter has a kem too
 	}
 	var pub [32]byte
 	// the list, the device, the signature and the membership; nothing of the content before them

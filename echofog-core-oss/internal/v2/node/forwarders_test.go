@@ -3,6 +3,7 @@ package node_test
 import (
 	"bytes"
 	"context"
+	"crypto/mlkem"
 	"net/netip"
 	"sync"
 	"testing"
@@ -99,7 +100,7 @@ func TestAfterASingleHopTheNodeConnectsASecondRelay(t *testing.T) {
 	card := w.m.publicCard(t)
 	target := chat.MailTarget{Relay: [32]byte(w.m.id.DeviceID), Queue: q.Queue, NotAfter: q.Expires, RelayCard: card.Env.Raw}
 	send := func() {
-		env, err := chatcrypto.SealEnvelope([32]byte(w.r.id.NodeID), [32]byte{9}, bytes.Repeat([]byte{1}, 100))
+		env, err := chatcrypto.SealEnvelope([32]byte(w.r.id.NodeID), [32]byte{9}, aSealKEM(t), bytes.Repeat([]byte{1}, 100))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,4 +156,14 @@ func TestTheNodeKeepsMailRelaysConnectedWithNoLetterSent(t *testing.T) {
 	if got := connected(); len(got) != 2 {
 		t.Fatalf("connected mail relays after the second card: %d", len(got))
 	}
+}
+
+// aSealKEM is a sealing key nobody holds the other half of.
+func aSealKEM(t *testing.T) []byte {
+	t.Helper()
+	dk, err := mlkem.GenerateKey768()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dk.EncapsulationKey().Bytes()
 }

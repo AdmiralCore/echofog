@@ -42,7 +42,7 @@ func TestChatStartsASessionAnewForAContactAlone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			env, err := chatcrypto.SealEnvelope([32]byte(b.id.NodeID), [32]byte(ik.Key()), inner)
+			env, err := chatcrypto.SealEnvelope([32]byte(b.id.NodeID), [32]byte(ik.Key()), pk.Body.GetSealKem(), inner)
 			if err != nil {
 				t.Fatal(err)
 			}

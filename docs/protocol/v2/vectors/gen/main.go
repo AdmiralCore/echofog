@@ -1534,11 +1534,17 @@ func genKDF(c cardOut) any {
 	ikSK := sl.get("chat/recipient_ik")
 	ik := x25519Pub(ikSK)
 	ephPub := x25519Pub(eph)
-	kSeal := hkdfSHA(x25519(eph, ik), nil, cat([]byte("echofog/chat2/seal"), ephPub, ik), 32)
+	sealSeed := cat(sl.get("chat/seal_kem_d"), sl.get("chat/seal_kem_z"))
+	sealDK, err := mlkem.NewDecapsulationKey768(sealSeed)
+	must(err)
+	sealEK := sealDK.EncapsulationKey()
+	sealSS, sealCT, err := mlkemtest.Encapsulate768(sealEK, sl.get("chat/seal_encaps_m"))
+	must(err)
+	kSeal := hkdfSHA(cat(x25519(eph, ik), sealSS), nil, cat([]byte("echofog/chat2/seal"), ephPub, ik, sha(sealCT)), 32)
 	to := sha([]byte("recipient node id for the vector"))
 	inner := (&pb{}).by(1, card.akey()).by(2, pattern(16, 0x70)).u(3, fixedTime).by(5, []byte("ratchet bytes")).b
-	sealBox := chachaSeal(kSeal, make([]byte, 12), inner, cat(to, ephPub))
-	envelopeChat := (&pb{}).by(1, to).by(2, ephPub).by(3, sealBox).b
+	sealBox := chachaSeal(kSeal, make([]byte, 12), inner, cat(to, ephPub, sealCT))
+	envelopeChat := (&pb{}).by(1, to).by(2, ephPub).by(3, sealBox).by(4, sealCT).b
 
 	// mailbox/2 forward sealing to M's handshake key and a public-queue proof of work.
 	fe := sl.get("mailbox/forward_eph")
@@ -1631,7 +1637,7 @@ func genKDF(c cardOut) any {
 			{"personal_pass_secret", hx(personal)},
 			{"rendezvous_id", hx(rendezvous)},
 		}},
-		{"chat2_seal", O{{"eph_sk", hx(eph)}, {"eph_pub", hx(ephPub)}, {"recipient_ik_sk", hx(ikSK)}, {"recipient_ik", hx(ik)}, {"k", hx(kSeal)},
+		{"chat2_seal", O{{"eph_sk", hx(eph)}, {"eph_pub", hx(ephPub)}, {"recipient_ik_sk", hx(ikSK)}, {"recipient_ik", hx(ik)}, {"seal_kem_seed", hx(sealSeed)}, {"recipient_seal_kem", hx(sealEK.Bytes())}, {"kem_shared", hx(sealSS)}, {"kem", hx(sealCT)}, {"k", hx(kSeal)},
 			{"to", hx(to)}, {"inner", hx(inner)}, {"box", hx(sealBox)}, {"SealedEnvelope", hx(envelopeChat)}}},
 		{"mailbox2", O{{"forward_eph_sk", hx(fe)}, {"forward_eph_pub", hx(fePub)}, {"hs_M", hx(hsPub)}, {"k", hx(kFwd)},
 			{"deposit", hx(deposit)}, {"deposit_note", "req 9, queue 90..9f, blob = chat2_seal.SealedEnvelope"}, {"sealed", hx(sealedFwd)},

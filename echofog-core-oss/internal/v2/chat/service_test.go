@@ -539,7 +539,7 @@ func sealRaw(t *testing.T, to *peer, node [32]byte, inner []byte) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env, err := chatcrypto.SealEnvelope(node, [32]byte(ik.Key()), inner)
+	env, err := chatcrypto.SealEnvelope(node, [32]byte(ik.Key()), pk.Body.GetSealKem(), inner)
 	if err != nil {
 		t.Fatal(err)
 	}
