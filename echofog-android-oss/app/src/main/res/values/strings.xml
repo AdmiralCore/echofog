@@ -25,6 +25,9 @@
     <string name="link_hint">On the device where you already use EchoFog open Settings → Devices → Link a new device, and paste the text shown here.</string>
     <string name="link_warn">This device will get full access to the account.</string>
     <string name="link_start">Show the invitation</string>
+    <string name="link_entry">Entry node (the line you add in Settings → Network), if this app has none:</string>
+    <string name="link_entry_hint">The entry server address is in Settings on the computer</string>
+    <string name="link_no_server">No entry node answered in 30 seconds. Check the line and the connection.</string>
     <string name="link_starting">Starting…</string>
     <string name="link_show">Copy this text and paste it on the other device, or send it there.</string>
     <string name="link_copy">Copy the text</string>
@@ -121,4 +124,9 @@
     <string name="notice_me">Me</string>
     <string name="notice_send_later">Will be sent when the app starts</string>
     <string name="notice_not_sent">Not sent</string>
+    <string name="link_owner_title">Confirm it is you</string>
+    <string name="link_owner_why">The new device gets full access to the account</string>
+    <string name="link_owner_no_lock">This phone has no screen lock. Anyone holding the phone can link a device to the account. Continue?</string>
+    <string name="link_owner_continue">Continue</string>
+    <string name="link_owner_refused">Not confirmed: nothing was sent</string>
 </resources>

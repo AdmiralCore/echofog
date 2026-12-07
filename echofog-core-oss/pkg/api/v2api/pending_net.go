@@ -144,7 +144,7 @@ func (PendingNet) LinkDeviceScan(text string) (string, error) {
 	return "", ErrNotBuilt
 }
 
-func (PendingNet) LinkDeviceConfirm(yes bool) error {
+func (PendingNet) LinkDeviceConfirm(yes bool, password string) error {
 	return ErrNotBuilt
 }
 

@@ -2610,9 +2610,58 @@ public final class HostTests {
         });
     }
 
+    /** GUEST-BOOTSTRAP: a yes to a new device waits for the owner of the phone. */
+    private static void linkOwnerTests() {
+        test("a yes to a new device reaches the core only after the owner confirmed", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<Bridge.Confirmation> asked = new ArrayList<>();
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {}
+
+                @Override
+                public void proveOwner(Bridge.Confirmation answer) {
+                    asked.add(answer);
+                }
+            };
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nLinkDeviceConfirm\n[true,\"\"]", out);
+            same(core.calls, new ArrayList<String>(), "nothing before the answer");
+            asked.get(0).no("no");
+            same(core.calls, new ArrayList<String>(), "refused: nothing reaches the core");
+            same(out.sent, Arrays.asList("err\n1\nno"), "the page is told");
+            bridge.onMessage("2\nLinkDeviceConfirm\n[true,\"\"]", out);
+            asked.get(1).yes();
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [true,\"\"]"), "confirmed: it goes");
+        });
+
+        test("a no needs nobody's proof, and a call that is not plain is refused", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            Bridge bridge = new Bridge(core, NOW, url -> {}, NO_HOST);
+            bridge.onMessage("1\nLinkDeviceConfirm\n[false,\"\"]", out);
+            same(core.calls, Arrays.asList("LinkDeviceConfirm [false,\"\"]"), "a no goes");
+            bridge.onMessage("2\nLinkDeviceConfirm\n[true]", out);
+            bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"\"]", out); // a host that cannot ask refuses
+            same(core.calls.size(), 1, "no yes without a host that asks");
+        });
+        current = "linkOwner";
+        check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
+        check(LinkOwner.way(true, 30) == LinkOwner.Way.PROMPT, "Android 11: the system prompt");
+        check(LinkOwner.way(true, 29) == LinkOwner.Way.KEYGUARD, "before it: the lock screen");
+    }
+
     /** MULTIDEVICE-2B-5: the steps of the first-run screen "Sign in from another device". */
     private static void linkStepTests() {
         current = "linkSteps";
+        // GUEST-BOOTSTRAP: no invitation within the limit is an error, not an endless "Starting"
+        check(!LinkSteps.startTimedOut("", 1_000, 1_000 + LinkSteps.START_LIMIT_MS - 1), "still within the limit");
+        check(LinkSteps.startTimedOut("", 1_000, 1_000 + LinkSteps.START_LIMIT_MS), "the limit passed: an error");
+        check(LinkSteps.startTimedOut(null, 1_000, 1_000 + LinkSteps.START_LIMIT_MS), "null is no invitation");
+        check(!LinkSteps.startTimedOut("echofog://link/1?x", 1_000, 1_000_000), "an invitation never times out");
+        check(LinkSteps.entryLines(" a \r\n\n b ").equals(java.util.Arrays.asList("a", "b")), "one line a server, blanks dropped");
+        check(LinkSteps.entryLines("  ").isEmpty() && LinkSteps.entryLines(null).isEmpty(), "no lines");
         check(LinkSteps.of("", "", false, "") == LinkSteps.Step.STARTING, "no invitation yet: starting");
         check(LinkSteps.of(null, null, false, null) == LinkSteps.Step.STARTING, "nulls are no answer");
         check(LinkSteps.of("echofog://link/1?x", "", false, "") == LinkSteps.Step.INVITATION, "an invitation, nobody answered");
@@ -2641,6 +2690,7 @@ public final class HostTests {
         hostRequestTests();
         jobTests();
         bridgeTests();
+        linkOwnerTests();
         confirmTests();
         avatarTests();
         voiceTests();

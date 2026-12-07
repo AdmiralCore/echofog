@@ -450,6 +450,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			JoinHost: objects.JoinPageOf(""),
 			// the root goes to a device being linked only on the person's yes (LinkConfirm), never to the page
 			LinkRoot: func() ([]byte, error) { return linkRoot(cfg.DataDir, ss) },
+			// and only after the host proved who holds the phone (LinkApprove)
+			LinkAuth: func(string) error { return linkOwner(time.Now()) },
 		},
 		FetchFiles: true,
 		VoiceRooms: true, // who is in a voice room: the calls tell it (PHONE-GROUP-CALL-1)
