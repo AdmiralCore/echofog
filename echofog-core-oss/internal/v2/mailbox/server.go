@@ -386,8 +386,8 @@ func (s *Server) hideOwners() error {
 				continue
 			}
 			rec, err := s.queueFrom(e.Value)
-			if err != nil {
-				continue
+			if err != nil || rec.AuthSealed == ([authKeySealedSize]byte{}) && rec.legacyAuthKey == ([32]byte{}) {
+				continue // damaged: no key to seal, and it must not stop the start
 			}
 			if err := s.putQueueLocked(e.Key[len(prefix):], rec, s.now()); err != nil {
 				return fmt.Errorf("mailbox: rewriting a queue: %w", err)
