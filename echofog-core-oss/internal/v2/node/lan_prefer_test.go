@@ -1,0 +1,235 @@
+package node_test
+
+import (
+	"context"
+	"net/netip"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/v2/call/route"
+	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/carrier/memcarrier"
+	"github.com/echofog/echofog-core/internal/v2/chat"
+	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/lan"
+	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/node/cards"
+	"github.com/echofog/echofog-core/internal/v2/objects"
+	rp "github.com/echofog/echofog-core/internal/v2/routepolicy"
+)
+
+// inbox keeps the letters a node received.
+type inbox struct {
+	mu  sync.Mutex
+	got map[string]bool
+}
+
+func (in *inbox) config(c *node.Config) {
+	c.ChatEvents = chat.Events{Message: func(m chat.Incoming) error {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		if in.got == nil {
+			in.got = map[string]bool{}
+		}
+		in.got[m.Message.GetText()] = true
+		return nil
+	}}
+}
+
+func (in *inbox) has(text string) func() bool {
+	return func() bool {
+		in.mu.Lock()
+		defer in.mu.Unlock()
+		return in.got[text]
+	}
+}
+
+func letter(t *testing.T, from, to *ordinaryPC, text string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := from.rt.Chat().Send(ctx, [32]byte(to.id.NodeID), &chatpb.PersonalMessageProto{Text: text, Timestamp: time.Now().Unix()}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// talkingOverRelay makes two ordinary computers talk through a relay that stays up.
+func talkingOverRelay(t *testing.T, a, b *ordinaryPC) {
+	t.Helper()
+	relay := newReachRelay(t, nil)
+	a.join(t, relay)
+	b.join(t, relay)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	link, _, err := a.rt.ReachLink(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, secret := openLink(t, link)
+	if _, _, err := b.rt.Session(ctx, a.id.DeviceID, node.DialOpt{Card: card, AccessSecret: secret, Explicit: true}); err != nil {
+		t.Fatalf("meeting over the relay: %v", err)
+	}
+	waitFor(t, 10*time.Second, "the cards of both", func() bool {
+		return node.LANBound(a.rt, b.id.DeviceID) && node.LANBound(b.rt, a.id.DeviceID)
+	})
+}
+
+// via is how a names what it sends to b over now, and the session it is.
+func via(a, b *ordinaryPC) (string, [16]byte) {
+	for _, s := range a.rt.Status().Sessions {
+		if s.Device == b.id.DeviceID {
+			for _, est := range node.TableSessions(a.rt) {
+				if est.Peer.DeviceID == [32]byte(b.id.DeviceID) {
+					return s.Via, est.SID
+				}
+			}
+		}
+	}
+	return "", [16]byte{}
+}
+
+func sameSession(t *testing.T, a, b *ordinaryPC, sid [16]byte, when string) {
+	t.Helper()
+	if _, now := via(a, b); now != sid {
+		t.Fatalf("%s: the session was replaced", when)
+	}
+}
+
+// Two contacts talk through a relay with the internet alive, then are found on one network: the same session gets a path
+// over it and both send on that path; when the network goes, they are back on the relay with the session unbroken.
+func TestLANPathJoinsASessionThroughARelayAndLeavesIt(t *testing.T) {
+	var toA, toB inbox
+	a, b := newPC(t, false, toA.config), newPC(t, false, toB.config)
+	a.dialer.target, a.dialer.from = b.queue, netip.MustParseAddr("192.168.7.10")
+	b.dialer.target, b.dialer.from = a.queue, netip.MustParseAddr("192.168.7.20")
+	a.marked.Store(true)
+	b.marked.Store(true)
+	talkingOverRelay(t, a, b)
+	letter(t, a, b, "relay")
+	waitFor(t, 20*time.Second, "the letter through the relay", toB.has("relay"))
+	_, sidA := via(a, b)
+	_, sidB := via(b, a)
+
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	b.startLAN(t, seg, a, "192.168.7.20", 2)
+	onLAN := func() bool {
+		va, _ := via(a, b)
+		vb, _ := via(b, a)
+		return va == node.ViaLAN && vb == node.ViaLAN
+	}
+	// discovery takes the first beacons; the move itself is a matter of seconds
+	waitFor(t, 20*time.Second, "both send over the local network", onLAN)
+	sameSession(t, a, b, sidA, "moving to the network")
+	sameSession(t, b, a, sidB, "moving to the network")
+	letter(t, a, b, "over the network")
+	letter(t, b, a, "and back")
+	waitFor(t, 10*time.Second, "the letter over the network", toB.has("over the network"))
+	waitFor(t, 10*time.Second, "the answer", toA.has("and back"))
+	// it stays one path, not one a second
+	time.Sleep(3 * time.Second)
+	if n := len(a.dialer.hosts()) + len(b.dialer.hosts()); n > 2 {
+		t.Errorf("%d dials over the network for one path", n)
+	}
+
+	a.dialer.cut()
+	b.dialer.cut()
+	waitFor(t, 15*time.Second, "both are back on the relay", func() bool {
+		va, _ := via(a, b)
+		vb, _ := via(b, a)
+		return va == node.ViaRelay && vb == node.ViaRelay
+	})
+	sameSession(t, a, b, sidA, "leaving the network")
+	sameSession(t, b, a, sidB, "leaving the network")
+	letter(t, a, b, "through the relay again")
+	waitFor(t, 20*time.Second, "the letter after the network went", toB.has("through the relay again"))
+}
+
+// With "relay only" chosen, a contact remembered on the network gets no path over it.
+func TestLANAddsNoPathToASessionWithRelayOnly(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	a.dialer.target, a.dialer.from = b.queue, netip.MustParseAddr("192.168.7.10")
+	a.marked.Store(true)
+	b.marked.Store(true)
+	b.startLAN(t, &segment{conns: map[netip.AddrPort]*segConn{}}, a, "192.168.7.20", 2)
+	waitFor(t, 10*time.Second, "b's card carries the LAN key", func() bool { return b.lanMask(t) })
+	talkingOverRelay(t, a, b)
+	b.rt.SetCallRoute(route.Relay) // from here on only what a remembers can make a dial
+	a.rt.SetCallRoute(route.Relay)
+	a.startLAN(t, &segment{conns: map[netip.AddrPort]*segConn{}}, b, "192.168.7.10", 1)
+	node.LANRemember(a.rt, b.id.DeviceID, netip.MustParseAddr("192.168.7.20"))
+	quietFor(t, a, "relay only")
+	if v, _ := via(a, b); v != node.ViaRelay {
+		t.Fatalf("the path in use is %q", v)
+	}
+}
+
+// A session that runs directly through the internet moves too: the other direct path being as good a one by the rules
+// of the session says nothing of its being the own network.
+func TestLANPathJoinsADirectSessionThroughTheInternet(t *testing.T) {
+	t.Parallel()
+	qa, qb := newCarrierQueue(), newCarrierQueue()
+	mk := func(q *carrierQueue, d *lanDialer, port uint32) *testNode {
+		reg := carrier.NewRegistry()
+		reg.RegisterDialer(objects.SuiteNoise3, localOnly{d})
+		return newTestNodeFull(t, cards.Visible, true, []carrier.Listener{q}, nil,
+			func(c *cards.Config) { c.Listeners[0].Port = port },
+			func(c *node.Config) {
+				c.Registry = reg
+				c.Country = func(netip.Addr) (string, bool) { return "", false }
+				c.NetClass = rp.NetUnknown
+				c.Profile = node.DefaultProfile(node.PlatformDesktop)
+			})
+	}
+	a := mk(qa, &lanDialer{target: qb, from: netip.MustParseAddr("192.168.7.10")}, 4101)
+	b := mk(qb, &lanDialer{target: qa, from: netip.MustParseAddr("192.168.7.20")}, 4102)
+	a.start(t)
+	b.start(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	internet := memcarrier.NewQUIC()
+	internet.SetDelay(0) // no worse than the network by any measure of the session
+	qb.push(carrierFrom{internet.Server, netip.MustParseAddrPort("203.0.113.1:4101")})
+	if _, _, err := a.rt.Session(ctx, b.id.DeviceID, node.DialOpt{Card: b.peerCard(t),
+		Carrier: carrierFrom{internet.Client, netip.MustParseAddrPort("203.0.113.2:4102")}}); err != nil {
+		t.Fatalf("the session: %v", err)
+	}
+	waitFor(t, 10*time.Second, "both sides", func() bool { return node.OpenSessions(b.rt) > 0 })
+	for _, pr := range []struct{ rt, of *testNode }{{a, b}, {b, a}} {
+		if err := pr.rt.rt.IngestPeerCard(mustOwn(t, pr.of)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	start := func(n, other *testNode, ip string, slot uint16) {
+		addr := netip.MustParseAddr(ip)
+		l, err := n.rt.StartLAN(node.LANOptions{
+			Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
+			Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
+			Own:      func(string) bool { return true },
+			Transport: &segTransport{seg: seg, slot: slot, ifc: lan.IfaceInfo{
+				Iface: lan.Iface{Index: 1, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
+				Name:  "lan0", Up: true, NetID: "home"}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(l.Stop)
+	}
+	start(a, b, "192.168.7.10", 1)
+	start(b, a, "192.168.7.20", 2)
+	onLAN := func(n, other *testNode) bool {
+		for _, s := range n.rt.Status().Sessions {
+			if s.Device == other.id.DeviceID {
+				return s.Via == node.ViaLAN
+			}
+		}
+		return false
+	}
+	waitFor(t, 30*time.Second, "both send over the local network", func() bool { return onLAN(a, b) && onLAN(b, a) })
+	time.Sleep(3 * time.Second)
+	if !onLAN(a, b) || !onLAN(b, a) {
+		t.Fatal("it did not stay on the network")
+	}
+}

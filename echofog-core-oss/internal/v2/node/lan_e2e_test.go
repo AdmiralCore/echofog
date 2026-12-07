@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"sync"
@@ -83,15 +84,42 @@ type lanDialer struct {
 	target *carrierQueue
 	mu     sync.Mutex
 	dials  []dialCall
+	// from, when set, gives both ends of a dialed carrier the addresses they would see on the segment.
+	from  netip.Addr
+	down  bool // the segment carries no more: dials fail
+	pairs []*memcarrier.Pair
+}
+
+// cut takes the segment away: the carriers dialed over it die and no new one opens.
+func (d *lanDialer) cut() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.down = true
+	for _, p := range d.pairs {
+		p.Drop()
+	}
 }
 
 func (d *lanDialer) Dial(_ context.Context, req carrier.DialRequest) (mux.Carrier, error) {
 	d.mu.Lock()
 	d.dials = append(d.dials, dialCall{objects.SuiteNoise3, req.Addr.GetHost()})
-	d.mu.Unlock()
+	if d.down {
+		d.mu.Unlock()
+		return nil, errors.New("the segment is gone")
+	}
 	p := memcarrier.NewQUIC()
-	d.target.push(p.Server)
-	return p.Client, nil
+	d.pairs = append(d.pairs, p)
+	d.mu.Unlock()
+	if !d.from.IsValid() {
+		d.target.push(p.Server)
+		return p.Client, nil
+	}
+	to, err := netip.ParseAddr(req.Addr.GetHost())
+	if err != nil {
+		return nil, err
+	}
+	d.target.push(carrierFrom{p.Server, netip.AddrPortFrom(d.from, 40100)})
+	return carrierFrom{p.Client, netip.AddrPortFrom(to, uint16(req.Addr.GetPort()))}, nil
 }
 
 func (d *lanDialer) hosts() []string {
