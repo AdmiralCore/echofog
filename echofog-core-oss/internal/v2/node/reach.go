@@ -6,6 +6,7 @@ package node
 // node this node answers.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -177,6 +178,7 @@ type reachState struct {
 	mu     sync.Mutex
 	store  *reachStore
 	last   map[*mux.Session]time.Time   // the last grant taken on a session
+	came   map[[32]byte]time.Time       // when a pass a device had not given before arrived
 	early  map[*mux.Session]frame.Frame // a grant that came before its session entered the table
 	byLink map[*mux.Session]bool        // sessions the user opened by a contact's link
 	cut    map[*mux.Session]bool        // sessions of a forgotten contact, until they end
@@ -442,13 +444,40 @@ func (r *Runtime) acceptGrant(est *session.Established, f frame.Frame) {
 	}
 	r.reach.last[est.Session] = now
 	r.reach.mu.Unlock()
+	known := r.reachSecret(est.Peer.DeviceID)
 	err = r.reach.store.put(reachEntry{secret: g.Secret, notAfter: time.Unix(int64(g.NotAfter), 0),
 		node: est.Peer.NodeID, device: est.Peer.DeviceID})
 	if err != nil {
 		r.log.Warn("node: the pass of a peer was not kept", "err", err)
 		return
 	}
+	if !bytes.Equal(known, g.Secret) {
+		r.reach.passCame(est.Peer.DeviceID, now)
+	}
 	r.askDirectIfUnknown(est)
+}
+
+// passCame notes a new pass, and drops the notes that are no longer fresh.
+func (s *reachState) passCame(device [32]byte, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.came == nil {
+		s.came = map[[32]byte]time.Time{}
+	}
+	for d, at := range s.came {
+		if now.Sub(at) >= freshPassFor {
+			delete(s.came, d)
+		}
+	}
+	s.came[device] = now
+}
+
+// freshPass reports whether the device gave this node a new pass within freshPassFor.
+func (r *Runtime) freshPass(device [32]byte) bool {
+	r.reach.mu.Lock()
+	defer r.reach.mu.Unlock()
+	at, ok := r.reach.came[device]
+	return ok && r.clock.Now().Sub(at) < freshPassFor
 }
 
 // reachSecret is the secret the device gave this node, or nil.

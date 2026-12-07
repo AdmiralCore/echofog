@@ -497,6 +497,8 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		anchors = anchors[:min(len(anchors), 1)]
 		hops = hops[:min(len(hops), 1-len(anchors))]
 	}
+	// A pass of this node alone that came a moment ago: the relay may not have its ID yet.
+	fresh := !shared && r.freshPass(card.DeviceID)
 	if len(anchors)+len(hops) == 0 {
 		if keep != nil {
 			return nil, r.noEntry()
@@ -528,7 +530,10 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		errors.As(err, &atAnchor)
 	}
 	if err != nil && len(hops) > 0 {
-		est, hop, err = relay.Establish(ctx, hops, target, dial, co)
+		est, err = askAgain(ctx, fresh, r.repairWait, func() (e *session.Established, err error) {
+			e, hop, err = relay.Establish(ctx, hops, target, dial, co)
+			return e, err
+		})
 	}
 	if err != nil {
 		if atAnchor != nil && atAnchor.Reason != relay.ReasonLimit {
@@ -572,6 +577,26 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		c.startPunch(est, punch.Initiator, pa, via, noAsk)
 	}
 	return est, nil
+}
+
+// freshPassFor is how long after a pass came its holder may be ahead of its giver's relay, and
+// freshPassPauses are the waits before such a dial asks again.
+const freshPassFor = 10 * time.Second
+
+var freshPassPauses = [...]time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
+
+// askAgain dials, and again after each of freshPassPauses while the pass is fresh and the relay
+// answers "unavailable".
+func askAgain[T any](ctx context.Context, fresh bool, wait func(context.Context, time.Duration) bool, dial func() (T, error)) (T, error) {
+	got, err := dial()
+	for _, pause := range freshPassPauses {
+		var no *relay.RefusedError
+		if !fresh || !errors.As(err, &no) || no.Reason != relay.ReasonUnavailable || !wait(ctx, pause) {
+			break
+		}
+		got, err = dial()
+	}
+	return got, err
 }
 
 // relayFallback reports whether a failed direct dial may be retried through a relay: the plan had
