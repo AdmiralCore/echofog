@@ -401,3 +401,10 @@ func TestWithoutTheTypedCodeNothingIsSent(t *testing.T) {
 		t.Fatalf("with the code: root asked %d times, %d letters sent", asked, len(ch.m)-before)
 	}
 }
+
+// The window gets only the text of UserMessage: wrong digits must be told as such.
+func TestWrongDigitsAreToldToTheWindow(t *testing.T) {
+	if got := app.UserMessage(app.ErrLinkCode); got != "Цифры не совпадают с показанными на новом устройстве" {
+		t.Fatalf("the window is told %q", got)
+	}
+}

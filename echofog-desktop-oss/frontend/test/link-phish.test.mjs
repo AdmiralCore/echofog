@@ -47,3 +47,14 @@ test('the yes takes the digits typed from the new device, and says what is given
   assert.match(ns, /ВЕСЬ ваш аккаунт/);
   assert.match(ns, /ENTIRE account/);
 });
+
+// the window gets the text of the core's UserMessage, not its internal error: both the card and the mock speak it
+test('wrong digits are told apart by the text the core sends', () => {
+  const said = 'Цифры не совпадают с показанными на новом устройстве';
+  assert.ok(read('components/DevicesCard.svelte').includes(said));
+  assert.ok(read('dev/mock.js').includes(said));
+});
+
+test('the join box warns about an invitation to link a device', () => {
+  assert.match(read('views/Chats.svelte'), /link\?\.kind !== 'group' && link\?\.kind !== 'device'/);
+});
