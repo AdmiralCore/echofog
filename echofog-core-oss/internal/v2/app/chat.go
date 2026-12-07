@@ -351,6 +351,34 @@ func (s *ChatStates) StateOf(eventID string) (string, bool) {
 	return st, ok
 }
 
+// ReasonOf is why an event of ours still waits or was given up; empty for one that is on its way.
+func (s *ChatStates) ReasonOf(event string) string {
+	s.mu.Lock()
+	st, kept, saved := s.state[event], s.why[event], s.Saved
+	msgs := slices.Clone(s.msgs[event])
+	s.mu.Unlock()
+	if st != StateOffline && st != StateStale && st != StateExpired {
+		return ""
+	}
+	if saved != nil {
+		for _, msg := range msgs {
+			held, why, ok := saved(msg) // asks the chat service: outside our lock
+			if ok && why != "" && held != chat.StateMailbox && held != chat.StateDelivered {
+				return why
+			}
+		}
+	}
+	return kept
+}
+
+// reasonIn asks states that can tell a reason.
+func reasonIn(states any, event string) string {
+	if r, ok := states.(interface{ ReasonOf(string) string }); ok {
+		return r.ReasonOf(event)
+	}
+	return ""
+}
+
 // restore takes the state the chat service holds for a message and tells it with its reason.
 func (s *ChatStates) restore(msg [16]byte) {
 	held, why, ok := s.Saved(msg) // asks the chat service: before our lock
@@ -532,6 +560,7 @@ func (a *App) dress(msgs []convlog.Message) []convlog.Message {
 					s = StateDelivered // with the setting off, what others read is not shown either
 				}
 				msgs[i].State = s
+				msgs[i].Reason = reasonIn(a.cfg.States, msgs[i].ID)
 				continue
 			}
 		}

@@ -383,7 +383,11 @@ func (r *Runtime) OfferLink(account [32]byte, in *chatpb.LinkIntro) error {
 	if !ok {
 		return ErrNoCard
 	}
-	return kd.OfferLink(account, in)
+	if err := kd.OfferLink(account, in); err != nil {
+		return err
+	}
+	r.RetryChat((*NodeID)(&account)) // what waits for it may go by the queue of the link
+	return nil
 }
 
 // SpaceMail is how letters reach this node in a space, for its records in the log of the space: the

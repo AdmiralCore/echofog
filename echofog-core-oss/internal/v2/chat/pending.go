@@ -6,6 +6,7 @@ package chat
 // letter comes once more.
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -276,7 +277,12 @@ func (s *Service) introduce(node [32]byte, in *chatpb.Intro) (status uint32, tra
 	if in == nil || !ok {
 		return chatpb.StatusOK, false
 	}
-	return s.introduced(node, o.Offer(node, in))
+	before := s.addressNow(node)
+	status, transient = s.introduced(node, o.Offer(node, in))
+	if status == chatpb.StatusOK && !bytes.Equal(before, s.addressNow(node)) {
+		s.addressCame(node)
+	}
+	return status, transient
 }
 
 // introduceKeys takes the signed keys of an introduction, before its letter is opened.
