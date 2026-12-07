@@ -867,3 +867,29 @@ func TestKnownDirAsksOverALiveSessionWhereDirectIsNotAllowed(t *testing.T) {
 		t.Fatalf("%d requests, %d of them over the session: one opened a connection", bn, asked)
 	}
 }
+
+// The same on the link the node uses: the session is gone between the look and the request, and nothing may open a new one.
+func TestKnownDirOnAStreamLinkDialsNothingWhereDirectIsNotAllowed(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.direct, e.dhtDown, e.live[b.self.Device] = false, true, true
+	dials, asked := 0, 0
+	cfg := e.cfg(a.self.Node)
+	cfg.Link = &StreamLink{
+		Open: func(context.Context, [32]byte) (Stream, error) { // the one that calls a device
+			dials++
+			return nil, ErrNotConnected
+		},
+		OpenExisting: func(context.Context, [32]byte) (Stream, error) {
+			asked++
+			return nil, ErrNotConnected
+		},
+	}
+	d, err := NewKnownDir(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Resolve(context.Background(), b.self.Node); err == nil || dials != 0 || asked != 1 {
+		t.Fatalf("err %v, %d dials, %d asked over a session", err, dials, asked)
+	}
+}
