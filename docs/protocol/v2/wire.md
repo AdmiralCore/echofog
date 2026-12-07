@@ -990,6 +990,10 @@ through unchanged. A profile that is not built in (explicit `buckets`/`pad`) kee
 | mux stream data per frame | ≤ 16384 |
 | mux windows | 256 KiB per stream, 4 MiB per connection |
 | streams per session per side | 256 bidirectional, 64 incoming unidirectional (QUIC only: the limit a side grants its peer) |
+| bytes waiting to be written (local; the peer grants the windows, so they bound nothing of ours) | 4 MiB per connection, 1 MiB per stream |
+| a write that takes nothing (local) | 2 min since it last got on (steps of at most 128 KiB): the stream is reset with `timeout`; a carrier or control stream is closed |
+| a stream the peer opened that says nothing after OPEN (local) | 30 s |
+| a dht, pex or mailbox stream with no request (local; a mailbox stream with one being answered is not idle) | 5 min |
 | idle keepalive / path dead | `uniform(12, 24)` s / 60 s |
 | sealed replay protection | ordered records: strictly growing `n` per pipe; datagrams: window of 4096 per direction per session |
 | standby paths | ≤ 2 per session; keepalive like the active path; dead after 60 s |
