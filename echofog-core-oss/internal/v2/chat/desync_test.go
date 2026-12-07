@@ -66,6 +66,25 @@ func TestStrangersCannotStartASessionAnew(t *testing.T) {
 	}
 }
 
+// A stranger on its own session, with its own account, starts nothing; neither does a host with no way to tell.
+func TestOnlyAContactHasItsSessionStartedAnew(t *testing.T) {
+	for name, renews := range map[string]func([32]byte) bool{"stranger": func([32]byte) bool { return false }, "nobody to ask": nil} {
+		w := newWorld(t)
+		a, b := w.newPeer(), w.newPeer()
+		w.renews = renews
+		if renews == nil {
+			b.svc.cfg.Renews = nil
+		}
+		for i := 0; i < 10; i++ {
+			env := craft(t, b, a, a.self.Account, a.self.DeviceKey, []byte("some ratchet bytes of enough length to parse...."), false)
+			b.svc.Receive(WithSessionPeer(context.Background(), a.self.Node, a.self.Device), env)
+		}
+		if st := b.svc.Stats(); st.Outbox != 0 {
+			t.Fatalf("%s: %d sessions started anew", name, st.Outbox)
+		}
+	}
+}
+
 // B comes back from a copy older than twenty letters of both ways: A's next letters still get through, once each.
 func TestAProfileRestoredFromAnOldCopyCatchesUp(t *testing.T) {
 	w := newWorld(t)

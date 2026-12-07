@@ -28,6 +28,7 @@ type world struct {
 	t     *testing.T
 	clock *clock
 	mu    sync.Mutex
+	renews func([32]byte) bool // who counts as a contact; nil: everybody
 	users map[[32]byte]*peer // by node ID
 	byDev map[[32]byte]*peer
 	down  map[[32]byte]bool // devices that cannot be reached directly
@@ -115,6 +116,7 @@ func (p *peer) open() {
 	sc := ServiceConfig{
 		Self: p.self, Crypto: cr, Dir: (*dirFake)(p.w), Link: &linkFake{w: p.w, from: p}, Mail: &mailFake{w: p.w},
 		Store: st.Store("v2/chat/outbox"), Now: p.w.clock.Now, NoJitter: true,
+		Renews: func(n [32]byte) bool { return p.w.renews == nil || p.w.renews(n) },
 		Events: Events{
 			Message: func(in Incoming) error {
 				p.evMu.Lock()

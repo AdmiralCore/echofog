@@ -124,6 +124,9 @@ type ServiceConfig struct {
 	// IsContact says whether an account may announce a queue; nil accepts every account that got through
 	// the authentication of a session (the directory is bounded either way).
 	IsContact func(node [32]byte) bool
+	// Renews says whether a session with this account may be started anew when its letters stop opening:
+	// a contact that is not blocked. Nil: never.
+	Renews func(node [32]byte) bool
 	// NoJitter turns the +-20 % of the retry pauses off (tests, AD13).
 	NoJitter bool
 	// ResolveTimeout bounds one directory lookup made for an incoming envelope (ЧМ-2); zero means
