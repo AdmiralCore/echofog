@@ -285,28 +285,6 @@ func filesLimiter() frame.Limiter {
 	return sp.Versions[2].Limiter()
 }
 
-// readWithin reads the next frame, giving up after d of the injected clock.
-func (s *Server) readWithin(st *mux.Stream, d time.Duration) (frame.Frame, error) {
-	var mu sync.Mutex
-	finished := false
-	tm := s.clk.AfterFunc(d, func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if !finished {
-			_ = st.SetReadDeadline(time.Now())
-		}
-	})
-	f, err := st.ReadFrame()
-	tm.Stop()
-	mu.Lock()
-	finished = true
-	if err == nil {
-		_ = st.SetReadDeadline(time.Time{})
-	}
-	mu.Unlock()
-	return f, err
-}
-
 func (s *Server) violation(st *mux.Stream, why string) {
 	s.stats.Violations.Add(1)
 	_ = st.CloseWithCode(frame.CodeProtocolViolation, "files: "+why)
@@ -337,7 +315,7 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		}
 	}()
 	for {
-		f, err := s.readWithin(st, s.lim.IdleTimeout)
+		f, err := carrier.ReadWithin(s.clk, st, s.lim.IdleTimeout)
 		if err != nil {
 			if frame.IsTooLarge(err) || frame.IsMalformed(err) {
 				s.stats.Violations.Add(1)
