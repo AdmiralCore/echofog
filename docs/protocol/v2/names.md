@@ -156,7 +156,8 @@ The server sees no client address (§6), so limits by address do not exist. What
   **queued**: `queued` with `retry_at`, and the name is held for that account in the order of arrival. Sending the same claim
   again answers `queued` or, once it is taken, `ok` with the record. The queue holds at most 10000 claims, each for at most 24
   hours; only when it is full is the answer `rate`.
-- **Lookups and searches** have a global bound per second; over it, `rate` with `retry_at`.
+- **Lookups and searches** have a global bound per second; over it, `rate` with `retry_at`. **Renewals** (a claim for the name
+  the account holds) have one of their own, of the same size and with the same answer: they are cheap and each writes a claim.
 - **Per relay:** the relay's own limits on circuits to one target apply.
 - Reserved names, look-alikes, one name per account and the 30 and 90 days (§2, §3). Accounts are free, so none of this stops a
   determined squatter, so the operator has commands on the server: `echofog-node v2 names remove NAME` takes a name away

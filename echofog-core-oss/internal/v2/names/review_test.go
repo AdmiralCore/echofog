@@ -54,7 +54,7 @@ func TestClientDoesNotTakeAClaimThatRanOut(t *testing.T) {
 // A contact link under a name names relays of the list. Today only the node ID is compared: the key and the
 // addresses beside it are the publisher's own, and a searcher who lacks that relay's card dials them.
 func TestReachCannotNameAnAddressOfItsOwnForAListedRelay(t *testing.T) {
-	t.Skip("open (SEC-REVIEW-NAMES 1): the server and the client know the listed relays by node ID only")
+	t.Skip("open (SEC-REVIEW-NAMES 1), taken by NAMES-CLIENT part 2: the app takes the cards of relays from the list or the DHT only")
 	w := newWorld(t, func(c *Config) { c.IsRelay = func(n [32]byte) bool { return n == testRelay } })
 	account, err := identity.FromMnemonic(mnemonicA, "")
 	require.NoError(t, err)
