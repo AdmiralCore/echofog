@@ -4,11 +4,16 @@ package convlog
 // revocation to the rank of who they undo, and copies that got the same events in any order agree.
 
 import (
+	"crypto/ed25519"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/rand"
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 )
 
 func (w *authzWorld) messageOf(l *Log, id EventID) string {
@@ -195,4 +200,93 @@ func TestAMessageAnOperationWaitedForIsStillNews(t *testing.T) {
 		}
 	}
 	t.Fatalf("told %+v", told)
+}
+
+// A member who floods operations on messages nobody holds fills their own budget and no more; a message that
+// comes frees the room, and what was refused is taken when it is offered again.
+func TestOperationsOnNothingAreBoundedPerAuthor(t *testing.T) {
+	w := newAuthz(t)
+	react := func(l *Log, target EventID) []byte {
+		raw, _, err := l.AppendKept(w.c, Draft{Kind: KindReact, Target: target, Body: encodeBody(&ReactBody{Emoji: "+", On: true})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	rawMsg, msg := say(t, w.lo, w.c, "held back")
+	flood := [][]byte{react(w.lx, msg)}
+	for i := 1; i < 10000; i++ {
+		var nothing EventID
+		binary.BigEndian.PutUint32(nothing[:], uint32(i))
+		flood = append(flood, react(w.lx, nothing))
+	}
+	l := w.receiver()
+	before := l.Kept(w.c)
+	refused := 0
+	for _, raw := range flood {
+		if _, _, err := l.Ingest(w.c, raw); errors.Is(err, ErrQuota) {
+			refused++
+		}
+	}
+	if got := l.Kept(w.c) - before; got != MaxWaitingPerAuthor || refused != len(flood)-MaxWaitingPerAuthor {
+		t.Fatalf("kept %d, refused %d", got, refused)
+	}
+	other := react(w.ly, msg) // of a copy without the message: another author has their own budget
+	if _, _, err := l.Ingest(w.c, other); err != nil {
+		t.Fatalf("another author: %v", err)
+	}
+	if _, _, err := l.Ingest(w.c, rawMsg); err != nil {
+		t.Fatal(err)
+	}
+	if _, fresh, err := l.Ingest(w.c, flood[MaxWaitingPerAuthor]); err != nil || !fresh {
+		t.Fatalf("offered again after room was made: %v %v", fresh, err)
+	}
+}
+
+// oldDefinition is raw without what it saw, as a build before this one signed it.
+func oldDefinition(t *testing.T, a account, raw []byte) []byte {
+	e, _, err := Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b MemberBody
+	if err := proto.Unmarshal(e.Body, &b); err != nil {
+		t.Fatal(err)
+	}
+	b.Seen = nil
+	e.Body, e.BodyHash = encodeBody(&b), nil
+	e.Sig = ed25519.Sign(a.priv, signedBytes(e))
+	out, err := Encode(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestADefinitionWithoutWhatItSawTakesNothingBack(t *testing.T) {
+	w := newAuthz(t)
+	ban := member(t, w.la, w.c, &MemberBody{Action: MemberBan, Member: w.x.pub})
+	w.spread(ban)
+	def := member(t, w.lo, w.c, &MemberBody{Action: MemberDefine, Def: &RoleDef{Id: "admin", Perms: PermSend}})
+	l := w.receiver(oldDefinition(t, w.owner, def))
+	if got := l.Roles(w.c); len(got) == 0 {
+		t.Fatal("no roles")
+	}
+	if got := len(l.Banned(w.c)); got != 2 {
+		t.Fatalf("banned %d: what the admin did before is undone", got)
+	}
+}
+
+// A definition that takes rights says so even when no holder had used them: what a holder writes unheard of does
+// not count.
+func TestARightNobodyHadUsedIsTakenToo(t *testing.T) {
+	w := newAuthz(t)
+	late := member(t, w.la, w.c, &MemberBody{Action: MemberBan, Member: w.y.pub})
+	first, _ := say(t, w.lo, w.c, "so that the definition stands after")
+	second, _ := say(t, w.lo, w.c, "what the admin writes meanwhile")
+	narrowed := member(t, w.lo, w.c, &MemberBody{Action: MemberDefine, Def: &RoleDef{Id: "admin", Perms: PermSend}})
+	l := w.receiver(late, first, second, narrowed)
+	if got := len(l.Banned(w.c)); got != 1 {
+		t.Fatalf("banned %d: the late ban counts", got)
+	}
 }
