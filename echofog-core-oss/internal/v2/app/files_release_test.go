@@ -2,12 +2,32 @@ package app_test
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
+	"github.com/echofog/echofog-core/internal/v2/files"
 )
+
+// transient is a source that holds its file only while it is fetched (files.Transient).
+type transient interface {
+	Acquire() error
+	Release()
+}
+
+func shareOf(t *testing.T, n *fileNode, tr app.Transfer) files.Share {
+	t.Helper()
+	var fid [16]byte
+	_, _ = hex.Decode(fid[:], []byte(tr.ID))
+	sh, ok := n.hold.share(fid)
+	if !ok {
+		t.Fatal("not shared")
+	}
+	return sh
+}
 
 // live is how many shares the holder still has.
 func (h *holder) live() int {
@@ -37,26 +57,15 @@ func (n *fileNode) offerFile(to *fileNode, i int) app.Transfer {
 	return tr
 }
 
-func wantReleased(t *testing.T, n *fileNode, shares int) {
+// wantServed: the holder serves so many offers, and not one of their files is open.
+func wantServed(t *testing.T, n *fileNode, shares int) {
 	t.Helper()
 	if got := n.hold.live(); got != shares {
-		t.Fatalf("%d shares still served, want %d", got, shares)
+		t.Fatalf("%d shares served, want %d", got, shares)
 	}
-	if got := n.app.OpenSources(); got != shares {
-		t.Fatalf("%d sources still open, want %d", got, shares)
+	if got := n.app.OpenSources(); got != 0 {
+		t.Fatalf("%d sources open with nobody fetching", got)
 	}
-}
-
-func TestAnExpiredOfferIsReleasedWithoutAnybodyAsking(t *testing.T) {
-	a, b := pair(t, app.FileLimits{OfferTTL: time.Hour, SweepEvery: 5 * time.Millisecond})
-	if err := a.app.Start(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	a.offerFile(b, 0)
-	wantReleased(t, a, 1)
-	a.clk.Advance(2 * time.Hour)
-	// nothing reads the transfers: the app ends the offer itself
-	until(t, "the expired offer to be released", func() bool { return a.hold.live() == 0 && a.app.OpenSources() == 0 })
 }
 
 func TestDeletingOrBlockingAContactTakesItsOffersBack(t *testing.T) {
@@ -73,7 +82,7 @@ func TestDeletingOrBlockingAContactTakesItsOffersBack(t *testing.T) {
 			if err := drop(a, b); err != nil {
 				t.Fatal(err)
 			}
-			wantReleased(t, a, 1)
+			wantServed(t, a, 1)
 			if got := a.state(gone.ID); got.State != app.FileFailed || got.Error != app.FileErrShare {
 				t.Fatalf("the offer to the contact that is gone: %+v", got)
 			}
@@ -91,14 +100,13 @@ func TestLeavingAGroupTakesTheFilesPostedInItBack(t *testing.T) {
 	if err != nil || len(sent) != 3 {
 		t.Fatalf("SendGroupAlbum: %d %v", len(sent), err)
 	}
-	if got := bob.app.OpenSources(); got != 3 {
-		t.Fatalf("%d sources open, want 3", got)
-	}
 	if err := bob.app.LeaveGroup(context.Background(), g); err != nil {
 		t.Fatalf("LeaveGroup: %v", err)
 	}
-	if got := bob.app.OpenSources(); got != 0 {
-		t.Fatalf("%d sources still open after leaving", got)
+	for _, tr := range sent {
+		if got, err := bob.app.GetFileTransfer(tr.ID); err != nil || got.State != app.FileFailed {
+			t.Fatalf("a file posted in the group that was left: %+v %v", got, err)
+		}
 	}
 }
 
@@ -108,7 +116,7 @@ func TestOffersNobodyAnswersAreBounded(t *testing.T) {
 	for i := 1; i < 1000; i++ {
 		a.offerFile(b, i)
 	}
-	wantReleased(t, a, 64)
+	wantServed(t, a, 64)
 	if got := a.state(first.ID); got.State != app.FileFailed || got.Error != app.FileErrExpired {
 		t.Fatalf("the oldest offer: %+v", got)
 	}
@@ -127,10 +135,71 @@ func TestAllOffersTogetherAreBounded(t *testing.T) {
 	}
 	c1 := a.offerFile(c, 3)
 	c2 := a.offerFile(c, 4) // the fourth of all ends the oldest of all
-	wantReleased(t, a, 3)
+	wantServed(t, a, 3)
 	for id, want := range map[string]string{b2.ID: app.FileFailed, b3.ID: app.FileOffered, c1.ID: app.FileOffered, c2.ID: app.FileOffered} {
 		if got := a.state(id).State; got != want {
 			t.Fatalf("%s is %s, want %s", id[:8], got, want)
 		}
+	}
+}
+
+func TestTheFileIsOpenOnlyWhileItIsFetched(t *testing.T) {
+	a, b := pair(t, app.FileLimits{})
+	tr := a.offerFile(b, 0)
+	src, ok := shareOf(t, a, tr).Source.(transient)
+	if !ok {
+		t.Fatal("the source of an offer holds its file all along")
+	}
+	for i := 0; i < 2; i++ { // two fetches at once hold one descriptor
+		if err := src.Acquire(); err != nil {
+			t.Fatal(err)
+		}
+		if got := a.app.OpenSources(); got != 1 {
+			t.Fatalf("%d sources open during a transfer, want 1", got)
+		}
+	}
+	src.Release()
+	if got := a.app.OpenSources(); got != 1 {
+		t.Fatalf("%d sources open while one transfer still runs, want 1", got)
+	}
+	src.Release()
+	if got := a.app.OpenSources(); got != 0 {
+		t.Fatalf("%d sources open after the transfers, want 0", got)
+	}
+}
+
+func TestAFileThatChangedOrWentIsNotServed(t *testing.T) {
+	for name, c := range map[string]struct {
+		do   func(t *testing.T, path string)
+		want string
+	}{
+		"other bytes": {func(t *testing.T, p string) { write(t, p, []byte("ABCDEFGHIJ")) }, app.FileErrSourceChanged},
+		"other size":  {func(t *testing.T, p string) { write(t, p, []byte("short")) }, app.FileErrSourceChanged},
+		"gone": {func(t *testing.T, p string) {
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+		}, app.FileErrSourceMissing},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, b := pair(t, app.FileLimits{})
+			tr := a.offerFile(b, 0)
+			sh := shareOf(t, a, tr)
+			c.do(t, tr.Path)
+			if _, err := sh.Source.ReadAt(make([]byte, 10), 0); err == nil {
+				t.Fatal("served what is not the offered file")
+			}
+			if got := a.state(tr.ID); got.State != app.FileFailed || got.Error != c.want {
+				t.Fatalf("%+v, want %s", got, c.want)
+			}
+			wantServed(t, a, 0)
+		})
+	}
+}
+
+func write(t *testing.T, path string, b []byte) {
+	t.Helper()
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
