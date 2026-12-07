@@ -1,4 +1,5 @@
 <script>
+  import { withEntryConsent } from '../stores/entryconsent.js';
   import { onMount, onDestroy } from 'svelte';
   import { App, on, errText, copy } from '../api.js';
   import { wordedText } from '../coreerr.js';
@@ -180,7 +181,7 @@
 
   const connect = () => act('connect', async () => {
     if (vpn.running) await App.StopVPN();
-    else if (mode === 'direct') await App.StartVPNVia(direct.trim());
+    else if (mode === 'direct') await withEntryConsent(direct.trim(), () => App.StartVPNVia(direct.trim()));
     else await App.StartVPN(selected);
     await refresh();
   });

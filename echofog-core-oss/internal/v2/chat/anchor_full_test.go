@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -139,6 +140,18 @@ func TestTheShownReasonIsNotOverwritten(t *testing.T) {
 	a.svc.mu.Unlock()
 	a.svc.why(it, whyNotFound)
 	if st, why, _ := a.svc.Detail(id); st != StateStale || why != whyFull {
+		t.Fatalf("%v %q", st, why)
+	}
+}
+
+// A letter that waits for a forwarding relay is queued: no mailbox has refused it.
+func TestAHeldLetterIsNotToldAsRefused(t *testing.T) {
+	w, a, b, m := away(t)
+	held := fmt.Errorf("%w: %w", ErrSingleHopHeld, mailbox.ErrRefused)
+	m.set(func() { m.refuse[1], m.refuse[2] = held, held })
+	id := w.send(a, b, "held")
+	w.later(a, 0)
+	if st, why, _ := a.svc.Detail(id); st != StateWaiting || why == whyFull {
 		t.Fatalf("%v %q", st, why)
 	}
 }

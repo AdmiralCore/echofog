@@ -46,10 +46,11 @@ is given by the service of the stream they appear on (§4).
 | 0x1a | MUX_WINDOW | B | `varint stream_id ‖ varint increment` | 16 | wire.md §5.2 |
 | 0x1b | MUX_MAX_DATA | B | `varint increment` | 8 | wire.md §5.2 |
 | 0x1c | MUX_DATAGRAM | B | one datagram (§2 layout) | 1452 | wire.md §5.2 |
+| 0x3d | — | — | reserved for compatibility tests: never assigned | — | versioning.md §3 |
 | 0x3e | GREASE | A, I | random bytes; never assigned, always skipped | 256 | registries.md §5 |
 | 0x3f | — | — | reserved for a future extension-header frame | — | — |
 
-Every other value in `0x00`–`0x3f` is unassigned. On receipt, `0x00`, `0x3f`, GREASE `0x3e` and every
+Every other value in `0x00`–`0x3f` is unassigned. On receipt, `0x00`, `0x3d`, `0x3f`, GREASE `0x3e` and every
 unassigned value are unknown types: skipped with IGNORABLE; otherwise the receiver closes the
 **stream** with `CLOSE{code = 2 unknown-frame}`, on stream 0 ends the session with `GOAWAY{code = 2}`,
 and at mux connection level closes the carrier. Unknown types are never abuse. Frames that a feature
@@ -72,6 +73,7 @@ Datagram layout: `varint type ‖ payload` ([wire.md](wire.md) §6.5).
 | 0x14 | CALL_WHISPER | whisper of a voice room: `kind(u8) ‖ body(149)`, always 150 bytes (proposed; Q1) | vwhisper.md §5 |
 | 0x20 | EXIT_UDP | `varint session ‖ exit UDP fragment` | services.md §7 |
 | 0x30 | RELAY_DGRAM | `varint circuit_id ‖ payload` | services.md §6 |
+| 0x3d | — | reserved for compatibility tests: never assigned | versioning.md §3 |
 
 Unknown datagram types are dropped silently and counted. Datagrams are never answered with errors.
 
@@ -101,6 +103,9 @@ always the numeric pair (`OPEN{service = 3, version = 2}`).
 Service-local types start at `0x40`. Each service's table in [services.md](services.md) gives every
 type's body and **maximum payload size** (the "Max" column, normative); they are collected here for
 uniqueness. A type without a stated maximum does not exist.
+
+`0x3fff` is reserved in every service for compatibility tests: never assigned. Tests that need a
+feature of a later version take one from the experimental range (§5).
 
 | Service | Types |
 |---|---|

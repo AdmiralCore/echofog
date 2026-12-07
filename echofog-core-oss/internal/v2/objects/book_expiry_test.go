@@ -3,6 +3,8 @@ package objects
 import (
 	"testing"
 	"time"
+
+	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 )
 
 // CHAT-ADDR-1: a card is not returned for dialling once it is expired by the rule of Verify.
@@ -47,9 +49,22 @@ func TestCardBookDoesNotReturnAnExpiredCard(t *testing.T) {
 // The default clock is the wall clock: the cards of the existing tests keep working.
 func TestCardBookDefaultClockIsTheWallClock(t *testing.T) {
 	f := newFixture(t)
-	card, err := VerifyCard(sealBody(t, f.device, fixedTime, uint64(time.Now().Add(time.Hour).Unix()), f.public(t)), time.Now())
+	// Everything that expires is dated from the clock of the run, so the fixture never goes stale.
+	now := time.Now()
+	issued := uint64(now.Unix())
+	devices, err := SealDeviceList(f.account, issued, issued+30*day,
+		&pb.DeviceList{Devices: []*pb.Device{{Key: f.device.Public(), Added: issued, Flags: DevicePrimary}}})
 	if err != nil {
-		t.Skip("the fixture's card cannot be sealed at the wall clock: " + err.Error())
+		t.Fatal(err)
+	}
+	c := f.public(t)
+	c.Devices = devices
+	for _, m := range c.MaskKeys {
+		m.NotAfter = issued + day
+	}
+	card, err := VerifyCard(sealBody(t, f.device, issued, issued+day, c), now)
+	if err != nil {
+		t.Fatal(err)
 	}
 	book := NewCardBook()
 	if _, err := book.Add(card); err != nil {

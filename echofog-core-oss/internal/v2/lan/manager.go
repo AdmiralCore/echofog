@@ -246,6 +246,19 @@ func (m *Manager) Networks() []string {
 	return out
 }
 
+// MarkedInterfaces lists the interfaces the feature runs on now whose network the user marked (§5.3).
+func (m *Manager) MarkedInterfaces() []IfaceInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []IfaceInfo
+	for _, c := range m.conns {
+		if c.ifc.Network != NetworkPublic && c.ifc.NetID != "" && m.cfg.Own != nil && m.cfg.Own(c.ifc.NetID) {
+			out = append(out, c.ifc)
+		}
+	}
+	return out
+}
+
 // Tick evaluates the switch, opens or closes sockets, sends the beacons of this tick and sweeps.
 func (m *Manager) Tick() {
 	st := m.cfg.Settings()

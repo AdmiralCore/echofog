@@ -8,8 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"strings"
-
-	"github.com/libp2p/go-netroute"
 )
 
 // A network is known by the hardware address of its default gateway: the same router is the same network, and two
@@ -42,22 +40,10 @@ func arpLookup(table string, ip netip.Addr, dev string) net.HardwareAddr {
 // defaultNetwork is the interface of the default IPv4 route and the identifier of its network; ok is false when
 // there is no such route or the gateway's hardware address cannot be read.
 func defaultNetwork() (link int, id string, ok bool) {
-	r, err := netroute.New()
-	if err != nil {
+	link, gw, src, dev, found := defaultRoute()
+	if !found || !gw.Is4() || gw.IsUnspecified() {
 		return 0, "", false
 	}
-	ifc, gw, src, err := r.Route(net.IPv4zero)
-	if err != nil || ifc == nil {
-		return 0, "", false
-	}
-	g, gok := netip.AddrFromSlice(gw)
-	s, sok := netip.AddrFromSlice(src)
-	if !gok || !g.Unmap().Is4() || g.Unmap().IsUnspecified() {
-		return 0, "", false
-	}
-	if !sok {
-		s = netip.IPv4Unspecified()
-	}
-	id = networkID(gatewayMAC(g.Unmap(), s.Unmap(), ifc.Name))
-	return ifc.Index, id, id != ""
+	id = networkID(gatewayMAC(gw, src, dev))
+	return link, id, id != ""
 }

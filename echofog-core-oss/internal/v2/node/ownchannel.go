@@ -784,7 +784,7 @@ func (r *Runtime) takeContactList(m *chatpb.PersonalMessageProto) *chatpb.Person
 	}
 	out := proto.Clone(m).(*chatpb.PersonalMessageProto)
 	out.Metadata = meta
-	raw, err := base64.StdEncoding.DecodeString(list)
+	raw, err := decodeWire(list, objects.MaxDevicesEnvelope)
 	if err != nil || r.cardBook == nil {
 		return out
 	}
@@ -801,6 +801,16 @@ func (r *Runtime) ownMember(device [32]byte) bool {
 		return err == nil && k.ID() == device
 	})
 }
+
+// decodeWire reads the base64 of a wire that carries at most limit bytes; a longer one is not decoded.
+func decodeWire(s string, limit int) ([]byte, error) {
+	if len(s) > base64.StdEncoding.EncodedLen(limit) {
+		return nil, errLongWire
+	}
+	return base64.StdEncoding.DecodeString(s)
+}
+
+var errLongWire = errors.New("node: a wire longer than what it carries")
 
 // ownWires takes the cards and lists of the other devices out of what chat/2 delivers; the rest goes to next.
 func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) error {
@@ -824,7 +834,7 @@ func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) e
 		if b, ok := strings.CutPrefix(meta, devlink.CardPrefix); ok {
 			var raw []byte
 			var c *devlink.DeviceCard
-			if raw, err = base64.StdEncoding.DecodeString(b); err == nil {
+			if raw, err = decodeWire(b, devlink.MaxDeviceCard); err == nil {
 				c, err = devlink.OpenDeviceCard(raw)
 			}
 			if err == nil && c.Device.ID() != in.Device && !r.isPrimaryDevice(in.Device) {
@@ -834,12 +844,14 @@ func (r *Runtime) ownWires(next func(chat.Incoming) error) func(chat.Incoming) e
 				err = r.takeOwnCard(c, raw)
 			}
 		} else if b, ok := strings.CutPrefix(meta, chat.ContactWirePrefix); ok {
-			err = r.takeContact([]byte(b))
+			if err = errContactRecord; len(b) <= maxContactRecord {
+				err = r.takeContact([]byte(b))
+			}
 		} else if b, ok := strings.CutPrefix(meta, devlink.ListPrefix); ok {
 			var raw []byte
 			if r.fromEarlierQueue(in.Envelope) {
 				err = errors.New("node: a device list in a queue left behind")
-			} else if raw, err = base64.StdEncoding.DecodeString(b); err == nil {
+			} else if raw, err = decodeWire(b, objects.MaxDevicesEnvelope); err == nil {
 				err = r.takeDeviceList(in.Device, raw)
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"log/slog"
 	"sort"
 	"strings"
 
@@ -125,9 +126,32 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	if err := collect(forkPrefix(bc), true); err != nil {
 		return nil, err
 	}
+	// log order, except that nothing comes before the message it acts on (an author may date it so)
+	msgs := map[string]pos{}
+	for _, se := range evs {
+		if se.e.Kind == KindMsg {
+			msgs[se.id.String()] = pos{se.e.Lamport, se.id.String()}
+		}
+	}
+	place := func(se storedEvent) (pos, bool) {
+		p := pos{se.e.Lamport, se.id.String()}
+		if len(se.e.Target) > 0 {
+			if m, ok := msgs[hexRef(se.e.Target)]; ok && p.less(m) {
+				return m, true
+			}
+		}
+		return p, false
+	}
 	sort.Slice(evs, func(i, j int) bool {
-		a, b := pos{evs[i].e.Lamport, evs[i].id.String()}, pos{evs[j].e.Lamport, evs[j].id.String()}
-		return a.less(b)
+		a, after := place(evs[i])
+		b, bAfter := place(evs[j])
+		if a != b {
+			return a.less(b)
+		}
+		if after != bAfter {
+			return bAfter
+		}
+		return evs[i].id.String() < evs[j].id.String()
 	})
 
 	// the legacy history has no events: keep its messages and their places, without the
@@ -147,7 +171,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	var dels [][]byte
 	var legacyOrder []storage.Entry
 	for _, pfx := range [][]byte{bs(pfxView + bc + "/"), bs(pfxThread + bc + "/"), bs(pfxPin + bc + "/"), bs(pfxIndex + bc + "/"),
-		bs(pfxChanO + bc + "/"), bs(tipPrefix(bc)), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), memberKeysPrefix(bc), channelPrefix(bc), profileKey(bc), soundKey(bc), groupMetaKey(bc), groupLookKey(bc), devicePrefix(bc)} {
+		bs(pfxChanO + bc + "/"), bs(tipPrefix(bc)), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), memberKeysPrefix(bc), channelPrefix(bc), bs(pfxPark + bc + "/"), profileKey(bc), soundKey(bc), groupMetaKey(bc), groupLookKey(bc), devicePrefix(bc)} {
 		entries, err := l.st.FindValues(pfx, 0)
 		if err != nil {
 			return nil, err
@@ -203,6 +227,10 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 		}
 		err := l.apply(t, se.e, se.id, se.raw, false, mode)
 		rejected := err != nil
+		if rejected && len(se.e.Target) > 0 {
+			slog.Debug("convlog: an operation on a message does not count", "conv", c.ID.String()[:8],
+				"kind", se.e.Kind, "event", se.id.String(), "reason", err)
+		}
 		if rejected {
 			if se.e.Kind == KindPixel {
 				if meta.Pixels == nil {

@@ -210,7 +210,7 @@ func (l *Log) mendLocked(c Conv, bc string, verify bool) *Change {
 	var drop [][]byte
 	lostMember := false
 	for _, pfx := range []string{pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxDevice, pfxChan, pfxChanO, pfxAtt,
-		pfxPixel, pfxAva, pfxKEM, pfxReach, pfxLink, pfxTip, pfxNext, pfxMemProf} {
+		pfxPixel, pfxAva, pfxKEM, pfxReach, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxPark} {
 		_, damaged, err := st.Salvage(bs(pfx + bc + "/"))
 		if err != nil {
 			return nil

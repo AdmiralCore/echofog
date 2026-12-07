@@ -557,7 +557,7 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 			room.weakKeyframe[streamID] = now
 		}
 	}
-	ann, local := room.localStreams[streamID]
+	_, local := room.localStreams[streamID]
 	if !local {
 		if now.Sub(room.keyframeSent[streamID]) < keyframeMinInterval {
 			// The key picture our last request up brings may have passed us before this child was
@@ -572,25 +572,54 @@ func (m *CallManager) handleKeyframeRequestLocked(room *ActiveRoomState, from ty
 		m.requestKeyframeLocked(room, streamID, now)
 		return
 	}
-	if now.Sub(room.keyframeServed[streamID]) < keyframeServeInterval {
-		// The key picture asked for last may have left before this request came, before its
-		// sender was on the path (a buffer's periodic one asked for as the viewer attached):
-		// merged into it, the request was lost for good. It is served once the interval is over,
-		// once for all the requests of one interval (keyframeTickLocked).
-		if _, owed := room.keyframeOwed[streamID]; !owed {
-			room.keyframeOwed[streamID] = struct{}{}
-			m.debugOnce("kf-owe:"+streamID, "Keyframe request inside the serve interval, served when it ends", "stream", streamID)
-		}
-		return
+	// gathered with the others that come now and served by the tick (keyframeTickLocked): a picture
+	// asked of the encoder after a request came is one its sender gets
+	ask, owed := room.keyframeOwed[streamID]
+	if !owed {
+		ask.first = now
+		m.debugOnce("kf-owe:"+streamID, "Keyframe request gathered with those that follow", "stream", streamID)
 	}
-	m.serveKeyframeLocked(room, streamID, captureRole(ann.MediaType), now, keyframeForViewer)
+	ask.last = now
+	room.keyframeOwed[streamID] = ask
+}
+
+// keyframeAsk is when the first and the latest of the requests not served yet came.
+type keyframeAsk struct{ first, last time.Time }
+
+// keyframesMadeLocked counts the key pictures of the last minute, asked for or periodic.
+func (m *CallManager) keyframesMadeLocked(room *ActiveRoomState, streamID string, now time.Time) (n int) {
+	for _, at := range room.keyframeLog[streamID] {
+		if now.Sub(at) < time.Minute {
+			n++
+		}
+	}
+	return n
+}
+
+// keyframeDueLocked says whether the gathered requests of our stream are served now.
+func (m *CallManager) keyframeDueLocked(room *ActiveRoomState, streamID string, ask keyframeAsk, now time.Time) bool {
+	if now.Sub(ask.last) < keyframeGather && now.Sub(ask.first) < keyframeGatherMax {
+		return false
+	}
+	return now.Sub(room.keyframeServed[streamID]) >= keyframeServeInterval
+}
+
+// noteKeyframeLocked records that a key picture of our stream is asked of the encoder, whatever for:
+// it answers the requests gathered so far.
+func (m *CallManager) noteKeyframeLocked(room *ActiveRoomState, streamID string, now time.Time) {
+	room.keyframeServed[streamID] = now
+	delete(room.keyframeOwed, streamID)
+	log := room.keyframeLog[streamID]
+	for len(log) > 0 && now.Sub(log[0]) >= time.Minute {
+		log = log[1:]
+	}
+	room.keyframeLog[streamID] = append(log, now)
 }
 
 // serveKeyframeLocked asks our own encoder for a key picture for viewers of our stream.
 func (m *CallManager) serveKeyframeLocked(room *ActiveRoomState, streamID, role string, now time.Time, reason string) {
 	m.oneViewerLocked(room, now) // a newcomer's layers are set before its key picture is asked for
-	room.keyframeServed[streamID] = now
-	delete(room.keyframeOwed, streamID)
+	m.noteKeyframeLocked(room, streamID, now)
 	m.keyframesServed.Add(1)
 	m.countKeyAsk(reason)
 	m.logger.Info("Stream event", "event", "keyframe", "reason", reason, "stream", streamID)
@@ -624,18 +653,23 @@ func (m *CallManager) keyframeTickLocked(room *ActiveRoomState, now time.Time) {
 			m.requestKeyframeLocked(room, id, now)
 		}
 	}
-	for id := range room.keyframeOwed {
+	m.serveGatheredKeyframesLocked(room, m.now()) // the clock the requests were stamped with
+	m.clipKeyframesLocked(room, now)
+	m.refTickLocked(room, now)
+}
+
+// serveGatheredKeyframesLocked serves the requests for our streams that are due.
+func (m *CallManager) serveGatheredKeyframesLocked(room *ActiveRoomState, now time.Time) {
+	for id, ask := range room.keyframeOwed {
 		ann, local := room.localStreams[id]
 		if !local {
 			delete(room.keyframeOwed, id) // the stream has stopped
 			continue
 		}
-		if now.Sub(room.keyframeServed[id]) >= keyframeServeInterval {
+		if m.keyframeDueLocked(room, id, ask, now) {
 			m.serveKeyframeLocked(room, id, captureRole(ann.MediaType), now, keyframeForViewer)
 		}
 	}
-	m.clipKeyframesLocked(room, now)
-	m.refTickLocked(room, now)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -672,6 +706,7 @@ func (m *CallManager) runLoop(ctx context.Context, room *ActiveRoomState) {
 			m.statsTickLocked(room, now)
 			m.pathEventsLocked(room, now)
 			m.overflowEventLocked(room, now)
+			m.vadTickLocked(room, now)
 			if now.Sub(room.lastSeenGC) > time.Second {
 				room.lastSeenGC = now
 				for k, ts := range room.seen {

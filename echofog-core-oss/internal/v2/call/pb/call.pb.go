@@ -2485,10 +2485,12 @@ func (x *Report) GetReason() string {
 
 // VADState mirrors signaling.VADPayload.
 type VADState struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Speaker       []byte                 `protobuf:"bytes,1,opt,name=speaker,proto3" json:"speaker,omitempty"`
-	Speaking      bool                   `protobuf:"varint,2,opt,name=speaking,proto3" json:"speaking,omitempty"`
-	AudioDb       float32                `protobuf:"fixed32,3,opt,name=audio_db,json=audioDb,proto3" json:"audio_db,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Speaker  []byte                 `protobuf:"bytes,1,opt,name=speaker,proto3" json:"speaker,omitempty"`
+	Speaking bool                   `protobuf:"varint,2,opt,name=speaking,proto3" json:"speaking,omitempty"`
+	AudioDb  float32                `protobuf:"fixed32,3,opt,name=audio_db,json=audioDb,proto3" json:"audio_db,omitempty"`
+	// pad makes the indicator of a constant voice one size whatever it says; receivers ignore it.
+	Pad           []byte `protobuf:"bytes,4,opt,name=pad,proto3" json:"pad,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2542,6 +2544,13 @@ func (x *VADState) GetAudioDb() float32 {
 		return x.AudioDb
 	}
 	return 0
+}
+
+func (x *VADState) GetPad() []byte {
+	if x != nil {
+		return x.Pad
+	}
+	return nil
 }
 
 // CoordinatorHeartbeat mirrors signaling.CoordinatorHeartbeatPayload.
@@ -2854,11 +2863,12 @@ const file_internal_v2_call_pb_call_proto_rawDesc = "" +
 	"\x04weak\x18\x02 \x03(\fR\x04weak\"8\n" +
 	"\x06Report\x12\x16\n" +
 	"\x06target\x18\x01 \x01(\fR\x06target\x12\x16\n" +
-	"\x06reason\x18\x02 \x01(\tR\x06reason\"[\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"m\n" +
 	"\bVADState\x12\x18\n" +
 	"\aspeaker\x18\x01 \x01(\fR\aspeaker\x12\x1a\n" +
 	"\bspeaking\x18\x02 \x01(\bR\bspeaking\x12\x19\n" +
-	"\baudio_db\x18\x03 \x01(\x02R\aaudioDb\"\xa0\x01\n" +
+	"\baudio_db\x18\x03 \x01(\x02R\aaudioDb\x12\x10\n" +
+	"\x03pad\x18\x04 \x01(\fR\x03pad\"\xa0\x01\n" +
 	"\x14CoordinatorHeartbeat\x12 \n" +
 	"\vcoordinator\x18\x01 \x01(\fR\vcoordinator\x12\x14\n" +
 	"\x05epoch\x18\x02 \x01(\x04R\x05epoch\x126\n" +

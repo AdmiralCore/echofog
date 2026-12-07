@@ -816,3 +816,32 @@ func TestLinkCarriesAndHandsOverTheEntryLine(t *testing.T) {
 		t.Fatalf("open handed over %q, %v", got, err)
 	}
 }
+
+// A relay-only route found no way of its own and the node of the link waits for consent: the
+// answer is the code the window asks its question for, not "unreachable".
+func TestRedeemAsksForConsentToTheEntryOfTheLink(t *testing.T) {
+	r := newRig(t, cards.Visible)
+	line := "noise3://203.0.113.7:443?mask=ab&device=cd"
+	mint, err := links.New(links.Config{Cards: r.builder, Clock: &fakeClock{now: testNow}, JoinHost: joinHost,
+		EntryLine: func() string { return line }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := mint.ContactLink(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := true
+	join, err := links.New(links.Config{Dialer: &fakeDialer{err: fmt.Errorf("%w: none", node.ErrRelayRequired)},
+		Clock: &fakeClock{now: testNow}, EntryNeedsConsent: func(s string) bool { return ask && s == line }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := join.Redeem(t.Context(), l.URL); !errors.Is(err, links.ErrEntryNeedsConsent) {
+		t.Fatalf("err = %v, want entry-needs-consent", err)
+	}
+	ask = false // agreed already: the failure is what it is
+	if _, err := join.Redeem(t.Context(), l.URL); errors.Is(err, links.ErrEntryNeedsConsent) || err == nil {
+		t.Fatalf("asked again: %v", err)
+	}
+}

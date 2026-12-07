@@ -20,6 +20,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/session"
@@ -120,8 +121,7 @@ type AnchorCandidate struct {
 	Provider string
 	// Owner names who runs it and Net24 the /24 of its address; empty: not known.
 	Owner, Net24 string
-	// Nets are the /16 (IPv4) and /32 (IPv6) of its public addresses; empty: not known. Separated by
-	// spaces.
+	// Nets is the /16 (IPv4) or /32 (IPv6) a session to it went to (AnchorChooserConfig.Seen); empty: not known.
 	Nets string
 }
 
@@ -135,6 +135,8 @@ type AnchorChooserConfig struct {
 	Now        func() time.Time
 	// KV keeps the choice over a restart; nil: it is not kept.
 	KV store.KV
+	// Seen is the network a session to the anchor went to, "" when none was seen; nil: nothing is known.
+	Seen func(id [32]byte) string
 	// Diversity is told when the choice stops being, or becomes again, one of different networks; nil: nobody.
 	Diversity func(diverse bool)
 }
@@ -227,6 +229,12 @@ func (c *AnchorChooser) choose() [][32]byte {
 	for _, a := range listed {
 		if _, ok := byID[a.ID]; !ok {
 			byID[a.ID] = a
+		}
+	}
+	if c.cfg.Seen != nil {
+		for id, a := range byID {
+			a.Nets = c.cfg.Seen(id)
+			byID[id] = a
 		}
 	}
 	now := c.cfg.Now()
@@ -342,22 +350,35 @@ func (c *AnchorChooser) Diverse() bool {
 	return !c.shared
 }
 
-// anchorNets are the /16 (IPv4) and /32 (IPv6) of the public addresses of a card, each once, sorted.
-func anchorNets(card *objects.Card) string {
-	var nets []string
-	for _, a := range card.Body.GetAddrs() {
-		ip, err := netip.ParseAddr(a.GetHost())
-		if err != nil || !relay.PublicAddr(ip) {
-			continue
-		}
-		ip, bits := ip.Unmap(), 16
-		if ip.Is6() {
-			bits = 32
-		}
-		nets = append(nets, netip.PrefixFrom(ip, bits).Masked().String())
+// maxSeenNets bounds the networks remembered, as many as the cards the book holds.
+const maxSeenNets = 4096
+
+// noteSeenNet remembers the network a direct session this node dialed went to. It is what anchors are compared by: the
+// addresses of a card are the operator's word, and only say where to dial. It stays when the session ends, so that an
+// anchor left for being in the network of another is not taken for a different one again.
+func (r *Runtime) noteSeenNet(est *session.Established) {
+	ip := est.Remote.Addr().Unmap()
+	if est.Kind != mux.PathDirect || !ip.IsValid() || !relay.PublicAddr(ip) {
+		return
 	}
-	slices.Sort(nets)
-	return strings.Join(slices.Compact(nets), " ")
+	bits := 16
+	if ip.Is6() {
+		bits = 32
+	}
+	r.seenMu.Lock()
+	defer r.seenMu.Unlock()
+	if r.seenNets == nil {
+		r.seenNets = map[[32]byte]string{}
+	}
+	if _, known := r.seenNets[est.Peer.DeviceID]; known || len(r.seenNets) < maxSeenNets {
+		r.seenNets[est.Peer.DeviceID] = netip.PrefixFrom(ip, bits).Masked().String()
+	}
+}
+
+func (r *Runtime) seenNet(device [32]byte) string {
+	r.seenMu.Lock()
+	defer r.seenMu.Unlock()
+	return r.seenNets[device]
 }
 
 // together says whether two anchors are of one provider or of one network, so that one outage or one operator may
@@ -428,6 +449,7 @@ func (r *Runtime) anchorChooser() *AnchorChooser {
 		Pool:    r.anchorPool(configuredAnchors(r.cfg.MailboxRelays, r.clock.Now)),
 		Now:     r.clock.Now,
 		KV:      r.cfg.Store.Store(AnchorNamespace),
+		Seen:    r.seenNet,
 		Diversity: func(diverse bool) {
 			r.anchorsShared.Store(!diverse)
 			if !diverse {
@@ -482,6 +504,8 @@ type anchorBook struct {
 	mu     sync.Mutex
 	loaded bool
 	list   signedList
+	// staleAt is when an older list was last said in the journal.
+	staleAt time.Time
 }
 
 const (
@@ -489,6 +513,8 @@ const (
 	anchorCardEvery   = time.Minute
 	anchorCardTimeout = 30 * time.Second
 	anchorCardDials   = 4
+	// anchorStaleEvery is the least time between two journal lines about an older list.
+	anchorStaleEvery = time.Minute
 )
 
 func (r *Runtime) signedList() signedList {
@@ -529,6 +555,12 @@ func (r *Runtime) ApplyAnchorList(seq uint64, list []SignedAnchor) (bool, error)
 		return false, errors.New("node: the anchor list in force cannot be read")
 	}
 	if seq <= b.list.Seq {
+		// An older list is said once a minute, with the seq of both lists and nothing else of them; the
+		// same seq is an ordinary start with the list that was applied before.
+		if now := r.clock.Now(); seq < b.list.Seq && now.Sub(b.staleAt) >= anchorStaleEvery {
+			b.staleAt = now
+			r.log.Info("anchor: list older than the one in force", "seq", seq, "held", b.list.Seq)
+		}
 		return false, nil
 	}
 	next := signedList{Seq: seq, Anchors: slices.Clone(list)}
@@ -570,7 +602,7 @@ func (r *Runtime) anchorPool(configured func() []AnchorCandidate) func() []Ancho
 		cs := r.cardBook.LatestCards(0)
 		for _, a := range r.signedList().Anchors {
 			if c := cardOfListed(cs, a); c != nil {
-				out = append(out, AnchorCandidate{ID: c.DeviceID, Provider: fmt.Sprintf("as%d", a.ASN), Nets: anchorNets(c)})
+				out = append(out, AnchorCandidate{ID: c.DeviceID, Provider: fmt.Sprintf("as%d", a.ASN)})
 			}
 		}
 		if len(out) >= AnchorCount {
@@ -581,9 +613,6 @@ func (r *Runtime) anchorPool(configured func() []AnchorCandidate) func() []Ancho
 				continue // chosen from by the rules of volunteers only
 			}
 			if !slices.ContainsFunc(out, func(a AnchorCandidate) bool { return a.ID == o.ID }) {
-				if i := slices.IndexFunc(cs, func(c *objects.Card) bool { return c.DeviceID == o.ID }); i >= 0 {
-					o.Nets = anchorNets(cs[i])
-				}
 				out = append(out, o)
 			}
 		}

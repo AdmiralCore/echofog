@@ -53,6 +53,9 @@ var (
 	ErrNoInviter = errors.New("links: node cannot mint invitations")
 	// ErrNoDialer reports Redeem on a service without a dialer.
 	ErrNoDialer = errors.New("links: no dialer")
+	// ErrEntryNeedsConsent reports that the only way left is the entry node of the link, and a
+	// relay-only route dials it only when the user agrees. Its text is a code for the window.
+	ErrEntryNeedsConsent = errors.New("entry-needs-consent")
 )
 
 // Kind is the type of a link.
@@ -123,6 +126,8 @@ type Config struct {
 	EntryLine func() string
 	// UseEntry takes the n= line of a link being redeemed, before the dial; nil: the line is ignored.
 	UseEntry func(ctx context.Context, line string)
+	// EntryNeedsConsent says that the user has not agreed to dial that line's node; nil: never.
+	EntryNeedsConsent func(line string) bool
 	// Log receives the class of a failed redemption (policy, no-answer, timeout, ...), never the
 	// link, the card or an address. Nil keeps the log quiet.
 	Log *slog.Logger
@@ -384,6 +389,11 @@ func (s *Service) Redeem(ctx context.Context, link string) (node.Peer, error) {
 	}()
 	device := node.DeviceID(pv.Device)
 	peer, _, err := s.cfg.Dialer.Session(ctx, device, node.DialOpt{Card: pv.Card, AccessSecret: secret, Explicit: true})
+	if err != nil && l.Node != "" && errors.Is(err, node.ErrRelayRequired) &&
+		s.cfg.EntryNeedsConsent != nil && s.cfg.EntryNeedsConsent(l.Node) {
+		// no way of our own, and the node of the link waits for the user's word
+		return node.Peer{}, ErrEntryNeedsConsent
+	}
 	if err != nil {
 		// The link names the device and the listener: the user asked for this carrier, so the
 		// country policy must not cut it (V2-FIELD-1).

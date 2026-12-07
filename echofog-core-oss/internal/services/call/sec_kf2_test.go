@@ -61,9 +61,11 @@ func TestKeyframeRequestOnlyFromADirectChild(t *testing.T) {
 	before := b.KeyframesServed()
 
 	sendSigned(t, b, signers[2], nodes[2].id, signaling.ActionKeyframeRequest, 1, "s1")
+	serveGathered(b)
 	assert.Equal(t, before, b.KeyframesServed(), "a member that is not our child on the stream made us serve a keyframe")
 
 	sendSigned(t, b, signers[1], nodes[1].id, signaling.ActionKeyframeRequest, 2, "s1")
+	serveGathered(b)
 	assert.Equal(t, before+1, b.KeyframesServed(), "our child's request was not served")
 }
 

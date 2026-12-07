@@ -703,6 +703,13 @@ func (a *App) UnwatchStream(streamID string) error {
 	return nodeAPI.UnwatchStream(streamID)
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (a *App) SetMicMuted(muted bool) {
+	if nodeAPI := a.getAPI(); nodeAPI != nil {
+		nodeAPI.SetMicMuted(muted)
+	}
+}
+
 // SetVADState broadcasts voice activity detection status to the call room.
 func (a *App) SetVADState(speaking bool, audioDb float64) {
 	nodeAPI := a.getAPI()

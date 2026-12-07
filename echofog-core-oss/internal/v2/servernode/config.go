@@ -89,6 +89,8 @@ type Config struct {
 	Limits *LimitsSpec `json:"limits,omitempty"`
 	// Relay sets the limits of the relayed circuits; nil means the defaults.
 	Relay *RelaySpec `json:"relay,omitempty"`
+	// Mail sets the limits of the mail held; nil means the defaults.
+	Mail *MailSpec `json:"mail,omitempty"`
 	// InviteListen is the separate listener that invitations point to. Without it invitations are
 	// off.
 	InviteListen *ListenSpec `json:"invite_listen,omitempty"`

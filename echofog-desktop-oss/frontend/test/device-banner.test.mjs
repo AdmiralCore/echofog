@@ -34,7 +34,7 @@ test('the chat list carries the banner; the banner itself never switches the mai
 });
 
 test('the texts are the agreed ones', () => {
-  assert.equal(chats.ru['devices.readOnly'], 'Этот аккаунт уже открыт на другом устройстве: здесь пока только чтение. Полная работа на нескольких устройствах — скоро');
+  assert.equal(chats.ru['devices.readOnly'], 'Этот аккаунт уже открыт на другом устройстве: здесь пока только чтение');
   assert.equal(chats.ru['devices.makePrimary'], 'Сделать это устройство основным');
   assert.ok(chats.en['devices.readOnly'] && chats.en['devices.makePrimary']);
 });

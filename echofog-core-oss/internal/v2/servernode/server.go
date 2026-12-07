@@ -873,6 +873,9 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 	if cfg.Relay != nil {
 		ncfg.RelayPerSession, ncfg.RelayTotal = cfg.Relay.PerSession, cfg.Relay.Total
 	}
+	if m := cfg.Mail; m != nil {
+		ncfg.MailboxQueueBytes, ncfg.MailboxQuotaBytesPerDay, ncfg.MailboxTotalBytes = int64(m.QuotaPerRecipient), int64(m.QuotaPerSender), int64(m.MaxTotal)
+	}
 	s.sources = sources
 	rt, err := node.New(ncfg)
 	if err != nil {

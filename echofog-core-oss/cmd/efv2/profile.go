@@ -55,6 +55,8 @@ type nodeFile struct {
 	CoverCert string `json:"cover_cert,omitempty"`
 	// Bootstrap is the path of the bootstrap list (T5.5).
 	Bootstrap string `json:"bootstrap,omitempty"`
+	// AnchorList is the path of a signed anchor list besides the one of the build.
+	AnchorList string `json:"anchor_list,omitempty"`
 }
 
 func identityPath(dataDir string) string { return filepath.Join(dataDir, identityFileName) }

@@ -176,8 +176,8 @@ func same(t *testing.T, where string, got, want *synth, people []account, events
 	n.fell += len(b)
 	for _, e := range events {
 		for _, kind := range []uint32{KindMsg, KindMember} { // own content, and what changes others
-			x := got.m.cutOff(got.rules, got.c, e.a.id, e.g, e.at, kind)
-			y := want.m.cutOff(want.rules, want.c, e.a.id, e.g, e.at, kind)
+			x := got.m.cutOff(got.rules, got.c, e.a.id, e.g, e.at, kind, 0)
+			y := want.m.cutOff(want.rules, want.c, e.a.id, e.g, e.at, kind, 0)
 			if x != y {
 				t.Fatalf("%s: event at %v of kind %d: cut off %v, before the index %v", where, e.at, kind, x, y)
 			}

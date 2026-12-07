@@ -129,7 +129,8 @@ func (p *peer) open() {
 	sc := ServiceConfig{
 		Self: p.self, Crypto: cr, Dir: (*dirFake)(p.w), Link: &linkFake{w: p.w, from: p}, Mail: &mailFake{w: p.w},
 		Store: st.Store("v2/chat/outbox"), Now: p.w.clock.Now, NoJitter: true,
-		Renews: func(n [32]byte) bool { return p.w.renews == nil || p.w.renews(n) },
+		Renews:    func(n [32]byte) bool { return p.w.renews == nil || p.w.renews(n) },
+		IsContact: func([32]byte) bool { return true },
 		Events: Events{
 			Message: func(in Incoming) error {
 				p.evMu.Lock()

@@ -213,7 +213,7 @@ func TestSessionUnknownFramesOnServiceStream(t *testing.T) {
 func TestSessionUnknownFramesOnControlStream(t *testing.T) {
 	pr := sessionPair(t, false, nil)
 	// IGNORABLE unknown and GREASE on stream 0: skipped.
-	if err := pr.a.SendControl(0x16, frame.FlagIgnorable, []byte("v2.1 control frame")); err != nil {
+	if err := pr.a.SendControl(frame.TypeCompatTest, frame.FlagIgnorable, []byte("v2.1 control frame")); err != nil {
 		t.Fatal(err)
 	}
 	pr.a.SendGrease()
@@ -556,7 +556,7 @@ func TestSessionDatagrams(t *testing.T) {
 			t.Fatalf("%+v %v", d, err)
 		}
 		// Unknown datagram types are dropped and counted, never answered.
-		pr.a.SendDatagram(0x77, []byte("future"))
+		pr.a.SendDatagram(frame.DgramCompatTest, []byte("future"))
 		pr.a.SendDatagram(frame.DgramCallVideo, []byte("v"))
 		d, _ = pr.b.ReceiveDatagram(ctx)
 		if d.Type != frame.DgramCallVideo || pr.b.Stats().DatagramsUnknown != 1 {

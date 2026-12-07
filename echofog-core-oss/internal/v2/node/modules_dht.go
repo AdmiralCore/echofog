@@ -164,8 +164,11 @@ func (p dhtPinger) Ping(ctx context.Context, card *objects.Card) error {
 	if !p.h.dhtMayDial(card) {
 		return dht.ErrUnavailable // not a statement about the peer
 	}
-	_, sess, err := p.h.Session(ctx, DeviceID(card.DeviceID), DialOpt{Card: card})
+	_, sess, err := p.h.Session(ctx, DeviceID(card.DeviceID), DialOpt{Card: card, dhtNode: true})
 	if err != nil {
+		if errors.Is(err, ErrRelayRequired) {
+			return dht.ErrUnavailable // a contact: not a statement about the peer
+		}
 		if errors.Is(err, ErrBackground) {
 			// A suspended node does not dial; that says nothing about the peer.
 			return dht.ErrUnavailable
@@ -286,7 +289,11 @@ func (t dhtTransport) open(ctx context.Context, to *objects.Card) (*mux.Stream, 
 	if hook := t.r.dhtDialHook; hook != nil {
 		opt = hook(to)
 	}
+	opt.dhtNode = true
 	_, st, err := t.r.Open(ctx, DeviceID(to.DeviceID), service.DHT, opt)
+	if errors.Is(err, ErrRelayRequired) {
+		err = dht.ErrUnavailable // a contact: not a statement about the peer
+	}
 	return st, err
 }
 

@@ -101,6 +101,12 @@ func (n *NodeApi) wholeRunning() bool {
 	return b != nil && b.KillSwitchOn()
 }
 
+// relayOnly says that the user connects through relays only, behind a proxy or not: nothing of the feature runs then.
+func (n *NodeApi) relayOnly() bool {
+	s := n.currentV2()
+	return s != nil && s.rt != nil && s.rt.RelayOnlyChosen()
+}
+
 // lanSettings is the switch the feature reads on every tick and datagram. The anonymous mode counts when it
 // is saved or running (a saved flip to Tor locks before the restart that applies it).
 func (n *NodeApi) lanSettings() lan.Settings {
@@ -233,6 +239,9 @@ func (n *NodeApi) GetLANDiscovery() (LANStatus, error) {
 	case n.wholeRunning():
 		st.State, st.Locked = "locked", "strict"
 		st.Nearby = []string{}
+	case n.relayOnly():
+		st.State, st.Locked = "locked", "relay"
+		st.Nearby = []string{}
 	}
 	return st, nil
 }
@@ -311,9 +320,22 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 	if s.rt == nil || s.ap == nil {
 		return
 	}
-	l, err := s.rt.StartLAN(v2rt.LANOptions{
+	l, err := s.rt.StartLAN(n.lanOptions(s))
+	if err != nil {
+		if n.Logger != nil {
+			n.Logger.Warn("nearby contacts are off", "err", err)
+		}
+		return
+	}
+	s.lan = l
+}
+
+// lanOptions are what the application gives the feature.
+func (n *NodeApi) lanOptions(s *v2Stack) v2rt.LANOptions {
+	return v2rt.LANOptions{
 		Settings: n.lanSettings,
 		Own:      n.lanOwn,
+		Marked:   func() bool { return len(n.lanMarked()) > 0 },
 		Sink:     n.lanSink,
 		Contacts: func() []v2rt.LANContact {
 			cs, err := s.ap.Contacts()
@@ -333,14 +355,7 @@ func (n *NodeApi) startLAN(s *v2Stack) {
 			}
 			return out
 		},
-	})
-	if err != nil {
-		if n.Logger != nil {
-			n.Logger.Warn("nearby contacts are off", "err", err)
-		}
-		return
 	}
-	s.lan = l
 }
 
 // OnLANNearby calls cb when a contact's device appears on or leaves this network. It returns the cancel.

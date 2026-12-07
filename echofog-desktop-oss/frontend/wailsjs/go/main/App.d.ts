@@ -24,6 +24,8 @@ export function AddGroupMember(arg1:string,arg2:string):Promise<void>;
 
 export function AddRelay(arg1:string):Promise<void>;
 
+export function AllowLinkEntry(arg1:string):Promise<void>;
+
 export function AppVersion():Promise<string>;
 
 export function AuthorizePayment(arg1:string):Promise<void>;
@@ -531,6 +533,8 @@ export function SetSettings(arg1:node.SettingsDTO):Promise<void>;
 export function SetSupportPercent(arg1:number):Promise<void>;
 
 export function SetUploadCapacity(arg1:number):Promise<void>;
+
+export function SetMicMuted(arg1:boolean):Promise<void>;
 
 export function SetVADState(arg1:boolean,arg2:number):Promise<void>;
 

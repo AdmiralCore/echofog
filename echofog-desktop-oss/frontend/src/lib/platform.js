@@ -99,6 +99,8 @@ export const NAMES_NOT_ON_PHONE = split({
     // the report for the developer is a zip on a computer; the window does not offer it on a phone (DevReport.svelte)
     'BuildDevReport ShowDevReport ' +
     'GetHidePresence RevokePublicLink SetHidePresence ' +
+    // the phone does not take entry nodes from links, so its core never asks about one
+    'AllowLinkEntry ' +
     // files dropped on the window
     'OfferDroppedFiles',
   later:
@@ -107,7 +109,7 @@ export const NAMES_NOT_ON_PHONE = split({
     'DoorAdmit DoorDismiss DoorKnockCancel DoorWaiting GroupAvatarPose GroupAvatars RollDice SendRoomDanmaku SendRoomScrawl ' +
     'SetDiceParticipation SetRoomSwitch SetRoomThrows SetWhisperLine SetWhisperReceiveState StageGive StageHand StageInfo ' +
     'StageSetMode StageTake StartDoorRoomCall StartWhisper StopWhisper ThrowRoomReaction WhisperActive ' +
-    'GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
+    'GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SetMicMuted SwitchCallRelay ' +
     'AchievementsHidden AddRelay ' +
     'ChatAchievements ChatWrapped ' +
     'DismissAllMessageRequests ' +

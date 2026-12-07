@@ -260,6 +260,8 @@ type VADPayload struct {
 	Speaker  types.PeerID `json:"speaker"`
 	Speaking bool         `json:"speaking"`
 	AudioDb  float32      `json:"audio_db"`
+	// Pad evens the length of a constant voice's indicator; receivers ignore it.
+	Pad string `json:"pad,omitempty"`
 }
 
 // CoordinatorHeartbeatPayload carries room liveness and a digest of the room state. Signals are

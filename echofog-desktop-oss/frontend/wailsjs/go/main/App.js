@@ -34,6 +34,10 @@ export function AddRelay(arg1) {
   return window['go']['main']['App']['AddRelay'](arg1);
 }
 
+export function AllowLinkEntry(arg1) {
+  return window['go']['main']['App']['AllowLinkEntry'](arg1);
+}
+
 export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
@@ -1056,6 +1060,10 @@ export function SetSupportPercent(arg1) {
 
 export function SetUploadCapacity(arg1) {
   return window['go']['main']['App']['SetUploadCapacity'](arg1);
+}
+
+export function SetMicMuted(arg1) {
+  return window['go']['main']['App']['SetMicMuted'](arg1);
 }
 
 export function SetVADState(arg1, arg2) {

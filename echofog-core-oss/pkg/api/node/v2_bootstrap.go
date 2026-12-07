@@ -12,8 +12,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/app"
 	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/keys"
+	"github.com/echofog/echofog-core/internal/v2/links"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/release"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
@@ -171,6 +174,22 @@ func (n *NodeApi) CheckBootstrapNode(entry string) (bool, error) {
 		return false, bootstrapErr(err)
 	}
 	return ok, err
+}
+
+// AllowLinkEntry records the user's consent to connect directly to the entry node a link names
+// (the answer to entry-needs-consent) and dials it. The link is then redeemed again by the caller.
+func (n *NodeApi) AllowLinkEntry(link string) error {
+	text, ok := app.ExtractLink(link)
+	if !ok {
+		return v2api.Err(links.ErrNotLink)
+	}
+	l, err := objects.ParseLink(text)
+	if err != nil || l.Node == "" {
+		return v2api.Err(links.ErrNotLink)
+	}
+	ctx, cancel := v2api.Ctx()
+	defer cancel()
+	return n.entry().AllowLinkLine(ctx, l.Node)
 }
 
 // ApplyBootstrapList offers a signed official list that came with a release manifest (`update`,

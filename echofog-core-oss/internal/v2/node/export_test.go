@@ -28,6 +28,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/session"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/call/route"
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/secret"
@@ -608,4 +609,25 @@ func ContactWiresForTest(r *Runtime) int { return int(r.own.contactWires.Load())
 // DeviceRevokedAtForTest says whether this node knows the device of the account as removed.
 func DeviceRevokedAtForTest(r *Runtime, account, device [32]byte) bool {
 	return r.cardBook.Revoked(account, device)
+}
+
+// LANListen is the listener the node opens on a marked network.
+var LANListen = (*Runtime).lanListen
+
+// BehindProxy puts a running node behind a proxy: the call route is relay from now on, whatever was chosen.
+func BehindProxy(r *Runtime) {
+	r.egress = &Egress{Proxy: "127.0.0.1:9"}
+	r.SetCallRoute(route.Direct)
+}
+
+// LearnCard puts a card into the book, as opening a contact link does.
+func LearnCard(r *Runtime, c *objects.Card) { _, _ = r.cards.book.Add(c) }
+
+// LatestScope is the scope of the newest card held of a device.
+func LatestScope(r *Runtime, d DeviceID) objects.Scope { return r.cards.Peer(d).Scope }
+
+// LANRemember gives the take-over of lost paths a device that discovery had found at addr.
+func LANRemember(r *Runtime, d DeviceID, addr netip.Addr) {
+	r.lanFeature.Load().note(lan.Event{Kind: lan.EventDial, Device: lan.DeviceID(d), Addr: addr,
+		Ports: []lan.PortSuite{{Suite: uint16(objects.SuiteNoise3), Port: 4101}}})
 }

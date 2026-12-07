@@ -104,7 +104,13 @@ func (a *App) Report() string {
 		suites[s.Suite]++
 	}
 	line("running: %s", yesNo(ns.Running))
+	if sh, ok := a.cfg.Runtime.(interface{ SingleHopMail() uint64 }); ok {
+		if n := sh.SingleHopMail(); n > 0 {
+			line("mail: single-hop-mail %d (sent to the mailbox relay itself: no other relay would carry it)", n)
+		}
+	}
 	line("sessions: %d  direct %d  relay %d  paths: %d  standby: %d", ns.Sessions, ns.Direct, ns.Relay, paths, standby)
+	pathLines(st.Sessions, line)
 	switch {
 	case st.UDP.Manual:
 		line("udp: blocked by the setting; TCP carriers only")
@@ -130,6 +136,22 @@ func (a *App) Report() string {
 		line("suite 0x%04x: %d", s, suites[uint16(s)])
 	}
 	return b.String()
+}
+
+// pathLines says over what each session sends now: a number, never whom or where.
+func pathLines(sessions []node.SessionStatus, line func(string, ...any)) {
+	n := map[string]int{}
+	for _, s := range sessions {
+		n[s.Via]++
+	}
+	line("paths now: lan %d  direct %d  relay %d", n[node.ViaLAN], n[node.ViaDirect], n[node.ViaRelay])
+	for i, s := range sessions {
+		via := s.Via
+		if via == node.ViaLAN {
+			via = "LAN (own network)"
+		}
+		line("session %d: %s", i+1, via)
+	}
 }
 
 func yesNo(b bool) string {

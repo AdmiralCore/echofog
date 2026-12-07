@@ -105,6 +105,8 @@ func (v2PendingCall) SetUploadCapacity(kbps int) error {
 	return ErrV2NotBuilt
 }
 
+func (v2PendingCall) SetMicMuted(muted bool) {}
+
 func (v2PendingCall) SetVADState(speaking bool, audioDb float64) {
 }
 

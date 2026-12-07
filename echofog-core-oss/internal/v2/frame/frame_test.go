@@ -312,3 +312,13 @@ func TestGrease(t *testing.T) {
 		t.Fatal("0xfafa is experimental, not GREASE")
 	}
 }
+
+// The numbers kept for compatibility tests stay unassigned.
+func TestCompatTestNumbersAreUnassigned(t *testing.T) {
+	if _, ok := SessionType(TypeCompatTest); ok {
+		t.Fatal("the session frame type kept for tests was assigned")
+	}
+	if DatagramKnown(DgramCompatTest) {
+		t.Fatal("the datagram type kept for tests was assigned")
+	}
+}

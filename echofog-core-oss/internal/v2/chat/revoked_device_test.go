@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -41,7 +42,10 @@ func TestAContactSealsNothingForARemovedDevice(t *testing.T) {
 	if got := b.texts(); len(got) != 1 {
 		t.Fatalf("the removed device got %v", got)
 	}
-	if got := stays.texts(); len(got) != 2 {
+	// the first one went to every device of the account, the removed one included
+	got := stays.texts()
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"до отзыва", "ждало", "после отзыва"}) {
 		t.Fatalf("the device that stays got %v", got)
 	}
 }

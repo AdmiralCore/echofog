@@ -237,6 +237,7 @@ export function initCallEvents() {
             if (get(incomingCall)?.callId !== ev.callId) return;
             stopRingtone();
             incomingCall.set(null);
+            endedBy('call.notice.elsewhere');
         });
         // on the phone the host rings and the user answers there: the page takes the call up
         if (hostRings(globalThis.window)) {

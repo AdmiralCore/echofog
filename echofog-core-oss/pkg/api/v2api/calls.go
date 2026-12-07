@@ -176,6 +176,9 @@ func (b *CallBackend) LeaveCall() error {
 	return b.calls.Leave()
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (b *CallBackend) SetMicMuted(muted bool) { b.cm().SetMicMuted(muted) }
+
 func (b *CallBackend) SetVADState(speaking bool, audioDb float64) {
 	b.cm().SetVADState(speaking, float32(audioDb))
 }

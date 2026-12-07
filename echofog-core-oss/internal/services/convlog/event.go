@@ -53,6 +53,9 @@ const (
 	// MaxUnknownPerAuthor bounds the events of a kind this build does not know that one author may
 	// have in one conversation.
 	MaxUnknownPerAuthor = 1000
+	// MaxWaitingPerAuthor bounds the operations of one author that wait for their message in a conversation; one
+	// past it is not kept and is asked for again.
+	MaxWaitingPerAuthor = 1000
 )
 
 // ConvID names a conversation.

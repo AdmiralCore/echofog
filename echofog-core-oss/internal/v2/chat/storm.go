@@ -55,6 +55,41 @@ func (s *Service) spreadLocked(waiting []*item, now int64) (due [][32]byte) {
 	return due
 }
 
+// The outbox is looked at on a tick of seconds; the letters of a return are due returnGap apart, so a
+// timer of its own wakes the dispatcher for each. One that is overdue by more than paceLate is left to
+// the tick.
+const paceLate = 2 * time.Second
+
+// armPaceLocked sets the timer for the next letter a return scheduled, if there is one. s.mu is held.
+func (s *Service) armPaceLocked() {
+	now := s.cfg.Now().UnixNano()
+	next := int64(0)
+	for _, it := range s.items {
+		if it.returned == 0 || it.Next != it.returned || !it.active() || it.Next < now-int64(paceLate) {
+			continue
+		}
+		if next == 0 || it.Next < next {
+			next = it.Next
+		}
+	}
+	if next == 0 {
+		return
+	}
+	d := max(time.Duration(next-now), returnGap)
+	if s.pacer == nil {
+		s.pacer = time.AfterFunc(d, s.paced)
+		return
+	}
+	s.pacer.Reset(d)
+}
+
+func (s *Service) paced() {
+	s.notify()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.armPaceLocked()
+}
+
 // said is what of the failures of one item the journal has had since their reason last changed.
 type said struct {
 	reason string

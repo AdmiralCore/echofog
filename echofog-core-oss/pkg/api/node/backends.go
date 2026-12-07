@@ -253,6 +253,7 @@ type callBackend interface {
 	SetDisplayRate(hz int)
 	SetUploadCapacity(kbps int) error
 	SetVADState(speaking bool, audioDb float64)
+	SetMicMuted(muted bool)
 	SetupCallCallbacks(
 		onActiveSpeaker func(speaker string, speaking bool, db float32),
 		onStreamAnnounced func(streamID string, broadcaster string, mediaType string, bitrate int),

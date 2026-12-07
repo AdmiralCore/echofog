@@ -127,7 +127,9 @@ type cut struct {
 	// demotion: a role change that takes rights away. It leaves the target's own content, and what
 	// stands after it in the log's order, where the rights of that point decide.
 	demotion bool
-	past     chainSet // the causal past of what the actor saw (members.pastOf)
+	// lost: of a role definition, the permissions it took; the cut takes only what needs one of them.
+	lost uint32
+	past chainSet // the causal past of what the actor saw (members.pastOf)
 	// joins are the allowed joins of the target after the cut: the end of one list the cuts of a
 	// target share, from the place in it this one takes
 	joins []memberRef
@@ -151,8 +153,8 @@ func ownContent(kind uint32) bool { return kind == KindMsg || kind == KindEdit |
 // does. An event counts if it is in the causal past of what the cut names. A member let in again
 // starts a chain at the admission, or goes on with theirs through it: what reaches an admission
 // that came after the cut, and stands after it, is theirs to sign again.
-func (m *members) covers(k *cut, s signedAt, p pos, content bool) bool {
-	if k.past.has(s.hash) {
+func (m *members) covers(k *cut, s signedAt, p pos, content bool, need uint32) bool {
+	if k.past.has(s.hash) || k.lost != 0 && need&k.lost == 0 {
 		return false
 	}
 	if k.demotion {
@@ -177,6 +179,8 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 	var state *memberState
 	var had Role
 	var in bool
+	var holders []types.PeerID // of the role being defined
+	var held []Role
 	rank := 0
 	index := map[types.PeerID]*chains{}
 	pastOf := func(target types.PeerID, seen []chainHash) chainSet {
@@ -195,8 +199,28 @@ func (m *members) cutsFrom(rules GroupRules, c Conv, excl map[pos]bool, ri int) 
 		if target, ok := pubToID(ev.body.Member); ok {
 			had, in = before.roles[target]
 		}
+		holders, held = nil, nil
+		if ev.body.Action == MemberDefine && ev.body.Def != nil {
+			holders = before.holders(ev.body.Def.Id)
+			for _, id := range holders {
+				held = append(held, before.roles[id])
+			}
+		}
 	}, func(ev memberEv, allowed bool) {
 		if !allowed {
+			return
+		}
+		if ev.body.Action == MemberDefine {
+			if len(ev.body.Seen) == 0 {
+				return // see withHeld
+			}
+			seen := seenHashes(ev.body)
+			for i, id := range holders {
+				if lost := lostBy(held[i], state.roles[id]); lost != 0 {
+					out = append(out, &cut{target: id, at: ev.at, rank: rank, demotion: true, lost: lost,
+						from: len(joins[id]), past: pastOf(id, seen)})
+				}
+			}
 			return
 		}
 		target, ok := pubToID(ev.body.Member)
@@ -233,6 +257,91 @@ func seenHashes(b *MemberBody) []chainHash {
 		out = append(out, h)
 	}
 	return out
+}
+
+// holders are the members whose role is name, in a fixed order.
+func (s *memberState) holders(name string) []types.PeerID {
+	var out []types.PeerID
+	for id, r := range s.roles {
+		if r.Name == name {
+			out = append(out, id)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i][:], out[j][:]) < 0 })
+	return out
+}
+
+// lostBy are the permissions a change from had to now takes; a lower rank takes those that go by rank.
+func lostBy(had, now Role) uint32 {
+	lost := had.Perms &^ now.Perms
+	if now.Rank < had.Rank {
+		lost |= had.Perms & (PermKick | PermBan | PermManageRoles)
+	}
+	return lost
+}
+
+// memberNeed are the permissions a membership event takes; none for one's own joining and leaving.
+func memberNeed(author types.PeerID, b *MemberBody) uint32 {
+	target, _ := pubToID(b.Member)
+	switch b.Action {
+	case MemberJoin:
+		if target != author {
+			return PermManageRoles
+		}
+	case MemberRole, MemberDefine:
+		return PermManageRoles
+	case MemberRemove:
+		if target != author {
+			return PermKick
+		}
+	case MemberBan, MemberUnban:
+		return PermBan
+	case MemberTimeout:
+		return PermKick
+	case MemberInvite:
+		if b.Invite.GetRevoked() {
+			return PermManageRoles
+		}
+		if b.Invite.GetRole() != "" {
+			return PermInvite | PermManageRoles
+		}
+		return PermInvite
+	}
+	return 0
+}
+
+// eventNeed are the permissions an event other than a membership one takes, of those a role definition can
+// take back; ownTarget: what it acts on is its author's.
+func eventNeed(e *Event, ownTarget bool) uint32 {
+	switch e.Kind {
+	case KindDelete:
+		if !ownTarget {
+			return PermDelete
+		}
+	case KindThread:
+		if !ownTarget {
+			return PermDelete | PermManageChannels
+		}
+	case KindPin:
+		return PermPin
+	case KindChannel, KindProfile, KindSound:
+		return PermManageChannels
+	case KindGroupMeta, KindGroupLook:
+		return PermManageGroup
+	case KindPollVote, KindPollClose:
+		return PermSend
+	case KindPixel:
+		var b PixelBody
+		if proto.Unmarshal(e.Body, &b) == nil {
+			switch b.Op.(type) {
+			case *PixelBody_Cfg:
+				return PermManageChannels
+			case *PixelBody_Clear:
+				return PermDelete
+			}
+		}
+	}
+	return 0
 }
 
 // cutsNow are the cuts of the history as it counts.
@@ -284,7 +393,7 @@ func (m *members) dropRosters(rules GroupRules, c Conv, excl map[pos]bool) {
 					continue
 				}
 				for _, j := range starts {
-					if j != i && m.covers(k, m.evs[j].signed(), m.evs[j].at, false) {
+					if j != i && m.covers(k, m.evs[j].signed(), m.evs[j].at, false, 0) {
 						excl[m.evs[j].at], fell = true, true
 					}
 				}
@@ -332,7 +441,7 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 				if i == ri || excl[ev.at] || ev.at == k.at || ev.author != k.target || selfJoin(ev) {
 					continue
 				}
-				if m.covers(k, ev.signed(), ev.at, false) {
+				if m.covers(k, ev.signed(), ev.at, false, memberNeed(ev.author, ev.body)) {
 					excl[ev.at], fell = true, true
 				}
 			}
@@ -352,9 +461,9 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 
 // cutOff reports whether an event of that kind by author, at p, is taken away by a removal, a ban,
 // a demotion or their leaving (see covers). Membership events are weighed in excluded.
-func (m *members) cutOff(rules GroupRules, c Conv, author types.PeerID, s signedAt, p pos, kind uint32) bool {
+func (m *members) cutOff(rules GroupRules, c Conv, author types.PeerID, s signedAt, p pos, kind uint32, need uint32) bool {
 	for _, k := range m.cutsNow(rules, c) {
-		if k.target == author && m.covers(k, s, p, ownContent(kind)) {
+		if k.target == author && m.covers(k, s, p, ownContent(kind), need) {
 			return true
 		}
 	}

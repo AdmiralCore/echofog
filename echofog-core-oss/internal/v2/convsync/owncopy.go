@@ -42,9 +42,12 @@ func (e *Engine) copyBy(send func(*chatpb.PersonalMessageProto, time.Duration) i
 	send(&chatpb.PersonalMessageProto{ConvEvent: raw, Metadata: OwnCopyPrefix + hex.EncodeToString(node[:])}, OwnCopyLife)
 }
 
+// ErrBusy says a copy was not taken because too many came at once: it is to come again.
+var ErrBusy = errors.New("convsync: too many copies at once")
+
 // TakeOwn takes a copy another device of this account sent (chat/2 has checked that the device is in the signed list of
-// the account). It reports whether pm was a copy; an error only for what could not be written down. Whatever the copy
-// names that does not fit, the log refuses.
+// the account). It reports whether pm was a copy; an error only for what is to come again: it could not be written down,
+// or it is over the rate (ErrBusy). Whatever the copy names that does not fit, the log refuses.
 func (e *Engine) TakeOwn(ctx context.Context, pm *chatpb.PersonalMessageProto) (bool, error) {
 	hexNode, ok := strings.CutPrefix(pm.GetMetadata(), OwnCopyPrefix)
 	raw := pm.GetConvEvent()
@@ -53,7 +56,7 @@ func (e *Engine) TakeOwn(ctx context.Context, pm *chatpb.PersonalMessageProto) (
 	}
 	own := NodeOf(e.cfg.Pub)
 	if !e.limit.AllowAt(own, 1, e.now()) {
-		return true, nil // too many at once; the sync of the logs brings what was dropped
+		return true, ErrBusy
 	}
 	b, err := hex.DecodeString(hexNode)
 	if err != nil || len(b) != 32 {

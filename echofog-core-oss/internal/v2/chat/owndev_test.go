@@ -34,7 +34,7 @@ func (w *world) newSibling(p *peer) *peer {
 	k := make([]byte, 32)
 	_, _ = rand.Read(k)
 	tw := &identity.Throwaway{Account: p.tw.Account, Device: dev}
-	sb := &peer{w: w, tw: tw, key: secret.New(k), dir: t.TempDir(), dl: dl, status: map[[16]byte]State{},
+	sb := &peer{w: w, tw: tw, key: secret.New(k), dir: t.TempDir(), dl: dl, status: map[[16]byte]State{}, delivered: map[[16]byte]int{},
 		self: Self{Node: p.self.Node, Device: dev.ID(), Account: p.self.Account, DeviceKey: dev.Public()}}
 	t.Cleanup(func() { sb.close(); sb.key.Destroy() })
 	sb.open()

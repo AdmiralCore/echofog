@@ -282,7 +282,7 @@ func (l *Log) recordAllowed(c Conv, bc string, e *Event, r *deviceRecord) bool {
 		return false
 	}
 	rules := l.groupRules()
-	return rules == nil || !l.membersOf(bc).cutOff(rules, c, author, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind)
+	return rules == nil || !l.membersOf(bc).cutOff(rules, c, author, signedAt{hashOf(e), prevOfEvent(e)}, at, e.Kind, l.needOf(bc, e))
 }
 
 // recordChanges reports whether a record just added changes what counts of the events held: it takes away one that

@@ -174,10 +174,10 @@ func (b *CardBook) Add(c *objects.Card) (objects.AddResult, error) {
 
 	before := b.book.DeviceList(c.NodeID)
 	res, err := b.book.Add(c)
+	tell = b.gainedLocked(c.NodeID, before)
 	if perr := b.persistListLocked(c.NodeID, before); perr != nil {
 		return res, perr
 	}
-	tell = b.gainedLocked(c.NodeID, before)
 	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
 		return res, err
 	}
