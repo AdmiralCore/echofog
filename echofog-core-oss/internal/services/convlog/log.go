@@ -332,6 +332,11 @@ func (l *Log) Open(c Conv) error {
 	if err != nil {
 		return err
 	}
+	if e, ok := l.whoEntry(c, bc); ok {
+		if err := l.st.Set(e.Key, e.Value); err != nil {
+			return err
+		}
+	}
 	return l.st.Set(metaKey(bc), raw)
 }
 
@@ -399,6 +404,9 @@ func (t *txn) commit(marker []byte, id string) error {
 		return err
 	}
 	sets = append(sets, storage.Entry{Key: metaKey(t.bc), Value: meta})
+	if e, ok := t.l.whoEntry(t.c, t.bc); ok {
+		sets = append(sets, e)
+	}
 	return storage.WriteBatch(t.l.st, sets, t.dels)
 }
 
@@ -1577,6 +1585,7 @@ func (l *Log) Meta(c Conv) (Meta, bool) {
 
 // Conversations lists every conversation, most recently active first.
 func (l *Log) Conversations() ([]Meta, error) {
+	l.mendList()
 	entries, err := l.st.FindValues([]byte(pfxMeta), 0)
 	if err != nil {
 		return nil, err
@@ -1586,6 +1595,7 @@ func (l *Log) Conversations() ([]Meta, error) {
 		var m Meta
 		if json.Unmarshal(e.Value, &m) == nil {
 			out = append(out, m)
+			l.noteWho(m)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -1671,6 +1681,7 @@ func (l *Log) Drop(c Conv) error {
 		}
 	}
 	_ = l.st.Delete(soundKey(bc))
+	_ = l.st.Delete(whoKey(bc))
 	_ = l.st.Delete(groupMetaKey(bc))
 	_ = l.st.Delete(groupLookKey(bc))
 	delete(l.upgraded, bc)
