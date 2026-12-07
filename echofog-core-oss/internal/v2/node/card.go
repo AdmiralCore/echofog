@@ -289,15 +289,24 @@ func (a introAddresses) Addresses(peer [32]byte) chat.PeerAddresses {
 	return out
 }
 
-// AddressesOf implements chat.DeviceAddresses: the queue a device of the account announced.
+// AddressesOf implements chat.DeviceAddresses: what a device of the account introduced itself with,
+// and a newer private queue it announced since.
 func (a introAddresses) AddressesOf(peer, device [32]byte) (chat.PeerAddresses, bool) {
-	if a.announced == nil {
-		return chat.PeerAddresses{}, false
+	var out chat.PeerAddresses
+	var got chat.Introduction
+	var ok bool
+	if a.known != nil {
+		if got, ok = a.known.IntroducedBy(peer, device); ok {
+			out.Private = a.r.targets(got.Private, got.Anchors)
+		}
 	}
-	if t, ok := a.announced.Get(chat.MailDeviceKey(peer, device)); ok {
-		return chat.PeerAddresses{Private: []chat.MailTarget{t}}, true
+	if a.announced != nil {
+		if t, said := a.announced.Get(chat.MailDeviceKey(peer, device)); said &&
+			(!ok || t.Queue != [16]byte(got.Private.GetQueue()) && t.NotAfter.Unix() > int64(got.Private.GetNotAfter())) {
+			out.Private = []chat.MailTarget{t}
+		}
 	}
-	return chat.PeerAddresses{}, false
+	return out, len(out.Private) > 0
 }
 
 // targets is a queue on each anchor of its account, the anchor the reference names first. An anchor

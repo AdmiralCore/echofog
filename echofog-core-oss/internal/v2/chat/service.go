@@ -274,6 +274,7 @@ type item struct {
 	Pin     bool     `json:"pin,omitempty"`    // a copy: it goes to Device only and is not shown
 	Fanned  bool     `json:"fanned,omitempty"` // the copies are made
 	Fam     bool     `json:"fam,omitempty"`    // a device of the account has confirmed the message
+	Multi   bool     `json:"multi,omitempty"`  // its account has several devices: no queue of the account
 	Receipt bool     `json:"receipt,omitempty"`
 	Wire    bool     `json:"wire,omitempty"`  // the wire of another service, not a letter of a person
 	Sync    bool     `json:"sync,omitempty"`  // a sync of conversations: no letter of a person either
@@ -900,6 +901,9 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 					dk := MailDeviceKey(node, device)
 					if old, ok := s.cfg.MailDir.Get(dk); !ok || !t.NotAfter.Before(old.NotAfter) {
 						_ = s.cfg.MailDir.Put(dk, t)
+						if !ok || old.Queue != t.Queue || old.Relay != t.Relay {
+							s.RetryNow(&node) // what waits for this device goes now
+						}
 					}
 				}
 			}

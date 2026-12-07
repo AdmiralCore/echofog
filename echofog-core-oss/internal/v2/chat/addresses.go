@@ -490,7 +490,8 @@ func addressesFor(book Addresses, it *item, to [32]byte) PeerAddresses {
 			return pa
 		}
 	}
-	if it.Pin {
+	if it.Pin || it.Multi {
+		// the queue of the account may be that of any of its devices: the envelope waits for its own
 		return PeerAddresses{Recovery: book.Addresses(to).Recovery}
 	}
 	return book.Addresses(to)

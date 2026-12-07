@@ -40,6 +40,7 @@ func (s *Service) fanOut(it *item, res *dht.Resolved) {
 			devs = append(devs, p.DeviceID)
 		}
 	}
+	it.Multi = len(devs) > 0
 	now := s.cfg.Now()
 	complete := true
 	made := false
@@ -64,8 +65,8 @@ func (s *Service) fanOut(it *item, res *dht.Resolved) {
 	}
 	if complete {
 		it.Fanned = true
-		_ = s.persist(it)
 	}
+	_ = s.persist(it)
 	to := it.To
 	s.mu.Unlock()
 	if made {
