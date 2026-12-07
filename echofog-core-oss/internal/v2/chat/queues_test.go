@@ -22,6 +22,7 @@ type anchors struct {
 	refuse  map[byte]error // by the first byte of the queue
 	put     map[byte][][]byte
 	reached int
+	tried   map[byte]int
 }
 
 func queue(b byte) MailTarget {
@@ -31,6 +32,10 @@ func queue(b byte) MailTarget {
 func (m *anchors) DepositTo(_ context.Context, t MailTarget, env []byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.tried == nil {
+		m.tried = map[byte]int{}
+	}
+	m.tried[t.Queue[0]]++
 	if err := m.refuse[t.Queue[0]]; err != nil {
 		return err
 	}

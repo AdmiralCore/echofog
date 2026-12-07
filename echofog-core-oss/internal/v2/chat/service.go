@@ -290,7 +290,12 @@ type item struct {
 	Addr   []byte     `json:"addr,omitempty"`   // the mark of the queues it was written to
 	Gone   [][16]byte `json:"gone,omitempty"`   // those of them the relay does not know
 	Stale  bool       `json:"stale,omitempty"`  // no known address takes it
-	Why    string     `json:"why,omitempty"`    // the reason of the last failure
+	// Owed are the queues that should hold the letter and do not yet; OwedAt is when they are asked next (unix
+	// nanoseconds), after OwedTries askings (hinted.go).
+	Owed      [][16]byte `json:"owed,omitempty"`
+	OwedAt    int64      `json:"owed_at,omitempty"`
+	OwedTries int        `json:"owed_tries,omitempty"`
+	Why       string     `json:"why,omitempty"` // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
 	// Call: a call signal: it goes to every anchor at once and does not leave after Until, unix

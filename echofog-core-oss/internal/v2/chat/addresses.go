@@ -58,6 +58,11 @@ const (
 	maxAnchors = 2
 )
 
+// What an anchor that should have a letter did not take is brought to it later (hinted.go).
+const hintFirst = SecondAnchorAfter
+
+var maxOwedPerAccount, maxOwed = 64, 1024
+
 // Reasons of the last failure of an outgoing message (Detail).
 const (
 	whyNotFound  = "the recipient was not found"
