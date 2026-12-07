@@ -1706,6 +1706,50 @@ whatever its number, replaces and confirms nothing.
 
 **Older builds** do not know `lane`: the signature of such an event does not verify for them.
 
+### 10.2 Removed devices in a group
+
+**The device signature.** An event written in a lane also carries `device_sig` (field 16): the Ed25519
+signature of the writing device's key over "echofog-ev-dev-v1" followed by the signed bytes without it.
+The signed bytes of the account then end with "dev" and `device_sig`, length-prefixed. An event with
+`device_sig` of another length, or without `lane`, is refused. An account that never had a second device
+writes in lane 0 and carries neither.
+
+**The record** is an event of kind 21 in a group: `DevicesBody` is `list` (1), the account's
+`echofog/devices/2` object, and `seen` (2), the heads of the author's chains over all lanes, at most 64.
+A copy takes it only if the list is signed by the event's author and `device_sig` verifies under the key
+of the list's primary device, listed with the event's lane. Its author must be a member where it stands (one
+of a banned or removed account has no effect); it needs no other right and no timeout stops it. Its list must be
+one that may follow the list of the author's record before it (objects.md §6: the chain of the primary device, no
+removed device listed again). Every takeover is stored, however close to another. A copy keeps
+at most 32 records of one author in a conversation. It computes the conversation again for a record only when
+the record changes what counts of the events held, and for at most 4 such records of one author an hour, takeovers aside (one
+past that is not stored and is asked for again). The primary device writes one into every
+group it is in when its list removes a device or was made by a takeover, and again when the list of a
+group that holds a record changes (a device linked afterwards counts only once a record names it).
+
+**The rule.** From the first record of an account in a group on, an event of that account in it,
+membership events included, counts only if
+- `device_sig` verifies under a key that a record lists for the event's lane and that no record removes; or
+- it is in the causal past (§10) of `seen` of every record that removes its signer (of every record that
+  the account, when the event has no signature that verifies). A device signature is therefore required
+  even when one device is left: a device that has been one of several keeps its lane and goes on signing.
+
+So what a removed device signed before its removal stays, what it signs afterwards has no effect, and the
+order of arrival does not matter: a record that comes late takes the effects back. The start of a group
+that its id names is never taken away. The records themselves are not cut. In direct chats there are no
+records: a removed device is refused by the transport and by the sealing of letters.
+
+**A takeover** (`reset_seq` above zero in the list) is shown by every copy as a system message of the
+group, once for each `reset_seq`, at most one of a member within 24 hours (by the dates of the records) and at
+most 3 of one member in all (the member chooses both), so
+that the others see that the member's devices changed.
+
+**Threat model.** The rule protects against a lost or stolen device that runs the ordinary application.
+A removed device keeps the account key: a modified client can make its own device lists and records, or
+take the account over, and is **not** stopped by this. Against it the other administrators ban the account
+or take its role (the removal then cuts what they had not seen, §10); the owner of a group has no such
+protection.
+
 ## 11. Conversation sync (`conv_sync`)
 
 `PersonalMessageProto.conv_sync` (field 10) carries one `Sync` message: `hello`, `want`, `events`

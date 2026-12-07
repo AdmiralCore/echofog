@@ -419,6 +419,12 @@ func (m *members) excluded(rules GroupRules, c Conv) map[pos]bool {
 		return m.excl // asked at every walk of the history, so without asking for the founder again
 	}
 	excl := map[pos]bool{}
+	pinned, isPinned := startOf(rules, c)
+	for _, ev := range m.evs { // what a removed device signed
+		if !(isPinned && bytes.Equal(ev.origin, pinned)) && m.deviceCut(ev.author, ev.hash, ev.device) {
+			excl[ev.at] = true
+		}
+	}
 	m.dropRosters(rules, c, excl)
 	for {
 		ri := m.rosterIndex(rules, c, excl)

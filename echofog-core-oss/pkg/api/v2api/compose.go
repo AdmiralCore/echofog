@@ -374,6 +374,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	}
 	rt.OnNetworkReturn(eng.NetworkReturned)
 	wireDevices(eng.Log(), st.Store(DeviceLaneNS), rt.DeviceRole)
+	eng.Log().SetDeviceSigner(dev.Sign)
 	acfg := cfg.App
 	acfg.Runtime, acfg.Links, acfg.Clock = rt, ln, rt.Clock()
 	acfg.Self = acct.NodeID()

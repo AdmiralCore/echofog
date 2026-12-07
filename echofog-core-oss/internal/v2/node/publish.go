@@ -470,6 +470,19 @@ type DeviceInfo struct {
 	This    bool
 }
 
+// PrimaryDeviceList is the accepted list of the account, on its primary device only: what the records of the groups
+// are written from; nil on any other device.
+func (r *Runtime) PrimaryDeviceList() []byte {
+	if !r.DeviceRole().Primary {
+		return nil
+	}
+	dl, err := r.accountList()
+	if err != nil || dl == nil {
+		return nil
+	}
+	return dl.Env.Raw
+}
+
 // AccountDevices lists the devices of the account by the newest list this node knows, this one first.
 func (r *Runtime) AccountDevices() []DeviceInfo {
 	dl, err := r.accountList()
