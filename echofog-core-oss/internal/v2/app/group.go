@@ -79,8 +79,11 @@ const (
 	// refusePrefix starts the refusal of an admission (group-invite.md section 2): sent to a newcomer whose
 	// join message is right in everything but that its key is banned.
 	refusePrefix = "fogjoinno2:"
-	// refuseEvery is the least time between two refusals to one key for one group.
+	// In refuseEvery one key gets at most refuseMost refusals for one group, refuseGap apart: a person who
+	// tries again is answered, a flood of join messages is not. A newcomer remembers a refusal as long.
 	refuseEvery   = 10 * time.Minute
+	refuseGap     = 10 * time.Second
+	refuseMost    = 5
 	maxJoinMsg    = 2 << 10
 	requestPrefix = "jr/"
 	// declinedPrefix keeps the declined requests: the newcomer, told nothing, repeats the message
@@ -313,6 +316,10 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 	if out.Pending && bannedHere(cv, c) {
 		// our own log holds a ban: the line says so, also while the maker, who may have lifted it, is asked
 		out.Pending, out.Ended = false, "banned"
+	}
+	if out.Pending && a.refusedLately(g.GroupID) {
+		// refused a short while ago: the line says so while the maker is asked again, who may let us in
+		out.Pending, out.Ended = false, "refused"
 	}
 	if !out.Pending {
 		out.Members = len(members)
@@ -1461,7 +1468,13 @@ type refuseMsg struct {
 	Nonce string `json:"n"`
 }
 
-// refuseJoin tells a banned newcomer, once in refuseEvery per group and key, that it is not let in.
+// refusals is what one key was refused for one group in the window that began at from.
+type refusals struct {
+	from, last time.Time
+	n          int
+}
+
+// refuseJoin tells a banned newcomer that it is not let in, within the limit of refuseMost.
 func (a *App) refuseJoin(ctx context.Context, m joinMsg, pub [32]byte) {
 	if a.cfg.Chat == nil {
 		return
@@ -1469,21 +1482,25 @@ func (a *App) refuseJoin(ctx context.Context, m joinMsg, pub [32]byte) {
 	now := a.cfg.Clock.Now()
 	key := m.Group + "/" + hex.EncodeToString(pub[:])
 	a.hmu.Lock()
-	if t, ok := a.refused[key]; ok && now.Sub(t) < refuseEvery {
+	r, ok := a.refused[key]
+	if !ok || now.Sub(r.from) >= refuseEvery {
+		r = refusals{from: now}
+	} else if r.n >= refuseMost || now.Sub(r.last) < refuseGap {
 		a.hmu.Unlock()
 		return
 	}
 	if a.refused == nil || len(a.refused) >= maxHanded {
-		for k, t := range a.refused {
-			if now.Sub(t) >= refuseEvery {
+		for k, x := range a.refused {
+			if now.Sub(x.from) >= refuseEvery {
 				delete(a.refused, k)
 			}
 		}
 		if a.refused == nil || len(a.refused) >= maxHanded {
-			a.refused = map[string]time.Time{}
+			a.refused = map[string]refusals{}
 		}
 	}
-	a.refused[key] = now
+	r.last, r.n = now, r.n+1
+	a.refused[key] = r
 	a.hmu.Unlock()
 	raw, err := json.Marshal(refuseMsg{V: 1, Group: m.Group, Nonce: m.Nonce})
 	if err != nil {
@@ -1520,6 +1537,37 @@ func (a *App) onRefusal(from [32]byte, md string) {
 		return
 	}
 	b.markEnded(m.Group, "refused")
+	a.noteRefusedHere(m.Group)
+}
+
+// noteRefusedHere keeps that this node was refused a group, also when its line is removed: the next
+// attempt within refuseEvery names the reason at once.
+func (a *App) noteRefusedHere(group string) {
+	now := a.cfg.Clock.Now()
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	if a.refusedHere == nil {
+		a.refusedHere = map[string]time.Time{}
+	}
+	for g, t := range a.refusedHere {
+		if now.Sub(t) >= refuseEvery {
+			delete(a.refusedHere, g)
+		}
+	}
+	a.refusedHere[group] = now
+}
+
+func (a *App) forgetRefusedHere(group string) {
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	delete(a.refusedHere, group)
+}
+
+func (a *App) refusedLately(group string) bool {
+	a.hmu.Lock()
+	defer a.hmu.Unlock()
+	t, ok := a.refusedHere[group]
+	return ok && a.cfg.Clock.Now().Sub(t) < refuseEvery
 }
 
 // needsApproval says whether a request by inv waits for a person's decision: the link asks for one
@@ -1848,6 +1896,7 @@ func (a *App) onGroupChange(ch convlog.Change) {
 	r, ok := b.rec(ch.Conv.Group)
 	if ok && r.Via != "" && !r.Added && l.Participant(ch.Conv, l.Self()) {
 		r.Added = true
+		a.forgetRefusedHere(ch.Conv.Group)
 		if b.put(r) == nil {
 			a.noteJoined(ch.Conv.Group, r.Issuer)
 			a.gev.mu.Lock()
