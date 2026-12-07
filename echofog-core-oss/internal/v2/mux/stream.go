@@ -151,6 +151,20 @@ func (st *Stream) Selected() bool { return st.selected }
 // PathID returns the ID of the path that carries the stream.
 func (st *Stream) PathID() uint64 { return st.path.id }
 
+// Stranded reports that the stream is bound to a path the session no longer sends on: its path is
+// gone, or is failing while a healthy one took over. A stream never moves, so a service whose frames
+// must not wait until the old path is dropped opens another one.
+func (st *Stream) Stranded() bool {
+	if st.path.isDead() {
+		return true
+	}
+	s := st.sess
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.active
+	return st.path.failing && a != nil && a != st.path && !a.failing && !a.unproven
+}
+
 // SetLimiter sets the service's frame limiter (the maximum payload of each service-local type).
 func (st *Stream) SetLimiter(l frame.Limiter) { st.rd.Lim = l }
 

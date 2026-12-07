@@ -232,6 +232,9 @@ const pathSettle = time.Second
 // and by the rate control of the node's own streams that go to it. The rate stays, and is climbed
 // from there as after cuts, a short ramp on the new path.
 func (m *CallManager) pathChangedLocked(room *ActiveRoomState, peer types.PeerID, now time.Time) {
+	if peer == room.Coordinator {
+		room.coordMoved = now
+	}
 	for id := range room.watching {
 		if up, ok := room.StreamEngine.GetUpstream(id, m.selfID); ok && up == peer && room.Dispatcher != nil {
 			room.Dispatcher.PathChanged(id)

@@ -113,6 +113,7 @@ type ActiveRoomState struct {
 	Dispatcher     *media.MediaDispatcher
 	Bridge         *bridge.LocalMediaBridge
 	LastCoordPulse time.Time // any proof the coordinator is alive
+	coordMoved     time.Time // when the way to the coordinator last changed
 	LastTreePulse  time.Time // coordinator heartbeat received from our upstream
 	ConnectedPeers map[types.PeerID]tree.PeerNodeProfile
 	MyProfile      tree.PeerNodeProfile
