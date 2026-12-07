@@ -51,7 +51,18 @@ func ClosedChannel[T any]() <-chan T {
 	return ch
 }
 
-// what a text of a failure may carry of a person: addresses of mail and network, keys and IDs, paths
-var private = regexp.MustCompile(`[^\s:"']+@[^\s:"']+|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?|\[?[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,}\]?(:\d+)?|\b[0-9a-fA-F]{12,}\b|[A-Za-z0-9+/_-]{32,}=*|([A-Za-z]:)?[\\/][^\s:"']+`)
+// what a text of a failure may carry of a person
+var (
+	// a path goes whole, spaces and all: up to a quote or the ": " that starts what happened to it
+	paths = regexp.MustCompile(`(?:[A-Za-z]:|[^\s:"'(=]*)[\\/](?:[^:"\n]|:[^ "\n])*`)
+	// addresses of mail and network, keys and IDs
+	private = regexp.MustCompile(`[^\s:"']+@[^\s:"']+|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?|\[?(?:(?:[0-9a-fA-F]{0,4}:){2,}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{0,4}:)+:)\]?(:\d+)?|\b[0-9a-fA-F]{12,}\b|[A-Za-z0-9+/_-]{32,}=*`)
+	// names of hosts: what was looked up or dialled, and anything with a domain
+	asked   = regexp.MustCompile(`((?:lookup|dial (?:tcp|udp)[46]?) )[^\s:"\[…]+`)
+	domains = regexp.MustCompile(`(?:[\p{L}\p{N}_-]+\.)+(?:xn--[A-Za-z0-9-]+|\p{L}{2,})(?::\d+)?`)
+)
 
-func scrubbed(text string) string { return private.ReplaceAllString(text, "…") }
+func scrubbed(text string) string {
+	text = private.ReplaceAllString(paths.ReplaceAllString(text, "…"), "…")
+	return domains.ReplaceAllString(asked.ReplaceAllString(text, "${1}…"), "…")
+}

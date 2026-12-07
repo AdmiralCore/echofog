@@ -83,3 +83,23 @@ func TestAFailureWithoutWordsOfItsOwnIsLoggedWithoutPersonalData(t *testing.T) {
 		t.Fatalf("Err = %v", e)
 	}
 }
+
+// 1079b: a path with spaces goes whole, and so do names of hosts.
+func TestTheLogLosesWholePathsAndHostNames(t *testing.T) {
+	for text, want := range map[string]string{
+		`open C:\Users\Имя Фамилия\Documents\salary 2026.pdf: access denied`: "open …: access denied",
+		`open C:\Users\Jane O'Brien\salary 2026.pdf: access denied`:          "open …: access denied",
+		`open /home/Jane Doe/my notes.txt: no such file`:                     "open …: no such file",
+		`remove \\server\Jane Doe\a b: busy`:                                 "remove …: busy",
+		`stat profiles\Jane Doe\x.db: gone`:                                  "stat …: gone",
+		`open "D:/My Files/a.txt": denied`:                                   `open "…": denied`,
+		`lookup home.example.net: no such host`:                              "lookup …: no such host",
+		`lookup дом.рф: no such host`:                                        "lookup …: no such host",
+		`dial tcp myhost:443: connection refused`:                            "dial tcp …:443: connection refused",
+		`connect to node.example.org:4433 failed`:                            "connect to … failed",
+	} {
+		if got := scrubbed(text); got != want {
+			t.Errorf("scrubbed(%q) = %q, want %q", text, got, want)
+		}
+	}
+}
