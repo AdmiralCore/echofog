@@ -288,6 +288,16 @@ func (b *CardBook) DeviceList(nodeID [32]byte) *objects.DeviceList {
 	return b.book.DeviceList(nodeID)
 }
 
+// SeenSeq is the highest number of a list of the account offered to the book, taken or not.
+func (b *CardBook) SeenSeq(nodeID [32]byte) uint64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.book.SeenSeq(nodeID)
+}
+
 // Misbehaving reports whether a signer was seen equivocating.
 func (b *CardBook) Misbehaving(signerID [32]byte) bool {
 	if b == nil {

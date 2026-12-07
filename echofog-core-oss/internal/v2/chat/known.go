@@ -577,7 +577,7 @@ func (d *KnownDir) fromDHT(ctx context.Context, account [32]byte, now time.Time)
 		return nil, err
 	}
 	dl := d.cfg.Book.DeviceList(account)
-	if !listLive(dl, now) || res.Devices.Env.Seq > dl.Env.Seq {
+	if !listLive(dl, now) || res.Devices.Newer(dl) {
 		_ = d.cfg.Book.AddDeviceList(res.Devices)
 		if dl = d.cfg.Book.DeviceList(account); dl == nil { // refused: nothing is taken from it
 			d.fail(account, now)

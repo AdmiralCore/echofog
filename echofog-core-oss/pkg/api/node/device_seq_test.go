@@ -100,6 +100,7 @@ func say(t *testing.T, p *v2Peer, to, text string) {
 // the restart after which the cards carry the new list.
 func takeOverAccount(t *testing.T, p *v2Peer) {
 	t.Helper()
+	require.False(t, deviceOf(t, p).rt.DeviceRole().Writer, "a profile restored from the phrase signs no list of its own")
 	require.NoError(t, deviceOf(t, p).rt.ResetDevices())
 	require.NoError(t, p.api.restartV2())
 }

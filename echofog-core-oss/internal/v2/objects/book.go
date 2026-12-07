@@ -18,8 +18,9 @@ type CardBook struct {
 	cards       map[cardSlot]*Card
 	lists       map[[32]byte]*DeviceList // node ID → newest device list
 	gone        map[[32]byte]map[string]bool
-	misbehaving map[[32]byte]bool // signer IDs seen equivocating
-	now         func() time.Time  // the clock of the expiry check of cards (time.Now by default)
+	seen        map[[32]byte]uint64 // node ID → highest number of a list offered
+	misbehaving map[[32]byte]bool   // signer IDs seen equivocating
+	now         func() time.Time    // the clock of the expiry check of cards (time.Now by default)
 }
 
 type cardSlot struct {
@@ -62,6 +63,7 @@ func NewCardBookAt(now func() time.Time) *CardBook {
 		cards:       make(map[cardSlot]*Card),
 		lists:       make(map[[32]byte]*DeviceList),
 		gone:        make(map[[32]byte]map[string]bool),
+		seen:        make(map[[32]byte]uint64),
 		misbehaving: make(map[[32]byte]bool),
 	}
 }
@@ -174,6 +176,14 @@ func (b *CardBook) DeviceList(nodeID [32]byte) *DeviceList {
 	return b.lists[nodeID]
 }
 
+// SeenSeq is the highest number of a verified list of the account that was offered, taken or not: the device that signs
+// the next one goes above it.
+func (b *CardBook) SeenSeq(nodeID [32]byte) uint64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.seen[nodeID]
+}
+
 // maxGone bounds the removals remembered of one account: an account has at most 63 devices in its life.
 const maxGone = 256
 
@@ -186,9 +196,11 @@ func (b *CardBook) AddDeviceList(dl *DeviceList) error {
 }
 
 func (b *CardBook) takeLocked(dl *DeviceList) error {
+	b.seen[dl.NodeID] = max(b.seen[dl.NodeID], dl.Env.Seq)
 	old := b.lists[dl.NodeID]
 	if old != nil {
-		if Equivocation(old.Env, dl.Env) {
+		// two lists of one number are one signer saying two things, unless a takeover lies between them
+		if Equivocation(old.Env, dl.Env) && (old.By() == nil || dl.ResetSeq() == old.ResetSeq()) {
 			b.misbehaving[dl.NodeID] = true
 			if old.By() == nil && dl.By() == nil {
 				b.lists[dl.NodeID] = deviceListOf(Prefer(old.Env, dl.Env), old, dl)
@@ -196,7 +208,7 @@ func (b *CardBook) takeLocked(dl *DeviceList) error {
 			return ErrEquivocation
 		}
 		firstSigned := old.By() == nil && dl.By() != nil
-		if old.Env.ID() == dl.Env.ID() || dl.Env.Seq <= old.Env.Seq && !firstSigned {
+		if old.Env.ID() == dl.Env.ID() || !dl.Newer(old) && !firstSigned {
 			return nil
 		}
 	}

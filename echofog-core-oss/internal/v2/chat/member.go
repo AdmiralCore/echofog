@@ -239,7 +239,7 @@ func (b *MemberInbox) Take(ctx context.Context, envelope []byte) (mine, ack bool
 	}
 	node := letter.Devices.NodeID
 	if b.Newer != nil {
-		if n := b.Newer(node); n != nil && n.Env.Seq > letter.Devices.Env.Seq && !n.Contains(letter.Device) {
+		if n := b.Newer(node); n != nil && n.Newer(letter.Devices) && !n.Contains(letter.Device) {
 			return true, true
 		}
 	}

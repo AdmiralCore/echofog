@@ -139,6 +139,43 @@ func (g *LinkGuest) Close() {
 	}
 }
 
+// seedRestored marks the profile made from a typed phrase: it signs no device list until the account's list reaches it
+// or it takes the account over (objects.md §6).
+func (n *NodeApi) seedRestored() error {
+	st, account, err := n.openProfileStore()
+	if err != nil {
+		return err
+	}
+	defer account.Destroy()
+	defer st.Close()
+	return st.Store(v2node.PublishNamespace).Put([]byte(v2node.RestoredKey), []byte{1})
+}
+
+// openProfileStore opens the store of a profile that does not run; the caller closes it and destroys the account.
+func (n *NodeApi) openProfileStore() (*store.Store, *identity.Account, error) {
+	dir, err := n.node.V2DataDir()
+	if err != nil {
+		return nil, nil, err
+	}
+	key, chain, err := n.node.V2Master()
+	if err != nil {
+		return nil, nil, err
+	}
+	account, err := identity.FromMaster(key, chain, identity.DefaultAccount)
+	zero(key)
+	zero(chain)
+	if err != nil {
+		return nil, nil, err
+	}
+	prof := v2node.DefaultProfile(v2node.PlatformDesktop)
+	st, err := store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger})
+	if err != nil {
+		account.Destroy()
+		return nil, nil, err
+	}
+	return st, account, nil
+}
+
 // SeedLinked prepares the first start of a profile that was made from a root of a link: the device key of the invitation (the key
 // the main device listed), the signed list that names it, and the copy of the account, which is applied once the node runs. It
 // opens the store of the profile for this alone and closes it again.
@@ -146,26 +183,11 @@ func (n *NodeApi) SeedLinked(pk *app.LinkPackage) error {
 	if pk == nil || len(pk.Device) != 96 || len(pk.List) == 0 {
 		return errors.New("the package of the link is incomplete")
 	}
-	dir, err := n.node.V2DataDir()
-	if err != nil {
-		return err
-	}
-	key, chain, err := n.node.V2Master()
-	if err != nil {
-		return err
-	}
-	account, err := identity.FromMaster(key, chain, identity.DefaultAccount)
-	zero(key)
-	zero(chain)
+	st, account, err := n.openProfileStore()
 	if err != nil {
 		return err
 	}
 	defer account.Destroy()
-	prof := v2node.DefaultProfile(v2node.PlatformDesktop)
-	st, err := store.Open(store.Options{Dir: store.Path(dir), Key: account.StorageKey(), MemCapMB: prof.MemCapMB, Log: n.Logger})
-	if err != nil {
-		return err
-	}
 	defer st.Close()
 	dev := st.Store(v2DeviceNS)
 	if _, err := dev.Get([]byte(v2DeviceKey)); err == nil {

@@ -671,7 +671,7 @@ func (r *Runtime) takeDeviceList(from [32]byte, raw []byte) error {
 	if svc := r.Chat(); svc != nil {
 		svc.ForgetOwnDevices()
 	}
-	if got != nil && got.Env.Seq > dl.Env.Seq { // this device signed again what it was handed (it is primary now)
+	if got != nil && got.Newer(dl) { // this device signed again what it was handed (it is primary now)
 		r.tellDeviceList()
 	}
 	return nil

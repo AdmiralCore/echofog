@@ -126,9 +126,9 @@ message DeviceList {
   uint32 last_lane = 2;                 // the highest lane number ever given out (1..63); never goes down
   repeated bytes revoked = 3;           // akeys of removed devices, <= 64; only grows
   uint64 reset_seq = 4;                 // 0: none; the seq of the last takeover of chain (objects.md 6)
-  repeated ChainEntry chain = 5;        // changes of the primary device, oldest first, <= 32
-  bytes by = 6;                         // akey of the device that signed the list
-  bytes by_sig = 7;                     // its signature (objects.md 6)
+  bytes by = 5;                         // akey of the device that signed the list
+  bytes by_sig = 6;                     // its signature (objects.md 6)
+  repeated ChainEntry chain = 7;        // changes of the primary device, oldest first, <= 32
 }
 message ChainEntry {
   uint32 kind = 1;                      // 1: handover (signed by from), 2: takeover (signed by to)

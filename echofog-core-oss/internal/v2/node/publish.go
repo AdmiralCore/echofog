@@ -61,7 +61,11 @@ func (r *Runtime) PublishOwn(raw []byte) error {
 			return ErrNotOwnRecord
 		}
 	case objects.LabelDevices:
-		if env.SignerID() != [32]byte(r.identity.NodeID) {
+		held, err := r.publishedList()
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(held, raw) {
 			return ErrNotOwnRecord
 		}
 	default:
@@ -82,6 +86,16 @@ func (r *Runtime) currentDeviceList(now time.Time) ([]byte, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return r.deviceListLocked(now)
+}
+
+// publishedList is the list this device may put into the DHT: the accepted list of the account while it holds this
+// device; nil otherwise. A removed or not yet listed device would put its own over the account's.
+func (r *Runtime) publishedList() ([]byte, error) {
+	dl, err := r.accountList()
+	if err != nil || dl == nil || r.Revoked() || !dl.Contains(r.cfg.Device.Public()) {
+		return nil, err
+	}
+	return dl.Env.Raw, nil
 }
 
 // accountList is the accepted list of the account; nil: none yet.
@@ -113,8 +127,8 @@ func (r *Runtime) deviceListLocked(now time.Time) ([]byte, error) {
 	have := keptList(d.raw, self)
 	changed := m.note(have, r.cfg.Device.Public())
 	if r.cardBook != nil {
-		if bl := r.cardBook.DeviceList(self); bl != nil && (have == nil || bl.Env.Seq > have.Env.Seq) {
-			changed = m.saw(bl.Env.Seq) || changed
+		changed = m.saw(r.cardBook.SeenSeq(self)) || changed
+		if bl := r.cardBook.DeviceList(self); bl != nil && (have == nil || bl.Newer(have) || have.By() == nil && bl.By() != nil) {
 			if err := bl.Follows(have, m.gone()); err != nil {
 				r.log.Debug("node: device list of the account", "err", err)
 			} else {

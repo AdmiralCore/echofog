@@ -142,6 +142,25 @@ func (dl *DeviceList) entry(key []byte) *pb.Device {
 	return nil
 }
 
+// order is where a list stands: the takeover it comes after, then its number. A list no device signed settles no takeover.
+func (dl *DeviceList) order() (reset, seq uint64) {
+	if dl.By() != nil {
+		reset = dl.ResetSeq()
+	}
+	return reset, dl.Env.Seq
+}
+
+// Newer reports whether dl is after have: a later takeover wins whatever the numbers say, the number decides between
+// lists after the same one (objects.md §6).
+func (dl *DeviceList) Newer(have *DeviceList) bool {
+	reset, seq := dl.order()
+	haveReset, haveSeq := have.order()
+	if reset != haveReset {
+		return reset > haveReset
+	}
+	return seq > haveSeq
+}
+
 // Follows reports whether next may replace have (nil: the account is met for the first time) at a reader that has seen
 // the devices gone removed (by key; the removals of every list it accepted). Equal numbers are for the caller.
 func (next *DeviceList) Follows(have *DeviceList, gone map[string]bool) error {
@@ -169,11 +188,11 @@ func (next *DeviceList) Follows(have *DeviceList, gone map[string]bool) error {
 	if have == nil || have.By() == nil { // a list no device signed settles nothing
 		return firstMeeting()
 	}
-	if next.Env.Seq <= have.Env.Seq {
-		return refused("not newer")
-	}
 	if next.ResetSeq() < have.ResetSeq() {
 		return refused("older than the last takeover")
+	}
+	if !next.Newer(have) {
+		return refused("not newer")
 	}
 	chain := next.Body.GetChain()
 	// from the last takeover the reader has not seen, otherwise from the primary device it knows

@@ -333,6 +333,9 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		return nil, fmt.Errorf("mobile: store: %w", err)
 	}
 	if !cfg.Ephemeral {
+		if err = applyRestored(cfg.DataDir, inst.store); err != nil {
+			return nil, fmt.Errorf("mobile: restore: %w", err)
+		}
 		if err = applyLinkSeed(cfg.DataDir, ss, inst.store); err != nil {
 			return nil, fmt.Errorf("mobile: link: %w", err)
 		}

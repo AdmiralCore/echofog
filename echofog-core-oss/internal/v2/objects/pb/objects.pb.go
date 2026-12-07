@@ -1044,9 +1044,9 @@ type DeviceList struct {
 	LastLane      uint32                 `protobuf:"varint,2,opt,name=last_lane,json=lastLane,proto3" json:"last_lane,omitempty"` // the highest lane number ever given out (1..63); never goes down
 	Revoked       [][]byte               `protobuf:"bytes,3,rep,name=revoked,proto3" json:"revoked,omitempty"`                    // akeys of removed devices, <= 64; only grows
 	ResetSeq      uint64                 `protobuf:"varint,4,opt,name=reset_seq,json=resetSeq,proto3" json:"reset_seq,omitempty"` // 0: none; the seq of the last takeover of chain (objects.md 6)
-	Chain         []*ChainEntry          `protobuf:"bytes,5,rep,name=chain,proto3" json:"chain,omitempty"`                        // changes of the primary device, oldest first, <= 32
-	By            []byte                 `protobuf:"bytes,6,opt,name=by,proto3" json:"by,omitempty"`                              // akey of the device that signed the list
-	BySig         []byte                 `protobuf:"bytes,7,opt,name=by_sig,json=bySig,proto3" json:"by_sig,omitempty"`           // its signature (objects.md 6)
+	By            []byte                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`                              // akey of the device that signed the list
+	BySig         []byte                 `protobuf:"bytes,6,opt,name=by_sig,json=bySig,proto3" json:"by_sig,omitempty"`           // its signature (objects.md 6)
+	Chain         []*ChainEntry          `protobuf:"bytes,7,rep,name=chain,proto3" json:"chain,omitempty"`                        // changes of the primary device, oldest first, <= 32
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1109,13 +1109,6 @@ func (x *DeviceList) GetResetSeq() uint64 {
 	return 0
 }
 
-func (x *DeviceList) GetChain() []*ChainEntry {
-	if x != nil {
-		return x.Chain
-	}
-	return nil
-}
-
 func (x *DeviceList) GetBy() []byte {
 	if x != nil {
 		return x.By
@@ -1126,6 +1119,13 @@ func (x *DeviceList) GetBy() []byte {
 func (x *DeviceList) GetBySig() []byte {
 	if x != nil {
 		return x.BySig
+	}
+	return nil
+}
+
+func (x *DeviceList) GetChain() []*ChainEntry {
+	if x != nil {
+		return x.Chain
 	}
 	return nil
 }
@@ -2101,10 +2101,10 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\adevices\x18\x01 \x03(\v2\x1a.echofog.v2.objects.DeviceR\adevices\x12\x1b\n" +
 	"\tlast_lane\x18\x02 \x01(\rR\blastLane\x12\x18\n" +
 	"\arevoked\x18\x03 \x03(\fR\arevoked\x12\x1b\n" +
-	"\treset_seq\x18\x04 \x01(\x04R\bresetSeq\x124\n" +
-	"\x05chain\x18\x05 \x03(\v2\x1e.echofog.v2.objects.ChainEntryR\x05chain\x12\x0e\n" +
-	"\x02by\x18\x06 \x01(\fR\x02by\x12\x15\n" +
-	"\x06by_sig\x18\a \x01(\fR\x05bySig\"h\n" +
+	"\treset_seq\x18\x04 \x01(\x04R\bresetSeq\x12\x0e\n" +
+	"\x02by\x18\x05 \x01(\fR\x02by\x12\x15\n" +
+	"\x06by_sig\x18\x06 \x01(\fR\x05bySig\x124\n" +
+	"\x05chain\x18\a \x03(\v2\x1e.echofog.v2.objects.ChainEntryR\x05chain\"h\n" +
 	"\n" +
 	"ChainEntry\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x10\n" +

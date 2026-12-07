@@ -231,9 +231,9 @@ func (r *Runtime) ownDHTRecords() [][]byte {
 		return nil
 	}
 	var out [][]byte
-	if dl, err := r.currentDeviceList(r.clock.Now()); err != nil {
+	if dl, err := r.publishedList(); err != nil {
 		r.log.Warn("node: device list for the DHT", "err", err)
-	} else {
+	} else if dl != nil {
 		out = append(out, dl)
 	}
 	if raw, ok := r.cards.Own(objects.ScopePublic); ok {

@@ -314,9 +314,9 @@ message DeviceList {
   uint32 last_lane = 2;                 // the highest lane number ever given out; never goes down
   repeated bytes revoked = 3;           // akeys of removed devices, ≤ 64
   uint64 reset_seq = 4;                 // seq of the last takeover; 0: none
-  repeated ChainEntry chain = 5;        // changes of the primary device, oldest first, ≤ 32
-  bytes by = 6;                         // akey of the device that signed this list
-  bytes by_sig = 7;                     // its signature
+  bytes by = 5;                         // akey of the device that signed this list
+  bytes by_sig = 6;                     // its signature
+  repeated ChainEntry chain = 7;        // changes of the primary device, oldest first, ≤ 32
 }
 message ChainEntry {
   uint32 kind = 1;                      // 1: handover, 2: takeover
@@ -366,10 +366,13 @@ takes the one the primary gives it next.
 account the signer has seen, taken or not (none on a new or restored profile).
 
 **Which list a reader takes.** A reader keeps, without end, the list it accepted (with its chain) and the union of
-`revoked` of all lists it accepted. A newer list L replaces C only if all of this holds:
+`revoked` of all lists it accepted. Lists are ordered by `reset_seq` first and `seq` second: a list after a later
+takeover is newer whatever the numbers say, so a device that never saw the highest `seq` can still take the account
+over, and the lists from before a takeover never come back. A list no device signed counts as `reset_seq` 0. L replaces C
+only if all of this holds:
 
-1. both signatures and the chain hold, L.seq > C.seq;
-2. L.reset_seq ≥ C.reset_seq; a device in both keeps its `added_seq` and `lane` (the device a takeover made primary
+1. both signatures and the chain hold, L.reset_seq > C.reset_seq, or they are equal and L.seq > C.seq;
+2. a device in both keeps its `added_seq` and `lane` (the device a takeover made primary
    takes a new lane);
 3. no device of L and not L.by is among the removals the reader remembers, and L.by is not in L.revoked.
    L.revoked need not contain C.revoked;
@@ -387,6 +390,8 @@ a profile restored from the recovery phrase.
 **Takeover** is for a person whose primary device is lost: any profile that is not a copy made by a link signs a list
 that holds itself alone, as primary, in the next free lane, with a takeover entry and every device it knows of in
 `revoked` (the last 64 if there are more: readers keep what they saw).
+
+A device publishes to the DHT only the accepted list that holds it.
 
 **Removal is explicit.** A device is removed when a list its account's devices accept names its key in `revoked`; or
 when that list lacks it and `reset_seq` is above its `added_seq`. A list that merely lacks a device says nothing about
