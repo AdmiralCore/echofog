@@ -27,6 +27,7 @@ func cmdRun(args []string) error {
 	coverCert := fs.String("cover-cert", "", "PEM bundle (certificate chain and key) of the cover domain")
 	join := fs.String("join", "", "card file of a node to keep a session with (lab: the relay of a NAT test)")
 	bootstrapPath := fs.String("bootstrap", "", "bootstrap list file (cards, device IDs and addresses); saved in the profile")
+	anchorList := fs.String("anchor-list", "", "signed anchor list file (efv2-release anchors sign), besides the one of the build; saved in the profile")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -50,6 +51,16 @@ func cmdRun(args []string) error {
 	nf.CoverCert = *coverCert
 	if *bootstrapPath != "" {
 		nf.Bootstrap = *bootstrapPath
+	}
+	if *anchorList != "" {
+		path, err := filepath.Abs(*anchorList)
+		if err != nil {
+			return err
+		}
+		if _, err := loadAnchorList(path); err != nil {
+			return err
+		}
+		nf.AnchorList = path
 	}
 	var entries []bootstrap.Entry
 	if nf.Bootstrap != "" {

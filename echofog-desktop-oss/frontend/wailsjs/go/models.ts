@@ -1633,6 +1633,7 @@ export namespace node {
 	}
 	export class ConnectionReport {
 	    text: string;
+	    full: string;
 	    country: string;
 	    provider: string;
 	    version: string;
@@ -1644,6 +1645,7 @@ export namespace node {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.text = source["text"];
+	        this.full = source["full"];
 	        this.country = source["country"];
 	        this.provider = source["provider"];
 	        this.version = source["version"];
@@ -1768,6 +1770,8 @@ export namespace node {
 	    code?: string;
 	    source?: string;
 	    detected?: string;
+	    auto?: string;
+	    suggested?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new CountryStatus(source);
@@ -1779,6 +1783,8 @@ export namespace node {
 	        this.code = source["code"];
 	        this.source = source["source"];
 	        this.detected = source["detected"];
+	        this.auto = source["auto"];
+	        this.suggested = source["suggested"];
 	    }
 	}
 	export class ExitClientDTO {

@@ -150,7 +150,8 @@ type ReleaseSource struct {
 
 // ConnectionReport is the report as text, and the fields an issue form takes on its own.
 type ConnectionReport struct {
-	Text     string `json:"text"`
+	Text     string `json:"text"`     // for publication: names nobody and no place
+	Full     string `json:"full"`     // with the IDs and addresses the log has: not for publication
 	Country  string `json:"country"`  // ISO code, "" not known
 	Provider string `json:"provider"` // the ISP, "" not known
 	Version  string `json:"version"`

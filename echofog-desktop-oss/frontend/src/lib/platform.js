@@ -109,7 +109,7 @@ export const NAMES_NOT_ON_PHONE = split({
     'DoorAdmit DoorDismiss DoorKnockCancel DoorWaiting GroupAvatarPose GroupAvatars RollDice SendRoomDanmaku SendRoomScrawl ' +
     'SetDiceParticipation SetRoomSwitch SetRoomThrows SetWhisperLine SetWhisperReceiveState StageGive StageHand StageInfo ' +
     'StageSetMode StageTake StartDoorRoomCall StartWhisper StopWhisper ThrowRoomReaction WhisperActive ' +
-    'GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SwitchCallRelay ' +
+    'GetCallPath GetCallRelays ReportCallMember RequestRelayChange SetCallBackdrop SetUploadCapacity SetVADState SetMicMuted SwitchCallRelay ' +
     'AchievementsHidden AddRelay ' +
     'ChatAchievements ChatWrapped ' +
     'DismissAllMessageRequests ' +

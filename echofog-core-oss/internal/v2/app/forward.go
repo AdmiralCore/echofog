@@ -102,6 +102,10 @@ func (a *App) ChatForward(ctx context.Context, src ChatRef, msgID string, dst Ch
 	if err != nil {
 		return none, err
 	}
+	if err := a.takeReply(peer, dst.ID); err != nil {
+		_ = file.Close()
+		return none, err
+	}
 	// the file first: a caption written ahead of a file that then fails would be written again by the repeat
 	t, err := a.publish(ctx, sh, file, path, strings.ToLower(dst.ID), "", false, sh.Offer.Message())
 	if err != nil {

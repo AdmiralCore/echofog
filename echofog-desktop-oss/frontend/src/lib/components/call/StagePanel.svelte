@@ -6,7 +6,7 @@
     import { peerName, peerAvatar } from '../../stores/peers.store.js';
     import { peerInfo } from '../../stores/call.store.js';
     import { stageView, handUp, stageNote, raiseHand, giveWord, takeWord, setStage, removeMember } from '../../stores/stage.store.js';
-    import { splitRoom, handQueue, withoutList, myStanding, stageOn, MAX_LISTENER_FACES } from '../../stage.js';
+    import { splitRoom, handQueue, withoutList, myStanding, stageOn, suggestStage, MAX_LISTENER_FACES } from '../../stage.js';
     import { motionReduced, reducedMotionPreferred, reduceMotionPref } from '../../stores/feed.js';
     import { DUR } from '../../motion.js';
     import Avatar from '../ui/Avatar.svelte';
@@ -65,6 +65,7 @@
             {/if}
         </div>
 
+        {#if suggestStage(v, members)}<p class="line">{$t('call.stage.suggest')}</p>{/if}
         {#if v.unsigned && on}<p class="warn" role="status">{$t('call.stage.coordinatorUnsigned')}</p>{/if}
         {#if $handUp && on && !v.host}<p class="line" role="status">{$t('call.stage.handUp')}</p>{/if}
         {#if $stageNote}<p class="line note" role="status" transition:fade={{ duration: dur }}>{$stageNote}</p>{/if}
