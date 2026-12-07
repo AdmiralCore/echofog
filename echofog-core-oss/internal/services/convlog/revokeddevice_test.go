@@ -5,11 +5,13 @@ package convlog
 // model): one that forges lists with the account key is not stopped.
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/identity"
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
@@ -204,5 +206,56 @@ func TestARecordOfAnotherDeviceDoesNotCount(t *testing.T) {
 	}
 	if _, ok := l.Message(c, id); !ok {
 		t.Fatal("a record the primary device did not sign took its message away")
+	}
+}
+
+// The lists the primary device really makes (numbered, a removal, a takeover) are records the group takes.
+func TestTheListsOfTheAccountMakeRecords(t *testing.T) {
+	owner, x := newAccount(t), newMulti(t)
+	rules := testRules{founder: owner.id}
+	c := Group("real-lists")
+	lo := groupReplica(t, owner, rules)
+	start := member(t, lo, c, roster(owner, "owner", x.account, "member"))
+	p, s := x.device(t, rules, 1), x.device(t, rules, 2)
+	now := time.Now()
+	read := func(raw []byte, err error) *objects.DeviceList {
+		if err != nil {
+			t.Fatal(err)
+		}
+		dl, err := objects.VerifyKeptDeviceList(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dl
+	}
+	two := read(x.acc.SealDeviceList(1, uint64(now.Add(time.Hour).Unix()), []identity.DeviceEntry{
+		{Key: p.key.Public(), Added: now, Primary: true}, {Key: s.key.Public(), Added: now}}))
+	numbered := read(x.acc.NumberDeviceList(two, p.key.Public(), 0, now))
+	removed := read(x.acc.IssueDeviceListWithout(numbered, [][]byte{s.key.Public()}, 0, p.key.Public(), now))
+	for name, tc := range map[string]struct {
+		by   dev
+		list *objects.DeviceList
+	}{
+		"a removal":  {p, removed},
+		"a takeover": {s, read(x.acc.ResetDeviceList(numbered, s.key.Public(), 1, now))},
+	} {
+		d := tc.by
+		d.log = New(memStore(t), x.pub, x.acc.Sign)
+		d.log.SetGroupRules(rules)
+		d.log.SetDeviceSigner(d.key.Sign)
+		lane := byte(0)
+		for _, e := range tc.list.Devices() {
+			if bytes.Equal(e.GetKey(), d.key.Public()) {
+				lane = byte(e.GetLane())
+			}
+		}
+		d.log.SetLane(func() []byte { return []byte{lane} })
+		ingest(t, d.log, c, start)
+		if _, _, err := d.log.NoteDevices(c, tc.list.Env.Raw); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if again, _, err := d.log.NoteDevices(c, tc.list.Env.Raw); err != nil || again != nil {
+			t.Fatalf("%s: recorded twice: %v", name, err)
+		}
 	}
 }

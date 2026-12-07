@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/node"
 )
@@ -174,5 +175,42 @@ func revokeByID(rv deviceRevoker, id string) error {
 // signed list, so nothing new is sealed for a removed device. What it keeps is the copy of the account it was linked
 // with: the invitations in it are ended. It tells how many.
 func (a *App) DeviceRevoked(ctx context.Context) (int, error) {
+	a.recordDevicesEverywhere(ctx) // first: from there on what the removed copy signs does not count in the groups
 	return a.RevokeAccountInvites(ctx)
+}
+
+// deviceRecorder is the part of the runtime that gives the list the groups are told of (1124).
+type deviceRecorder interface{ PrimaryDeviceList() []byte }
+
+// recordDevices writes the account's devices into the log of a group, when the log has to be told. a.spc.pub is held.
+func (a *App) recordDevices(ctx context.Context, c convlog.Conv) {
+	rt, ok := a.cfg.Runtime.(deviceRecorder)
+	if !ok || a.cfg.Convs == nil {
+		return
+	}
+	list := rt.PrimaryDeviceList()
+	if list == nil {
+		return
+	}
+	if raw, _, err := a.cfg.Convs.Log().NoteDevices(c, list); err == nil && raw != nil {
+		_ = a.cfg.Convs.Publish(ctx, c, raw)
+	}
+}
+
+func (a *App) recordDevicesEverywhere(ctx context.Context) {
+	if a.cfg.Convs == nil {
+		return
+	}
+	l := a.cfg.Convs.Log()
+	metas, err := l.Conversations()
+	if err != nil {
+		return // the next publication of a space record tries again
+	}
+	a.spc.pub.Lock()
+	defer a.spc.pub.Unlock()
+	for _, m := range metas {
+		if c := convlog.Group(m.Group); m.Kind == convlog.KindGroup && l.Participant(c, l.Self()) {
+			a.recordDevices(ctx, c)
+		}
+	}
 }
