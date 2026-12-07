@@ -8,6 +8,7 @@
    */
   import { onMount } from 'svelte';
   import { App, errText } from '../api.js';
+  import { wordedText } from '../coreerr.js';
   import { anon, refreshAnon } from '../stores/anon.js';
   import { t } from '../i18n/index.js';
   import { isV2 } from '../stores/protocol.js';
@@ -76,7 +77,7 @@
       <button class="opt" class:sel={mode === m} class:later={relayLater(m)} role="radio" aria-checked={mode === m}
         aria-disabled={relayLater(m) ? 'true' : 'false'} disabled={!!relayLater(m)} on:click={() => pick(m)}>
         <span class="name">{$t('anon.mode.' + (m || 'off'))}</span>
-        <span class="small muted">{relayLater(m) ? st.relayNote : $t('anon.mode.' + (m || 'off') + 'Hint')}</span>
+        <span class="small muted">{relayLater(m) ? wordedText(st.relayNote, $t) : $t('anon.mode.' + (m || 'off') + 'Hint')}</span>
       </button>
     {/each}
   </div>

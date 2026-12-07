@@ -2,6 +2,8 @@ package v2api
 
 import (
 	"context"
+	"log/slog"
+	"regexp"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/app"
@@ -30,6 +32,10 @@ func Err(err error) error {
 		return nil
 	}
 	e := &UserError{Msg: app.UserMessage(err)}
+	if ErrorCode(e.Msg) == "failed" {
+		// the person gets the common words; the log keeps what it was, without addresses, keys and paths
+		slog.Warn("api: a failure with no words of its own", "err", scrubbed(err.Error()))
+	}
 	if sc, ok := app.Screen(err); ok {
 		e.Screen = &sc
 	}
@@ -44,3 +50,8 @@ func ClosedChannel[T any]() <-chan T {
 	close(ch)
 	return ch
 }
+
+// what a text of a failure may carry of a person: addresses of mail and network, keys and IDs, paths
+var private = regexp.MustCompile(`[^\s:"']+@[^\s:"']+|\b\d{1,3}(\.\d{1,3}){3}(:\d+)?|\[?[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,}\]?(:\d+)?|\b[0-9a-fA-F]{12,}\b|[A-Za-z0-9+/_-]{32,}=*|([A-Za-z]:)?[\\/][^\s:"']+`)
+
+func scrubbed(text string) string { return private.ReplaceAllString(text, "…") }
