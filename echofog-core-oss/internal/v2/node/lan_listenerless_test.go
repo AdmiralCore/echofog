@@ -3,6 +3,7 @@ package node_test
 import (
 	"context"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -193,4 +194,56 @@ func (r realDialer) Dial(ctx context.Context, req carrier.DialRequest) (mux.Carr
 	req.Addr = proto.Clone(req.Addr).(*pb.Addr)
 	req.Addr.Host = "127.0.0.1"
 	return r.d.Dial(ctx, req)
+}
+
+// twoNets is a computer on two networks at once.
+type twoNets struct{ home, other *segTransport }
+
+func (n twoNets) Interfaces() ([]lan.IfaceInfo, error) {
+	return []lan.IfaceInfo{n.home.ifc, n.other.ifc}, nil
+}
+func (n twoNets) Open(i lan.IfaceInfo) (lan.Conn, error) {
+	if i.Index == n.home.ifc.Index {
+		return n.home.Open(i)
+	}
+	return n.other.Open(i)
+}
+
+// With the search switched on for every network, the listener still opens on the marked one alone.
+func TestLANListenerOnlyOnTheMarkedOfTwoNetworks(t *testing.T) {
+	a, b := newOrdinaryPC(t), newOrdinaryPC(t)
+	pairOverRelay(t, a, b)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	nic := func(index int, ip, id string, slot uint16) *segTransport {
+		addr := netip.MustParseAddr(ip)
+		return &segTransport{seg: seg, slot: slot, ifc: lan.IfaceInfo{
+			Iface: lan.Iface{Index: index, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
+			Name:  id, Up: true, NetID: id}}
+	}
+	var mu sync.Mutex
+	var bound []string
+	l, err := a.rt.StartLAN(node.LANOptions{
+		Contacts:  func() []node.LANContact { return []node.LANContact{{Device: b.id.DeviceID, Active: time.Now()}} },
+		Settings:  func() lan.Settings { return lan.Settings{Mode: lan.ModeOn} },
+		Own:       func(id string) bool { return id == "home" },
+		Marked:    func() bool { return true },
+		Transport: twoNets{nic(1, "192.168.7.10", "home", 1), nic(2, "10.9.0.10", "cafe", 2)},
+		Listen: func(at netip.AddrPort) (carrier.Listener, uint16, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			bound = append(bound, at.Addr().String())
+			return newCarrierQueue(), 4101, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(l.Stop)
+	waitFor(t, 20*time.Second, "the feature is on", func() bool { return l.State().State == "on" })
+	l.Poke()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bound) != 1 || bound[0] != "192.168.7.10" {
+		t.Fatalf("listeners on %v, want the marked network only", bound)
+	}
 }
