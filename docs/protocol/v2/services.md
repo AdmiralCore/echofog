@@ -247,7 +247,8 @@ does not start the count of requests anew. Once the receiver has a list of the a
 hash a list it does not hold, says a `devices_seq` not above that of the newest list held, and is signed by a key
 that list does not name, is acknowledged and dropped (`forged-device` in the journal); one that says a higher
 `devices_seq` may be of a device added since, and stays. With no list ever, such letters lie for their lifetime,
-bounded by the queue's limits. A sender is
+bounded by the queue's limits. A reader that has more than 64 KiB of what it does not acknowledge reads that
+anchor again no sooner than after 30 s. A sender is
 asked at most 3 times in 24 hours, whatever hashes its letters name: at once, again when a letter of the sender lies down on the anchor after
 the last request (not sooner than 10 minutes), and after 8 hours in any case. A member answers one member at
 most once in 20 s. The letter is held for 2 minutes and then left with the anchor (`need-devices-list` in the
