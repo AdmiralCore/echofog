@@ -22,9 +22,11 @@ func threeUnopened(t *testing.T, a, b *v2Peer) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var ik keys.AKey
+	var sealKEM []byte
 	var card *objects.Card
 	for _, rec := range b.rt.OwnRecords() {
 		if p, err := objects.VerifyPrekeys(rec, time.Now()); err == nil {
+			sealKEM = p.Body.GetSealKem()
 			ik, err = keys.ParseKind(p.Body.GetIk(), keys.X25519)
 			require.NoError(t, err)
 		}
@@ -44,7 +46,7 @@ func threeUnopened(t *testing.T, a, b *v2Peer) {
 		inner, err := objects.Marshal(&chatpb.Inner{Sender: a.rt.Self().Account, Device: a.rt.Self().Device.Public(), Id: id,
 			Time: uint64(time.Now().Unix()), Ratchet: []byte("some ratchet bytes of enough length to parse....")})
 		require.NoError(t, err)
-		env, err := chatcrypto.SealEnvelope([32]byte(b.rt.Self().NodeID), [32]byte(ik.Key()), inner)
+		env, err := chatcrypto.SealEnvelope([32]byte(b.rt.Self().NodeID), [32]byte(ik.Key()), sealKEM, inner)
 		require.NoError(t, err)
 		body, err := objects.Marshal(&chatpb.Deliver{Req: uint64(i + 1), Envelope: env})
 		require.NoError(t, err)

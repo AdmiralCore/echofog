@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -293,9 +294,9 @@ func equal(a, b []byte) bool {
 }
 
 // seal builds and signs a prekeys/2 envelope with the given one-time prekeys.
-func (c *Crypto) seal(now time.Time, seq uint64, spk []byte, spkAt uint64, kem []byte, kemAt uint64, opks [][]byte) ([]byte, error) {
+func (c *Crypto) seal(now time.Time, seq uint64, spk []byte, spkAt uint64, kem []byte, kemAt uint64, sealKEM []byte, opks [][]byte) ([]byte, error) {
 	body, err := objects.Marshal(&objpb.Prekeys{
-		Ik: keys.New(keys.X25519, c.ikPub[:]), Spk: spk, SpkCreated: spkAt, Kem: kem, KemCreated: kemAt, Opks: opks,
+		Ik: keys.New(keys.X25519, c.ikPub[:]), Spk: spk, SpkCreated: spkAt, Kem: kem, KemCreated: kemAt, SealKem: sealKEM, Opks: opks,
 	})
 	if err != nil {
 		return nil, err
@@ -327,12 +328,16 @@ func (c *Crypto) prekeysLocked() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	sealKEM, err := c.sealPublic(now)
+	if err != nil {
+		return nil, err
+	}
 	var prevSeq uint64
 	if raw, gerr := c.keysKV.Get([]byte(prekeysKey)); gerr == nil {
 		if p, verr := objects.VerifyPrekeys(raw, now); verr == nil {
 			prevSeq = p.Env.Seq
 			left := time.Unix(int64(p.Env.NotAfter), 0).Sub(now)
-			if left >= PrekeysRenewBefore && equal(p.Body.GetSpk(), spk) && equal(p.Body.GetKem(), kem) &&
+			if left >= PrekeysRenewBefore && equal(p.Body.GetSpk(), spk) && equal(p.Body.GetKem(), kem) && equal(p.Body.GetSealKem(), sealKEM) &&
 				equal(p.Body.GetIk(), keys.New(keys.X25519, c.ikPub[:])) && len(p.Body.GetOpks()) == 0 {
 				return raw, nil
 			}
@@ -344,7 +349,7 @@ func (c *Crypto) prekeysLocked() ([]byte, error) {
 	if seq <= prevSeq {
 		seq = prevSeq + 1
 	}
-	raw, err := c.seal(now, seq, spk, spkAt, kem, kemAt, nil)
+	raw, err := c.seal(now, seq, spk, spkAt, kem, kemAt, sealKEM, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +411,7 @@ func (c *Crypto) bundle(withOPK bool) ([]byte, error) {
 		return nil, fmt.Errorf("chat/2: one-time prekey: %v", err)
 	}
 	opk := jit.OneTimeKeys[0]
-	return c.seal(now, p.Env.Seq, p.Body.GetSpk(), p.Body.GetSpkCreated(), p.Body.GetKem(), p.Body.GetKemCreated(), [][]byte{opk[:]})
+	return c.seal(now, p.Env.Seq, p.Body.GetSpk(), p.Body.GetSpkCreated(), p.Body.GetKem(), p.Body.GetKemCreated(), p.Body.GetSealKem(), [][]byte{opk[:]})
 }
 
 // bind records which account a session's device belongs to.
@@ -699,7 +704,7 @@ func (c *Crypto) AcceptPersist(sender *objects.Prekeys, dl *objects.DeviceList, 
 		EphemeralKey: [32]byte(m.GetEphemeralKey()),
 		IdentityKey:  ik,
 		SecureMessage: types.EncryptedMessage{
-			Header:     types.RatchetHeader{DH: types.RatchetPublicKey(hdr.GetRatchetKey()), PN: hdr.GetPn(), N: hdr.GetN()},
+			Header:     headerOf(hdr),
 			Ciphertext: m.GetInitialCiphertext().GetCiphertext(),
 		},
 		KEMCiphertext: m.GetKemCiphertext(),
@@ -737,7 +742,22 @@ func (c *Crypto) AcceptPersist(sender *objects.Prekeys, dl *objects.DeviceList, 
 	if err := c.bind(sender.DeviceID, dl.NodeID); err != nil {
 		return nil, err
 	}
+	notePQ(hdr)
 	return plain, nil
+}
+
+// headerOf is the ratchet's form of a parsed header.
+func headerOf(h *chatpb.RatchetHeader) types.RatchetHeader {
+	return types.RatchetHeader{DH: types.RatchetPublicKey(h.GetRatchetKey()), PN: h.GetPn(), N: h.GetN(),
+		PQ: string(h.GetPq()), PQVersion: h.GetPqVersion()}
+}
+
+// notePQ journals a reserved post-quantum field of a message that opened: no version is known yet
+// (services.md 4.0), the message is taken as if the field were not there.
+func notePQ(h *chatpb.RatchetHeader) {
+	if h.GetPqVersion() != 0 || len(h.GetPq()) != 0 {
+		slog.Info("chat/2: post-quantum field ignored", "version", h.GetPqVersion(), "bytes", len(h.GetPq()))
+	}
 }
 
 // Encrypt encrypts plain to the device of an existing session and returns a SecureMessage.
@@ -791,7 +811,7 @@ func (c *Crypto) DecryptPersist(device [32]byte, id, msg []byte, persist Persist
 		return nil, ErrRejected
 	}
 	em := types.EncryptedMessage{
-		Header:     types.RatchetHeader{DH: types.RatchetPublicKey(m.GetHeader().GetRatchetKey()), PN: m.GetHeader().GetPn(), N: m.GetHeader().GetN()},
+		Header:     headerOf(m.GetHeader()),
 		Ciphertext: m.GetCiphertext(),
 	}
 	plain, err := sess.RatchetDecrypt(em)
@@ -804,6 +824,7 @@ func (c *Crypto) DecryptPersist(device [32]byte, id, msg []byte, persist Persist
 			if err := c.save(prevID(device, prev.seq), prev.sess, device, id, plain, persist); err != nil {
 				return nil, err
 			}
+			notePQ(m.GetHeader())
 			return plain, nil
 		}
 		return nil, ErrRejected
@@ -811,6 +832,7 @@ func (c *Crypto) DecryptPersist(device [32]byte, id, msg []byte, persist Persist
 	if err := c.save(types.PeerID(device), sess, device, id, plain, persist); err != nil {
 		return nil, err
 	}
+	notePQ(m.GetHeader())
 	return plain, nil
 }
 

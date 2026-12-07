@@ -634,6 +634,7 @@ func (s *Session) OpenStreamFlags(ctx context.Context, service, version uint64, 
 	}
 	st := s.newStream(p, raw, true, false)
 	st.open = frame.Open{Service: service, Version: version, Flags: flags}
+	st.markLetters()
 	if s.cfg.Policy != nil {
 		st.rd.Lim, st.selected = s.cfg.Policy.Limiter(service, version)
 	}
@@ -726,6 +727,7 @@ func (s *Session) handleIncoming(p *path, raw RawStream) {
 		return
 	}
 	st.open = o
+	st.markLetters()
 	if refuse {
 		st.CloseWithCode(frame.CodeRefused, "")
 		return

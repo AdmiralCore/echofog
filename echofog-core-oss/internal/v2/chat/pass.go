@@ -26,6 +26,7 @@ const (
 // that pass.
 func (s *Service) Tick(ctx context.Context) error {
 	s.replay(ctx)
+	s.sendDueReceipts()
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	_, short := s.pick()
@@ -55,6 +56,12 @@ func (s *Service) Tick(ctx context.Context) error {
 // no free worker stays due. Wait returns when the workers it left are done.
 func (s *Service) Dispatch(ctx context.Context) {
 	s.replay(ctx)
+	s.sendDueReceipts()
+	s.tails.Add(1)
+	go func() {
+		defer s.tails.Done()
+		s.sendListMail(ctx)
+	}()
 	normal, short := s.pick()
 	s.startFree(ctx, short, s.spaces, s.serveSpace)
 	s.startFree(ctx, normal, s.places, s.serve)

@@ -167,6 +167,9 @@ func (s *Service) Stats() Stats {
 	for k, v := range s.perPeer {
 		st.PerPeer[k] = v
 	}
+	for _, h := range s.held {
+		st.Held += len(h.ids)
+	}
 	return st
 }
 

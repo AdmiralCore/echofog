@@ -4,7 +4,8 @@
   "seeds": {
     "noise3/mask_sk": "8d254eb84cf5f92a7348090f949b98ce75ee599dfa5f510910e1b828c2985d46",
     "noise3/ephemeral": "05d59d969345d8b71d824f89fdd63090af6c269101a2f15beead1daa9b8bb192",
-    "noise3/tweak": "141674d4230c1a00f0416e068d36d6b4aea8a2989779e45a012cb9b927ac4db9"
+    "noise3/tweak": "141674d4230c1a00f0416e068d36d6b4aea8a2989779e45a012cb9b927ac4db9",
+    "noise3/responder_nonce": "60b88f00f22f1f5aa37bacb2ea3472dbe67dc6048551e4d1cd6a8a1092f4db39"
   },
   "mask_sk": "8d254eb84cf5f92a7348090f949b98ce75ee599dfa5f510910e1b828c2985d46",
   "mask_pub": "e622340e528b284f88cfc0b97eab362419ca743da7cab3ab71b530279143a846",
@@ -20,11 +21,15 @@
   "hkdf_info": "6563686f666f672f6e6f697365332f6b657973e622340e528b284f88cfc0b97eab362419ca743da7cab3ab71b530279143a846c562329959b9d0203a561f5167f60a365d4f8024f8d2a174840b7b356accc262",
   "okm": {
     "k_sel": "966b735b7135edc75ac52c64cfcced024a3520c6e485c04d13b645291322b920",
-    "k_init": "81b9f0a2c1fff338837f0733fb98740c9f44604437e84f7d1f43c6db23c82cad",
-    "k_i2r": "18387855f7ca59476b30334e3c76ad6c394129f0fa1142cd7ab09a3f4e3549d3",
-    "k_r2i": "bd88c83e2a34237bf277a7bcd3e2490ba909b81d1833c3280acc642f210ec985",
-    "hp_i2r": "dd91eba5466946f8d69a2165982982bfd1a34e71c5b96e371966c3f5410dd6b5",
-    "hp_r2i": "6be32e1bcc5adbfd5f1af4b4237f83d16692f147c2e1c778125cbf61e955b430"
+    "k_init": "81b9f0a2c1fff338837f0733fb98740c9f44604437e84f7d1f43c6db23c82cad"
+  },
+  "data_keys": {
+    "responder_nonce": "60b88f00f22f1f5aa37bacb2ea3472db",
+    "hkdf_info": "6563686f666f672f6e6f697365332f64617461e622340e528b284f88cfc0b97eab362419ca743da7cab3ab71b530279143a846c562329959b9d0203a561f5167f60a365d4f8024f8d2a174840b7b356accc262",
+    "k_i2r": "482fd6d39d5441183d52dffa992ae76524ab318d0cdc63675bb332152c7eca76",
+    "k_r2i": "cac6acb4e3093c866ea15d96ee513ed221de9a8bbc219dd03fd8e5cabf9f3732",
+    "hp_i2r": "4afb0908798820fedff85ecc647034085df16393358a83e870ea6d119fff64f4",
+    "hp_r2i": "11f0fe5895946c54b761cfdc49f50d63ca5e860612cf902917b63e4f78a090ba"
   },
   "sel": "cf8535a248e3dd03dc588e590bc36058",
   "init": {
@@ -45,9 +50,9 @@
       "pn_plain": "00000000",
       "nonce": "000000000000000000000000",
       "plaintext": "0010101112131415161718191a1b1c1d1e1f0000000000",
-      "sample": "99a36961225e22319bfaabc057400138",
-      "mask": "378006b3",
-      "datagram": "378006b399a36961225e22319bfaabc057400138d21f29c77c817a1622976ca0799d940fe9354e1421674e"
+      "sample": "b83b8b0cdf85bd5749a7180e9fdcdd93",
+      "mask": "87dd7f57",
+      "datagram": "87dd7f57b83b8b0cdf85bd5749a7180e9fdcdd93e53dd4fbe3fb342d081305baa4caf1a50a94ef17e389bb"
     },
     {
       "dir": "r2i",
@@ -57,9 +62,9 @@
       "pn_plain": "00000000",
       "nonce": "000000000000000000000000",
       "plaintext": "0018303132333435363738393a3b3c3d3e3f4041424344454647",
-      "sample": "88ada6d0bd3037a60171f562648ce60d",
-      "mask": "f233a0e2",
-      "datagram": "f233a0e288ada6d0bd3037a60171f562648ce60d55ba3fad6c0d47ec563750c9d44a021b1f60e068c5f8c9003f53"
+      "sample": "f905a9f2c2cfc2aff6974d2972907163",
+      "mask": "90404d92",
+      "datagram": "90404d92f905a9f2c2cfc2aff6974d297290716388f28476e82182a86a5f66c0d35b5bd13546c894242c3e8192bb"
     },
     {
       "dir": "i2r",
@@ -69,9 +74,9 @@
       "pn_plain": "00000001",
       "nonce": "000000000100000000000000",
       "plaintext": "0000000000000000000000000000",
-      "sample": "e6d330bed614885fae4284250288cf2d",
-      "mask": "082d744a",
-      "datagram": "082d744be6d330bed614885fae4284250288cf2d7e2fa3aa7bb2234d0c92f4ba4ee7"
+      "sample": "25e8a0c652a252291a6089fb8eebb67a",
+      "mask": "ec853957",
+      "datagram": "ec85395625e8a0c652a252291a6089fb8eebb67ab3e9548b5c1a33f02f43c5a6d878"
     },
     {
       "dir": "i2r",
@@ -81,10 +86,14 @@
       "pn_plain": "00001388",
       "nonce": "000000008813000000000000",
       "plaintext": "00085051525354555657",
-      "sample": "41c73c1b918eb5db6308546d215332a7",
-      "mask": "f2118aa5",
-      "datagram": "f211992d41c73c1b918eb5db6308546d215332a71906efa3d16fa7740565"
+      "sample": "1e8a69730796e09321211ecee0dc3b83",
+      "mask": "cceee2ae",
+      "datagram": "cceef1261e8a69730796e09321211ecee0dc3b833cf3343abc0192e41b0a"
     }
   ],
+  "first_answer": {
+    "description": "the responder's packet before it has heard from the initiator: responder_nonce, then data[1]",
+    "datagram": "60b88f00f22f1f5aa37bacb2ea3472db90404d92f905a9f2c2cfc2aff6974d297290716388f28476e82182a86a5f66c0d35b5bd13546c894242c3e8192bb"
+  },
   "pn_decoding": "RFC 9000 Appendix A.3 with 32-bit truncation: the last entry decodes correctly at a receiver whose highest received number is 1 (4998 packets lost)"
 }

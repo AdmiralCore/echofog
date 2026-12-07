@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 )
 
 // Records (wire.md §8.4):
@@ -12,19 +13,52 @@ import (
 //	record = u16(1 + len(body)) ‖ kind(u8) ‖ body
 //	kind 0: plaintext frames (only before the handshake completes, only HS_* frames)
 //	kind 1: body = sealed
+//
+// The plaintext of a sealed record is u16(len(data)) ‖ data ‖ zeros. A record of letters (chat, mailbox) is
+// filled to one of recordClasses; any other has no zeros, for it may be a call in real time.
 const (
 	RecordPlain  byte = 0
 	RecordSealed byte = 1
 	// MaxRecord bounds the u16 length value (kind byte and body, without the 2-byte prefix):
 	// 16384 + 64 (wire.md §8.4).
 	MaxRecord = 16384 + 64
-	// maxRecordPlaintext is the plaintext a sender puts into one sealed record.
+	// maxRecordPlaintext is the data a sender puts into one sealed record.
 	maxRecordPlaintext = 16384
+	// recordOverhead is what a sealed record is longer than its plaintext: length, kind, counter and tag.
+	recordOverhead = 2 + 1 + sealOverhead
 )
+
+// recordClasses are the lengths of a sealed record of letters on the stream, the 2-byte prefix included; the
+// last one is the longest record there is.
+var recordClasses = [...]int{1248, 4320, 2 + MaxRecord}
+
+// padRecord appends to dst the plaintext of a record that carries data.
+func padRecord(dst, data []byte, letters bool) []byte {
+	size := 2 + len(data)
+	if letters {
+		for _, class := range recordClasses {
+			if size = class - recordOverhead; size >= 2+len(data) {
+				break
+			}
+		}
+	}
+	dst = binary.BigEndian.AppendUint16(dst, uint16(len(data)))
+	dst = append(dst, data...)
+	return append(dst, make([]byte, size-2-len(data))...)
+}
+
+// unpadRecord is the data of the plaintext of a record.
+func unpadRecord(plain []byte) ([]byte, error) {
+	if len(plain) < 2 || int(binary.BigEndian.Uint16(plain)) > len(plain)-2 {
+		return nil, ErrRecordPadding
+	}
+	return plain[2 : 2+int(binary.BigEndian.Uint16(plain))], nil
+}
 
 var (
 	ErrRecordTooLarge = errors.New("mux: record too large")
 	ErrRecordKind     = errors.New("mux: unexpected record kind")
+	ErrRecordPadding  = errors.New("mux: a sealed record without its data length")
 	errSealingOff     = errors.New("mux: sealed record before sealing started")
 	errPlainAfter     = errors.New("mux: plaintext record after sealing started")
 )
@@ -87,6 +121,8 @@ func eofInside(err error) error {
 // After it, Write and Read carry kind-1 records; a kind-0 record then ends the stream (the
 // switch is explicit). Records of the pipe must carry strictly growing counters.
 type RecordConn struct {
+	letters atomic.Bool // the whole pipe carries letters
+
 	rw io.ReadWriteCloser
 
 	wmu     sync.Mutex
@@ -94,6 +130,7 @@ type RecordConn struct {
 	pathID  uint64
 	pipe    uint64
 	wbuf    []byte
+	pbuf    []byte // the plaintext of the record being written
 
 	rmu     sync.Mutex
 	sealIn  *Sealer
@@ -105,6 +142,14 @@ type RecordConn struct {
 
 // NewRecordConn wraps a record stream.
 func NewRecordConn(rw io.ReadWriteCloser) *RecordConn { return &RecordConn{rw: rw} }
+
+// carriesLetters marks the pipe as one of letters.
+func (c *RecordConn) carriesLetters() { c.letters.Store(true) }
+
+// letterWriter writes the records of a pipe that holds more than letters as records of letters.
+type letterWriter struct{ c *RecordConn }
+
+func (w letterWriter) Write(p []byte) (int, error) { return w.c.write(p, true) }
 
 // newPipeRecordConn starts sealed at once (a QUIC stream of a path in sealed mode: the handshake
 // already ran on stream 0 in plaintext frames).
@@ -151,7 +196,9 @@ func (c *RecordConn) ReadPlain() ([]byte, error) {
 
 // Write seals p into records of at most 16384 plaintext bytes. Sealing and writing a record
 // happen under one lock, so counters grow along the pipe.
-func (c *RecordConn) Write(p []byte) (int, error) {
+func (c *RecordConn) Write(p []byte) (int, error) { return c.write(p, c.letters.Load()) }
+
+func (c *RecordConn) write(p []byte, letters bool) (int, error) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	if c.sealOut == nil {
@@ -161,7 +208,8 @@ func (c *RecordConn) Write(p []byte) (int, error) {
 	for len(p) > 0 {
 		n := min(len(p), maxRecordPlaintext)
 		var err error
-		c.wbuf, err = c.sealOut.Seal(c.wbuf[:0], p[:n], ClassRecord, c.pathID, c.pipe)
+		c.pbuf = padRecord(c.pbuf[:0], p[:n], letters)
+		c.wbuf, err = c.sealOut.Seal(c.wbuf[:0], c.pbuf, ClassRecord, c.pathID, c.pipe)
 		if err != nil {
 			return written, err
 		}
@@ -201,7 +249,9 @@ func (c *RecordConn) Read(p []byte) (int, error) {
 			c.rerr = err
 			continue
 		}
-		c.pending = pt
+		if c.pending, err = unpadRecord(pt); err != nil {
+			c.rerr = err
+		}
 	}
 	n := copy(p, c.pending)
 	c.pending = c.pending[n:]
