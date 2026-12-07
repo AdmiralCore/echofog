@@ -267,6 +267,14 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 				host.Control(from, c)
 			}
 		},
+		Renewed: func(nd [32]byte) {
+			if a := getApp(); a != nil {
+				a.SessionRenewed(nd)
+			}
+			if host.Renewed != nil {
+				host.Renewed(nd)
+			}
+		},
 	}
 	// direct paths: the features, the punch socket and who may learn the node's address
 	if cfg.Features != nil {

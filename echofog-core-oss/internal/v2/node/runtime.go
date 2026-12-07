@@ -626,6 +626,11 @@ func New(cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node: card book: %w", err)
 	}
+	r.cardBook.OnNewDevice(func(account [32]byte) {
+		if r.events != nil {
+			r.events.Emit(Event{Kind: EventContactDevice, Message: "a device list gained a device", At: r.clock.Now(), Contact: NodeID(account)})
+		}
+	})
 	r.abuse, err = session.NewAbuseLog(cfg.Store.Store(session.AbuseNamespace))
 	if err != nil {
 		return nil, fmt.Errorf("node: abuse log: %w", err)

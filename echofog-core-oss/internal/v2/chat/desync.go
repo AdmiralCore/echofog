@@ -75,4 +75,7 @@ func (s *Service) noteDesync(ctx context.Context, node, device [32]byte, id [16]
 	}
 	s.invalidate(node) // what waits here was made for the session that is no good
 	_, _ = s.enqueue(node, &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_Reset_{Reset_: &chatpb.Reset{}}}}, true)
+	if f := s.cfg.Events.Renewed; f != nil {
+		f(node)
+	}
 }

@@ -36,6 +36,8 @@ func TestALostSessionIsStartedAnewAndTheLettersArrive(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.open()
+	renewed := 0
+	b.svc.cfg.Events.Renewed = func([32]byte) { renewed++ }
 	letters := []string{"one", "two", "three", "four"}
 	for _, s := range letters {
 		w.send(a, b, s)
@@ -48,6 +50,9 @@ func TestALostSessionIsStartedAnewAndTheLettersArrive(t *testing.T) {
 		if has(b, s) != 1 {
 			t.Fatalf("%q arrived %d times (%v)", s, has(b, s), b.texts())
 		}
+	}
+	if renewed != 1 {
+		t.Fatalf("the host was told %d times that the session was started anew", renewed)
 	}
 }
 

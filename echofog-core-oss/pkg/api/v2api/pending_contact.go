@@ -25,6 +25,14 @@ func (PendingContact) CanRing(peerID string) bool {
 	return false
 }
 
+func (PendingContact) ContactSafety(peerID string) (dto.SafetyDTO, error) {
+	return dto.SafetyDTO{}, ErrNotBuilt
+}
+
+func (PendingContact) SetContactVerified(peerID string, verified bool) error {
+	return ErrNotBuilt
+}
+
 func (PendingContact) DeleteContact(peerID string) error {
 	return ErrNotBuilt
 }

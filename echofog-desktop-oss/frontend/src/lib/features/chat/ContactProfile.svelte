@@ -70,6 +70,29 @@
     }
   }
 
+  // ---- the safety code ---------------------------------------------------------------------------
+  // the code of the two accounts, to compare with the contact, and the mark that this was done
+  let safety = null;
+  let safetyOf = '';
+  let showSafety = false;
+  async function loadSafety(peer) {
+    if (peer === safetyOf) return;
+    safetyOf = peer;
+    safety = null;
+    if (!peer) return;
+    try {
+      const got = await App.ContactSafety(peer);
+      if (safetyOf === peer && got?.code) safety = got;
+    } catch (_) { /* no contact, or an older core */ }
+  }
+  $: loadSafety($isV2 && !conv.request ? conv.peerId : '');
+  const mark = (on) => run(async () => {
+    const peer = safetyOf;
+    await App.SetContactVerified(peer, on);
+    // the card may show another contact by now
+    if (safetyOf === peer && safety) safety = { ...safety, verified: on };
+  });
+
   // ---- what the chat holds -----------------------------------------------------------------------
   let tab = 'media';
   let att = { media: [], files: [], links: [] };
@@ -138,6 +161,7 @@
       </button>
     {/if}
     <p class="small muted">{short(conv.peerId, 4)}{#if around}{' · '}{$t(around.key, around.params)}{/if}</p>
+    {#if safety?.verified}<p class="small verified"><Icon name="check" size={13} /> {$t('chats.safetyVerified')}</p>{/if}
     {#if conv.avatar && !conv.request}<button class="link-btn small" on:click={() => saveProfile(storedName(conv), '')}>{$t('chats.removePicture')}</button>{/if}
   </div>
 
@@ -152,6 +176,18 @@
 
   {#if offers('notify')}
     <NotifyChoice {conv} />
+  {/if}
+
+  {#if safety}
+    <div class="safety">
+      <button class="more-head" aria-expanded={showSafety} on:click={() => (showSafety = !showSafety)}><span class="eyebrow grow">{$t('chats.safety')}</span><Icon name={showSafety ? 'chevronUp' : 'chevronDown'} size={15} /></button>
+      {#if showSafety}
+        <div class="code mono">{#each safety.code.split(' ') as group, i (i)}<span>{group}</span>{/each}</div>
+        <p class="small faint">{$t('chats.safetyHint')}</p>
+        <button class="wide" on:click={() => mark(!safety.verified)} disabled={busy}>{$t(safety.verified ? 'chats.safetyUnmark' : 'chats.safetyMark')}</button>
+        <p class="small faint">{$t('chats.safetyLocal')}</p>
+      {/if}
+    </div>
   {/if}
 
   <div class="tabs" role="tablist">
@@ -204,7 +240,7 @@
           <span class="mono grow">{conv.pubKey || $t('chats.keyUnknown')}</span>
           <button class="icon" title={$t('common.copy')} on:click={copyKey} disabled={!conv.pubKey}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
         </div>
-        <p class="small faint">{$t('chats.e2eContact')}</p>
+        {#if !safety}<p class="small faint">{$t('chats.e2eContact')}</p>{/if}
       </div>
       {#if conv.blocked}
         <button class="with-icon wide" on:click={() => run(() => unblockPeer(conv))} disabled={busy}><Icon name="lockOpen" size={16} /> {$t('chats.unblock')}</button>
@@ -233,6 +269,9 @@
   .name-form input { text-align: center; font-size: 16px; padding: 6px 10px; }
   .link-btn { border: none; background: transparent; color: var(--faint); padding: 0; text-decoration: underline; }
   .link-btn:hover:not(:disabled) { background: transparent; border: none; color: var(--text); }
+  .verified { display: flex; align-items: center; gap: 4px; color: var(--accent); margin: 0; }
+  .safety { display: flex; flex-direction: column; gap: 8px; }
+  .code { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; padding: 10px; border-radius: 10px; background: var(--raised); user-select: text; }
   .quick { display: flex; justify-content: center; gap: 10px; }
   .q { width: 44px; height: 44px; border-radius: var(--r-lg); display: grid; place-items: center; padding: 0; background: var(--surface-2); border: none; color: var(--muted); }
   .q:hover:not(:disabled) { background: var(--hover); border: none; color: var(--text); }
