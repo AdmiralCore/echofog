@@ -433,6 +433,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 	if _, err := rand.Read(id[:]); err != nil {
 		return id, err
 	}
+	s.settleDeferred(to) // a request taken by now: its queue is there for this letter
 	msg := proto.Clone(m).(*chatpb.PersonalMessageProto)
 	msg.Id = hex.EncodeToString(id[:])
 	if s.cfg.CardHash != nil {
@@ -870,7 +871,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		if q := c.GetMailbox(); q != nil {
 			// where the contact receives mail while away; the newest announcement wins, one that has
 			// ended is ignored
-			if s.cfg.MailDir != nil && s.Contact(node) {
+			if s.cfg.MailDir != nil {
 				var t MailTarget
 				copy(t.Relay[:], q.GetRelay())
 				copy(t.Queue[:], q.GetQueue())
@@ -878,9 +879,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				t.RelayCard = q.GetRelayCard()
 				// it must end in the future and within a queue's longest life (30 days)
 				if now := s.cfg.Now(); now.Before(t.NotAfter) && !t.NotAfter.After(now.Add(maxQueueLife)) {
-					if old, ok := s.cfg.MailDir.Get(node); !ok || !t.NotAfter.Before(old.NotAfter) {
-						_ = s.cfg.MailDir.Put(node, t)
-					}
+					s.announcedQueue(node, t)
 				}
 			}
 			return nil

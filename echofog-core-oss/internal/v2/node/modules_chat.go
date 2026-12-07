@@ -194,6 +194,7 @@ func (r *Runtime) registerChat() {
 		Renews: r.cfg.ChatIsContact,
 
 		IsContact: r.cfg.ChatIsContact,
+		IsBlocked: r.cfg.ChatIsBlocked,
 	}
 	if r.cfg.ChatMail != nil {
 		cfg.Mail = r.cfg.ChatMail

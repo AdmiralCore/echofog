@@ -271,6 +271,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	ncfg.MailboxRelays = func() [][32]byte { return MailboxRelays(ref.Get()) }
 	ncfg.ChatContacts = func() [][32]byte { return ContactNodes(getApp()) }
 	ncfg.ChatIsContact = func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsContact(nd) }
+	ncfg.ChatIsBlocked = func(nd [32]byte) bool { a := getApp(); return a != nil && a.IsBlocked(nd) }
 	ncfg.ChatMembers = lazyMembers{getApp}
 	if ncfg.Files {
 		ncfg.FilesOnDone = func(fid [16]byte, nd [32]byte) {
