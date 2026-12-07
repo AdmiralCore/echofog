@@ -195,6 +195,7 @@ func (r *Runtime) registerChat() {
 		Store:  r.cfg.Store.Store(ChatNamespace),
 		Now:    r.clock.Now,
 		Events: r.cfg.ChatEvents,
+		Renews: r.cfg.ChatRenews,
 	}
 	if r.cfg.ChatMail != nil {
 		cfg.Mail = r.cfg.ChatMail
@@ -238,7 +239,7 @@ func (r *Runtime) registerChat() {
 	}
 	srv := chat.New(chat.Config{Bundles: cr, Receiver: svc, Now: r.clock.Now})
 	r.Register(spec, func(ctx context.Context, p Peer, st *mux.Stream) {
-		srv.Handle(ctx, chat.Peer{SID: p.SID, Path: p.Path, Remote: p.Remote, PassKey: r.passKeyOf(p.SID)}, st)
+		srv.Handle(ctx, chat.Peer{SID: p.SID, Node: p.Node, Device: p.Device, Path: p.Path, Remote: p.Remote, PassKey: r.passKeyOf(p.SID)}, st)
 	})
 	r.mu.Lock()
 	r.chat, r.chatKeys = svc, cr
