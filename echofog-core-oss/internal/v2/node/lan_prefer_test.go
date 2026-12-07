@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,6 +180,7 @@ func TestLANAddsNoPathToASessionWithRelayOnly(t *testing.T) {
 func TestLANPathJoinsADirectSessionThroughTheInternet(t *testing.T) {
 	t.Parallel()
 	qa, qb := newCarrierQueue(), newCarrierQueue()
+	var bound atomic.Int32
 	mk := func(q *carrierQueue, d *lanDialer, port uint32) *testNode {
 		reg := carrier.NewRegistry()
 		reg.RegisterDialer(objects.SuiteNoise3, localOnly{d})
@@ -189,10 +191,25 @@ func TestLANPathJoinsADirectSessionThroughTheInternet(t *testing.T) {
 				c.Country = func(netip.Addr) (string, bool) { return "", false }
 				c.NetClass = rp.NetUnknown
 				c.Profile = node.DefaultProfile(node.PlatformDesktop)
+				c.Profile.BindLAN = func(uintptr) error { bound.Add(1); return nil }
 			})
 	}
 	da := &lanDialer{target: qb, from: netip.MustParseAddr("192.168.7.10")}
 	db := &lanDialer{target: qa, from: netip.MustParseAddr("192.168.7.20")}
+	// auto-lan.md §8.2: the socket of a dial to a neighbour goes through BindLAN, the one of an added path too
+	var unbound atomic.Int32
+	seen := func(req carrier.DialRequest) {
+		before := bound.Load()
+		if req.DialContext != nil {
+			if c, err := req.DialContext(context.Background(), "udp", "127.0.0.1:9"); err == nil {
+				_ = c.Close()
+			}
+		}
+		if bound.Load() == before {
+			unbound.Add(1)
+		}
+	}
+	da.seen, db.seen = seen, seen
 	a, b := mk(qa, da, 4101), mk(qb, db, 4102)
 	a.start(t)
 	b.start(t)
@@ -245,6 +262,9 @@ func TestLANPathJoinsADirectSessionThroughTheInternet(t *testing.T) {
 	// the path it has is used, not another one dialed every few seconds
 	if n := len(da.hosts()) + len(db.hosts()); n > 2 {
 		t.Errorf("%d dials over the network for one path", n)
+	}
+	if n := unbound.Load(); n > 0 {
+		t.Errorf("%d dials over the network went through a socket BindLAN did not see", n)
 	}
 }
 

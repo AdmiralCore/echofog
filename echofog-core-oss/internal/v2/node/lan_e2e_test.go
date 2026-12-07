@@ -89,6 +89,7 @@ type lanDialer struct {
 	from  netip.Addr
 	down  bool // the segment carries no more: dials fail
 	pairs []*memcarrier.Pair
+	seen  func(carrier.DialRequest) // told of every dial
 }
 
 // cut takes the segment away: the carriers dialed over it die and no new one opens.
@@ -102,6 +103,9 @@ func (d *lanDialer) cut() {
 }
 
 func (d *lanDialer) Dial(_ context.Context, req carrier.DialRequest) (mux.Carrier, error) {
+	if d.seen != nil {
+		d.seen(req)
+	}
 	d.mu.Lock()
 	d.dials = append(d.dials, dialCall{objects.SuiteNoise3, req.Addr.GetHost()})
 	if d.down {
