@@ -400,7 +400,9 @@ it: such a device reads nothing new and waits. A removed key is never listed aga
 **Threat model.** Variant A: the account key is on every device. These rules stop honest software, stale lists and
 removed devices (a removed key signs nothing that is taken). Whoever **extracted** the account key can make a new device
 key and sign a takeover with it; readers that see it take it. A reader meeting an account for the first time cannot tell
-which of two holders of the key is the owner.
+which of two holders of the key is the owner. A takeover reaches only those the new device gets in touch with (its
+card and its introduction carry the list): one restored from the phrase knows no contacts, so until then the old
+devices stay in use for the others. This is an accepted limit.
 
 **What a removed device is refused.** A receiver that counts a device of an account as removed (above: a list it
 accepted named the key in `revoked`, or a takeover left the device out) takes nothing from the device: no session
