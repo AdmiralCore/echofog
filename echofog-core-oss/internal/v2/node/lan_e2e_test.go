@@ -84,7 +84,8 @@ type lanDialer struct {
 	target *carrierQueue
 	mu     sync.Mutex
 	dials  []dialCall
-	// from, when set, gives both ends of a dialed carrier the addresses they would see on the segment.
+	// from, when set, gives the accepting end of a dialed carrier the address it would see on the segment. The dialing
+	// end names none, as the noise3 carrier of a dialer.
 	from  netip.Addr
 	down  bool // the segment carries no more: dials fail
 	pairs []*memcarrier.Pair
@@ -114,12 +115,8 @@ func (d *lanDialer) Dial(_ context.Context, req carrier.DialRequest) (mux.Carrie
 		d.target.push(p.Server)
 		return p.Client, nil
 	}
-	to, err := netip.ParseAddr(req.Addr.GetHost())
-	if err != nil {
-		return nil, err
-	}
 	d.target.push(carrierFrom{p.Server, netip.AddrPortFrom(d.from, 40100)})
-	return carrierFrom{p.Client, netip.AddrPortFrom(to, uint16(req.Addr.GetPort()))}, nil
+	return p.Client, nil
 }
 
 func (d *lanDialer) hosts() []string {
