@@ -43,8 +43,9 @@ const (
 	histRetry = 30 * time.Second
 	// histBackoff doublings of histRetry (32 minutes): a device that stays away is asked ever more rarely.
 	histBackoff = 6
-	// maxHistWord bounds a request: it names up to 17 lanes of both sides of the chat.
-	maxHistWord = 4096
+	// maxHistWord bounds a request. It holds the numbers of every lane of both sides of a chat (2 x 64, under 90
+	// bytes each) and goes in one letter, which takes 49 152 bytes.
+	maxHistWord = 16 << 10
 	histLife    = time.Minute
 	histKey     = "history/"
 	maxHistPull = 512 // chats asked for at once
@@ -207,7 +208,12 @@ func (a *App) histAsk(node [32]byte) {
 		m.Cursor = string(v)
 	}
 	raw, err := json.Marshal(m)
-	if err != nil || len(raw) > maxHistWord {
+	if err == nil && len(raw) > maxHistWord {
+		// never silent: without the numbers some events come again, and are known by then
+		m.Have = nil
+		raw, err = json.Marshal(m)
+	}
+	if err != nil {
 		return
 	}
 	a.hist.mu.Lock()

@@ -37,7 +37,7 @@ a receiver takes 10 words a second from a device, 40 at once. An unknown `k` is 
 A device asks another one of the signed list for what it lacks of a direct chat, one batch at a time. Groups are not part of
 it (they come by their ordinary sync), files are not sent (an event carries its preview).
 
-- **Request** — a state word (`fogsync1:`, at most 4096 bytes for this kind): `k` = `hist`, `i` = node ID of the contact, `a` = position
+- **Request** — a state word (`fogsync1:`, at most 16 384 bytes for this kind: every lane of both sides fits): `k` = `hist`, `i` = node ID of the contact, `a` = position
   reached (`<lamport>-<hex event id>`, absent at first), `v` = `{hex author ID ‖ hex lane: highest number held without a gap}` (the lane is empty for lane 0).
   Rate of its own: 10 a second, 40 at once. Term of the letter: 60 s.
 - **Batch** — `metadata = "foghist1:" ‖ hex(node ID of the contact) ‖ ":" ‖ position of the last event`, `conv_sync` =
