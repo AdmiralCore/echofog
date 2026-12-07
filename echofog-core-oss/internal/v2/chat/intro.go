@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -169,3 +170,6 @@ func (s *Service) noteCard(ctx context.Context, node [32]byte, hash []byte) {
 		s.recover(ctx, all, node, false) // a letter that names the card is no reason to hurry
 	}
 }
+
+// wakeEvery is the least between two wakings of an account's letters by a new address of it.
+const wakeEvery = 10 * time.Second

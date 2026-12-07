@@ -191,8 +191,9 @@ type Service struct {
 	dirMu  sync.Mutex     // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
-	wayc   chan struct{} // closed by RetryNow: a way to an account came
-	ways   uint64        // how many times a way to an account came (RetryNow); an attempt that began before one is stale
+	wayc   chan struct{}          // closed by RetryNow: a way to an account came
+	woke   map[[32]byte]time.Time // when a new address of an account last woke its letters
+	ways   uint64                 // how many times a way to an account came (RetryNow); an attempt that began before one is stale
 	items  map[[16]byte]*item
 	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
