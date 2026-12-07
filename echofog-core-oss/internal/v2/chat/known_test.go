@@ -829,3 +829,41 @@ func TestKnownDirDHTCannotReviveARemovedDevice(t *testing.T) {
 		}
 	}
 }
+
+// openLink is a link that can also ask over a session there is; the two ways are counted apart.
+type openLink struct {
+	kbundle
+	open *int
+}
+
+func (l openLink) BundleOpen(ctx context.Context, dev [32]byte) ([]byte, error) {
+	*l.open++
+	return l.kbundle.Bundle(ctx, dev)
+}
+
+// Where a direct connection may not be opened, a session there is carries the BUNDLE_GET, and only that: without
+// one nothing is asked.
+func TestKnownDirAsksOverALiveSessionWhereDirectIsNotAllowed(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.pair()
+	e.direct, e.dhtDown, e.live[b.self.Device] = false, true, false
+	asked := 0
+	cfg := e.cfg(a.self.Node)
+	cfg.Link = openLink{kbundle{e}, &asked}
+	d, err := NewKnownDir(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Resolve(context.Background(), b.self.Node); err == nil || asked != 0 {
+		t.Fatalf("no session: err %v, %d asked", err, asked)
+	}
+	e.live[b.self.Device] = true
+	e.w.clock.Add(2 * time.Minute) // the DHT pause
+	res, err := d.Resolve(context.Background(), b.self.Node)
+	if err != nil || len(res.Prekeys) == 0 || asked != 1 {
+		t.Fatalf("over the session: %v, %d asked", err, asked)
+	}
+	if _, bn := e.calls(); bn != asked {
+		t.Fatalf("%d requests, %d of them over the session: one opened a connection", bn, asked)
+	}
+}
