@@ -423,6 +423,9 @@ type Runtime struct {
 	callAdmit         atomic.Pointer[func([32]byte) bool]
 	callNodes         callNodeBook // device -> account of the call/2 peers seen (modules_call.go)
 	callRoute         atomic.Uint32
+	relayChosen       atomic.Bool // the user chose a relay-only call route (RelayOnlyChosen)
+	lanFeature        atomic.Pointer[LAN]
+	lanPort           atomic.Uint32 // of the LAN listener of a node without one of its own; 0: none
 	callSignals       atomic.Pointer[signalHolder]
 	dht               *dht.Table
 	dhtServer         *dht.Server

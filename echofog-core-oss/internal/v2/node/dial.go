@@ -212,7 +212,12 @@ func (r *Runtime) onlyByRelay(card *objects.Card, opt DialOpt) bool {
 // and no proxy hides this node.
 func (r *Runtime) NamedAddressBarred() bool { return r.namedAddressBarred() }
 
-func (r *Runtime) namedAddressBarred() bool { return r.CallRoute() == route.Relay && r.egress == nil }
+func (r *Runtime) namedAddressBarred() bool { return r.RelayOnlyChosen() && r.egress == nil }
+
+// RelayOnlyChosen says that the user connects through relays only. Behind a proxy the call route is relay whatever was
+// chosen (SetCallRoute), so this is not CallRoute. Nothing of the LAN feature runs while it holds, proxy or not; a
+// dial of a named address is barred by it where there is no proxy to take the dial.
+func (r *Runtime) RelayOnlyChosen() bool { return r.relayChosen.Load() }
 
 // ownMailServer says that the device is one this node was set to keep or hand over its mail at.
 func (r *Runtime) ownMailServer(device [32]byte) bool {
