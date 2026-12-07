@@ -18,6 +18,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
+	"github.com/echofog/echofog-core/internal/v2/punch"
 )
 
 type askSide struct {
@@ -196,6 +197,12 @@ func TestDirectAskNewDialOfAContactAddedByLink(t *testing.T) {
 	w := newAskWorld(t, askOpts{})
 	w.b.keeps.Store(true)
 	w.link(t)
+	// The pass b gave reaches a before the relay has its rendezvous ID, and the count link waits for
+	// is met without it: a dial in between is refused "unavailable".
+	pass := w.a.rt.PassSecretForTest(w.b.id.DeviceID)
+	waitFor(t, 20*time.Second, "the relay holds the ID of the pass of a", func() bool {
+		return w.b.rt.HoldsRendezvousForTest(punch.RendezvousID(pass, punch.Day(time.Now())))
+	})
 	old := w.sid(t)
 	ends := []*node.Runtime{w.a.rt, w.b.rt}
 	for _, rt := range ends {
@@ -218,6 +225,11 @@ func TestDirectAskNewDialOfAContactAddedByLink(t *testing.T) {
 			}
 		}
 		return true
+	})
+	// The relay frees the circuit after the ends have closed, and gives a pair of nodes two at most:
+	// a dial in between may be refused "unavailable".
+	waitFor(t, 20*time.Second, "the relay freed the circuits of the link", func() bool {
+		return w.r.rt.RelayActiveCircuitsForTest() == 0
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

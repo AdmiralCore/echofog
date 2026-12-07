@@ -809,8 +809,12 @@ func genNoise3() (any, []byte) {
 	uResp := ellForward(k.repr)
 	check(bytes.Equal(x25519(maskSK, uResp), z), "responder derives the same z")
 	info := cat([]byte("echofog/noise3/keys"), maskPub, k.dirty)
-	okm := hkdfSHA(z, nil, info, 192)
-	kSel, kInit, kI2R, kR2I, hpI2R, hpR2I := okm[0:32], okm[32:64], okm[64:96], okm[96:128], okm[128:160], okm[160:192]
+	okm := hkdfSHA(z, nil, info, 64)
+	kSel, kInit := okm[0:32], okm[32:64]
+	nonce := sl.get("noise3/responder_nonce")[:16]
+	dataInfo := cat([]byte("echofog/noise3/data"), maskPub, k.dirty)
+	okmData := hkdfSHA(z, nonce, dataInfo, 128)
+	kI2R, kR2I, hpI2R, hpR2I := okmData[0:32], okmData[32:64], okmData[64:96], okmData[96:128]
 	sel := hmacSHA(kSel, k.repr)[:16]
 
 	inner := pattern(700, 0) // synthetic stand-in for a flight-size QUIC Initial datagram
@@ -843,6 +847,7 @@ func genNoise3() (any, []byte) {
 			{"nonce", hx(counterNonce(n))}, {"plaintext", hx(pt)}, {"sample", hx(ct[:16])}, {"mask", hx(mask[:4])},
 			{"datagram", hx(dg)}}
 	}
+	firstAnswer := data("r2i", hpR2I, kR2I, 0, pattern(24, 0x30), 0)
 	// Recovery after a long loss run: the receiver expects 1 but gets n = 5000.
 	check(decodePN(1, 5000) == 5000, "decode after 4999 lost packets")
 	return O{
@@ -855,7 +860,8 @@ func genNoise3() (any, []byte) {
 			{"dirty_pub", hx(k.dirty)}, {"repr", hx(k.repr)}}},
 		{"z", hx(z)},
 		{"hkdf_info", hx(info)},
-		{"okm", O{{"k_sel", hx(kSel)}, {"k_init", hx(kInit)}, {"k_i2r", hx(kI2R)}, {"k_r2i", hx(kR2I)}, {"hp_i2r", hx(hpI2R)}, {"hp_r2i", hx(hpR2I)}}},
+		{"okm", O{{"k_sel", hx(kSel)}, {"k_init", hx(kInit)}}},
+		{"data_keys", O{{"responder_nonce", hx(nonce)}, {"hkdf_info", hx(dataInfo)}, {"k_i2r", hx(kI2R)}, {"k_r2i", hx(kR2I)}, {"hp_i2r", hx(hpI2R)}, {"hp_r2i", hx(hpR2I)}}},
 		{"sel", hx(sel)},
 		{"init", O{
 			{"ts", fixedTime},
@@ -868,10 +874,12 @@ func genNoise3() (any, []byte) {
 		}},
 		{"data", []any{
 			data("i2r", hpI2R, kI2R, 0, pattern(16, 0x10), 5),
-			data("r2i", hpR2I, kR2I, 0, pattern(24, 0x30), 0),
+			firstAnswer,
 			data("i2r", hpI2R, kI2R, 1, nil, 12),
 			data("i2r", hpI2R, kI2R, 5000, pattern(8, 0x50), 0),
 		}},
+		{"first_answer", O{{"description", "the responder's packet before it has heard from the initiator: responder_nonce, then data[1]"},
+			{"datagram", hx(nonce) + firstAnswer[len(firstAnswer)-1].v.(string)}}},
 		{"pn_decoding", "RFC 9000 Appendix A.3 with 32-bit truncation: the last entry decodes correctly at a receiver whose highest received number is 1 (4998 packets lost)"},
 	}, maskPub
 }
@@ -1526,11 +1534,17 @@ func genKDF(c cardOut) any {
 	ikSK := sl.get("chat/recipient_ik")
 	ik := x25519Pub(ikSK)
 	ephPub := x25519Pub(eph)
-	kSeal := hkdfSHA(x25519(eph, ik), nil, cat([]byte("echofog/chat2/seal"), ephPub, ik), 32)
+	sealSeed := cat(sl.get("chat/seal_kem_d"), sl.get("chat/seal_kem_z"))
+	sealDK, err := mlkem.NewDecapsulationKey768(sealSeed)
+	must(err)
+	sealEK := sealDK.EncapsulationKey()
+	sealSS, sealCT, err := mlkemtest.Encapsulate768(sealEK, sl.get("chat/seal_encaps_m"))
+	must(err)
+	kSeal := hkdfSHA(cat(x25519(eph, ik), sealSS), nil, cat([]byte("echofog/chat2/seal"), ephPub, ik, sha(sealCT)), 32)
 	to := sha([]byte("recipient node id for the vector"))
 	inner := (&pb{}).by(1, card.akey()).by(2, pattern(16, 0x70)).u(3, fixedTime).by(5, []byte("ratchet bytes")).b
-	sealBox := chachaSeal(kSeal, make([]byte, 12), inner, cat(to, ephPub))
-	envelopeChat := (&pb{}).by(1, to).by(2, ephPub).by(3, sealBox).b
+	sealBox := chachaSeal(kSeal, make([]byte, 12), inner, cat(to, ephPub, sealCT))
+	envelopeChat := (&pb{}).by(1, to).by(2, ephPub).by(3, sealBox).by(4, sealCT).b
 
 	// mailbox/2 forward sealing to M's handshake key and a public-queue proof of work.
 	fe := sl.get("mailbox/forward_eph")
@@ -1623,7 +1637,7 @@ func genKDF(c cardOut) any {
 			{"personal_pass_secret", hx(personal)},
 			{"rendezvous_id", hx(rendezvous)},
 		}},
-		{"chat2_seal", O{{"eph_sk", hx(eph)}, {"eph_pub", hx(ephPub)}, {"recipient_ik_sk", hx(ikSK)}, {"recipient_ik", hx(ik)}, {"k", hx(kSeal)},
+		{"chat2_seal", O{{"eph_sk", hx(eph)}, {"eph_pub", hx(ephPub)}, {"recipient_ik_sk", hx(ikSK)}, {"recipient_ik", hx(ik)}, {"seal_kem_seed", hx(sealSeed)}, {"recipient_seal_kem", hx(sealEK.Bytes())}, {"kem_shared", hx(sealSS)}, {"kem", hx(sealCT)}, {"k", hx(kSeal)},
 			{"to", hx(to)}, {"inner", hx(inner)}, {"box", hx(sealBox)}, {"SealedEnvelope", hx(envelopeChat)}}},
 		{"mailbox2", O{{"forward_eph_sk", hx(fe)}, {"forward_eph_pub", hx(fePub)}, {"hs_M", hx(hsPub)}, {"k", hx(kFwd)},
 			{"deposit", hx(deposit)}, {"deposit_note", "req 9, queue 90..9f, blob = chat2_seal.SealedEnvelope"}, {"sealed", hx(sealedFwd)},

@@ -127,6 +127,9 @@ func checkCall(c *CallSignal) error {
 	default:
 		return invalid("coordinator of %d bytes", n)
 	}
+	if n := len(c.GetAnsweredBy()); n != 0 && (n != KeyLen || c.GetKind() != CallKind_CALL_KIND_CANCEL) {
+		return invalid("answered_by of %d bytes in a signal of kind %d", n, c.GetKind())
+	}
 	return nil
 }
 

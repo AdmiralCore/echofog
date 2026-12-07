@@ -164,6 +164,9 @@ func (i *instance) callMethods() map[string]any {
 			return b.InviteToCall(peer)
 		},
 		"CallTag": func(callID string) (string, error) { return app.CallTag(callID), nil },
+		"DeclineCall": func(callID string) error {
+			return do(func(b *v2api.CallBackend) error { return b.DeclineCall(callID) })
+		},
 		"JoinRoom": func(callID, coordinator string) (string, error) {
 			b, err := on()
 			if err != nil {

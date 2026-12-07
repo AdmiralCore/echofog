@@ -144,7 +144,7 @@ func (b *NetBackend) GetContactLink() (ContactLinkView, error) {
 	if err != nil {
 		return ContactLinkView{}, Err(err)
 	}
-	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix()}, nil
+	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix(), FullLink: l.Full, FullWebLink: l.FullWeb, ShortPending: l.ShortPending}, nil
 }
 
 func (b *NetBackend) RevokeContactLink() error {
@@ -527,10 +527,22 @@ func (b *NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
 	return b.entries.BootstrapNodes(len(b.app.NetStatus().Peers))
 }
 
-// AddBootstrapNode saves one of the user's entries and dials it at once.
+// AddBootstrapNode saves one of the user's entries and dials it at once. A short link is fetched to its
+// full form first: the list keeps what it can read without a network.
 func (b *NetBackend) AddBootstrapNode(entry string) error {
 	if b.entries == nil {
 		return ErrNotBuilt
+	}
+	if x, ok := b.app.(interface {
+		ExpandLink(ctx context.Context, text string) (string, error)
+	}); ok {
+		ctx, cancel := Ctx()
+		defer cancel()
+		long, err := x.ExpandLink(ctx, entry)
+		if err != nil {
+			return Err(err)
+		}
+		entry = long
 	}
 	return b.entries.AddBootstrapNode(entry)
 }

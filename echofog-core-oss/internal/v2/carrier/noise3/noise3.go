@@ -185,9 +185,9 @@ func innerQUICConfig(base *quic.Config, pad, maxDatagram, flight int) (*quic.Con
 		}
 	}
 	out := *base
-	// An inner packet travels as a data packet (22 bytes and the padding) and, before the first answer, as an
-	// Init (71 bytes): the larger of the two decides, or a full packet is not sendable as an Init (SURV-15).
-	inner := maxDatagram - max(packet.InitOverhead, packet.DataOverhead+pad)
+	// An inner packet travels as a data packet (22 bytes, the nonce of a first answer and the padding) and,
+	// before the first answer, as an Init (71 bytes): the larger of the two decides, or a full packet is not sendable as an Init (SURV-15).
+	inner := maxDatagram - max(packet.InitOverhead, packet.DataOverhead+packet.NonceLen+pad)
 	if inner < 800 {
 		return nil, fmt.Errorf("%w: a %d-byte ceiling with %d bytes of padding leaves %d-byte inner datagrams",
 			ErrBadConfig, maxDatagram, pad, inner)

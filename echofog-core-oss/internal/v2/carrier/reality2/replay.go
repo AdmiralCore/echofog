@@ -62,6 +62,8 @@ type Replay struct {
 	kv      carrier.KV
 	now     func() time.Time
 	onError func(error)
+	// since is when a stored cache came into being in this process; zero for one in memory only.
+	since int64
 
 	mu   sync.Mutex
 	sets map[[32]byte]*replaySet
@@ -91,8 +93,16 @@ func NewReplay(cfg ReplayConfig) *Replay {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Replay{kv: cfg.KV, now: cfg.Now, onError: cfg.OnError, sets: make(map[[32]byte]*replaySet)}
+	r := &Replay{kv: cfg.KV, now: cfg.Now, onError: cfg.OnError, sets: make(map[[32]byte]*replaySet)}
+	if cfg.KV != nil {
+		r.since = cfg.Now().Unix()
+	}
+	return r
 }
+
+// predates reports a token stamped before this start. The stored filter may miss what was taken just before
+// a restart, so such a hello is not answered, as in noise3 (wire.md §3.3 step 4).
+func (r *Replay) predates(ts uint32) bool { return int64(ts) < r.since }
 
 // SeenOrAdd records a token and reports whether it was already known. A hit means the hello
 // is a replay and must go to the cover.

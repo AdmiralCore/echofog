@@ -237,7 +237,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 			if s := in.Message.GetCall(); s != nil {
 				// a call rings or is missed by the time the relay got it
 				if a != nil {
-					a.OnCallSignal(in.From, s, in.Stored)
+					a.OnCallSignalFrom(in.From, in.Device, s, in.Stored)
 				}
 			} else if a != nil && devlink.IsLetter(in.Message.GetText()) && a.TakeLinkLetter(in.From, in.Message.GetText()) {
 				// a service letter of a device link, for a node that waits for one (a guest): never written down or shown.
@@ -329,7 +329,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 	}
 	lcfg := links.Config{Cards: builder, Dialer: dialer, Clock: rt.Clock(), Log: cfg.Log,
 		EntryLine: cfg.EntryLine, UseEntry: cfg.UseEntry,
-		EntryNeedsConsent: cfg.EntryNeedsConsent, Intros: rt}
+		EntryNeedsConsent: cfg.EntryNeedsConsent, Intros: rt, LinkCards: rt}
 	if mgr != nil {
 		lcfg.Inviter = mgr
 	}

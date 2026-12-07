@@ -28,6 +28,12 @@ func (r *Runtime) HasPassOfForTest(peer DeviceID) bool {
 	return secret != nil && !space && !shared
 }
 
+// PassSecretForTest is the secret this node dials the device with.
+func (r *Runtime) PassSecretForTest(peer DeviceID) []byte {
+	secret, _, _ := r.dialSecret([32]byte(peer))
+	return secret
+}
+
 // RepairWantsAddrForTest says whether a repair of the session with a device would ask for the
 // exchange of addresses.
 func (r *Runtime) RepairWantsAddrForTest(peer DeviceID) (bool, error) {

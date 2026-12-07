@@ -195,8 +195,7 @@ func TestDialConnRestartsAfterSilence(t *testing.T) {
 	}
 	// Pretend the responder authenticated and the initiator adopted its keys.
 	c.mu.Lock()
-	k := c.sets[0]
-	c.adopted = &k
+	c.adopted = &packet.DataKeys{}
 	c.lastAuth = clock.Now()
 	c.lastSend = clock.Now().Add(time.Millisecond)
 	c.mu.Unlock()
@@ -597,10 +596,10 @@ func TestReplayDropsSecondInit(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	f.mu.Lock()
-	n := len(f.keys)
+	in := f.inBytes
 	f.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("replayed Init was processed: %d key sets", n)
+	if in != int64(len(d)) {
+		t.Fatalf("replayed Init was processed: %d bytes counted for a %d-byte Init", in, len(d))
 	}
 }
 
@@ -624,7 +623,7 @@ func TestNATRebinding(t *testing.T) {
 	}
 	defer b.Close()
 
-	init, keys := craftInit(t, pub, uint32(time.Now().Unix()), 1300)
+	init, _ := craftInit(t, pub, uint32(time.Now().Unix()), 1300)
 	if _, err := a.Write(init); err != nil {
 		t.Fatal(err)
 	}
@@ -644,13 +643,13 @@ func TestNATRebinding(t *testing.T) {
 	if f == nil {
 		t.Fatal("Init did not create a flow")
 	}
-	if _, err := a.Write(mustSeal(t, keys, 0, 40)); err != nil {
+	if _, err := a.Write(mustSeal(t, f.data, 0, 40)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
 
 	// One authenticated packet from a new address must not move the reply address.
-	if _, err := b.Write(mustSeal(t, keys, 20, 40)); err != nil {
+	if _, err := b.Write(mustSeal(t, f.data, 20, 40)); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -658,10 +657,10 @@ func TestNATRebinding(t *testing.T) {
 		t.Fatalf("one copied packet moved the reply address to %v", got)
 	}
 	// Two packets with numbers above every number seen from the old address move it.
-	if _, err := b.Write(mustSeal(t, keys, 21, 40)); err != nil {
+	if _, err := b.Write(mustSeal(t, f.data, 21, 40)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Write(mustSeal(t, keys, 22, 40)); err != nil {
+	if _, err := b.Write(mustSeal(t, f.data, 22, 40)); err != nil {
 		t.Fatal(err)
 	}
 	deadline = time.Now().Add(time.Second)
@@ -674,7 +673,7 @@ func TestNATRebinding(t *testing.T) {
 	t.Fatalf("reply address stayed at %v, want %v", flowSrc(f), srcB)
 }
 
-func mustSeal(t *testing.T, keys packet.Keys, n uint64, innerLen int) []byte {
+func mustSeal(t *testing.T, keys packet.DataKeys, n uint64, innerLen int) []byte {
 	t.Helper()
 	inner := make([]byte, innerLen)
 	if _, err := rand.Read(inner); err != nil {

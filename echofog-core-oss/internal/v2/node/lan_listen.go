@@ -60,6 +60,7 @@ func (r *Runtime) setLANMask(on bool) {
 
 // syncListener makes the card and the listeners follow the switch and the networks. It runs after every tick.
 func (l *LAN) syncListener() {
+	l.noteOwnNetworks()
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
 	if l.stopped || !l.r.running() {

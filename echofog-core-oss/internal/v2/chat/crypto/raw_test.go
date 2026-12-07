@@ -118,7 +118,7 @@ func (s *rawSender) prekeys(t *testing.T, clock *testClock) *objects.Prekeys {
 	_, _ = rand.Read(kem)
 	now := uint64(clock.Now().Unix())
 	body, err := objects.Marshal(&objpb.Prekeys{
-		Ik: keys.New(keys.X25519, s.ikPub[:]), Spk: spk, SpkCreated: now, Kem: kem, KemCreated: now,
+		Ik: keys.New(keys.X25519, s.ikPub[:]), Spk: spk, SpkCreated: now, Kem: kem, KemCreated: now, SealKem: kem,
 	})
 	if err != nil {
 		t.Fatal(err)

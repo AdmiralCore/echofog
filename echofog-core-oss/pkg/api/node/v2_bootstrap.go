@@ -183,13 +183,18 @@ func (n *NodeApi) AllowLinkEntry(link string) error {
 	if !ok {
 		return v2api.Err(links.ErrNotLink)
 	}
-	l, err := objects.ParseLink(text)
-	if err != nil || l.Node == "" {
+	line := ""
+	if l, err := objects.ParseLink(text); err == nil {
+		line = l.Node
+	} else if short, err := objects.ParseShortLink(text); err == nil {
+		line = short.Node
+	}
+	if line == "" {
 		return v2api.Err(links.ErrNotLink)
 	}
 	ctx, cancel := v2api.Ctx()
 	defer cancel()
-	return n.entry().AllowLinkLine(ctx, l.Node)
+	return n.entry().AllowLinkLine(ctx, line)
 }
 
 // ApplyBootstrapList offers a signed official list that came with a release manifest (`update`,

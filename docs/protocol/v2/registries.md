@@ -219,7 +219,8 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 
 | Label | Use | Section |
 |---|---|---|
-| `echofog/noise3/keys` | HKDF info prefix of the noise3 key schedule (selector, Init, data and packet-number keys) | wire.md §2.3 |
+| `echofog/noise3/keys` | HKDF info prefix of the noise3 Init keys (selector and Init) | wire.md §2.3 |
+| `echofog/noise3/data` | HKDF info prefix of the noise3 data and packet-number keys, salted with the responder nonce | wire.md §2.3 |
 | `echofog/reality2/token-key` | HKDF info prefix of the REALITY v2 token key | wire.md §3.2 |
 | `echofog/reality2/hello` | hash prefix of the ClientHello binding | wire.md §3.2 |
 
@@ -255,6 +256,8 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/release-cosign/2` | co-signature input prefix of a release manifest | objects.md §9 |
 | `echofog/relay2/rendezvous` | rendezvous ID of an unlisted node at a relay | services.md §6.3 |
 | `echofog/mailbox2/pow` | proof of work of a public-queue deposit | services.md §5.2 |
+| `echofog/link2/card-queue` | queue of the full form of a short link (HKDF info) | objects.md §10.4 |
+| `echofog/link2/card-auth` | key of that queue (HKDF info) | objects.md §10.4 |
 | `echofog/call2/unit` | hash prefix of a media unit in a batch authenticator | services.md §9.3 |
 | `echofog/call2/batch` | signature input prefix of a batch authenticator | services.md §9.3 |
 | `echofog/chat2/pqxdh` | HKDF info prefix of a PQXDH session key | services.md §4.0 |
