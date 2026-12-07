@@ -50,7 +50,7 @@ test('the yes takes the digits typed from the new device, and says what is given
 
 // the window gets the text of the core's UserMessage, not its internal error: both the card and the mock speak it
 test('wrong digits are told apart by the text the core sends', () => {
-  const said = 'Цифры не совпадают с показанными на новом устройстве';
+  const said = 'Цифры не совпадают — проверьте код на другом устройстве';
   assert.ok(read('components/DevicesCard.svelte').includes(said));
   assert.ok(read('dev/mock.js').includes(said));
 });

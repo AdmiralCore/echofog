@@ -404,7 +404,7 @@ func TestWithoutTheTypedCodeNothingIsSent(t *testing.T) {
 
 // The window gets only the text of UserMessage: wrong digits must be told as such.
 func TestWrongDigitsAreToldToTheWindow(t *testing.T) {
-	if got := app.UserMessage(app.ErrLinkCode); got != "Цифры не совпадают с показанными на новом устройстве" {
+	if got := app.UserMessage(app.ErrLinkCode); got != "Цифры не совпадают — проверьте код на другом устройстве" {
 		t.Fatalf("the window is told %q", got)
 	}
 }
