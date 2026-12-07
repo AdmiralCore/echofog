@@ -265,14 +265,21 @@ func groupReplicaOf(w *authzWorld, a account) *Log {
 	return l
 }
 
-// A right may also be taken by redefining the role, which names no events as seen: what the holder writes from a
-// copy that has not heard still counts.
+// A right may also be taken by redefining the role: what a holder writes from a copy that has not heard, placed
+// before the definition, does not count; what the definer had seen of them does.
 func TestARightTakenByRedefiningTheRole(t *testing.T) {
 	w := newAuthz(t)
+	w.spread(member(t, w.la, w.c, &MemberBody{Action: MemberBan, Member: w.x.pub})) // seen: stays
 	late := member(t, w.la, w.c, &MemberBody{Action: MemberBan, Member: w.y.pub})
+	first, _ := say(t, w.lo, w.c, "so that the definition stands after")
+	second, _ := say(t, w.lo, w.c, "what the admin writes meanwhile")
 	narrowed := member(t, w.lo, w.c, &MemberBody{Action: MemberDefine, Def: &RoleDef{Id: "admin", Perms: PermSend}})
-	want := w.state(w.receiver(narrowed))
-	for order, l := range map[string]*Log{"loss first": w.receiver(narrowed, late), "act first": w.receiver(late, narrowed)} {
+	good := w.receiver(first, second, narrowed)
+	if got := good.Banned(w.c); len(got) != 2 { // the one from the start, and x
+		t.Fatalf("banned %d, want the bans the owner had seen", len(got))
+	}
+	want := w.state(good)
+	for order, l := range map[string]*Log{"loss first": w.receiver(first, second, narrowed, late), "act first": w.receiver(late, first, second, narrowed)} {
 		if got := w.state(l); got != want {
 			t.Errorf("%s: it counts", order)
 		}
