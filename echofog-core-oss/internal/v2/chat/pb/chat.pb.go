@@ -1356,11 +1356,12 @@ func (*Control_AddressRequest) isControl_Kind() {}
 
 func (*Control_Devices) isControl_Kind() {}
 
-// DevicesAsk asks a member for the device list with the hash want; with no want it is the answer. The letter
-// that carries either has its sender's list whole.
+// DevicesAsk speaks of device lists: with want it asks a member for the list with that hash, with has it says
+// that the sender holds the recipient's list of that seq; with neither it is the answer to a request.
 type DevicesAsk struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Want          []byte                 `protobuf:"bytes,1,opt,name=want,proto3" json:"want,omitempty"` // 32 bytes, or absent
+	Has           uint64                 `protobuf:"varint,2,opt,name=has,proto3" json:"has,omitempty"`  // absent with want
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1400,6 +1401,13 @@ func (x *DevicesAsk) GetWant() []byte {
 		return x.Want
 	}
 	return nil
+}
+
+func (x *DevicesAsk) GetHas() uint64 {
+	if x != nil {
+		return x.Has
+	}
+	return 0
 }
 
 // AddressRequest asks a contact for its current address, through its recovery queue, when its private
@@ -2035,10 +2043,11 @@ const file_internal_v2_chat_pb_chat_proto_rawDesc = "" +
 	"\tmailboxes\x18\x06 \x01(\v2\x1e.echofog.v2.chat.MailboxQueuesH\x00R\tmailboxes\x12J\n" +
 	"\x0faddress_request\x18\a \x01(\v2\x1f.echofog.v2.chat.AddressRequestH\x00R\x0eaddressRequest\x127\n" +
 	"\adevices\x18\b \x01(\v2\x1b.echofog.v2.chat.DevicesAskH\x00R\adevicesB\x06\n" +
-	"\x04kind\" \n" +
+	"\x04kind\"2\n" +
 	"\n" +
 	"DevicesAsk\x12\x12\n" +
-	"\x04want\x18\x01 \x01(\fR\x04want\"&\n" +
+	"\x04want\x18\x01 \x01(\fR\x04want\x12\x10\n" +
+	"\x03has\x18\x02 \x01(\x04R\x03has\"&\n" +
 	"\x0eAddressRequest\x12\x14\n" +
 	"\x05nonce\x18\x01 \x01(\fR\x05nonce\"B\n" +
 	"\rMailboxQueues\x121\n" +

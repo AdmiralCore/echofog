@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"log/slog"
 	"time"
@@ -11,14 +12,23 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/keys"
 )
 
-// The device lists of the members (services.md 4.2.2): a letter names its sender's list by hash, and a
-// receiver that has not got it keeps the letter unacknowledged and asks. The request and the answer carry
-// their sender's list whole, so neither waits for anything.
+// The device lists of the members (services.md 4.2.2): a sender puts its list into every letter to a member
+// until that member says it holds the list of that seq, and names it by hash afterwards. A receiver that has
+// not got a named list leaves the letter with its anchor and asks. The request and the answer carry their
+// sender's list whole, so neither waits for anything.
 const (
 	memberListKey = "mllist:"
 	// memberListFor is how long a list is kept: no longer than a devices/2 object is valid.
 	memberListFor = 30 * 24 * time.Hour
-	// A letter waits for its list for listHold; the list is asked for listAsks times, listAskEvery apart.
+	memberHasKey  = "mlhas:"
+	// memberHasFor is how long a confirmation counts: well inside memberListFor, so that the list is sent
+	// again before the member drops it.
+	memberHasFor = 7 * 24 * time.Hour
+	// listConfirmEvery is the least time between two confirmations of one seq to one account.
+	listConfirmEvery = 10 * time.Minute
+	// listAskAgain is the pause after a list was asked for in vain.
+	listAskAgain = time.Hour
+	// A letter waits here for its list for listHold; the list is asked for listAsks times, listAskEvery apart.
 	listHold     = 2 * time.Minute
 	listAskEvery = 40 * time.Second
 	listAsks     = 3
@@ -29,11 +39,18 @@ const (
 	maxListLetters = 16
 )
 
-// ListMail is a letter about a device list that is due: a request for the list with the hash Want, or, with
-// no Want, the answer to one.
+// ListMail is a letter about device lists that is due: a request for the list with the hash Want, or the
+// answer to one (Answer), or a confirmation that the list of seq Has is held.
 type ListMail struct {
-	Pub  [32]byte
-	Want []byte
+	Pub    [32]byte
+	Want   []byte
+	Answer bool
+	Has    uint64
+}
+
+type sentConfirm struct {
+	seq uint64
+	at  time.Time
 }
 
 // MemberAddresser is a MemberHandler that knows where letters reach a member.
@@ -77,6 +94,9 @@ func (b *MemberInbox) await(ctx context.Context, envelope []byte, missing *chatp
 	key := listID(missing.Account.ID(), missing.Hash)
 	w := b.waits[key]
 	if w == nil {
+		if at, ok := b.gaveUp[key]; ok && b.Now().Sub(at) < listAskAgain {
+			return false
+		}
 		if len(b.waits) >= maxListWaits {
 			return false
 		}
@@ -107,6 +127,7 @@ func (b *MemberInbox) gotList(node [32]byte, list []byte) {
 	if err := b.Seen.PutTTL([]byte(memberListKey+key), list, memberListFor); err != nil {
 		return
 	}
+	delete(b.gaveUp, key)
 	w := b.waits[key]
 	if w == nil {
 		return
@@ -117,8 +138,25 @@ func (b *MemberInbox) gotList(node [32]byte, list []byte) {
 	}
 }
 
-// askedFor notes a request for our list from the account pub.
+// reply is the letter about lists that waits to go to the account.
+func (b *MemberInbox) reply(node, pub [32]byte) *ListMail {
+	r := b.replies[node]
+	if r == nil {
+		if b.replies == nil {
+			b.replies = map[[32]byte]*ListMail{}
+		}
+		r = &ListMail{Pub: pub}
+		b.replies[node] = r
+		if b.Wake != nil {
+			b.Wake()
+		}
+	}
+	return r
+}
+
+// askedFor notes a request for our list from the account: it has not got the list, so letters carry it again.
 func (b *MemberInbox) askedFor(node, pub [32]byte) {
+	_ = b.Seen.Delete(hasKey(node))
 	now := b.Now()
 	if at, ok := b.answered[node]; ok && now.Sub(at) < listAnswerEvery {
 		return
@@ -132,41 +170,72 @@ func (b *MemberInbox) askedFor(node, pub [32]byte) {
 		}
 	}
 	b.answered[node] = now
-	b.answers = append(b.answers, ListMail{Pub: pub})
-	if b.Wake != nil {
-		b.Wake()
+	b.reply(node, pub).Answer = true
+}
+
+// confirm tells the account that its list of seq is held.
+func (b *MemberInbox) confirm(node, pub [32]byte, seq uint64) {
+	now := b.Now()
+	if c, ok := b.confirmed[node]; ok && c.seq == seq && now.Sub(c.at) < listConfirmEvery {
+		return
+	}
+	if b.confirmed == nil {
+		b.confirmed = map[[32]byte]sentConfirm{}
+	}
+	for n, c := range b.confirmed {
+		if now.Sub(c.at) >= listConfirmEvery {
+			delete(b.confirmed, n)
+		}
+	}
+	b.confirmed[node] = sentConfirm{seq, now}
+	b.reply(node, pub).Has = seq
+}
+
+func hasKey(node [32]byte) []byte { return []byte(memberHasKey + hex.EncodeToString(node[:])) }
+
+// holds notes that the account has our list of seq.
+func (b *MemberInbox) holds(node [32]byte, seq uint64) {
+	_ = b.Seen.PutTTL(hasKey(node), binary.BigEndian.AppendUint64(nil, seq), memberHasFor)
+}
+
+// unconfirmed says, for the seq of our list, whether a letter to the account has to carry it.
+func (b *MemberInbox) unconfirmed(node [32]byte) func(seq uint64) bool {
+	return func(seq uint64) bool {
+		had, err := b.Seen.Get(hasKey(node))
+		return err != nil || len(had) != 8 || binary.BigEndian.Uint64(had) != seq
 	}
 }
 
-// Due returns the letters about device lists that are to be sent now, and gives up the letters that have
-// waited too long.
+// Due returns the letters about device lists that are to be sent now, and stops waiting here for the lists
+// that did not come: their letters stay with the anchor and are offered again.
 func (b *MemberInbox) Due(now time.Time) []ListMail {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	out := b.answers
-	b.answers = nil
+	var out []ListMail
+	for _, r := range b.replies {
+		out = append(out, *r)
+	}
+	b.replies = nil
+	for key, at := range b.gaveUp {
+		if now.Sub(at) >= listAskAgain {
+			delete(b.gaveUp, key)
+		}
+	}
 	for key, w := range b.waits {
 		switch {
 		case now.Sub(w.since) >= listHold:
 			delete(b.waits, key)
-			for _, l := range w.letters {
-				b.refuse(l.envelope)
+			if b.gaveUp == nil {
+				b.gaveUp = map[string]time.Time{}
 			}
-			slog.Warn("delivery: letters of a member refused", "reason", "its device list did not come", "member", hex.EncodeToString(w.pub[:4]), "letters", len(w.letters), "asked", w.asks)
+			b.gaveUp[key] = now
+			slog.Warn("delivery: letters of a member not taken", "reason", "need-devices-list", "member", hex.EncodeToString(w.pub[:4]), "letters", len(w.letters), "asked", w.asks)
 		case w.asks < listAsks && (w.asks == 0 || now.Sub(w.asked) >= listAskEvery):
 			w.asks, w.asked = w.asks+1, now
 			out = append(out, ListMail{Pub: w.pub, Want: w.hash})
 		}
 	}
 	return out
-}
-
-// refuse remembers the box of a letter as done with, so that it is acknowledged when it comes again.
-func (b *MemberInbox) refuse(envelope []byte) {
-	if m, err := chatpb.ParseSealedEnvelope(envelope); err == nil {
-		sum := sha256.Sum256(m.GetBox())
-		_ = b.Seen.PutTTL([]byte(memberSeen+hex.EncodeToString(sum[:])), []byte{1}, memberSeenFor)
-	}
 }
 
 // sendListMail sends what is due about device lists.
@@ -190,11 +259,16 @@ func (s *Service) sendListMail(ctx context.Context) {
 			continue
 		}
 		content, err := memberPlain(&chatpb.PersonalMessageProto{Control: &chatpb.Control{
-			Kind: &chatpb.Control_Devices{Devices: &chatpb.DevicesAsk{Want: d.Want}}}})
+			Kind: &chatpb.Control_Devices{Devices: &chatpb.DevicesAsk{Want: d.Want, Has: d.Has}}}})
 		if err != nil {
 			continue
 		}
-		env, err := SealMemberWithList(side.self, to, content, s.cfg.Now())
+		// a request and an answer carry the list; a confirmation follows the rule of any letter
+		whole := side.inbox.unconfirmed(to.Node)
+		if len(d.Want) > 0 || d.Answer {
+			whole = func(uint64) bool { return true }
+		}
+		env, err := sealMember(side.self, to, content, s.cfg.Now(), whole)
 		if err != nil {
 			continue
 		}

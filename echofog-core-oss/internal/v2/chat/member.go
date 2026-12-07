@@ -160,22 +160,28 @@ func sealMemberBox(to MemberAddress, letter func(eph [32]byte, kem []byte) ([]by
 // SealMember puts content, a serialised PersonalMessageProto, into a letter for to that names the sender's
 // device list by hash.
 func SealMember(self MemberSelf, to MemberAddress, content []byte, now time.Time) ([]byte, error) {
-	return sealMember(self, to, content, now, false)
+	return sealMember(self, to, content, now, func(uint64) bool { return false })
 }
 
-// SealMemberWithList is SealMember with the list whole: for a request for a list and its answer.
+// SealMemberWithList is SealMember with the list whole: for a member that has not confirmed it.
 func SealMemberWithList(self MemberSelf, to MemberAddress, content []byte, now time.Time) ([]byte, error) {
-	return sealMember(self, to, content, now, true)
+	return sealMember(self, to, content, now, func(uint64) bool { return true })
 }
 
-func sealMember(self MemberSelf, to MemberAddress, content []byte, now time.Time, whole bool) ([]byte, error) {
+// sealMember puts the list into the letter whole when whole says so for its seq.
+func sealMember(self MemberSelf, to MemberAddress, content []byte, now time.Time, whole func(seq uint64) bool) ([]byte, error) {
 	devices, err := self.Devices(now)
 	if err != nil {
 		return nil, err
 	}
+	list, err := objects.VerifyDeviceList(devices, now)
+	if err != nil {
+		return nil, err
+	}
+	full := whole(list.Env.Seq)
 	return sealMemberBox(to, func(eph [32]byte, kemText []byte) (letter []byte, err error) {
 		err = self.Device.WithSigner(func(s *keys.Signer) error {
-			letter, err = chatpb.SignMemberLetter(s, devices, whole, to.Node, eph, kemText, content)
+			letter, err = chatpb.SignMemberLetter(s, devices, full, to.Node, eph, kemText, content)
 			return err
 		})
 		return letter, err
@@ -197,10 +203,12 @@ type MemberInbox struct {
 	// Wake says that Due has something; nil: nobody waits.
 	Wake func()
 
-	mu       sync.Mutex // one letter at a time: two copies of a box must not both be taken
-	waits    map[string]*listWait
-	answers  []ListMail
-	answered map[[32]byte]time.Time
+	mu        sync.Mutex // one letter at a time: two copies of a box must not both be taken
+	waits     map[string]*listWait
+	gaveUp    map[string]time.Time
+	replies   map[[32]byte]*ListMail
+	answered  map[[32]byte]time.Time
+	confirmed map[[32]byte]sentConfirm
 }
 
 func (b *MemberInbox) open(m *chatpb.SealedEnvelope) ([]byte, error) {
@@ -273,6 +281,8 @@ func (b *MemberInbox) takeLocked(ctx context.Context, envelope []byte) (mine, ac
 	if c := pm.GetControl(); c.GetDevices() != nil {
 		if len(c.GetDevices().GetWant()) > 0 {
 			b.askedFor(node, pub)
+		} else if seq := c.GetDevices().GetHas(); seq > 0 {
+			b.holds(node, seq)
 		}
 	} else if c != nil {
 		if b.Control != nil {
@@ -284,6 +294,7 @@ func (b *MemberInbox) takeLocked(ctx context.Context, envelope []byte) (mine, ac
 	// should this not be written, the letter may be taken again, which the log makes harmless
 	_ = b.Seen.PutTTL(seen, []byte{1}, memberSeenFor)
 	if letter.List != nil {
+		b.confirm(node, pub, letter.Devices.Env.Seq)
 		b.gotList(node, letter.List)
 	}
 	return true, true
@@ -437,7 +448,7 @@ func (s *Service) SendMember(ctx context.Context, to MemberAddress, m *chatpb.Pe
 	if err != nil {
 		return err
 	}
-	env, err := SealMember(side.self, to, content, s.cfg.Now())
+	env, err := sealMember(side.self, to, content, s.cfg.Now(), side.inbox.unconfirmed(to.Node))
 	if err != nil {
 		return err
 	}

@@ -151,8 +151,8 @@ func ParsePersonal(b []byte) (*PersonalMessageProto, error) {
 				return nil, invalid("address request with a nonce of %d bytes", n)
 			}
 		case *Control_Devices:
-			if n := len(k.Devices.GetWant()); n != 0 && n != 32 {
-				return invalid("devices ask of %d bytes", n)
+			if n := len(k.Devices.GetWant()); n != 0 && n != 32 || n != 0 && k.Devices.GetHas() != 0 {
+				return nil, invalid("devices ask of %d bytes", n)
 			}
 		case *Control_Mailboxes:
 			l := k.Mailboxes.GetQueues()

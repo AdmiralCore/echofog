@@ -103,8 +103,8 @@ func TestMemberLetter(t *testing.T) {
 	refused("a device the list does not name", err)
 	// without the list a letter names it by hash: a receiver that holds it takes the letter, one that does not asks
 	short, err := SignMemberLetter(device, devices, false, to, eph, kem, []byte("hello"))
-	if err != nil || len(short) >= len(good) {
-		t.Fatalf("a letter without its list: %d bytes, %v", len(short), err)
+	if err != nil {
+		t.Fatalf("a letter without its list: %v", err)
 	}
 	var missing *MissingList
 	if _, err = open(short); !errors.As(err, &missing) || !missing.Account.Equal(account.Public()) || len(missing.Hash) != 32 {

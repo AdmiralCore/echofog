@@ -212,14 +212,17 @@ sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) 
 | `content` | 1..49152 bytes | is refused whole |
 | `sig` | verifies over the bytes above | is refused whole |
 
-**The list by its hash.** A letter names the list and does not carry it, so a letter to a member stays in a
-small class. A receiver that holds no list of that hash (it keeps those it was sent for 30 days) holds the
-letter unacknowledged and asks the sender: a letter to its space queue whose content is
-`control.devices { want: <hash> }`. The sender answers with `control.devices {}`. Both of these letters, and
-only they, carry the sender's list whole. A member asks at most 3 times, 40 s apart, and answers one member at
-most once in 20 s. A letter whose list did not come within 2 minutes is acknowledged and dropped, and the
-refusal is written to the journal with its reason; what it carried comes again by the comparisons of the space.
-Nobody is asked for the list of an account that is not a member of a space.
+**The list by its hash.** A sender puts its list into every letter to a member until that member has said
+that it holds the list of that `devices_seq`; afterwards a letter names the list by hash only and stays in a
+small class. A receiver keeps the lists it was sent for 30 days and confirms one that came in a letter with a
+letter of its own, `control.devices { has: <seq> }`, at most once in 10 minutes per seq. A confirmation counts
+for 7 days. A receiver that is named a list it does not hold leaves the letter unacknowledged with its anchor
+and asks: `control.devices { want: <hash> }`. The sender then forgets the confirmation of that member and
+answers with `control.devices {}`. The request and the answer carry their sender's list whole. A member asks
+at most 3 times, 40 s apart, and answers one member at most once in 20 s; after 2 minutes without the list it
+writes `need-devices-list` to its journal, asks nothing more for an hour, and takes the letter when the list
+has come and the anchor offers the letter again. Nobody is asked for the list of an account that is not a
+member of a space.
 
 A receiver checks the list, the device, the signature and then the membership, and reads nothing of
 `content` before all four pass. The letter is taken only if the account of the list is a member of the
@@ -266,7 +269,7 @@ enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE
 message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
 message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
-message DevicesAsk { bytes want = 1; }                    // Control.devices = 8, only in a letter to a member
+message DevicesAsk { bytes want = 1; uint64 has = 2; }    // Control.devices = 8, only in a letter to a member
 ```
 
 | Field | Limit |
@@ -282,6 +285,7 @@ message DevicesAsk { bytes want = 1; }                    // Control.devices = 8
 | `control.mailboxes` | 1..8 `QueueRef` (§4.2.1), each with a role 1..4 |
 | `control.address_request.nonce` | exactly 8 bytes, random |
 | `control.devices.want` | absent or 32 bytes (§4.2.2) |
+| `control.devices.has` | a devices/2 seq; absent when `want` is set |
 
 At most one of `control`, `profile` and `call` is set. A plaintext that breaks a rule is refused whole.
 `Control.mailbox = 5` (one queue) is still read.

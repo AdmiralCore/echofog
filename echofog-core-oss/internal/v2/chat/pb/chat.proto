@@ -169,10 +169,11 @@ message Control {
   }
 }
 
-// DevicesAsk asks a member for the device list with the hash want; with no want it is the answer. The letter
-// that carries either has its sender's list whole.
+// DevicesAsk speaks of device lists: with want it asks a member for the list with that hash, with has it says
+// that the sender holds the recipient's list of that seq; with neither it is the answer to a request.
 message DevicesAsk {
   bytes want = 1; // 32 bytes, or absent
+  uint64 has = 2; // absent with want
 }
 
 // AddressRequest asks a contact for its current address, through its recovery queue, when its private

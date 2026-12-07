@@ -68,7 +68,7 @@ func TestALetterOfAnUnknownListWaitsForTheListAndIsThenTaken(t *testing.T) {
 	}
 }
 
-func TestAListIsAskedThreeTimesAndTheLetterRefusedAfterTwoMinutes(t *testing.T) {
+func TestAListIsAskedThreeTimesAndTheLetterStaysWithItsAnchor(t *testing.T) {
 	p := newStrangePair(t)
 	env := p.letter(t, page())
 	p.inbox.Take(context.Background(), env)
@@ -87,8 +87,13 @@ func TestAListIsAskedThreeTimesAndTheLetterRefusedAfterTwoMinutes(t *testing.T) 
 	if n := len(p.inbox.Due(p.now)); n != 0 {
 		t.Errorf("asked again after two minutes: %d", n)
 	}
-	if mine, ack := p.inbox.Take(context.Background(), env); !mine || !ack || len(p.sink.got) != 0 {
-		t.Errorf("after two minutes: mine %v ack %v, handed over %d", mine, ack, len(p.sink.got))
+	if mine, ack := p.inbox.Take(context.Background(), env); !mine || ack || len(p.inbox.Due(p.now)) != 0 {
+		t.Errorf("after two minutes: mine %v ack %v", mine, ack)
+	}
+	// the list comes at last, and the anchor offers the letter again
+	p.inbox.Take(context.Background(), p.listLetter(t, nil))
+	if mine, ack := p.inbox.Take(context.Background(), env); !mine || !ack || len(p.sink.got) != 1 {
+		t.Errorf("with the list: mine %v ack %v, handed over %d", mine, ack, len(p.sink.got))
 	}
 }
 
@@ -109,7 +114,7 @@ func TestARequestForTheListIsAnsweredOnceInAWhile(t *testing.T) {
 	for range 3 {
 		p.inbox.Take(context.Background(), p.listLetter(t, make([]byte, 32)))
 	}
-	if out := p.inbox.Due(p.now); len(out) != 1 || out[0].Pub != p.pub || out[0].Want != nil {
+	if out := p.inbox.Due(p.now); len(out) != 1 || out[0].Pub != p.pub || out[0].Want != nil || !out[0].Answer {
 		t.Fatalf("answers: %+v", out)
 	}
 	p.now = p.now.Add(time.Minute)
