@@ -370,6 +370,13 @@ func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byt
 // AnnounceQueuesForTest tells the contacts about the current queue as the fetch loop does after a round.
 func (r *Runtime) AnnounceQueuesForTest() { r.announceQueues() }
 
+// RelayUsedForTest is the device of the relay that carries the circuit dialed to the peer.
+func (r *Runtime) RelayUsedForTest(peer [32]byte) [32]byte {
+	r.relayc.mu.Lock()
+	defer r.relayc.mu.Unlock()
+	return r.relayc.lastRelay[peer]
+}
+
 // DeadRelaysForTest is how many IDs of relays whose circuit died are being avoided now.
 func (r *Runtime) DeadRelaysForTest() int {
 	dead, _ := r.relayc.dead.Active(r.clock.Now())

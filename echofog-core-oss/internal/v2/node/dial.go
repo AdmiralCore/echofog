@@ -168,6 +168,7 @@ func (r *Runtime) establishedReplacing(ctx context.Context, peer DeviceID, opt D
 			if errors.Is(rerr, ErrNoDomesticEntry) || errors.Is(rerr, ErrRouteUnsupported) {
 				return nil, rerr
 			}
+			err = throughRelayToo(err, rerr)
 		}
 		if err == nil && opt.Carrier == nil && opt.CarrierFunc == nil && opt.CarrierCard == nil {
 			_, dest, dec := r.cardRoute(card)

@@ -22,5 +22,6 @@ func (r *Runtime) noteCircuitRefused(peer NodeID, relays int, err error, atAncho
 			reason = "limit"
 		}
 	}
+	r.relayFailed.noteRelayFailed(peer, reason, r.clock.Now())
 	r.log.Info("relay: circuit refused", "reason", reason, "peer", chat.ShortID(peer[:]), "relays", relays)
 }
