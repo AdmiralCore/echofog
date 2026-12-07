@@ -802,7 +802,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   GetDeviceState: () => ({ devices: 1, primary: true, readOnly: false }),
   GetDevices: () => [{ label: 'Desktop', primary: true, this: true, added: Date.now() - 86400000 }, { label: 'Phone', primary: false, this: false, added: Date.now() - 3600000 }],
   LinkDeviceScan: (text) => { if (!String(text).trim().startsWith('echofog://link/1')) throw new Error('not a link from a device'); return '482 913'; },
-  LinkDeviceConfirm: (yes, code) => { if (yes && String(code).replace(/\D/g, '') !== '482913') throw new Error('app: the code does not match'); return null; },
+  LinkDeviceConfirm: (yes, code) => { if (yes && String(code).replace(/\D/g, '') !== '482913') throw new Error('Цифры не совпадают с показанными на новом устройстве'); return null; },
   LinkGuestStart: (pass) => { if (String(pass).length < 8) throw new Error('the password is too short'); return 'echofog://link/1?d=demo&k=demo&n=demo&e=9999999999'; },
   LinkGuestMatched: () => null,
   LinkGuestState: () => ({ code: '482913', done: false }),

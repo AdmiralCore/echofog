@@ -288,7 +288,7 @@
   // an invitation goes through "Open a link": its preview of the group first, joining is asked there
   function submitJoin() {
     const link = classifyLink(invite);
-    if (link?.kind !== 'group') { run(() => joinGroup(invite)); return; }
+    if (link?.kind !== 'group' && link?.kind !== 'device') { run(() => joinGroup(invite)); return; }
     openLinkDialog(link.text);
     panel = '';
     invite = error = '';

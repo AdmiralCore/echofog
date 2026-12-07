@@ -48,7 +48,7 @@
       // A failed send keeps the invitation: the same code can be confirmed again.
       error = /wrong app password|Неверный пароль приложения/i.test(errText(e))
         ? $t('remember.wrongPassword')
-        : /code does not match/i.test(errText(e))
+        : /code does not match|Цифры не совпадают с показанными на новом устройстве/i.test(errText(e))
         ? $t('devices.wrongCode')
         : $t('devices.failed', { text: errText(e) });
     } finally {
