@@ -84,6 +84,10 @@ in its own dialog first.
   `AddContactFromSpace`*. The picture comes through the host request `avatar.pick`: the host opens the
   system's picker and answers `{data}` (base64 of a PNG, JPEG or WebP of at most 8 MB), `{cancelled}` or
   `{error: badType|tooBig|unreadable}`. No address, path or name of the file reaches the page.
+- User names (`docs/protocol/v2/names.md`): `NamesState`, `NamesClaim`, `NamesSetFindable`, `NamesRelease`,
+  `NamesSearch`, `NamesAdd`, `NamesOfContact`, `NamesCheckContact`, `NamesSetWeekly`, with the desktop's signatures.
+  Until the core has them `NamesState` answers `available: false`, the page shows nothing of names, and the rest
+  are refused.
 - Links from other apps: the manifest takes `echofog://` by VIEW (not the https page of an invitation: the system gives
   a web link to an app only when the app has verified the site). The host keeps one link (plain printable ASCII, up to
   16 KiB) and the page reads it with the host request `link.start` (the page's `TakeStartLink`), once; a link that
