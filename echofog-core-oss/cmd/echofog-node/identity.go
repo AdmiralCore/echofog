@@ -15,6 +15,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
+	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/node"
 	"golang.org/x/term"
 )
@@ -215,15 +216,14 @@ func restoreCmd(args []string) int {
 		if !*force {
 			fatal("an identity already exists in %s; add --force to replace it (its messages and contacts are deleted)", k.dataDir)
 		}
-		if err := os.RemoveAll(filepath.Join(k.dataDir, "db")); err != nil {
-			fatal("cannot remove the old identity: %v", err)
+		for _, old := range []string{"db", "v2"} { // the v2 store is sealed by the old identity
+			if err := os.RemoveAll(filepath.Join(k.dataDir, old)); err != nil {
+				fatal("cannot remove the old identity: %v", err)
+			}
 		}
 	}
-	var pp []byte
-	if *passphrase != "" {
-		pp = []byte(*passphrase)
-	}
-	if err := n.Recover(phrase, pp, []byte(pass)); err != nil {
+	// the app's own way: it also marks the profile as restored, so it signs no device list of its own
+	if err := api.NewNodeApi(n).Recover(phrase, *passphrase, pass); err != nil {
 		fatal("cannot restore the identity: %v", err)
 	}
 	fmt.Println("Identity restored. Start the node with: echofog-node run")
