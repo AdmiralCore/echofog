@@ -70,5 +70,5 @@ func (c *Crypto) EncryptPQ(device [32]byte, plain []byte, version uint32, pq []b
 		return nil, err
 	}
 	return &chatpb.SecureMessage{Header: &chatpb.RatchetHeader{RatchetKey: msg.Header.DH[:], Pn: msg.Header.PN,
-		N: msg.Header.N, Pq: msg.Header.PQ, PqVersion: msg.Header.PQVersion}, Ciphertext: msg.Ciphertext}, nil
+		N: msg.Header.N, Pq: []byte(msg.Header.PQ), PqVersion: msg.Header.PQVersion}, Ciphertext: msg.Ciphertext}, nil
 }

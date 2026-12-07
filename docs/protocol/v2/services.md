@@ -88,6 +88,15 @@ changes how messages are carried.
 The local storage key (L6) is renamed the same way: `echofog/storage2/key` replaces
 `FOG_STORAGE_KEY_V1`. A vector for the PQXDH session key is in [vectors/kdf.json](vectors/kdf.json).
 
+**Reserved: post-quantum step.** `RatchetHeader` has `bytes pq = 4` (at most 4096 bytes) and
+`uint32 pq_version = 5`. A sender leaves both empty: no version is defined. When either is set, the
+header in the AD is followed by `pq_version` (4 bytes, big-endian), the length of `pq` (4 bytes) and
+`pq` as received. A receiver that does not know the version opens the message as if the field were
+absent, and notes it in its journal; it does not refuse the message. A later version that mixes a
+KEM secret into the keys may be sent only to a peer known to support it. An ML-KEM-768 step adds at
+most 2.3 KB (`ek` 1184, `ct` 1088) to an `Inner`, which moves a short letter from the 480 class to
+4320; it is not attached to a letter that would then pass 16608 bytes.
+
 ### 4.1 Frames
 
 | Type | Frame | Body | Max |

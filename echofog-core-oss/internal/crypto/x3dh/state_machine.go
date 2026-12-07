@@ -194,7 +194,15 @@ func (x *X3DHSession) headerAD(h types.RatchetHeader) []byte {
 	out = append(out, x.AD...)
 	out = append(out, h.DH[:]...)
 	out = binary.BigEndian.AppendUint32(out, h.PN)
-	return binary.BigEndian.AppendUint32(out, h.N)
+	out = binary.BigEndian.AppendUint32(out, h.N)
+	// the reserved field is authenticated as received, so that a receiver that does not know its
+	// version still opens the message and nobody on the way can strip or change it
+	if h.PQVersion != 0 || len(h.PQ) != 0 {
+		out = binary.BigEndian.AppendUint32(out, h.PQVersion)
+		out = binary.BigEndian.AppendUint32(out, uint32(len(h.PQ)))
+		out = append(out, h.PQ...)
+	}
+	return out
 }
 
 func (x *X3DHSession) RatchetEncrypt(plaintext []byte) (types.EncryptedMessage, error) {
@@ -216,7 +224,7 @@ func (x *X3DHSession) RatchetEncryptPQ(plaintext []byte, version uint32, pq []by
 		PN: x.PrevSendCount,
 		N:  x.SendChain.Index,
 
-		PQ:        pq,
+		PQ:        string(pq),
 		PQVersion: version,
 	}
 
