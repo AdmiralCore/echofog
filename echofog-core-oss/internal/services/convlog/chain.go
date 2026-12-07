@@ -118,7 +118,7 @@ func (m *members) prevOf(author types.PeerID, h chainHash) (chainHash, bool) {
 }
 
 func (m *members) invalidate() {
-	m.exclKnown, m.cutList = false, nil
+	m.exclKnown, m.cutList, m.chains = false, nil, nil
 }
 
 // note tells the history about the event being applied, which is not stored yet. It matters only
@@ -126,7 +126,7 @@ func (m *members) invalidate() {
 func (m *members) note(k link) {
 	named := !m.exclKnown
 	for _, c := range m.cutList {
-		named = named || c.past[k.hash]
+		named = named || c.past.has(k.hash)
 	}
 	if named {
 		m.cur = &k
@@ -139,49 +139,6 @@ func (m *members) release() {
 		m.cur = nil
 		m.invalidate()
 	}
-}
-
-// pastOf is the causal past of seen: every hash reached from it by following prev through the
-// target's events. A hash whose event is not held belongs to it; what lies behind it is not known.
-func (m *members) pastOf(target types.PeerID, seen []chainHash) map[chainHash]bool {
-	past := map[chainHash]bool{}
-	for _, h := range seen {
-		for h != (chainHash{}) && !past[h] {
-			past[h] = true
-			prev, ok := m.prevOf(target, h)
-			if !ok {
-				break
-			}
-			h = prev
-		}
-	}
-	return past
-}
-
-// reaches reports whether the chain of target that goes back from h passes through join.
-func (m *members) reaches(k *cut, h, join chainHash) bool {
-	var path []chainHash
-	for h != (chainHash{}) {
-		if h == join || k.reach[join][h] {
-			if k.reach == nil {
-				k.reach = map[chainHash]map[chainHash]bool{}
-			}
-			if k.reach[join] == nil {
-				k.reach[join] = map[chainHash]bool{}
-			}
-			for _, p := range path {
-				k.reach[join][p] = true
-			}
-			return true
-		}
-		prev, ok := m.prevOf(k.target, h)
-		if !ok {
-			return false
-		}
-		path = append(path, h)
-		h = prev
-	}
-	return false
 }
 
 // heads are the heads of author's chains as this copy holds them: the events that count and that no
@@ -279,7 +236,7 @@ func (l *Log) completes(c Conv, bc string, e *Event) bool {
 	for _, k := range cuts {
 		if k.target == author {
 			has = true
-			inPast = inPast || k.past[h]
+			inPast = inPast || k.past.has(h)
 		}
 	}
 	if !has || l.cutAway(c, bc, e) {
