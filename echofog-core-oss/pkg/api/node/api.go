@@ -79,6 +79,8 @@ type NodeApi struct {
 	// v2blocked: protocol 2 started no network because of the profile's own route (v2_ownroute.go)
 	v2blocked atomic.Bool
 	v2force   app.Mode // set under v2l by a failed restart: build in this mode (v2_runtime.go)
+	// v2storeClose is how long the last stop took to close the store, which writes out what it holds
+	v2storeClose time.Duration
 
 	Logger *slog.Logger // the log the v2 runtime is built with (v2_runtime.go); node.Logger serves the v1 paths
 }
