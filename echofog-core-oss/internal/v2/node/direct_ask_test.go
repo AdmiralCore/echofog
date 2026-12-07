@@ -226,6 +226,11 @@ func TestDirectAskNewDialOfAContactAddedByLink(t *testing.T) {
 		}
 		return true
 	})
+	// The relay frees the circuit after the ends have closed, and gives a pair of nodes two at most:
+	// a dial in between may be refused "unavailable".
+	waitFor(t, 20*time.Second, "the relay freed the circuits of the link", func() bool {
+		return w.r.rt.RelayActiveCircuitsForTest() == 0
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if _, _, err := w.a.rt.Session(ctx, w.b.id.DeviceID, node.DialOpt{}); err != nil {
