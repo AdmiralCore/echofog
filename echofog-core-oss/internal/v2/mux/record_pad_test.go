@@ -112,3 +112,29 @@ func TestMediaThroughASealedPathIsNotPadded(t *testing.T) {
 		}
 	}
 }
+
+// The side that took the stream pads its answers too: a receipt that came back bare would say what it is.
+func TestTheSideThatTookALetterStreamPadsItsAnswers(t *testing.T) {
+	pr := sessionPair(t, true, nil)
+	ctx := ctxT(t)
+	st, err := pr.a.OpenStream(ctx, 3, 2) // chat
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.WriteFrame(0x40, 0, deliver(1, "yes")); err != nil {
+		t.Fatal(err)
+	}
+	taken, err := pr.b.AcceptStream(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr.b.Ping(ctx)
+	before := len(pr.path0.tb.Bytes())
+	if err := taken.WriteFrame(0x40, 0, bytes.Repeat([]byte{7}, 2000)); err != nil {
+		t.Fatal(err)
+	}
+	pr.b.Ping(ctx)
+	if got := recordLengths(pr.path0.tb.Bytes()[before:]); !slices.Contains(got, 4320) {
+		t.Fatalf("the answer left in records %v, want one of 4320", got)
+	}
+}
