@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -85,7 +86,14 @@ func TestRefusedByTheOthersTheLetterWaitsBeforeASingleHop(t *testing.T) {
 	}
 	held([32]byte{'A'}, [32]byte{'B'})
 	held([32]byte{'C'}, [32]byte{'A'}) // the one not asked yet is first
-	now = now.Add(SingleHopAfter - time.Second)
+	for range 9 {
+		now = now.Add(time.Minute)
+		d.asked = nil
+		if err := m.DepositTo(context.Background(), to, []byte("x")); !errors.Is(err, ErrSingleHopHeld) {
+			t.Fatalf("%v", err)
+		}
+	}
+	now = now.Add(time.Minute - time.Second)
 	held([32]byte{'A'}, [32]byte{'B'})
 	now = now.Add(time.Second)
 	d.asked = nil
@@ -94,5 +102,38 @@ func TestRefusedByTheOthersTheLetterWaitsBeforeASingleHop(t *testing.T) {
 	}
 	if !slices.Equal(d.asked, [][32]byte{{'M'}}) || single != 1 {
 		t.Fatalf("asked %v, single hops %d", d.asked, single)
+	}
+}
+
+// The ten minutes are ten minutes of retries: a hold that nothing was tried for starts over, so that a
+// letter hours later is not handed to the recipient's relay at once.
+func TestAHoldNothingWasRetriedForStartsOver(t *testing.T) {
+	d := &hopDepositor{status: map[[32]byte]uint32{{'A'}: mailbox.StatusRefused, {'B'}: mailbox.StatusRefused}}
+	now := time.Now()
+	m := &MailboxMail{
+		Sender: d,
+		Via:    func() [][32]byte { return [][32]byte{{'M'}, {'A'}, {'B'}} },
+		HS:     func([32]byte, []byte) ([]byte, error) { return make([]byte, 32), nil },
+		Now:    func() time.Time { return now },
+	}
+	to := MailTarget{Relay: [32]byte{'M'}, NotAfter: now.Add(24 * time.Hour)}
+	if err := m.DepositTo(context.Background(), to, []byte("x")); !errors.Is(err, ErrSingleHopHeld) {
+		t.Fatalf("%v", err)
+	}
+	now = now.Add(6 * time.Hour)
+	d.status, d.asked = nil, nil
+	if err := m.DepositTo(context.Background(), to, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.asked, [][32]byte{{'A'}}) {
+		t.Fatalf("asked %v", d.asked)
+	}
+}
+
+// A held letter is named by its own reason, not as refused by the mailbox.
+func TestAHeldLetterIsNamedSingleHopMail(t *testing.T) {
+	err := fmt.Errorf("%w: %w", ErrSingleHopHeld, mailbox.ErrRefused)
+	if c := ErrorClass(err); c != "single-hop-mail" || depositCauses[c] == "" {
+		t.Fatalf("class %q, cause %q", c, depositCauses[c])
 	}
 }
