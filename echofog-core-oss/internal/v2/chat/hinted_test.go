@@ -240,3 +240,42 @@ func TestADeadSecondAnchorHoldsNoLetter(t *testing.T) {
 		t.Errorf("the new letter: %v, %d new on the live anchor", status(a, id), len(m.at(1))-before)
 	}
 }
+
+// A first anchor that did not answer is not waited for again by the next letter.
+func TestANewLetterDoesNotWaitForAnAnchorKnownToBeDead(t *testing.T) {
+	w := newWorld(t)
+	m := &anchors{mailFake: mailFake{w: w}, refuse: map[byte]error{}, put: map[byte][][]byte{},
+		book: PeerAddresses{Private: []MailTarget{queue(1), queue(2)}, Recovery: []MailTarget{queue(9)}}}
+	slow := &slowAnchor{anchors: m}
+	w.tune = func(sc *ServiceConfig) { sc.Mail, sc.Addresses, sc.Reach = slow, m, m }
+	a := w.newPeer()
+	w.tune = nil
+	b := w.newPeer()
+	w.down[b.self.Device] = true
+	hold := make(chan struct{})
+	slow.hung.Store(&hold)
+	defer func() { close(hold); a.svc.Wait() }()
+	w.send(a, b, "finds out")
+	w.tick(a)
+	w.send(a, b, "knows")
+	start := time.Now()
+	w.tick(a)
+	if took := time.Since(start); took > time.Second || len(m.at(2)) != 2 {
+		t.Errorf("the second letter took %v, %d on the live anchor", took, len(m.at(2)))
+	}
+}
+
+// The bound is on what is owed to an anchor that refuses: every letter still reaches a second anchor that answers.
+func TestLettersToALiveSecondAnchorAreNotBounded(t *testing.T) {
+	defer func(n, all int) { maxOwedPerAccount, maxOwed = n, all }(maxOwedPerAccount, maxOwed)
+	maxOwedPerAccount, maxOwed = 3, 3
+	w, a, b, m := away(t)
+	for range 8 {
+		w.send(a, b, "both")
+	}
+	w.later(a, 0)
+	w.later(a, SecondAnchorAfter+time.Second)
+	if len(m.at(2)) != 8 {
+		t.Errorf("%d of 8 on the second anchor", len(m.at(2)))
+	}
+}

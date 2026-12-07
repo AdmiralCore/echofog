@@ -186,10 +186,11 @@ type Service struct {
 	// hints are the anchors letters owe, by node; hinting counts the ones asked now (hinted.go).
 	hints   map[[32]byte]*hintAnchor
 	hinting int
-	calls   chan struct{} // the accounts called for letters in the mailbox at once
-	hedge   time.Duration // DirectHedge, but for a test
-	wake    chan struct{} // Woken
-	dirMu   sync.Mutex    // one directory lookup for a cache miss at a time
+	away    map[[16]byte]bool // queues whose anchor refused and has taken nothing since
+	calls   chan struct{}     // the accounts called for letters in the mailbox at once
+	hedge   time.Duration     // DirectHedge, but for a test
+	wake    chan struct{}     // Woken
+	dirMu   sync.Mutex        // one directory lookup for a cache miss at a time
 
 	mu     sync.Mutex
 	wayc   chan struct{} // closed by RetryNow: a way to an account came

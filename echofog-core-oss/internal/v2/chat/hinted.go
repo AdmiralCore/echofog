@@ -1,10 +1,10 @@
 package chat
 
-// What an anchor that should have a letter did not take is brought to it later. A letter goes to the first anchor
-// that takes it; when that is not the first of the recipient's, the first one failed or did not answer, and with the
-// letter on one anchor alone it is lost, or a day late, when that one dies. The outbox item remembers the queues it
-// owes (it outlives a restart) and asks them with a growing pause until they take it, the receipt comes or the
-// letter expires.
+// What an anchor should have and does not have yet is brought to it apart from the letters that are being sent. A
+// letter goes to the first anchor that takes it. The other anchors are owed it: the first one when it failed or did not
+// answer, the second one after SecondAnchorAfter without a receipt. The outbox item remembers the queues it owes (it
+// outlives a restart) and they are asked, with a growing pause after a refusal, until they take it, the receipt comes
+// or the letter expires.
 
 import (
 	"bytes"
@@ -50,10 +50,29 @@ func (s *Service) anchorLocked(node [32]byte) *hintAnchor {
 	return a
 }
 
-// refusedLocked leaves the anchor alone for a pause that grows with every refusal in a row. s.mu is held.
-func (s *Service) refusedLocked(a *hintAnchor) {
-	a.fails++
+// refusedLocked leaves the anchor of t alone for a pause that grows with every refusal in a row. s.mu is held.
+func (s *Service) refusedLocked(t MailTarget) {
+	a := s.anchorLocked(t.Relay)
 	a.until = s.cfg.Now().Add(s.hintPause(a.fails))
+	a.fails++
+	if s.away == nil || len(s.away) >= maxTrackedDevices {
+		s.away = map[[16]byte]bool{}
+	}
+	s.away[t.Queue] = true
+}
+
+// tookLocked notes that the anchor of t took a letter. s.mu is held.
+func (s *Service) tookLocked(t MailTarget) {
+	if a := s.hints[t.Relay]; a != nil {
+		a.fails, a.until = 0, time.Time{}
+	}
+	delete(s.away, t.Queue)
+}
+
+// pausedLocked says whether the anchor of t refused and is not asked yet. s.mu is held.
+func (s *Service) pausedLocked(t MailTarget) bool {
+	a := s.hints[t.Relay]
+	return a != nil && s.cfg.Now().Before(a.until)
 }
 
 // oweLocked notes that the queues of before did not take the letter. s.mu is held.
@@ -69,7 +88,7 @@ func (s *Service) oweLocked(it *item, before []MailTarget, gone [][16]byte, now 
 	}
 	if len(it.Owed) > 0 {
 		it.OwedAt = now.Add(s.hintPause(0)).UnixNano()
-		s.boundOwedLocked(it.To)
+		s.boundOwedLocked()
 	}
 }
 
@@ -81,22 +100,21 @@ func (s *Service) hintPause(tries int) time.Duration {
 	return pause
 }
 
-// boundOwedLocked keeps the number of letters that owe an anchor within bounds, for the account to and in all: the
-// oldest are let go. They stay where they lie. s.mu is held.
-func (s *Service) boundOwedLocked(to [32]byte) {
+// boundOwedLocked keeps the number of letters that owe an anchor that refuses within bounds, for an account and in
+// all: the oldest are let go. They stay where they lie. What is on its way to an anchor that answers is not counted.
+// s.mu is held.
+func (s *Service) boundOwedLocked() {
 	var all []*item
 	for _, it := range s.items {
-		if len(it.Owed) > 0 && it.active() {
+		if it.active() && slices.ContainsFunc(it.Owed, func(q [16]byte) bool { return s.away[q] }) {
 			all = append(all, it)
 		}
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Seq > all[j].Seq }) // the newest first
-	mine, kept := 0, 0
+	mine, kept := map[[32]byte]int{}, 0
 	for _, it := range all {
-		if it.To == to {
-			mine++
-		}
-		if kept >= maxOwed || it.To == to && mine > maxOwedPerAccount {
+		mine[it.To]++
+		if kept >= maxOwed || mine[it.To] > maxOwedPerAccount {
 			it.Owed, it.OwedAt = nil, 0
 			_ = s.persist(it)
 			s.dlOut(it, "hint-dropped", "mailbox", "queue-bound")
@@ -137,13 +155,12 @@ func (s *Service) bringOwed(ctx context.Context, qm QueueMail, it *item, targets
 // bring deposits in the queue t every letter that owes it, the oldest first, until none is left or the anchor refuses.
 func (s *Service) bring(ctx context.Context, qm QueueMail, t MailTarget, a *hintAnchor) {
 	defer s.tails.Done()
-	defer func() {
-		s.mu.Lock()
+	// free is called in the same hold of s.mu as the last look for a debt, so that none is added unseen between them
+	free := func() {
 		a.busy = false
 		s.hinting--
-		s.mu.Unlock()
-	}()
-	for ctx.Err() == nil {
+	}
+	for {
 		s.mu.Lock()
 		var it *item
 		for _, o := range s.items {
@@ -152,14 +169,13 @@ func (s *Service) bring(ctx context.Context, qm QueueMail, t MailTarget, a *hint
 				it = o
 			}
 		}
-		var env []byte
-		if it != nil {
-			env = it.Env
-		}
-		s.mu.Unlock()
-		if it == nil {
+		if it == nil || ctx.Err() != nil {
+			free()
+			s.mu.Unlock()
 			return
 		}
+		env := it.Env
+		s.mu.Unlock()
 		dctx, cancel, err := s.inTime(ctx, it)
 		if err == nil {
 			err = s.dlDeposit(it, qm.DepositTo(dctx, t, env))
@@ -168,11 +184,13 @@ func (s *Service) bring(ctx context.Context, qm QueueMail, t MailTarget, a *hint
 		gone := errors.Is(err, ErrNoQueue)
 		s.mu.Lock()
 		if err != nil && !gone {
-			s.refusedLocked(a)
+			s.refusedLocked(t)
+			s.boundOwedLocked()
+			free()
 			s.mu.Unlock()
 			return
 		}
-		a.fails, a.until = 0, time.Time{}
+		s.tookLocked(t)
 		if s.items[it.ID] == it && it.active() {
 			it.Owed = slices.DeleteFunc(it.Owed, func(q [16]byte) bool { return q == t.Queue })
 			if gone {

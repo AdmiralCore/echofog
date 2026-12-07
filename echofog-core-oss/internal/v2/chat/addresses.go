@@ -136,11 +136,31 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 	fresh := it.Posted == 0 || !bytes.Equal(it.Boxed, envMark(env)) || since >= DepositEvery
 	second := !fresh && !it.Second && len(targets) > 1 && since >= SecondAnchorAfter
 	gone := slices.Clone(it.Gone)
-	if second && it.letter() && now.Before(s.anchorLocked(targets[1].Relay).until) {
-		// known to be away: the letter does not wait for it, it owes it
+	switch {
+	case second && it.letter():
+		// the letter lies on the first anchor: the others are owed it, and nothing waits for them
 		it.Second, second = true, false
 		s.oweLocked(it, targets[1:], gone, now)
+		it.OwedAt = now.UnixNano()
 		_ = s.persist(it)
+	case second && s.pausedLocked(targets[1]):
+		it.Second, second = true, false
+		_ = s.persist(it)
+	}
+	var order []int
+	var away []int // refused a moment ago: not waited for while another anchor is there
+	for i, t := range targets {
+		if second && i == 0 || slices.Contains(gone, t.Queue) {
+			continue
+		}
+		if !it.Call && s.pausedLocked(t) {
+			away = append(away, i)
+			continue
+		}
+		order = append(order, i)
+	}
+	if len(order) == 0 {
+		order = away
 	}
 	s.mu.Unlock()
 	if !fresh && !second {
@@ -148,13 +168,6 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		return true
 	}
 	stored, why := -1, whyNoAddress
-	var order []int
-	for i, t := range targets {
-		if second && i == 0 || slices.Contains(gone, t.Queue) {
-			continue
-		}
-		order = append(order, i)
-	}
 	if it.Call || len(order) < 2 {
 		for _, i := range order {
 			t := targets[i]
@@ -195,12 +208,16 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		if it.Stale {
 			it.Why = whyStale
 		}
-		if second && it.letter() && !allGone {
-			it.Second = true
-			s.refusedLocked(s.anchorLocked(targets[1].Relay))
-			s.oweLocked(it, targets[1:], gone, now)
+		if second && !allGone {
+			s.refusedLocked(targets[1])
 		}
 	case fresh:
+		s.tookLocked(targets[stored])
+		for _, i := range order {
+			if i < stored && !slices.Contains(gone, targets[i].Queue) {
+				s.refusedLocked(targets[i]) // failed, or silent for DepositHedge
+			}
+		}
 		it.Posted, it.Second, it.Boxed = now.UnixNano(), stored > 0 || it.Call, envMark(env)
 		it.Stale, it.Why = false, ""
 		s.oweLocked(it, targets[:stored], gone, now)
