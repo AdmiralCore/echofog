@@ -71,3 +71,26 @@ func TestDiskWatchRunsOnStart(t *testing.T) {
 		t.Fatal("nothing said")
 	}
 }
+
+// A window that was opened after the warning still hears of it: it is said again while it holds.
+func TestDiskNoticeRepeatsWhileItHolds(t *testing.T) {
+	_, b := pair(t, app.FileLimits{})
+	var got []app.NoticeKind
+	defer b.app.Subscribe(func(n app.Notice) { got = append(got, n.Kind) })()
+	look := func(free uint64) {
+		b.mu.Lock()
+		b.free = free
+		b.mu.Unlock()
+		b.app.CheckDisk()
+	}
+	look(10 << 20)
+	b.app.DiskRepeatNow()
+	look(10 << 20)
+	look(1 << 40)
+	b.app.DiskRepeatNow()
+	look(1 << 40) // that there is room is said once
+	want := []app.NoticeKind{app.NoticeDiskFull, app.NoticeDiskFull, app.NoticeDiskOK}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("notices %v, want %v", got, want)
+	}
+}

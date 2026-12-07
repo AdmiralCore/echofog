@@ -54,3 +54,10 @@ func PublishMailAlone(a *App, group string) {
 
 // CheckDisk is one look of the disk watch.
 func (a *App) CheckDisk() { a.checkDisk() }
+
+// DiskRepeatNow makes the last disk warning old enough to be said again.
+func (a *App) DiskRepeatNow() {
+	a.disk.mu.Lock()
+	defer a.disk.mu.Unlock()
+	a.disk.told = time.Time{}
+}
