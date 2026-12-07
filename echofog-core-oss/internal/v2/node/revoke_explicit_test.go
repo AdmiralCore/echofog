@@ -48,6 +48,20 @@ func (w *revokeWorld) sealed(after uint64, revoked []keys.AKey, reset uint64, de
 	return raw
 }
 
+// by is raw as signed by the device n.
+func (w *revokeWorld) by(n *testNode, raw []byte) []byte {
+	w.t.Helper()
+	tw, err := identity.ThrowawayFromSeeds(w.seeds)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	out, err := tw.Account.CountersignDeviceList(raw, n.device)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return out
+}
+
 func (w *revokeWorld) give(n *testNode, raw []byte) {
 	w.t.Helper()
 	if err := n.rt.AddOwnDeviceListForTest(raw); err != nil {
@@ -62,20 +76,33 @@ func mustStay(t *testing.T, n *testNode, why string) {
 	}
 }
 
-// The first probe of the review: the account is restored somewhere without the directory, the main device adds itself.
+// The first probe of the review: the account is restored somewhere without the directory, the list of the restored
+// profile holds it alone. The main device does not take it and nobody is removed.
 func TestARestoreElsewhereRemovesNobody(t *testing.T) {
 	w := newRevokeWorld(t)
 	node.MarkLinkedForTest(w.b.rt)
 	c := w.another()
-	restored := w.sealed(w.list(w.a).Env.Seq, nil, 0, c.device.Public())
+	restored := w.by(c, w.sealed(w.list(w.a).Env.Seq, nil, 0, c.device.Public()))
 	w.give(w.a, restored)
-	merged := w.list(w.a)
-	if !merged.Contains(w.a.device.Public()) {
-		t.Fatal("the main device did not add itself")
+	w.give(w.b, restored)
+	for _, n := range []*testNode{w.a, w.b} {
+		mustStay(t, n, "a list of a restored profile")
+		got := w.list(n)
+		if !got.Contains(w.a.device.Public()) || !got.Contains(w.b.device.Public()) || got.Contains(c.device.Public()) {
+			t.Fatal("the list of a restored profile was taken")
+		}
 	}
-	w.give(w.b, merged.Env.Raw)
-	mustStay(t, w.b, "a list of a restored profile")
-	if got := w.list(w.b); got.Contains(w.b.device.Public()) || got.Env.Seq != merged.Env.Seq {
+}
+
+// A copy that a list of the main device lacks, and does not remove, waits: it signs no list of its own.
+func TestACopyThatTheListLacksWaits(t *testing.T) {
+	w := newRevokeWorld(t)
+	node.MarkLinkedForTest(w.b.rt)
+	_ = w.list(w.b)
+	lacking := w.by(w.a, w.sealed(w.list(w.a).Env.Seq, nil, 0, w.a.device.Public()))
+	w.give(w.b, lacking)
+	mustStay(t, w.b, "a list that lacks it")
+	if got := w.list(w.b); got.Contains(w.b.device.Public()) {
 		t.Fatal("a copy that is not in the list signed itself in instead of waiting")
 	}
 	if r := w.b.rt.DeviceRole(); r.Writer || r.Listed {
@@ -88,7 +115,7 @@ func TestAnOldListRenewedRemovesNobody(t *testing.T) {
 	w := newRevokeWorld(t)
 	node.MarkLinkedForTest(w.b.rt)
 	d := w.another()
-	w.give(w.b, w.sealed(w.list(w.b).Env.Seq, nil, 0, w.a.device.Public(), d.device.Public()))
+	w.give(w.b, w.by(w.a, w.sealed(w.list(w.b).Env.Seq, nil, 0, w.a.device.Public(), d.device.Public())))
 	_ = w.list(w.b)
 	mustStay(t, w.b, "an old list signed again")
 }
@@ -139,16 +166,16 @@ func TestAResetRemovesWhoWasThereBeforeAndSparesWhoCameAfter(t *testing.T) {
 	if !w.list(e).Contains(e.device.Public()) {
 		t.Fatal("E is not listed")
 	}
-	w.give(e, w.sealed(w.list(c).Env.Seq, nil, reset.ResetSeq(), c.device.Public()))
+	w.give(e, w.by(c, w.sealed(w.list(c).Env.Seq, nil, reset.ResetSeq(), c.device.Public())))
 	_ = w.list(e)
 	mustStay(t, e, "an older list with the reset")
 
 	// the same for one that came after the reset in a list of a signer that had not heard of it
 	f := w.another()
 	node.MarkLinkedForTest(f.rt)
-	w.give(f, w.sealed(w.list(e).Env.Seq, nil, 0, c.device.Public(), f.device.Public()))
+	w.give(f, w.by(c, w.sealed(w.list(e).Env.Seq, nil, 0, c.device.Public(), f.device.Public())))
 	_ = w.list(f)
-	w.give(f, w.sealed(w.list(f).Env.Seq, nil, reset.ResetSeq(), c.device.Public()))
+	w.give(f, w.by(c, w.sealed(w.list(f).Env.Seq, nil, reset.ResetSeq(), c.device.Public())))
 	_ = w.list(f)
 	mustStay(t, f, "a reset from before it came")
 }
@@ -160,7 +187,7 @@ func TestRemovalsAreNeverForgotten(t *testing.T) {
 	}
 	x := w.another()
 	// another signer removed X and had not heard of B
-	w.give(w.a, w.sealed(w.list(w.a).Env.Seq, []keys.AKey{x.device.Public()}, 0, w.a.device.Public(), w.b.device.Public()))
+	w.give(w.a, w.by(w.a, w.sealed(w.list(w.a).Env.Seq, []keys.AKey{x.device.Public()}, 0, w.a.device.Public(), w.b.device.Public())))
 	got := w.list(w.a)
 	if !got.IsRevoked(w.b.device.Public()) || !got.IsRevoked(x.device.Public()) || got.Contains(w.b.device.Public()) {
 		t.Fatalf("after the merge %d removals, B listed: %v", len(got.Revoked()), got.Contains(w.b.device.Public()))

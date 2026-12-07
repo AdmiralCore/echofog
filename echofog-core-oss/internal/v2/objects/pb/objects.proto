@@ -123,8 +123,11 @@ message Prekeys {
 
 message DeviceList {
   repeated Device devices = 1;          // <= 16 processed
-  repeated bytes revoked = 2;           // akeys of removed devices, <= 64; only grows
-  uint64 reset_seq = 3;                 // 0: none; <= seq of the list (objects.md 6)
+  reserved 2;                           // last_lane (the lanes of the logs)
+  repeated bytes revoked = 3;           // akeys of removed devices, <= 64; only grows
+  uint64 reset_seq = 4;                 // 0: none; <= seq of the list (objects.md 6)
+  bytes by = 5;                         // akey of the device that signed the list
+  bytes by_sig = 6;                     // its signature (objects.md 6)
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
@@ -206,4 +209,9 @@ message Artifact {
   bytes  sha256 = 3;
   uint64 size = 4;
   string url = 5;                       // https only
+}
+
+// echofog/own-devices/1 (objects.md): the card of one device of an account, sealed for the others.
+message OwnRecord {
+  bytes sealed = 1;                     // nonce, then the AEAD of the card
 }

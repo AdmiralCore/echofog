@@ -2,10 +2,13 @@ package objects
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
@@ -73,6 +76,9 @@ func verifyDeviceListAt(b []byte, now *time.Time) (*DeviceList, error) {
 	if body.GetResetSeq() > e.Seq {
 		return nil, invalid("reset_seq above seq")
 	}
+	if err := verifySignerDevice(dl); err != nil {
+		return nil, err
+	}
 	for i, d := range body.GetDevices() {
 		k, err := keys.Parse(d.GetKey())
 		switch {
@@ -91,6 +97,56 @@ func verifyDeviceListAt(b []byte, now *time.Time) (*DeviceList, error) {
 		}
 	}
 	return dl, nil
+}
+
+// VerifyKeptDeviceList verifies the signatures of a list and not its time: what a device keeps still says which devices
+// the account had when its term has run out.
+func VerifyKeptDeviceList(b []byte) (*DeviceList, error) { return verifyDeviceListAt(b, nil) }
+
+// DeviceListByBytes is what the device that signs a list signs (objects.md §6): the account, the number, the term and the
+// body without by_sig.
+func DeviceListByBytes(account [32]byte, seq, notAfter uint64, body *pb.DeviceList) ([]byte, error) {
+	b := proto.Clone(body).(*pb.DeviceList)
+	b.BySig = nil
+	enc, err := Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	out := append([]byte("echofog/devices-by/1\x00"), account[:]...)
+	out = binary.BigEndian.AppendUint64(out, seq)
+	out = binary.BigEndian.AppendUint64(out, notAfter)
+	return append(out, enc...), nil
+}
+
+func verifySignerDevice(dl *DeviceList) error {
+	by, sig := dl.Body.GetBy(), dl.Body.GetBySig()
+	if len(by) == 0 && len(sig) == 0 {
+		return nil
+	}
+	k, err := keys.Parse(by)
+	if errors.Is(err, keys.ErrUnknownAlg) {
+		return nil // By reports no signer
+	}
+	if err != nil {
+		return invalid("signer device: %v", err)
+	}
+	msg, err := DeviceListByBytes(dl.NodeID, dl.Env.Seq, dl.Env.NotAfter, dl.Body)
+	if err != nil {
+		return err
+	}
+	if keys.Verify(k, msg, sig) != nil {
+		return invalid("signature of the signer device")
+	}
+	return nil
+}
+
+// By is the device key that signed the list beside the account key; nil: none this build can check.
+func (dl *DeviceList) By() keys.AKey {
+	k, err := keys.Parse(dl.Body.GetBy())
+	if err != nil {
+		return nil
+	}
+	return k
 }
 
 // Devices returns the processed device entries (at most 16) that are not removed.

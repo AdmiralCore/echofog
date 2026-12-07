@@ -99,34 +99,34 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 		}
 	}
 	self := [32]byte(r.identity.NodeID)
-	var known *objects.DeviceList
-	if d.raw != nil {
-		if dl, err := objects.VerifyDeviceList(d.raw, now); err == nil && dl.NodeID == self {
-			known = dl
-		}
-	}
-	if r.cardBook != nil {
-		if bl := r.cardBook.DeviceList(self); bl != nil && (known == nil || bl.Env.Seq > known.Env.Seq) {
-			if dl, err := objects.VerifyDeviceList(bl.Env.Raw, now); err == nil {
-				known = dl
-			}
-		}
-	}
 	me := r.cfg.Device.Public()
 	m, err := readMembership(kv)
 	if err != nil {
 		return nil, err
 	}
-	changed := false
-	if d.raw != nil { // what a profile from before the record was listed with
-		if dl, err := objects.VerifyDeviceList(d.raw, now); err == nil && dl.NodeID == self {
-			changed = m.note(dl, me)
+	known := keptList(d.raw, self)
+	changed := m.note(known, me) // what a profile from before the record was listed with
+	var refused uint64
+	if r.cardBook != nil {
+		if bl := r.cardBook.DeviceList(self); bl != nil && (known == nil || bl.Env.Seq > known.Env.Seq) {
+			if dl, err := objects.VerifyDeviceList(bl.Env.Raw, now); err == nil {
+				if known == nil || m.takes(known, dl, me) {
+					known = dl
+				} else {
+					refused = dl.Env.Seq
+				}
+			}
 		}
 	}
 	changed = m.note(known, me) || changed
 	raw, err := m.signed(known, d.raw, linkedCopy(kv), r.cfg.Account, r.cfg.Device, now, takeOver)
 	if err != nil {
 		return nil, err
+	}
+	if refused > 0 && !m.Gone {
+		if raw, err = outbid(raw, refused, r.cfg.Account, r.cfg.Device, now); err != nil {
+			return nil, err
+		}
 	}
 	if !bytes.Equal(raw, d.raw) {
 		if err := r.keepDeviceList(raw, now); err != nil {
@@ -271,16 +271,13 @@ func chooseDeviceList(known *objects.DeviceList, account *identity.Account, devi
 // StartupDeviceList is the list a profile hands out at its start (it goes into the card before the runtime exists): the one
 // kept in kv, which is the store of PublishNamespace the runtime keeps its own in, read and extended in the same way.
 func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device, now time.Time) ([]byte, error) {
-	var known *objects.DeviceList
 	var kept []byte
 	if b, err := kv.Get([]byte(devicesKey)); err == nil {
 		kept = b
-		if dl, err := objects.VerifyDeviceList(b, now); err == nil && dl.NodeID == [32]byte(account.NodeID()) {
-			known = dl
-		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
+	known := keptList(kept, [32]byte(account.NodeID()))
 	m, err := readMembership(kv)
 	if err != nil {
 		return nil, err
@@ -324,16 +321,8 @@ func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
 	}
 	raw, err := r.cfg.Account.IssueDeviceListFor(known, k, now, false)
 	if err == nil && !bytes.Equal(raw, cur) {
-		if r.cfg.Store != nil {
-			err = r.cfg.Store.Store(PublishNamespace).Put([]byte(devicesKey), raw)
-		}
-		if err == nil {
-			d.raw = raw
-			if r.cardBook != nil {
-				if dl, verr := objects.VerifyDeviceList(raw, now); verr == nil {
-					_ = r.cardBook.AddDeviceList(dl)
-				}
-			}
+		if raw, err = r.cfg.Account.CountersignDeviceList(raw, r.cfg.Device); err == nil {
+			err = r.keepDeviceList(raw, now)
 		}
 	}
 	d.mu.Unlock()

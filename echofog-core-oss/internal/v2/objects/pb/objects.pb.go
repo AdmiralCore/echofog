@@ -1041,8 +1041,10 @@ func (x *Prekeys) GetOpks() [][]byte {
 type DeviceList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Devices       []*Device              `protobuf:"bytes,1,rep,name=devices,proto3" json:"devices,omitempty"`                    // <= 16 processed
-	Revoked       [][]byte               `protobuf:"bytes,2,rep,name=revoked,proto3" json:"revoked,omitempty"`                    // akeys of removed devices, <= 64; only grows
-	ResetSeq      uint64                 `protobuf:"varint,3,opt,name=reset_seq,json=resetSeq,proto3" json:"reset_seq,omitempty"` // 0: none; <= seq of the list (objects.md 6)
+	Revoked       [][]byte               `protobuf:"bytes,3,rep,name=revoked,proto3" json:"revoked,omitempty"`                    // akeys of removed devices, <= 64; only grows
+	ResetSeq      uint64                 `protobuf:"varint,4,opt,name=reset_seq,json=resetSeq,proto3" json:"reset_seq,omitempty"` // 0: none; <= seq of the list (objects.md 6)
+	By            []byte                 `protobuf:"bytes,5,opt,name=by,proto3" json:"by,omitempty"`                              // akey of the device that signed the list
+	BySig         []byte                 `protobuf:"bytes,6,opt,name=by_sig,json=bySig,proto3" json:"by_sig,omitempty"`           // its signature (objects.md 6)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1096,6 +1098,20 @@ func (x *DeviceList) GetResetSeq() uint64 {
 		return x.ResetSeq
 	}
 	return 0
+}
+
+func (x *DeviceList) GetBy() []byte {
+	if x != nil {
+		return x.By
+	}
+	return nil
+}
+
+func (x *DeviceList) GetBySig() []byte {
+	if x != nil {
+		return x.BySig
+	}
+	return nil
 }
 
 type Device struct {
@@ -1830,6 +1846,51 @@ func (x *Artifact) GetUrl() string {
 	return ""
 }
 
+// echofog/own-devices/1 (objects.md): the card of one device of an account, sealed for the others.
+type OwnRecord struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Sealed        []byte                 `protobuf:"bytes,1,opt,name=sealed,proto3" json:"sealed,omitempty"` // nonce, then the AEAD of the card
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnRecord) Reset() {
+	*x = OwnRecord{}
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnRecord) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnRecord) ProtoMessage() {}
+
+func (x *OwnRecord) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnRecord.ProtoReflect.Descriptor instead.
+func (*OwnRecord) Descriptor() ([]byte, []int) {
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *OwnRecord) GetSealed() []byte {
+	if x != nil {
+		return x.Sealed
+	}
+	return nil
+}
+
 var File_internal_v2_objects_pb_objects_proto protoreflect.FileDescriptor
 
 const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
@@ -1926,12 +1987,14 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x03kem\x18\x04 \x01(\fR\x03kem\x12\x1f\n" +
 	"\vkem_created\x18\x05 \x01(\x04R\n" +
 	"kemCreated\x12\x12\n" +
-	"\x04opks\x18\x06 \x03(\fR\x04opks\"y\n" +
+	"\x04opks\x18\x06 \x03(\fR\x04opks\"\xa6\x01\n" +
 	"\n" +
 	"DeviceList\x124\n" +
 	"\adevices\x18\x01 \x03(\v2\x1a.echofog.v2.objects.DeviceR\adevices\x12\x18\n" +
-	"\arevoked\x18\x02 \x03(\fR\arevoked\x12\x1b\n" +
-	"\treset_seq\x18\x03 \x01(\x04R\bresetSeq\"\\\n" +
+	"\arevoked\x18\x03 \x03(\fR\arevoked\x12\x1b\n" +
+	"\treset_seq\x18\x04 \x01(\x04R\bresetSeq\x12\x0e\n" +
+	"\x02by\x18\x05 \x01(\fR\x02by\x12\x15\n" +
+	"\x06by_sig\x18\x06 \x01(\fR\x05bySigJ\x04\b\x02\x10\x03\"\\\n" +
 	"\x06Device\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\fR\x03key\x12\x14\n" +
 	"\x05added\x18\x02 \x01(\x04R\x05added\x12\x14\n" +
@@ -1989,7 +2052,9 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\fR\x06sha256\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x10\n" +
-	"\x03url\x18\x05 \x01(\tR\x03urlBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
+	"\x03url\x18\x05 \x01(\tR\x03url\"#\n" +
+	"\tOwnRecord\x12\x16\n" +
+	"\x06sealed\x18\x01 \x01(\fR\x06sealedBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
 
 var (
 	file_internal_v2_objects_pb_objects_proto_rawDescOnce sync.Once
@@ -2003,7 +2068,7 @@ func file_internal_v2_objects_pb_objects_proto_rawDescGZIP() []byte {
 	return file_internal_v2_objects_pb_objects_proto_rawDescData
 }
 
-var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*NodeCard)(nil),      // 0: echofog.v2.objects.NodeCard
 	(*ClusterRef)(nil),    // 1: echofog.v2.objects.ClusterRef
@@ -2030,6 +2095,7 @@ var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*Release)(nil),       // 22: echofog.v2.objects.Release
 	(*Policy)(nil),        // 23: echofog.v2.objects.Policy
 	(*Artifact)(nil),      // 24: echofog.v2.objects.Artifact
+	(*OwnRecord)(nil),     // 25: echofog.v2.objects.OwnRecord
 }
 var file_internal_v2_objects_pb_objects_proto_depIdxs = []int32{
 	3,  // 0: echofog.v2.objects.NodeCard.addrs:type_name -> echofog.v2.objects.Addr
@@ -2074,7 +2140,7 @@ func file_internal_v2_objects_pb_objects_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_v2_objects_pb_objects_proto_rawDesc), len(file_internal_v2_objects_pb_objects_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   25,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

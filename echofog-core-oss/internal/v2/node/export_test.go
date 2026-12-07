@@ -5,6 +5,7 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -459,9 +460,14 @@ func CurrentDeviceListForTest(r *Runtime) ([]byte, error) { return r.currentDevi
 // MarkLinkedForTest marks the profile of r as a copy made by a device link.
 func MarkLinkedForTest(r *Runtime) { _ = r.publishKV().Put([]byte(LinkedKey), []byte{1}) }
 
-// DeliverOwnWireForTest hands r a wire that chat/2 would deliver as written by the device of this account named by its ID.
-func DeliverOwnWireForTest(r *Runtime, device [32]byte, metadata string) error {
-	return r.ownWires(nil)(chat.Incoming{From: [32]byte(r.identity.NodeID), Device: device,
+// DeliverOwnWireForTest hands r a wire that chat/2 would deliver as written by the device of this account named by its
+// ID; next gets what is passed on to the rest of the node (nil: nobody).
+func DeliverOwnWireForTest(r *Runtime, device [32]byte, metadata string, next ...func(chat.Incoming) error) error {
+	var to func(chat.Incoming) error
+	if len(next) > 0 {
+		to = next[0]
+	}
+	return r.ownWires(to)(chat.Incoming{From: [32]byte(r.identity.NodeID), Device: device,
 		Message: &chatpb.PersonalMessageProto{Metadata: metadata}})
 }
 
@@ -482,4 +488,55 @@ func OwnCardSeqForTest(r *Runtime, device [32]byte) uint64 {
 		return 0
 	}
 	return c.Seq
+}
+
+// SetOwnDirectoryForTest puts d in the place of the DHT for the records of the own devices and ends the rest between
+// two looks; the returned func gives the rest back.
+func SetOwnDirectoryForTest(r *Runtime, d ownDirectory) func() {
+	r.own.mu.Lock()
+	r.own.dir = d
+	r.own.published = 0
+	r.own.mu.Unlock()
+	pause := ownLookupPause
+	ownLookupPause = 0
+	return func() { ownLookupPause = pause }
+}
+
+// AgeOwnCardForTest makes the card of this device that much older.
+func AgeOwnCardForTest(r *Runtime, by time.Duration) error {
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	var mine myOwnCard
+	raw, err := r.ownKV().Get([]byte("mine"))
+	if err == nil {
+		err = json.Unmarshal(raw, &mine)
+	}
+	if err != nil {
+		return err
+	}
+	mine.At -= int64(by / time.Second)
+	if raw, err = json.Marshal(mine); err != nil {
+		return err
+	}
+	return r.ownKV().Put([]byte("mine"), raw)
+}
+
+// OwnCardForTest is the kept card of the device.
+func OwnCardForTest(r *Runtime, device [32]byte) []byte {
+	rec, _, _ := r.keptCardOf(device)
+	return rec.Card
+}
+
+// KeepOwnCardForTest puts card in the place of the kept card of the device, whatever its number.
+func KeepOwnCardForTest(r *Runtime, device [32]byte, card []byte) error {
+	rec, _, ok := r.keptCardOf(device)
+	if !ok {
+		return ErrNoCard
+	}
+	rec.Card = card
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return r.ownKV().Put(cardKey(device), raw)
 }

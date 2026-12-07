@@ -137,6 +137,7 @@ type noCards struct{}
 
 func (noCards) Peer([32]byte) (*dht.Resolved, []MailTarget, bool) { return nil, nil, false }
 func (noCards) Writer([32]byte, []byte) (*dht.Resolved, bool)     { return nil, false }
+func (noCards) Lost([32]byte)                                     {}
 
 // A device that gave no card is not looked for elsewhere and not tried again and again.
 func TestADeviceWithoutACardIsWaitedForNotHunted(t *testing.T) {

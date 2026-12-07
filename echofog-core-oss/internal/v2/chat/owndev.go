@@ -24,6 +24,8 @@ type OwnPeers interface {
 	Peer(device [32]byte) (*dht.Resolved, []MailTarget, bool)
 	// Writer is the keys of a device that writes its first letter here, from the prekeys the letter carries.
 	Writer(device [32]byte, prekeys []byte) (*dht.Resolved, bool)
+	// Lost says that no queue of the card of the device took a letter: the card may be an old one.
+	Lost(device [32]byte)
 }
 
 // noCardPause is how long an item for a device without a card rests; a card ends the rest at once.
@@ -84,6 +86,9 @@ func (s *Service) sendToOwn(ctx context.Context, it *item, device [32]byte, env 
 			return
 		}
 		s.why(it, err.Error())
+	}
+	if s.cfg.OwnPeers != nil {
+		s.cfg.OwnPeers.Lost(device)
 	}
 	s.retry(it, StateWaiting)
 }

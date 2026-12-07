@@ -194,6 +194,8 @@ func newBody(label string) proto.Message {
 		return &pb.ReleaseObject{}
 	case LabelAnchors:
 		return &pb.Anchors{}
+	case LabelOwnDevices:
+		return &pb.OwnRecord{}
 	}
 	return nil
 }

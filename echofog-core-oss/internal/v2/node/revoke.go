@@ -132,11 +132,21 @@ func (m *membership) signed(known *objects.DeviceList, kept []byte, linked bool,
 	if err != nil {
 		return nil, err
 	}
+	fresh := known == nil || !bytes.Equal(raw, known.Env.Raw)
 	dl, err := objects.VerifyDeviceList(raw, now)
-	if err != nil || !m.missing(dl) {
-		return raw, err
+	if err != nil {
+		return nil, err
 	}
-	return account.IssueDeviceListWithout(dl, m.Revoked, m.Reset, me, now)
+	if m.missing(dl) {
+		if raw, err = account.IssueDeviceListWithout(dl, m.Revoked, m.Reset, me, now); err != nil {
+			return nil, err
+		}
+		fresh = true
+	}
+	if !fresh {
+		return raw, nil
+	}
+	return account.CountersignDeviceList(raw, device)
 }
 
 func linkedCopy(kv KV) bool {
@@ -260,6 +270,9 @@ func (r *Runtime) resetDevices() error {
 	}
 	raw, err := r.cfg.Account.ResetDeviceList(known, r.cfg.Device.Public(), now)
 	if err != nil {
+		return err
+	}
+	if raw, err = r.cfg.Account.CountersignDeviceList(raw, r.cfg.Device); err != nil {
 		return err
 	}
 	return r.keepDeviceList(raw, now)

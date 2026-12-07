@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -59,6 +60,26 @@ func TestARemovedDeviceCannotPutItsListThroughTheQueue(t *testing.T) {
 	dl := listOf(t, a.testNode)
 	if dl.Contains(x.Device.Public()) || !dl.IsRevoked(b.device.Public()) {
 		t.Fatal("the list of a removed device was taken")
+	}
+	// nothing else it says is heard either
+	passed := 0
+	count := func(chat.Incoming) error { passed++; return nil }
+	if err := node.DeliverOwnWireForTest(a.rt, b.device.ID(), "fogsync1:", count); err != nil {
+		t.Fatal(err)
+	}
+	if passed != 0 {
+		t.Fatal("a wire of a removed device was passed on")
+	}
+	// nor a reset it signs with its own key
+	reset, err := b.account.CountersignDeviceList(forged(t, b.account, seq+200, seq+200, x.Device.Public()), b.device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.rt.AddOwnDeviceListForTest(reset); err != nil {
+		t.Fatal(err)
+	}
+	if dl := listOf(t, a.testNode); dl.Contains(x.Device.Public()) || a.rt.Revoked() {
+		t.Fatal("the reset of a removed device was taken")
 	}
 }
 

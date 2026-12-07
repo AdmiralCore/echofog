@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"google.golang.org/protobuf/proto"
 	"slices"
 	"sort"
 	"time"
@@ -73,6 +74,30 @@ func (a *Account) SealDeviceListWith(seq, notAfter uint64, entries []DeviceEntry
 		return nil, err
 	}
 	return out, nil
+}
+
+// CountersignDeviceList signs raw again with the same devices, number and term, naming dev as the device that signed it
+// (objects.md §6): the account key is on every device, the device key is on one.
+func (a *Account) CountersignDeviceList(raw []byte, dev *Device) ([]byte, error) {
+	dl, err := objects.VerifyKeptDeviceList(raw)
+	if err != nil {
+		return nil, err
+	}
+	body := proto.Clone(dl.Body).(*pb.DeviceList)
+	body.By, body.BySig = dev.Public(), nil
+	msg, err := objects.DeviceListByBytes(dl.NodeID, dl.Env.Seq, dl.Env.NotAfter, body)
+	if err != nil {
+		return nil, err
+	}
+	if body.BySig, err = dev.Sign(msg); err != nil {
+		return nil, err
+	}
+	var out []byte
+	err = a.WithSigner(func(signer *keys.Signer) error {
+		out, err = objects.SealDeviceList(signer, dl.Env.Seq, dl.Env.NotAfter, body)
+		return err
+	})
+	return out, err
 }
 
 // NextDeviceListSeq numbers the device list a node is about to sign, after last, the number of the
@@ -225,6 +250,15 @@ func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKe
 		last, reset, revoked = known.Env.Seq, known.ResetSeq(), known.Revoked()
 	}
 	return a.SealDeviceListWith(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, revoked, reset)
+}
+
+// RenewDeviceListAbove is RenewDeviceList numbered above last as well: over a list that is not taken.
+func (a *Account) RenewDeviceListAbove(known *objects.DeviceList, last uint64, now time.Time) ([]byte, error) {
+	env := *known.Env
+	env.Seq = max(env.Seq, last)
+	above := *known
+	above.Env = &env
+	return a.RenewDeviceList(&above, now)
 }
 
 // RenewDeviceList signs known again with the same devices, a higher number and a new term (the list is republished when
