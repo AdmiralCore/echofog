@@ -10,6 +10,7 @@ import (
 	"time"
 
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
+	"github.com/echofog/echofog-core/internal/v2/mailbox"
 )
 
 // PeerAddresses is where an account receives mail while it is away.
@@ -65,7 +66,7 @@ const (
 	whyRefused   = "the recipient refused it"
 	whyTooLarge  = "the message is too large"
 	whyStale     = "the address of the recipient is stale"
-	whyFull      = "the mailbox of the recipient is full"
+	whyFull      = "the mailbox of the recipient is unavailable"
 )
 
 // directoryAddresses is the Addresses over a MailDirectory: the one queue a contact announced.
@@ -144,7 +145,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		}
 		order = append(order, i)
 	}
-	full := len(order) > 0 // every mailbox asked has answered that it has no room
+	full := len(order) > 0 // every mailbox asked has refused it
 	if it.Call || len(order) < 2 {
 		for _, i := range order {
 			t := targets[i]
@@ -166,7 +167,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 			if errors.Is(err, ErrNoQueue) {
 				gone = append(gone, t.Queue)
 			}
-			full = full && errors.Is(err, ErrQueueFull)
+			full = full && refusal(err)
 			why = err.Error()
 		}
 	} else {
@@ -265,7 +266,7 @@ func (s *Service) depositHedged(ctx context.Context, qm QueueMail, it *item, tar
 			if errors.Is(r.err, ErrNoQueue) {
 				gone = append(gone, targets[r.i].Queue)
 			}
-			full = full && errors.Is(r.err, ErrQueueFull)
+			full = full && refusal(r.err)
 			why = r.err.Error()
 			if next < len(order) {
 				launch(order[next])
@@ -465,4 +466,10 @@ func addressRequest() *chatpb.PersonalMessageProto {
 	nonce := make([]byte, 8)
 	_, _ = rand.Read(nonce) // crypto/rand does not fail
 	return &chatpb.PersonalMessageProto{Control: &chatpb.Control{Kind: &chatpb.Control_AddressRequest{AddressRequest: &chatpb.AddressRequest{Nonce: nonce}}}}
+}
+
+// refusal says that a mailbox, or the relay on the way to it, answered and would not take the item. The
+// wire does not tell the reasons apart, so they are one.
+func refusal(err error) bool {
+	return errors.Is(err, ErrQueueFull) || errors.Is(err, mailbox.ErrRefused)
 }

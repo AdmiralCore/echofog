@@ -290,7 +290,7 @@ type item struct {
 	Addr   []byte     `json:"addr,omitempty"`   // the mark of the queues it was written to
 	Gone   [][16]byte `json:"gone,omitempty"`   // those of them the relay does not know
 	Stale  bool       `json:"stale,omitempty"`  // no known address takes it
-	Full   bool       `json:"full,omitempty"`   // every mailbox asked has no room for it
+	Full   bool       `json:"full,omitempty"`   // every mailbox asked refused it
 	Why    string     `json:"why,omitempty"`    // the reason of the last failure
 	// Recovery: a request for an address, for the recovery queue only.
 	Recovery bool `json:"recovery,omitempty"`
