@@ -70,7 +70,10 @@ func (a *App) MakeDevicePrimary() error {
 	return rt.MakeDevicePrimary()
 }
 
-// DeviceRevoked does what follows the removal of a device of the account.
+// DeviceRevoked does what follows the removal of a device of the account, and is to be called by whatever removes one,
+// before anything more is written. The spaces have no key of their own and every letter is sealed for one device of the
+// signed list, so nothing new is sealed for a removed device. What it keeps is the copy of the account it was linked
+// with: the invitations in it are ended. It tells how many.
 func (a *App) DeviceRevoked(ctx context.Context) (int, error) {
-	return 0, nil
+	return a.RevokeAccountInvites(ctx)
 }

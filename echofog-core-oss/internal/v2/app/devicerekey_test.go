@@ -70,6 +70,12 @@ func TestOnlyTheOwnInvitationsOfCopiesAreCalledBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.drain()
+	var alices string
+	for _, i := range accountInvitesOf(t, alice, id) {
+		if i.Link != "" {
+			alices = i.Nonce
+		}
+	}
 	own, err := bob.app.CreateGroup(ctx, "Своя", "", app.GroupPrivate)
 	if err != nil {
 		t.Fatal(err)
@@ -78,13 +84,21 @@ func TestOnlyTheOwnInvitationsOfCopiesAreCalledBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.drain()
+	mine := 0 // bob's own: one in his space and one he made in alice's
+	for _, g := range []string{id, own.ID} {
+		for _, i := range accountInvitesOf(t, bob, g) {
+			if i.Link != "" {
+				mine++
+			}
+		}
+	}
 	n, err := bob.app.RevokeAccountInvites(ctx)
-	if err != nil || n != len(accountInvitesOf(t, bob, own.ID)) || n != 1 {
-		t.Fatalf("revoked %d, %v; want the one of bob's own space", n, err)
+	if err != nil || n != mine || mine != 2 || alices == "" {
+		t.Fatalf("revoked %d, %v; bob made %d", n, err, mine)
 	}
 	w.drain()
 	for _, i := range accountInvitesOf(t, alice, id) {
-		if i.Link != "" && i.Revoked {
+		if i.Nonce == alices && i.Revoked {
 			t.Fatal("an invitation of another account was ended")
 		}
 	}

@@ -154,3 +154,45 @@ func TestOwnCopiesFollowTheListAtOnce(t *testing.T) {
 		t.Fatalf("%d queued for a device that came back, want 1", n)
 	}
 }
+
+// A copy that was waiting for a device when it left the list never reaches it; the device that stays gets its own.
+func TestACopyWaitingForARemovedDeviceNeverReachesIt(t *testing.T) {
+	w := newWorld(t)
+	a := w.newPeer()
+	gone := w.newSibling(a)
+	stays := w.newSibling(a)
+	w.mu.Lock()
+	w.down[gone.self.Device], w.down[stays.self.Device] = true, true
+	w.mu.Unlock()
+	if n := a.svc.SendOwn(ownCopy("later"), 24*time.Hour); n != 2 {
+		t.Fatalf("%d queued, want 2", n)
+	}
+	w.tick(a)
+	raw, err := a.tw.Account.IssueDeviceList(nil, a.tw.Device, w.clock.Now(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	only, err := objects.VerifyDeviceList(raw, w.clock.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, err = a.tw.Account.IssueDeviceListFor(only, stays.tw.Device.Public(), w.clock.Now(), false); err != nil {
+		t.Fatal(err)
+	}
+	if a.dl, err = objects.VerifyDeviceList(raw, w.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	w.mu.Lock()
+	w.down = map[[32]byte]bool{}
+	w.mu.Unlock()
+	for i := 0; i < 5; i++ {
+		w.clock.Add(time.Hour)
+		w.tick(a)
+	}
+	if got := gone.texts(); len(got) != 0 {
+		t.Fatalf("the removed device got %v", got)
+	}
+	if got := stays.texts(); len(got) != 1 || got[0] != "later" {
+		t.Fatalf("the device that stays got %v", got)
+	}
+}
