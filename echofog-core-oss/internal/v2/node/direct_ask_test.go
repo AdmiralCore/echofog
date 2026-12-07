@@ -265,15 +265,12 @@ func TestDirectAskWithTheRepairOfACircuit(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	w.accept()
 	w.noAddresses(t, 300*time.Millisecond)
-	// A circuit that asked for addresses while the link was made may still hold the pair's second place
-	// at the relay until it is retired: a repair is refused then and tried again, as the runtime does.
-	var err error
-	for until := time.Now().Add(20 * time.Second); ; time.Sleep(500 * time.Millisecond) {
-		if err = w.a.rt.RebindForTest(w.b.id.DeviceID); err == nil || time.Now().After(until) {
-			break
-		}
-	}
-	if err != nil {
+	// A circuit that asked for addresses while the link was made holds the pair's second place at the
+	// relay until it is retired; the new circuit of the repair needs that place.
+	waitFor(t, 20*time.Second, "only the session's own circuit at the relay", func() bool {
+		return w.r.rt.RelayActiveCircuitsForTest() == 1
+	})
+	if err := w.a.rt.RebindForTest(w.b.id.DeviceID); err != nil {
 		t.Fatalf("repair: %v", err)
 	}
 	waitFor(t, 15*time.Second, "both ends told the address of the other", w.addresses)
