@@ -62,3 +62,19 @@ func TestLocalLinesAreBoundedAndGoWithTheContact(t *testing.T) {
 		t.Fatalf("%d lines stayed after the contact", len(got))
 	}
 }
+
+// A blocked contact leaves no line: nothing of it is shown.
+func TestABlockedContactLeavesNoLocalLine(t *testing.T) {
+	r := newRig(t, app.ModePublic)
+	if _, err := r.a.AddByLink(context.Background(), contactURL); err != nil {
+		t.Fatal(err)
+	}
+	contact := nid(7)
+	if err := r.a.Block(hexOf(contact[:])); err != nil {
+		t.Fatal(err)
+	}
+	r.a.Sink().Emit(node.Event{Kind: node.EventContactDevice, Contact: node.NodeID(contact)})
+	if got, err := r.a.LocalNotices(hexOf(contact[:])); err != nil || len(got) != 0 {
+		t.Fatalf("a blocked contact got a line: %v %v", got, err)
+	}
+}
