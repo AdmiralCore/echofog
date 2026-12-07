@@ -8,6 +8,7 @@ import (
 	mrand "math/rand/v2"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -51,6 +52,7 @@ type relayClient struct {
 	pendingAddr map[*mux.Session]seenPeer      // PEER_ADDR of an answered circuit until its engine exists
 	early       map[*mux.Session][]frame.Frame // F1: PUNCH frames that beat the session into the table
 	lastRelay   map[[32]byte][32]byte          // peer device → relay device that carried the last session
+	dead        relay.DeadSet                  // relays whose circuit died lately: not chosen again for a while
 	dialSecrets map[[16]byte][]byte            // session → the secret it was dialed with through a relay
 	asked       map[[32]byte]time.Time         // peer device → when a circuit last asked it for its address
 	directAsks  atomic.Int64                   // circuits opened for the exchange of addresses alone
@@ -283,7 +285,7 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 		}
 		byNode[est.Peer.NodeID] = est
 		cands = append(cands, relay.Candidate{Node: est.Peer.NodeID, Device: est.Peer.DeviceID,
-			Flags: est.Peer.Flags, Connected: true})
+			Flags: est.Peer.Flags, Connected: true, Wide: r.relayWide(est.Peer.Raw)})
 	}
 	common := map[[32]byte]struct{}{}
 	c.mu.Lock()
@@ -291,9 +293,17 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 		common[last] = struct{}{}
 	}
 	c.mu.Unlock()
-	chosen := relay.Choose(cands, common, nil, func(n int) int { return mrand.IntN(n) })
+	// a relay whose circuit died lately is tried last, after the relays of its network, which come
+	// after the others (RELAY-CIRCUIT-FAILOVER)
+	dead, avoid := c.dead.Active(r.clock.Now())
+	chosen := relay.ChooseAvoid(cands, common, dead, avoid, func(n int) int { return mrand.IntN(n) })
 	hops := make([]relay.Hop, 0, len(chosen)+maxPexRelayHops)
+	var lastResort []relay.Hop // dead ones: after the relay cards too
 	for _, cand := range chosen {
+		if relay.IsDead(dead, cand.Node, cand.Device) {
+			lastResort = append(lastResort, hopOf(byNode[cand.Node]))
+			continue
+		}
 		hops = append(hops, hopOf(byNode[cand.Node]))
 	}
 	if r.peers != nil {
@@ -327,7 +337,46 @@ func (c *relayClient) hops(target, targetDevice [32]byte, keep func(*objects.Car
 			added++
 		}
 	}
-	return hops
+	return append(hops, lastResort...)
+}
+
+// relayWide returns the /16 (IPv6 /24) networks of the addresses in a relay's card; nil when the
+// card does not show.
+func (r *Runtime) relayWide(raw []byte) []netip.Prefix {
+	card, err := objects.VerifyCard(raw, r.carrierClock.Now())
+	if err != nil {
+		return nil
+	}
+	var out []netip.Prefix
+	for _, a := range card.Addrs() {
+		if ip, err := netip.ParseAddr(strings.Trim(a.GetHost(), "[]")); err == nil {
+			out = append(out, relay.WideOf(ip))
+		}
+	}
+	return out
+}
+
+// markRelayDead notes that the relay that carried the session with peer lost its circuit.
+func (c *relayClient) markRelayDead(peer [32]byte) {
+	r := c.r
+	c.mu.Lock()
+	dev, ok := c.lastRelay[peer]
+	c.mu.Unlock()
+	if !ok {
+		return
+	}
+	var node [32]byte
+	var wide []netip.Prefix
+	for _, est := range r.table.Sessions() {
+		if est != nil && est.Peer != nil && est.Peer.DeviceID == dev {
+			node, wide = est.Peer.NodeID, r.relayWide(est.Peer.Raw)
+			break
+		}
+	}
+	if node == ([32]byte{}) {
+		node = dev
+	}
+	c.dead.Mark(node, dev, wide, r.clock.Now())
 }
 
 // anchorHops are the relays of a peer's anchors as hops: over the session this node has with one,

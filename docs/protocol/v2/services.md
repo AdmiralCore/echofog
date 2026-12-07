@@ -1493,6 +1493,17 @@ as in §9.4.5–9.4.6, and a node that cannot do any part of it **neither relays
 - **Cost.** The v1 manifest grows by at most 64 seats × 40 bytes plus the journals; it stays within the
   frame the flood already carries (to be confirmed in the code task).
 
+**After a removal.** A group has no shared content key: the log travels in the end-to-end messages of
+each pair, so a removed account reads nothing that was not sent to it. Members send it nothing new, and a
+banned account is not even asked for what it pushes (the question names what the asker holds). It keeps the
+invite of a call of the group, so the coordinator of such a call without a door reads the group at every
+join (a refusal like any other) and again whenever the group changes, and takes out whoever is no longer a
+member or may no longer speak in the room; the media key rotates as on a kick. A device whose account is
+not known is refused. A coordinator that is out of the group by a member's log is not heard by that member:
+nothing it signs is taken, it claims no lead, and the member elects a successor among those who are in,
+without waiting for silence. A coordinator that takes the call over reads the group at once. Nothing on
+the wire changes.
+
 ## 10. Conversation log: removals and copies
 
 The events of a conversation log are signed by their authors and travel in chat/2 and in log sync;
@@ -1601,7 +1612,7 @@ without its body: a later kind that is to travel stripped needs a build that kno
 ## 11. Conversation sync (`conv_sync`)
 
 `PersonalMessageProto.conv_sync` (field 10) carries one `Sync` message: `hello`, `want`, `events`
-(§10, "The fingerprint") or `ihave`. It travels inside the chat/2 plaintext (§4.3), so it is sealed to
+(§10, "The fingerprint"), `ihave`, or `card_ask` / `card_answer` (§11.3). It travels inside the chat/2 plaintext (§4.3), so it is sealed to
 the one member it goes to, like an event. A node answers only a participant of the conversation named
 and says nothing to anybody else.
 
@@ -1617,9 +1628,11 @@ numbers per author) keeps its older meaning; a node of this version sends `event
 
 - **Who announces, and what.** Only an event just written or just taken: never one that came by
   `events`, and never one whose own time is more than 5 minutes from the announcer's clock.
-  **The author** announces to every member who is online and was not sent the event. **A first
+  **The author** announces to the members who are online and were not sent the event. **A first
   receiver**, a member that took the event as new from a session with its author, announces it once to
-  the members who are online, except the author and whoever it passes the event on to in full.
+  the members who are online, except the author and whoever it passes the event on to in full. In a
+  group of more than 50 members either of them tells at most 24 of those, chosen at random: the
+  others hear of it from those who took it, so what one node sends does not grow with the group.
   **Nobody else announces: an `IHave` is never forwarded**, and an event fetched because of one is not
   announced again. *Online* means a session with that member is up now: no session is opened, and
   nothing is put in a mailbox, for an announcement. Others learn of the event by sync.
@@ -1639,7 +1652,9 @@ numbers per author) keeps its older meaning; a node of this version sends `event
 
 While a group is **active** (the node wrote or took an event of it in the last 10 minutes) **and the
 application's window is open**, the node compares that group with one of its online members chosen at
-random every 30 seconds, plus or minus 5. This is at most once for a conversation, however many are
+random every 30 seconds, plus or minus 5. In a group of more than 100 members the period is longer
+in proportion (twice at 101 to 200, and so on), at most ten times: the request of a comparison names
+every author, and its size grows with the group. This is at most once for a conversation, however many are
 shown. The window says when it is open (on a change of visibility and on focus); until it has said so
 it counts as closed, and while it is closed the timer stands still. At each check the node sends its
 fingerprint (`hello`) and a `want`. Each side asks for what it lacks; two equal copies answer with nothing. This is a safeguard for what announcements and pushes
@@ -1649,3 +1664,31 @@ it.
 **What this shows.** An announcement tells a member that the announcer holds an event, which the event
 itself would have told. The check tells one member at a time that the node is online and has the group
 open; it goes only over a session that is already up. No presence is published to anybody else.
+
+### 11.3 Asking the neighbours for the card of an anchor
+
+A record of a member (§4.2.1) may name its anchor by node ID and handshake key without the card, and
+the sender of a letter may hold none. The sender looks in its card book, in the records of the other
+members of the space that name the same node ID and key, and in the DHT. While the letter waits it
+also asks neighbours.
+
+`Sync.card_ask` (5) is `CardAsk{conv (1): the space, 16 bytes; node (2): the anchor's node ID; hs (3):
+its handshake key}`. `Sync.card_answer` (6) is `CardAnswer{conv (1); node (2); hs (3); card (4): the
+card envelope as its owner signed it, at most 1536 bytes}`.
+
+- **Asking.** Only members of the space with whom a session is up, at most 3 at a time, never the
+  member the letter is for, and at most one question per anchor in 60 s. The 3 are chosen at random
+  among those not yet asked about this anchor; once all were asked, the turn starts again. No session is opened and
+  nothing is put in a mailbox for a question; neither message is carried by a letter to a member.
+- **Answering.** Only to a participant of the space, only about an anchor (node ID and key) that some
+  record of that space names, and only with the public card of a server that keeps mail which the node
+  holds. In every other case nothing is sent: having none is silence, not "no". A node takes at most
+  10 questions a minute from one peer and drops the rest.
+- **Taking an answer.** Only from a peer asked about that anchor in the last 2 minutes, once. The
+  card is verified like any card: signature, term, node ID and handshake key as asked, a server that
+  keeps mail. A card that fails is dropped and the letter goes on waiting; a card that holds is kept
+  and the waiting letters are sent.
+- A build that does not know fields 5 and 6 sees an empty `Sync` and does nothing.
+
+**What this shows.** The question tells up to three members of the space that the sender is trying to
+reach someone whose anchor it is. They already hold the records that name the anchor.

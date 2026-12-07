@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"math/big"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -35,6 +36,8 @@ const (
 	MaxFanout = 8
 	// PassOn is how many members a member of a large group passes a fresh event on to, once.
 	PassOn = 3
+	// AnnounceFanout is how many members with a session of a large group are told at once that an event exists.
+	AnnounceFanout = 24
 	// EventBurst is how many events one peer may hand us in an instant; more are dropped and come with
 	// the sync. EventRate is the refill per second.
 	EventBurst = 200
@@ -86,6 +89,15 @@ type Config struct {
 	Joined func() []convlog.Conv
 	// Spawn runs a piece of sending aside; nil: a goroutine.
 	Spawn func(f func())
+	// CardOf returns the signed card of the anchor (node, handshake key) that this node holds, as its owner signed it;
+	// nil: none. It is what a neighbour who asks is answered with (cardask.go).
+	CardOf func(node [32]byte, hs []byte) []byte
+	// TakeCard verifies the card an answer brought for the anchor (node, hs) and keeps it; false: it is refused.
+	TakeCard func(envelope []byte, node [32]byte, hs []byte) bool
+	// Waits and Waited tell of a letter with an event that waits for the card of the anchor of the member node: that it
+	// began to, and that it stopped, sent or given up (waiting.go).
+	Waits  func(node [32]byte, event string)
+	Waited func(node [32]byte, event string, sent bool)
 }
 
 // Engine moves the events of one account's conversation log.
@@ -99,6 +111,7 @@ type Engine struct {
 	wide *ratelimit.Keyed[[32]byte]
 
 	mu      sync.Mutex
+	told    sync.Mutex                // orders Waits before Waited (waiting.go)
 	byNode  map[[32]byte][32]byte     // node ID -> public key, as far as learned
 	byID    map[types.PeerID][32]byte // peer id -> public key
 	passed  map[string]bool           // events already passed on, bounded
@@ -108,6 +121,8 @@ type Engine struct {
 	aside   chan struct{}             // bounds the letters being sent aside (letters.go)
 	waiting []func()                  // letters that wait for a place there
 	stopped bool                      // Stop was called: nothing is checked or repeated
+	cardq   cardAsks                  // the questions to the neighbours for a card (cardask.go)
+	parked  parkedLetters             // letters that wait for the card of the anchor of their member (waiting.go)
 }
 
 // New opens the log.
@@ -124,6 +139,7 @@ func New(cfg Config) (*Engine, error) {
 		aside:   make(chan struct{}, asideSends),
 		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
 		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
+		cardq:   newCardAsks(),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -352,6 +368,8 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		// not taken as it came: what allows it may not have reached us yet; ask the sender
 		if c.Kind != convlog.KindGroup {
 			e.askSync(ctx, from, c, nil)
+		} else if e.banned(c, pub) {
+			// a banned account is told nothing, and not asked: the question names what we hold
 		} else if undo, ok := e.mayAsk(c, pub, false); ok {
 			e.askSync(ctx, from, c, undo)
 		}
@@ -362,6 +380,18 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 		e.passOn(ctx, c, from, raw)
 	}
 	return nil
+}
+
+// banned says whether the log of the group bans the account now.
+func (e *Engine) banned(c convlog.Conv, pub [32]byte) bool {
+	id := peerIDOf(pub)
+	return slices.ContainsFunc(e.log.Banned(c), func(b convlog.GroupBan) bool { return b.Peer == id })
+}
+
+// stays says whether the account behind node is a member of the group by its log.
+func (e *Engine) stays(ctx context.Context, c convlog.Conv, node [32]byte) bool {
+	pub, ok := e.pubOf(ctx, node)
+	return ok && e.log.Participant(c, peerIDOf(pub))
 }
 
 // wideBurst is how many changes of the members of one author are carried to everybody in an
@@ -420,10 +450,14 @@ func (e *Engine) passOn(ctx context.Context, c convlog.Conv, from [32]byte, raw 
 		}
 		others = append(others, m)
 	}
-	if small && change && e.wide.AllowAt(from, 1, e.now()) {
+	// the one who left by this very event is told nothing more
+	switch {
+	case small && change && e.stays(ctx, c, from) && e.wide.AllowAt(from, 1, e.now()):
 		e.greet(ctx, c, from)
-	} else {
+	case small:
 		others = pick(others, PassOn)
+	default:
+		others = e.pickLive(others, PassOn) // who is away would only fill a queue
 	}
 	if !small && len(author) == 32 && NodeOf([32]byte(author)) == from {
 		// a first receiver: it took the event from its author, and announces it once
@@ -514,6 +548,14 @@ func (e *Engine) onSync(ctx context.Context, from [32]byte, raw []byte) {
 		return
 	}
 	dlSync("in", from, m, len(raw))
+	if a := m.GetCardAsk(); a != nil {
+		e.onCardAsk(ctx, from, pub, a)
+		return
+	}
+	if a := m.GetCardAnswer(); a != nil {
+		e.onCardAnswer(from, a)
+		return
+	}
 	e.heard(m, pub)
 	// an announcement (the older form of IHave names only numbers, and the log answers it)
 	if ih := m.GetIhave(); ih != nil && (len(ih.Event) > 0 || len(ih.Heads) > 0 || len(ih.Have) == 0) {

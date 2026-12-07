@@ -35,6 +35,10 @@ const (
 	checkEvery  = 30 * time.Second
 	checkJitter = 5 * time.Second
 	checkTick   = time.Second
+	// checkPer is how many members one checkEvery covers: the request of a check names every author, so in a
+	// larger group the checks come in proportion less often, up to checkSlowest times.
+	checkPer     = 100
+	checkSlowest = 10
 
 	// firstAgain and secondAgain are when a node that holds a fresh event announces it again,
 	// each up to againSpread later: what the pushes lost is asked for within ten seconds.
@@ -67,6 +71,7 @@ type newsAsk struct {
 type activeGroup struct {
 	c          convlog.Conv
 	seen, next time.Time
+	members    int
 }
 
 // repeat is the announcements again of one conversation.
@@ -108,8 +113,9 @@ func (e *Engine) after(d time.Duration, f func()) {
 
 // ---- announcing ----------------------------------------------------------------------------------------
 
-// announce tells the online members of a large group, but those in skip, that the event exists. An
-// event that is not news is not announced.
+// announce tells the online members of a group, but those in skip, that the event exists: of more than
+// MeshLimit members, AnnounceFanout of those online, chosen at random — the others hear of it from those who
+// took it, so what one node sends does not grow with the group. An event that is not news is not announced.
 func (e *Engine) announce(c convlog.Conv, raw []byte, members [][32]byte, skip map[[32]byte]bool) {
 	if e.cfg.Live == nil {
 		return
@@ -121,22 +127,28 @@ func (e *Engine) announce(c convlog.Conv, raw []byte, members [][32]byte, skip m
 	if age := e.now().Sub(time.UnixMilli(ev.TsMs)); age > passOnNews || age < -passOnNews {
 		return
 	}
-	var msg []byte
+	var to [][32]byte
 	for _, pub := range members {
-		node := NodeOf(pub)
-		if skip[pub] || bytes.Equal(pub[:], ev.Author) || !e.cfg.Live(node) {
-			continue
+		if !skip[pub] && !bytes.Equal(pub[:], ev.Author) && e.cfg.Live(NodeOf(pub)) {
+			to = append(to, pub)
 		}
-		if msg == nil {
-			m := e.log.News(c, raw)
-			if m == nil {
-				return
-			}
-			if msg, err = convlog.EncodeSync(m); err != nil {
-				return
-			}
-		}
-		e.sendNews(newsKey{node, c.ID}, msg)
+	}
+	if len(members) > MeshLimit && len(to) > AnnounceFanout {
+		to = pick(to, AnnounceFanout)
+	}
+	if len(to) == 0 {
+		return
+	}
+	m := e.log.News(c, raw)
+	if m == nil {
+		return
+	}
+	msg, err := convlog.EncodeSync(m)
+	if err != nil {
+		return
+	}
+	for _, pub := range to {
+		e.sendNews(newsKey{NodeOf(pub), c.ID}, msg)
 	}
 }
 
@@ -318,9 +330,11 @@ func (e *Engine) onNews(from [32]byte, pub [32]byte, ih *convlog.IHave) {
 
 // ---- the check of an active group ----------------------------------------------------------------------
 
-// interval is the time to the next check of a group: checkEvery, plus or minus checkJitter.
-func interval() time.Duration {
-	return checkEvery - checkJitter + rand.N(2*checkJitter)
+// interval is the time to the next check of a group of so many members: checkEvery, plus or minus checkJitter,
+// times the hundreds of members, at most checkSlowest.
+func interval(members int) time.Duration {
+	n := min(max((members+checkPer-1)/checkPer, 1), checkSlowest)
+	return time.Duration(n) * (checkEvery - checkJitter + rand.N(2*checkJitter))
 }
 
 // markActive notes that an event of a group was just written or taken.
@@ -330,10 +344,17 @@ func (e *Engine) markActive(c convlog.Conv) {
 	}
 	now := e.now()
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	g := e.news.active[c.ID]
-	if g == nil || now.Sub(g.seen) > activeFor {
-		g = &activeGroup{c: c, next: now.Add(interval())}
+	fresh := g == nil || now.Sub(g.seen) > activeFor
+	e.mu.Unlock()
+	members := 0
+	if fresh {
+		members = len(e.recipients(c)) // once for a spell of activity, not for every event
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if g = e.news.active[c.ID]; g == nil || now.Sub(g.seen) > activeFor {
+		g = &activeGroup{c: c, members: members, next: now.Add(interval(members))}
 		e.news.active[c.ID] = g
 	}
 	g.seen = now
@@ -363,7 +384,7 @@ func (e *Engine) tick() {
 		case now.Sub(g.seen) > activeFor:
 			delete(e.news.active, id)
 		case !now.Before(g.next):
-			g.next = now.Add(interval())
+			g.next = now.Add(interval(g.members))
 			due = append(due, g.c)
 		}
 	}
