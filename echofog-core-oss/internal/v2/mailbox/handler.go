@@ -23,6 +23,9 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		wmu sync.Mutex
 	)
 	sem := make(chan struct{}, maxInFlight)
+	// a stream with no request, and none being answered, is not held for the peer
+	touch, stop := st.CloseWhenIdle(mux.DefaultStreamIdle, func() bool { return len(sem) > 0 })
+	defer stop()
 
 loop:
 	for {
@@ -30,6 +33,7 @@ loop:
 		if err != nil {
 			break
 		}
+		touch()
 		if f.Type != FrameFetch && f.Type != FrameFetchMany {
 			// Everything except a long-poll FETCH is short: handling it inline keeps the
 			// order a client sees on one stream (in particular ACK before the next FETCH).

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
@@ -64,8 +65,12 @@ type Stream struct {
 	open     frame.Open
 	selected bool
 
-	wmu  sync.Mutex
-	wbuf []byte
+	wmu   sync.Mutex
+	wbuf  []byte
+	stall *time.Timer // of a write in progress (under wmu)
+
+	silence atomic.Pointer[time.Timer] // of a peer's stream that has not said anything yet
+	dropped atomic.Pointer[error]      // why this side gave the stream up
 
 	mu        sync.Mutex
 	readDone  bool
@@ -100,6 +105,7 @@ func (st *Stream) Detach() *Detached { return &Detached{st} }
 func (d *Detached) Read(p []byte) (int, error) {
 	n, err := d.st.br.Read(p)
 	if n > 0 {
+		d.st.spoke()
 		d.st.path.touchRecv()
 		d.st.sess.touchData()
 	}
@@ -109,7 +115,7 @@ func (d *Detached) Read(p []byte) (int, error) {
 func (d *Detached) Write(p []byte) (int, error) {
 	d.st.wmu.Lock()
 	defer d.st.wmu.Unlock()
-	n, err := d.st.w.Write(p)
+	n, err := d.st.write(p)
 	if err == nil {
 		d.st.path.touchSend()
 		d.st.sess.touchData()
@@ -170,7 +176,7 @@ func (st *Stream) WriteFrame(typ uint64, flags byte, payload []byte) error {
 	st.wmu.Lock()
 	defer st.wmu.Unlock()
 	st.wbuf = frame.AppendFrame(st.wbuf[:0], frame.Frame{Type: typ, Flags: flags, Payload: payload})
-	_, err := st.w.Write(st.wbuf)
+	_, err := st.write(st.wbuf)
 	if err == nil {
 		st.path.touchSend()
 		if !isRhythmFrame(typ) {
@@ -181,6 +187,72 @@ func (st *Stream) WriteFrame(typ uint64, flags byte, payload []byte) error {
 		}
 	}
 	return st.mapErr(err)
+}
+
+// write writes b to the carrier stream (under wmu). A reader that takes nothing of it for
+// WriteStall loses the stream.
+func (st *Stream) write(b []byte) (int, error) {
+	d := st.sess.cfg.WriteStall
+	if st.stall == nil {
+		st.stall = time.AfterFunc(d, func() { st.drop("slow-reader", ErrSlowReader) })
+	} else {
+		st.stall.Reset(d)
+	}
+	n, err := st.w.Write(b)
+	st.stall.Stop()
+	if why := st.dropped.Load(); why != nil && err != nil {
+		err = *why
+	}
+	return n, err
+}
+
+// drop gives up a stream whose peer does not do its part. The reason names nobody.
+func (st *Stream) drop(reason string, why error) {
+	if !st.dropped.CompareAndSwap(nil, &why) {
+		return
+	}
+	if h := st.sess.cfg.OnStall; h != nil {
+		h(reason)
+	}
+	if h := st.sess.onStall.Load(); h != nil {
+		(*h)(reason)
+	}
+	if st.control {
+		st.sess.failPath(st.path, fmt.Errorf("%w: %w", ErrPathFailed, why))
+		return
+	}
+	st.raw.Reset(frame.CodeTimeout)
+	st.finish(why)
+}
+
+// spoke ends the wait for a peer's stream to say something.
+func (st *Stream) spoke() {
+	if st.silence.Load() != nil {
+		if t := st.silence.Swap(nil); t != nil {
+			t.Stop()
+		}
+	}
+}
+
+// CloseWhenIdle gives the stream up after d without a call of touch, while busy (may be nil) is
+// false. It is for services whose streams carry requests one after another.
+func (st *Stream) CloseWhenIdle(d time.Duration, busy func() bool) (touch, stop func()) {
+	var mu sync.Mutex
+	var t *time.Timer
+	mu.Lock()
+	defer mu.Unlock()
+	t = time.AfterFunc(d, func() {
+		if busy != nil && busy() {
+			mu.Lock()
+			t.Reset(d)
+			mu.Unlock()
+			return
+		}
+		st.drop("idle", ErrSilent)
+	})
+	touch = func() { mu.Lock(); t.Reset(d); mu.Unlock() }
+	stop = func() { mu.Lock(); t.Stop(); mu.Unlock() }
+	return touch, stop
 }
 
 // WritePadding writes a PADDING frame of n zero bytes (a sender policy, wire.md §6.4).
@@ -216,6 +288,7 @@ func (st *Stream) ReadFrame() (frame.Frame, error) {
 		case f.Type == frame.TypePadding:
 			continue
 		case f.Type >= frame.ServiceLocalMin:
+			st.spoke()
 			return f, nil
 		case f.Type == frame.TypeClose:
 			c, perr := frame.ParseClose(f.Payload)
@@ -344,6 +417,7 @@ func (st *Stream) Reset(code uint64) {
 
 func (st *Stream) finish(err error) {
 	st.mu.Lock()
+	st.spoke()
 	st.readDone, st.writeDone = true, true
 	if st.err == nil {
 		st.err = err

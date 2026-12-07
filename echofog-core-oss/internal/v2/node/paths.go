@@ -35,6 +35,8 @@ func (r *Runtime) pathHooks() (func(*mux.Session), func(mux.PathFailure)) {
 		r.traceOpen(s)
 		s.SetOnPathFailing(func(f mux.PathFailure) { r.pathFailing(s, f) })
 		s.SetOnPathNote(r.tracePathNote)
+		// the reason alone: no address, no key
+		s.SetOnStall(func(reason string) { r.log.Info("node: stream closed", "reason", reason) })
 		go func() {
 			<-s.Done()
 			r.traceEnd(s)

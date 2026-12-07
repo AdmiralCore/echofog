@@ -24,6 +24,8 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 	if spec, ok := service.Builtin(service.DHT); ok {
 		st.SetLimiter(spec.Versions[Version].Limiter())
 	}
+	touch, stop := st.CloseWhenIdle(mux.DefaultStreamIdle, nil)
+	defer stop()
 	for {
 		if ctx.Err() != nil {
 			return
@@ -32,6 +34,7 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		if err != nil {
 			return
 		}
+		touch()
 		now := s.cfg.Now()
 		var typ uint64
 		var payload []byte
