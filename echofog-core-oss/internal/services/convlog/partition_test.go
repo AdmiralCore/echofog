@@ -542,3 +542,42 @@ func TestABodyIsHandedOnAgainWhenTheDeletionFalls(t *testing.T) {
 		t.Fatalf("shown again, yet not handed on: export %v, sync %v", export, sync)
 	}
 }
+
+// A deletion that reaches a copy late (a split longer than the term, or a date set back) still leaves the body one
+// more day: the removal of whoever deleted may be on its way with it.
+func TestALateDeletionLeavesADayToFall(t *testing.T) {
+	s := newSplit(t, "bob", "dora")
+	msg := s.say("dora", "dora's words")
+	now := time.Now().Add(9 * 24 * time.Hour)
+	s.logs["dora"].SetClock(func() time.Time { return now })
+	s.part('A')
+	s.remove("owner", "bob")
+	s.do("bob", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+	if !textHeld(t, s.logs["dora"], s.c, msg) {
+		t.Fatal("a deletion nine days old erased as it came")
+	}
+	now = now.Add(23 * time.Hour)
+	s.join()
+	if _, shown := texts(t, s.logs["dora"], s.c)["dora's words"]; !shown {
+		t.Fatal("the deletion fell and the message did not come back")
+	}
+}
+
+func TestALateDeletionErasesAfterADay(t *testing.T) {
+	s := newSplit(t)
+	msg := s.say("dora", "dora's words")
+	now := time.Now().Add(9 * 24 * time.Hour)
+	l := s.logs["carl"]
+	l.SetClock(func() time.Time { return now })
+	s.do("mod", func(l *Log) ([]byte, EventID, error) { return l.AppendDelete(s.c, msg) })
+	now = now.Add(24*time.Hour - time.Minute)
+	_, _, _ = l.History(s.c, "", 10)
+	if !textHeld(t, l, s.c, msg) {
+		t.Fatal("erased within the day")
+	}
+	now = now.Add(2 * time.Minute)
+	_, _, _ = l.History(s.c, "", 10)
+	if textHeld(t, l, s.c, msg) {
+		t.Fatal("not erased after the day")
+	}
+}
