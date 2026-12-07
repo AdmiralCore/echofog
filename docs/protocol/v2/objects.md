@@ -296,6 +296,7 @@ message Prekeys {
   bytes  kem = 4;                       // raw ML-KEM-768 encapsulation key, 1184 bytes; REQUIRED
   uint64 kem_created = 5;
   repeated bytes opks = 6;              // one-time prekeys, 32 bytes each, ≤ 32; absent in DHT copies
+  bytes  seal_kem = 7;                  // raw ML-KEM-768 key sealed envelopes go to, 1184 bytes; REQUIRED
 }
 ```
 
@@ -306,6 +307,8 @@ message Prekeys {
   KEM prekey likewise.
 - Lifetime ≤ 30 days. Every v2 bundle carries `kem`; a bundle without it is invalid, which removes the
   v1 downgrade window (audit item P1).
+- `seal_kem` is the device's own key for sealed envelopes (services.md §4.2): a new one every 30 days,
+  the one before it accepted for 60 days more. A bundle without it is invalid.
 
 ## 6. Device list (`echofog/devices/2`)
 
@@ -500,8 +503,8 @@ intro64  = base64url-nopad( LinkIntro ), at most 8192 bytes after decoding
 
 ```
 message LinkIntro {
-  bytes devices = 1;      // devices/2 envelope, at most 4096
-  bytes prekeys = 2;      // prekeys/2 envelope, at most 4096
+  bytes devices = 1;      // devices/2 envelope, at most 8192
+  bytes prekeys = 2;      // prekeys/2 envelope, at most 8192
   bytes anchors = 3;      // anchors/1 envelope, at most 640 (§6a)
   QueueRef queue = 4;     // services.md §4.2.1, role link, not_after set
 }

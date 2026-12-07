@@ -11,7 +11,7 @@ import (
 
 // establishedFlow starts a listener, opens one flow from a fresh UDP socket and makes it
 // established with a data packet. It returns the listener, socket, source, flow and its keys.
-func establishedFlow(t *testing.T, clock Clock, ts uint32) (*Listener, []byte, *net.UDPConn, netip.AddrPort, *flow, packet.Keys) {
+func establishedFlow(t *testing.T, clock Clock, ts uint32) (*Listener, []byte, *net.UDPConn, netip.AddrPort, *flow, packet.DataKeys) {
 	t.Helper()
 	mk, pub := newMaskKey(t, time.Now())
 	l, err := Listen("127.0.0.1:0", ListenerConfig{Keys: []MaskKey{mk}, Profile: mustProfile(t), Clock: clock})
@@ -25,16 +25,16 @@ func establishedFlow(t *testing.T, clock Clock, ts uint32) (*Listener, []byte, *
 	}
 	t.Cleanup(func() { conn.Close() })
 	src := conn.LocalAddr().(*net.UDPAddr).AddrPort()
-	first, keys := craftInit(t, pub, ts, 1300)
+	first, _ := craftInit(t, pub, ts, 1300)
 	if _, err := conn.Write(first); err != nil {
 		t.Fatal(err)
 	}
 	f := waitFlow(t, l, src)
-	if _, err := conn.Write(mustSeal(t, keys, 0, 40)); err != nil {
+	if _, err := conn.Write(mustSeal(t, f.data, 0, 40)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "flow established", f.isEstablished)
-	return l, pub, conn, src, f, keys
+	return l, pub, conn, src, f, f.data
 }
 
 func waitFor(t *testing.T, what string, cond func() bool) {
@@ -94,8 +94,14 @@ func TestSuccessorTakesOverOnFirstData(t *testing.T) {
 	if _, err := conn.Write(next); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(100 * time.Millisecond)
-	if _, err := conn.Write(mustSeal(t, nextKeys, 0, 40)); err != nil {
+	var succ *flow
+	waitFor(t, "successor made", func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		succ = f1.successor
+		return succ != nil
+	})
+	if _, err := conn.Write(mustSeal(t, succ.data, 0, 40)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "successor installed", func() bool {
@@ -104,7 +110,7 @@ func TestSuccessorTakesOverOnFirstData(t *testing.T) {
 	})
 	f2 := flowAt(l, src)
 	f2.mu.Lock()
-	sel := f2.keys[0].Sel
+	sel := f2.keys.Sel
 	f2.mu.Unlock()
 	if sel != nextKeys.Sel {
 		t.Fatal("the new flow does not carry the new Init keys")
@@ -131,7 +137,7 @@ func TestRestartAfterSilenceReplacesOldFlow(t *testing.T) {
 	})
 	f2 := flowAt(l, src)
 	f2.mu.Lock()
-	sel := f2.keys[0].Sel
+	sel := f2.keys.Sel
 	f2.mu.Unlock()
 	if sel != nextKeys.Sel || !f1.isClosed() {
 		t.Fatal("the silent old flow was not replaced by the new Init")

@@ -23,11 +23,18 @@ type vectors struct {
 	OKM      struct {
 		KSel  string `json:"k_sel"`
 		KInit string `json:"k_init"`
-		KI2R  string `json:"k_i2r"`
-		KR2I  string `json:"k_r2i"`
-		HPI2R string `json:"hp_i2r"`
-		HPR2I string `json:"hp_r2i"`
 	} `json:"okm"`
+	DataKeys struct {
+		Nonce    string `json:"responder_nonce"`
+		HKDFInfo string `json:"hkdf_info"`
+		KI2R     string `json:"k_i2r"`
+		KR2I     string `json:"k_r2i"`
+		HPI2R    string `json:"hp_i2r"`
+		HPR2I    string `json:"hp_r2i"`
+	} `json:"data_keys"`
+	FirstAnswer struct {
+		Datagram string `json:"datagram"`
+	} `json:"first_answer"`
 	Sel  string `json:"sel"`
 	Init struct {
 		TS       uint32 `json:"ts"`
@@ -87,29 +94,25 @@ func TestDeriveKeys(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
-	for name, got := range map[string][32]byte{
-		"k_sel": keys.KSel, "k_init": keys.KInit, "k_i2r": keys.KI2R,
-		"k_r2i": keys.KR2I, "hp_i2r": keys.HPI2R, "hp_r2i": keys.HPR2I,
+	data := dataKeys(t, v, keys)
+	for name, c := range map[string]struct {
+		got  [32]byte
+		want string
+	}{
+		"k_sel": {keys.KSel, v.OKM.KSel}, "k_init": {keys.KInit, v.OKM.KInit},
+		"k_i2r": {data.KI2R, v.DataKeys.KI2R}, "k_r2i": {data.KR2I, v.DataKeys.KR2I},
+		"hp_i2r": {data.HPI2R, v.DataKeys.HPI2R}, "hp_r2i": {data.HPR2I, v.DataKeys.HPR2I},
 	} {
-		hexGot := hex.EncodeToString(got[:])
-		var want string
-		switch name {
-		case "k_sel":
-			want = v.OKM.KSel
-		case "k_init":
-			want = v.OKM.KInit
-		case "k_i2r":
-			want = v.OKM.KI2R
-		case "k_r2i":
-			want = v.OKM.KR2I
-		case "hp_i2r":
-			want = v.OKM.HPI2R
-		case "hp_r2i":
-			want = v.OKM.HPR2I
+		if got := hex.EncodeToString(c.got[:]); got != c.want {
+			t.Errorf("%s = %s, want %s", name, got, c.want)
 		}
-		if hexGot != want {
-			t.Errorf("%s = %s, want %s", name, hexGot, want)
-		}
+	}
+	want := DataKeyLabel + string(hx(t, v.MaskPub)) + string(hx(t, v.Ephemeral.Dirty))
+	if got := string(hx(t, v.DataKeys.HKDFInfo)); got != want {
+		t.Errorf("data info differs from the vector")
+	}
+	if got := v.DataKeys.Nonce + v.Data[1].Datagram; got != v.FirstAnswer.Datagram {
+		t.Errorf("first answer is not the nonce and the first r2i packet")
 	}
 	if got := hex.EncodeToString(keys.Sel[:]); got != v.Sel {
 		t.Errorf("sel = %s, want %s", got, v.Sel)
@@ -145,16 +148,26 @@ func TestInitVector(t *testing.T) {
 	}
 }
 
+func dataKeys(t testing.TB, v vectors, keys Keys) DataKeys {
+	t.Helper()
+	data, err := keys.Data([NonceLen]byte(hx(t, v.DataKeys.Nonce)))
+	if err != nil {
+		t.Fatalf("Data: %v", err)
+	}
+	return data
+}
+
 func TestDataVectors(t *testing.T) {
 	v := loadVectors(t)
 	keys, err := Derive(hx(t, v.Z), hx(t, v.MaskPub), hx(t, v.Ephemeral.Dirty), hx(t, v.Ephemeral.Repr))
 	if err != nil {
 		t.Fatal(err)
 	}
+	data := dataKeys(t, v, keys)
 	for i, d := range v.Data {
-		dir, hp := keys.KI2R, keys.HPI2R
+		dir, hp := data.KI2R, data.HPI2R
 		if d.Dir == "r2i" {
-			dir, hp = keys.KR2I, keys.HPR2I
+			dir, hp = data.KR2I, data.HPR2I
 		}
 		got, err := SealData(dir, hp, d.N, hx(t, d.Inner), d.PadLen)
 		if err != nil {

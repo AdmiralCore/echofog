@@ -969,7 +969,8 @@ type Prekeys struct {
 	SpkCreated    uint64                 `protobuf:"varint,3,opt,name=spk_created,json=spkCreated,proto3" json:"spk_created,omitempty"`
 	Kem           []byte                 `protobuf:"bytes,4,opt,name=kem,proto3" json:"kem,omitempty"` // raw ML-KEM-768 encapsulation key, 1184 bytes; REQUIRED
 	KemCreated    uint64                 `protobuf:"varint,5,opt,name=kem_created,json=kemCreated,proto3" json:"kem_created,omitempty"`
-	Opks          [][]byte               `protobuf:"bytes,6,rep,name=opks,proto3" json:"opks,omitempty"` // 32 bytes each, <= 32 processed
+	Opks          [][]byte               `protobuf:"bytes,6,rep,name=opks,proto3" json:"opks,omitempty"`                      // 32 bytes each, <= 32 processed
+	SealKem       []byte                 `protobuf:"bytes,7,opt,name=seal_kem,json=sealKem,proto3" json:"seal_kem,omitempty"` // raw ML-KEM-768 key sealed envelopes go to, 1184 bytes; REQUIRED
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1042,6 +1043,13 @@ func (x *Prekeys) GetKemCreated() uint64 {
 func (x *Prekeys) GetOpks() [][]byte {
 	if x != nil {
 		return x.Opks
+	}
+	return nil
+}
+
+func (x *Prekeys) GetSealKem() []byte {
+	if x != nil {
+		return x.SealKem
 	}
 	return nil
 }
@@ -1926,7 +1934,7 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x06policy\x18\x05 \x01(\rR\x06policy\x12\x1f\n" +
 	"\vrelay_price\x18\x06 \x01(\x04R\n" +
 	"relayPrice\x12\x16\n" +
-	"\x06assets\x18\a \x03(\rR\x06assets\"\x93\x01\n" +
+	"\x06assets\x18\a \x03(\rR\x06assets\"\xae\x01\n" +
 	"\aPrekeys\x12\x0e\n" +
 	"\x02ik\x18\x01 \x01(\fR\x02ik\x12\x10\n" +
 	"\x03spk\x18\x02 \x01(\fR\x03spk\x12\x1f\n" +
@@ -1935,7 +1943,8 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"\x03kem\x18\x04 \x01(\fR\x03kem\x12\x1f\n" +
 	"\vkem_created\x18\x05 \x01(\x04R\n" +
 	"kemCreated\x12\x12\n" +
-	"\x04opks\x18\x06 \x03(\fR\x04opks\"_\n" +
+	"\x04opks\x18\x06 \x03(\fR\x04opks\x12\x19\n" +
+	"\bseal_kem\x18\a \x01(\fR\asealKem\"_\n" +
 	"\n" +
 	"DeviceList\x124\n" +
 	"\adevices\x18\x01 \x03(\v2\x1a.echofog.v2.objects.DeviceR\adevices\x12\x1b\n" +

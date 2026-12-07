@@ -535,7 +535,7 @@ func TestResolveNodeToCardsAndPrekeys(t *testing.T) {
 func mustMarshalPrekeys(t *testing.T, dev *keys.Signer) []byte {
 	t.Helper()
 	b, err := objects.Marshal(&pb.Prekeys{Ik: keys.New(keys.X25519, make([]byte, 32)), Spk: make([]byte, 32),
-		SpkCreated: uint64(srvNow.Unix()), Kem: make([]byte, 1184), KemCreated: uint64(srvNow.Unix())})
+		SpkCreated: uint64(srvNow.Unix()), Kem: make([]byte, 1184), KemCreated: uint64(srvNow.Unix()), SealKem: make([]byte, 1184)})
 	if err != nil {
 		t.Fatal(err)
 	}

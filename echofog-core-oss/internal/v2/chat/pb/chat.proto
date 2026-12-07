@@ -22,6 +22,10 @@ message RatchetHeader {
   bytes ratchet_key = 1;
   uint32 pn = 2;
   uint32 n = 3;
+  // Reserved for the periodic post-quantum step (services.md 4.0). A sender leaves both empty;
+  // a receiver authenticates them with the header and otherwise ignores a version it does not know.
+  bytes pq = 4;
+  uint32 pq_version = 5;
 }
 
 message SecureMessage {
@@ -65,10 +69,14 @@ message SealedEnvelope {
 
 // MemberLetter is what the box of a letter to a member of a space holds (services.md 4.2.2).
 message MemberLetter {
-  bytes devices = 1; // devices/2 envelope of the sender's account
+  bytes devices = 1; // devices/2 envelope of the sender's account, only in a request for a list and its answer
   bytes device = 2;  // akey of the sending device key, listed there
   bytes content = 3; // not parsed before the signature and the membership are checked
   bytes sig = 4;     // by the device key
+  bytes account = 5; // akey of the sender's account
+  bytes devices_hash = 6; // SHA-256 of the devices/2 envelope
+  uint64 devices_seq = 7; // its seq
+  bytes pad = 15;    // fills the letter to its length class, not under sig
 }
 
 // Inner is what the box holds.
@@ -83,6 +91,7 @@ message Inner {
   bytes ratchet = 5;    // a SecureMessage
   bytes device = 6;  // akey of the sending device key
   Intro intro = 7;   // who the sender is and where to answer; in the first message of a conversation
+  bytes pad = 15;    // fills the Inner to its length class
 }
 
 // QueueRole says what a mailbox queue is for (services.md 5).
@@ -160,7 +169,15 @@ message Control {
     MailboxQueue mailbox = 5; // one queue; kept to read older senders
     MailboxQueues mailboxes = 6;
     AddressRequest address_request = 7;
+    DevicesAsk devices = 8; // only in a letter to a member
   }
+}
+
+// DevicesAsk speaks of device lists: with want it asks a member for the list with that hash, with has it says
+// that the sender holds the recipient's list of that seq; with neither it is the answer to a request.
+message DevicesAsk {
+  bytes want = 1; // 32 bytes, or absent
+  uint64 has = 2; // absent with want
 }
 
 // AddressRequest asks a contact for its current address, through its recovery queue, when its private
