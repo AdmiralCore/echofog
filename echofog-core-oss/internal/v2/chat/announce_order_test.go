@@ -81,3 +81,17 @@ func TestAQueueOfARequestThatIsBlockedIsDropped(t *testing.T) {
 		t.Fatal("the queue of a blocked request came back")
 	}
 }
+
+// The queue of a request serves the announcing device too, and only once the request is taken.
+func TestAQueueOfARequestServesTheDeviceAfterItIsTaken(t *testing.T) {
+	r := newRequest(t)
+	dk := MailDeviceKey(r.a.self.Node, r.a.self.Device)
+	if _, ok := r.dir.Get(dk); ok {
+		t.Fatal("the device queue of somebody who is not a contact is in use")
+	}
+	r.contact = true
+	r.w.tick(r.b)
+	if got, ok := r.dir.Get(dk); !ok || got.Queue != ([16]byte{8}) {
+		t.Fatalf("no queue of the device after the request was taken: %v %v", ok, got.Queue)
+	}
+}
