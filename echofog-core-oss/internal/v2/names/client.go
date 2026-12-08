@@ -517,7 +517,7 @@ const (
 	// A check later than overdueAfter (the app was off, or the switch was) is not made at once with
 	// all the others: it gets a time of its own within overdueSpread.
 	overdueAfter  = time.Hour
-	overdueSpread = 2 * time.Hour
+	overdueSpread = 24 * time.Hour
 )
 
 // CheckDue says that the weekly check of that contact's name is due. A check long overdue is
@@ -528,7 +528,7 @@ func (c *Client) CheckDue(node [32]byte) bool {
 	if !ok || now.Before(m.Due) {
 		return false
 	}
-	if now.Sub(m.Due) <= overdueAfter+overdueSpread && !m.Due.IsZero() {
+	if now.Sub(m.Due) <= overdueAfter {
 		return true
 	}
 	m.Due = now.Add(time.Minute + rand.N(overdueSpread-time.Minute))
