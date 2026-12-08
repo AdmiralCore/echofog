@@ -203,6 +203,13 @@ func (e *Engine) HasDevices() bool {
 	return !e.closed && len(e.ringLocked(e.cfg.Env.Now()).devs) > 0
 }
 
+// Has reports whether the device is in the beacon set now: not blocked, removed or muted.
+func (e *Engine) Has(id DeviceID) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return !e.closed && e.ringLocked(e.cfg.Env.Now()).byID[id] != nil
+}
+
 func (e *Engine) now() time.Time { return e.cfg.Env.Now() }
 
 // ---- key ring ----
