@@ -222,6 +222,13 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) ย
     direct session to the contact (BUNDLE_GET), which shows the sender's address to the contact; it is not done in
     anonymous, proxy, relay-only or background-suspended modes.
 
+28. **Nearby contacts (auto-lan.md, SEC-REVIEW-LAN, accepted).** (1) The number of beacons in a tick is the number of
+    contact devices divided by 8 and rounded up, so an observer on the link learns that number to within 8; always
+    sending the most would cost every node that traffic. (2) A network is known by the hardware address of its gateway
+    (Android: by the parameters of the link), which another network can copy: a network that copies the user's own gets
+    the mark. It then sees beacons and that the machine runs EchoFog, and can replay within the bounds of auto-lan.md
+    ยง6; it gets no name, key or letter, and no session without a contact's keys.
+
 ## 5. Coverage of the v1 weaknesses
 
 | ID | Status | Notes |

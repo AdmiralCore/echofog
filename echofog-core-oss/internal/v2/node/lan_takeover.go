@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/frame"
@@ -120,7 +121,7 @@ func (l *LAN) due(now time.Time, allowed func() bool) (out []lanTry) {
 				n.aside = time.Time{}
 				continue
 			}
-			if !est.HasFeature(frame.FeaturePathMigration) || l.r.cfg.Profile.LowPower {
+			if !est.HasFeature(frame.FeaturePathMigration) || l.r.savingPower.Load() {
 				continue
 			}
 			if n.aside.IsZero() {
@@ -163,6 +164,57 @@ func (l *LAN) lanPathLocked(d DeviceID, s *mux.Session) (uint64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// dropPaths closes the paths the live sessions have over the marked networks, each session going on over
+// another of its paths; a session that has no other one is closed and dialed anew, by the route of the moment.
+// It is for the choice of "relay only", and runs before the tick that forgets the networks.
+func (l *LAN) dropPaths() {
+	type local struct {
+		est *session.Established
+		id  uint64
+	}
+	var all []local
+	l.nearMu.Lock()
+	for d := range l.near {
+		est := l.r.liveMainSession(d)
+		if est == nil || est.Session == nil {
+			continue
+		}
+		for _, id := range est.Session.PathsOfKind(mux.PathDirect) {
+			if l.ownAddrLocked(d, l.r.pathAddr(est.Session, id)) {
+				all = append(all, local{est, id})
+			}
+		}
+	}
+	l.nearMu.Unlock()
+	var only []*session.Established
+	for _, p := range all {
+		// the one refusal to abandon a path that is there: it is the only one
+		if err := p.est.Session.AbandonPath(p.id, 0); err != nil && !errors.Is(err, mux.ErrNoPath) {
+			only = append(only, p.est)
+		}
+	}
+	if len(only) == 0 || !l.r.track() {
+		return
+	}
+	go func() {
+		defer l.r.wg.Done()
+		l.Poke() // the sockets close first: the contact does not meet this node on the network again
+		for _, est := range only {
+			l.r.redialClosed(est)
+		}
+	}()
+}
+
+// redialClosed ends a session at once and dials its device again.
+func (r *Runtime) redialClosed(est *session.Established) {
+	closeAtOnce(est)
+	ctx, cancel := context.WithTimeout(r.ctx, dialFlightTerm)
+	defer cancel()
+	if _, _, err := r.establishedReplacing(ctx, DeviceID(est.Peer.DeviceID), DialOpt{}, est); err != nil {
+		r.log.Debug("node: no way to a contact past the local network", "err", err)
+	}
 }
 
 // hasPath says whether a session of the main identity to the device carries now.

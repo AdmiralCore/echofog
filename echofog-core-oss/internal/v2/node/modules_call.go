@@ -130,6 +130,9 @@ func (r *Runtime) SetCallRoute(rt route.Route) {
 	}
 	r.callRoute.Store(uint32(rt))
 	if l := r.lanFeature.Load(); l != nil {
+		if r.relayChosen.Load() {
+			l.dropPaths()
+		}
 		go l.Poke() // relay only closes the LAN sockets at once, not at the next tick
 	}
 }
