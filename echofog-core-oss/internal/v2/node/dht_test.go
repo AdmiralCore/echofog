@@ -44,7 +44,9 @@ func TestRoutingTableLearnsSessionPeers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Session: %v", err)
 	}
-	_ = sess.Close()
+	// Closed only after both sides are seen: the dialer is done with the handshake first, and a close
+	// then takes the session from under the other side before it has accepted it.
+	defer func() { _ = sess.Close() }()
 
 	wait := func(name string, rt *dht.Table, want node.DeviceID) {
 		t.Helper()
