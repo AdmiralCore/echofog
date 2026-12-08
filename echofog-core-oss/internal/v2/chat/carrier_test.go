@@ -38,3 +38,14 @@ func TestACarrierLeavesTheStateOfTheLetter(t *testing.T) {
 		}
 	}
 }
+
+// Why no anchor took a letter is what the anchors said, not what the carrier says of its own failure.
+func TestTheReasonOfARefusalByTheQueuesStays(t *testing.T) {
+	w, a, b, m := away(t)
+	m.set(func() { m.refuse[1], m.refuse[2] = ErrNotConnected, ErrNotConnected })
+	id := w.send(a, b, "why")
+	w.later(a, 0)
+	if st, why, _ := a.svc.Detail(id); st != StateWaiting || why != ErrNotConnected.Error() {
+		t.Fatalf("%v %q", st, why)
+	}
+}
