@@ -1,13 +1,13 @@
 // A part of the call service (call.service.js).
 import { get } from 'svelte/store';
-import { pcmPlayerSource } from '../pcm-queue.js';
-import { on as EventsOn } from '../api.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
 import { app, callState, savePrefs, videoStreams, safeCall } from './call-state.js';
 import { applyAudioBitrate, SCREEN_AUDIO_KBPS, applySenderQuality, rateKbps } from './call-sdp.js';
+import { on as EventsOn } from '../api.js';
+import { pcmPlayerSource } from '../pcm-queue.js';
 
 export function audioSettings(track) {
   const s = track.getSettings?.() || {};
