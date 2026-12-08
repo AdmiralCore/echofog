@@ -1,6 +1,6 @@
 // The service lines of a direct chat that only this device shows (internal/v2/app/localnotice.go): the core gives a
 // code and a time, the words are here. They are not messages: nothing of them is sent or kept in the log.
-const CODES = ['session-reset', 'code-verified', 'new-device', 'device-off'];
+const CODES = ['session-reset', 'code-verified', 'new-device', 'device-off', 'name-moved'];
 
 /** The messages with the lines among them by time; with older messages not loaded, older lines wait for them. */
 export function withNotices(messages, notices, tr, name, hasOlder) {
