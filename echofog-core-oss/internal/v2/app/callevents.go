@@ -82,11 +82,30 @@ var (
 	ErrCommentsOff = errors.New("app: running comments are off in this room")
 )
 
-// callEventTypes is the registry: kind -> type.
-var callEventTypes = map[string]*eventType{}
+// eventRegistry is the call event types an App knows, by kind, and the names of the room switches.
+type eventRegistry struct {
+	types    map[string]*eventType
+	switches map[string]bool
+}
 
-// eventSwitches are the names of the room switches of the registry.
-var eventSwitches = map[string]bool{}
+// newEventRegistry is a registry of the built-in types.
+func newEventRegistry() *eventRegistry {
+	// the whisper has no event type of its own, only a switch of the room
+	r := &eventRegistry{types: map[string]*eventType{}, switches: map[string]bool{"whisper": true}}
+	registerThrow(r)
+	registerClip(r)
+	registerDice(r)
+	registerScrawls(r)
+	registerSnap(r)
+	registerStage(r)
+	return r
+}
+
+// registry is the one of this App, made at first use.
+func (a *App) registry() *eventRegistry {
+	a.eventsOnce.Do(func() { a.events = newEventRegistry() })
+	return a.events
+}
 
 // maxEventCounters bounds the rate counters a node keeps (call-events.md §3.2); maxSwitchNames bounds
 // the names one message may set.
@@ -95,8 +114,8 @@ const (
 	maxSwitchNames   = 16
 )
 
-func registerEvent(et eventType) {
-	if et.Kind == "" || callEventTypes[et.Kind] != nil || et.Decode == nil || et.Fill == nil {
+func (r *eventRegistry) register(et eventType) {
+	if et.Kind == "" || r.types[et.Kind] != nil || et.Decode == nil || et.Fill == nil {
 		panic("app: a call event type must have a new kind, a decoder and a screen filler: " + et.Kind)
 	}
 	if !et.NeverJournal {
@@ -110,14 +129,14 @@ func registerEvent(et eventType) {
 		panic("app: call event " + et.Kind + " is a lifecycle kind")
 	}
 	cp := et
-	callEventTypes[et.Kind] = &cp
+	r.types[et.Kind] = &cp
 	if et.Switch != "" {
-		eventSwitches[et.Switch] = true
+		r.switches[et.Switch] = true
 	}
 }
 
 // knownSwitch says whether name is a room switch of the registry.
-func knownSwitch(name string) bool { return eventSwitches[name] }
+func (r *eventRegistry) knownSwitch(name string) bool { return r.switches[name] }
 
 func (et *eventType) offErr() error {
 	if et.OffErr != nil {
@@ -133,8 +152,9 @@ func (et *eventType) fastErr() error {
 	return ErrEventTooFast
 }
 
-func init() {
-	registerEvent(eventType{
+// registerThrow adds the types of the throw.
+func registerThrow(r *eventRegistry) {
+	r.register(eventType{
 		Kind: "throw", Screen: "callthrow", Size: maxCallWire, Burst: 1, Window: 3 * time.Second,
 		Who: whoMember, Switch: "throw", NeverJournal: true, OffErr: ErrThrowsOff, FastErr: ErrThrowTooFast,
 		Decode: func(w *callWire) (callPayload, bool) {
@@ -253,7 +273,7 @@ func (b *callBook) switchesOf(key string) map[string]bool {
 // applySwitches sets the switches of the registry that a message names and returns the ones it set,
 // and whether any of them changed. A name the registry does not know, a value that is no boolean, and
 // names past the bound are ignored. Call with mu held.
-func (b *callBook) applySwitches(key string, in map[string]json.RawMessage) (applied map[string]bool, changed bool) {
+func (b *callBook) applySwitches(r *eventRegistry, key string, in map[string]json.RawMessage) (applied map[string]bool, changed bool) {
 	names := make([]string, 0, len(in))
 	for n := range in {
 		names = append(names, n)
@@ -264,7 +284,7 @@ func (b *callBook) applySwitches(key string, in map[string]json.RawMessage) (app
 	}
 	for _, n := range names {
 		var v bool
-		if !knownSwitch(n) || json.Unmarshal(in[n], &v) != nil {
+		if !r.knownSwitch(n) || json.Unmarshal(in[n], &v) != nil {
 			continue
 		}
 		if applied == nil {
@@ -319,7 +339,7 @@ func (a *App) RoomSwitches(group, room string) map[string]bool {
 // call event ("tcfg" for the throw, as the first version sent it, "rcfg" for the others), never as a
 // field of an event.
 func (a *App) SetRoomSwitch(ctx context.Context, group, room, name string, allowed bool) error {
-	if room == "" || !knownSwitch(name) {
+	if room == "" || !a.registry().knownSwitch(name) {
 		return ErrBadGroup
 	}
 	cv, c, err := a.callEnv(group, room)
@@ -466,7 +486,7 @@ func (b *callBook) takeStash() ([]GroupEvent, []func()) {
 
 // parseCallWire reads one call announcement: the JSON after the prefix, within the size of its type. It
 // reports the message and its type (nil for a lifecycle kind), or false for a message that is dropped.
-func parseCallWire(md string) (callWire, *eventType, bool) {
+func parseCallWire(r *eventRegistry, md string) (callWire, *eventType, bool) {
 	var w callWire
 	if len(md) > maxCallWire || len(md) < len(callPrefix) || md[:len(callPrefix)] != callPrefix {
 		return w, nil, false
@@ -503,7 +523,7 @@ func parseCallWire(md string) (callWire, *eventType, bool) {
 		}
 		return w, nil, true
 	}
-	et := callEventTypes[w.K]
+	et := r.types[w.K]
 	if et == nil || len(md) > et.Size {
 		return w, nil, false
 	}

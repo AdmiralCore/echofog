@@ -49,8 +49,6 @@ type whisperKey struct {
 	ts  int64
 }
 
-func init() { eventSwitches["whisper"] = true }
-
 // WhisperAnnouncer is what the app asks for the `wv` and `wk` of its own call and alive messages.
 type WhisperAnnouncer interface {
 	// WhisperAnnounce returns wv (0: this node cannot whisper) and wk (base64url, no padding) for a call.

@@ -34,8 +34,9 @@ const (
 	stageCoalesce = 500 * time.Millisecond
 )
 
-func init() {
-	eventSwitches["stage"] = true
+// registerStage adds the types of the stage.
+func registerStage(r *eventRegistry) {
+	r.switches["stage"] = true
 	// The four kinds. Who and the switch are judged by the handlers themselves, not by the registry: the host is read from the
 	// receiver's own copy of the log and a confirmed starter (U1), and `stage` with m=0 is exempt from the switch (stage.md §10).
 	decode := func(max int) func(w *callWire) (callPayload, bool) {
@@ -47,18 +48,18 @@ func init() {
 		}
 	}
 	fill := func(*GroupEvent, callPayload) {}
-	registerEvent(eventType{Kind: "hand", Screen: "callhand", Size: 512, Burst: 1, Window: 5 * time.Second, Who: whoMember,
+	r.register(eventType{Kind: "hand", Screen: "callhand", Size: 512, Burst: 1, Window: 5 * time.Second, Who: whoMember,
 		NeverJournal: true, Decode: decode(256), Fill: fill, Stateful: stageOnHand})
-	registerEvent(eventType{Kind: "give", Screen: "callstage", Size: 512, Burst: 10, Window: 10 * time.Second, Who: whoMember,
+	r.register(eventType{Kind: "give", Screen: "callstage", Size: 512, Burst: 10, Window: 10 * time.Second, Who: whoMember,
 		NeverJournal: true, Decode: decode(256), Fill: fill, Stateful: func(a *App, p callPayload, w *callWire, key, from string, g *gcall, now time.Time) ([]GroupEvent, []func()) {
 			return stageOnGiveTake(a, p, w, key, from, g, now, true)
 		}})
-	registerEvent(eventType{Kind: "take", Screen: "callstage", Size: 512, Burst: 10, Window: 10 * time.Second, Who: whoMember,
+	r.register(eventType{Kind: "take", Screen: "callstage", Size: 512, Burst: 10, Window: 10 * time.Second, Who: whoMember,
 		NeverJournal: true, Decode: decode(256), Fill: fill, Stateful: func(a *App, p callPayload, w *callWire, key, from string, g *gcall, now time.Time) ([]GroupEvent, []func()) {
 			return stageOnGiveTake(a, p, w, key, from, g, now, false)
 		}})
 	// the outer rate of `stage` is a flood guard only: the exact rate (5 per 10 s for a new epoch, repeats not counted) is the state's
-	registerEvent(eventType{Kind: "stage", Screen: "callstage", Size: maxCallWire, Burst: 64, Window: 10 * time.Second, Who: whoMember,
+	r.register(eventType{Kind: "stage", Screen: "callstage", Size: maxCallWire, Burst: 64, Window: 10 * time.Second, Who: whoMember,
 		NeverJournal: true, Decode: decode(maxCallWire), Fill: fill, Stateful: stageOnStage})
 }
 

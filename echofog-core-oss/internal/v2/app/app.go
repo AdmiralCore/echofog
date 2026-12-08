@@ -264,6 +264,11 @@ type App struct {
 	seen        seenSet    // messages already told as new
 	lk          linkState  // the device being linked (devicelink.go)
 	gu          guestState // the invitation of this node as a new device (guestlink.go)
+
+	invites inviteBook
+	// the call event types, see registry
+	eventsOnce sync.Once
+	events     *eventRegistry
 }
 
 // New creates an App.

@@ -330,8 +330,9 @@ func (a *App) SetDiceParticipation(on bool) {
 	}
 }
 
-func init() {
-	registerEvent(eventType{
+// registerDice adds the types of the dice.
+func registerDice(r *eventRegistry) {
+	r.register(eventType{
 		Kind: "dice", Screen: "calldice", Size: maxCallWire, Burst: 10, Window: 10 * time.Second,
 		Who: whoMember, Switch: "dice", NeverJournal: true, OffErr: ErrDiceSwitchOff, FastErr: ErrDiceTooFast,
 		Decode: func(w *callWire) (callPayload, bool) {

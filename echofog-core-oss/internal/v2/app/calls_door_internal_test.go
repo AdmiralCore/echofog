@@ -53,7 +53,7 @@ func TestDoorKindsAreInTheRegistry(t *testing.T) {
 		`fogcall2:{"v":1,"k":"knockcancel","g":"g","r":"r","c":"` + id + `"}`,
 		`fogcall2:{"v":1,"k":"admit","g":"g","r":"r","c":"` + id + `","tk":"AAAA"}`,
 	} {
-		if _, _, ok := parseCallWire(md); !ok {
+		if _, _, ok := parseCallWire(builtinEvents, md); !ok {
 			t.Errorf("a reader built on the registry must take %s", md)
 		}
 	}
@@ -63,7 +63,7 @@ func TestDoorKindsAreInTheRegistry(t *testing.T) {
 // holds the behaviour); here, that the three kinds are door kinds and not registry events
 func TestDoorKindsAreNotEventsOfTheRegistry(t *testing.T) {
 	for _, k := range []string{"knock", "knockcancel", "admit"} {
-		if callEventTypes[k] != nil {
+		if builtinEvents.types[k] != nil {
 			t.Errorf("%s is a door kind, not an ephemeral event of the registry", k)
 		}
 	}

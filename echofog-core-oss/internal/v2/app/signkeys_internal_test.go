@@ -71,12 +71,12 @@ func TestSignKeysAreForgottenWhenTheMemberLeaves(t *testing.T) {
 // call-events.md §1: sk is a registry member, read by its exact key (Go would read `Sk` and `SK` as sk).
 func TestSignMemberIsInTheRegistryAndReadByExactKey(t *testing.T) {
 	good := `fogcall2:{"v":1,"k":"alive","g":"g","c":"call_x","o":"` + strings.Repeat("a", 64) + `","sk":"` + skOf(7) + `"}`
-	w, _, ok := parseCallWire(good)
+	w, _, ok := parseCallWire(builtinEvents, good)
 	if !ok || w.SK != skOf(7) {
 		t.Fatalf("parse = %+v, %v", w, ok)
 	}
 	for _, bad := range []string{strings.Replace(good, `"sk"`, `"Sk"`, 1), strings.Replace(good, `"sk"`, `"SK"`, 1)} {
-		if _, _, ok := parseCallWire(bad); ok {
+		if _, _, ok := parseCallWire(builtinEvents, bad); ok {
 			t.Fatalf("a member under another spelling was read: %s", bad)
 		}
 	}
