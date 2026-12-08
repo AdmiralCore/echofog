@@ -19,6 +19,7 @@ import { CallWhisper } from './call-whisper.js';
 import { CallBridge } from './call-bridge.js';
 import { CallEvents } from './call-events.js';
 import { CallAudio } from './call-audio.js';
+import { CallMic } from './call-mic.js';
 export { speakLevels, callState, videoStreams } from './call-state.js';
 export { opusStereo } from './call-sdp.js';
 
@@ -178,91 +179,6 @@ class CallService {
     callState.update((s) => ({ ...freshState(s), error: s.error }));
   }
 
-  // --- local capture ---------------------------------------------------------------------
-
-  async openMic() {
-    const { micDeviceId } = get(callState);
-    return navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: micDeviceId ? { exact: micDeviceId } : undefined,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-      video: false,
-    });
-  }
-
-  toggleMic() {
-    if (this.whispering) this.stopWhisper();
-    const s = get(callState);
-    const track = this.mic?.getAudioTracks()[0];
-    if (!track) {
-      this.notify(tr('call.notice.noMic'));
-      return;
-    }
-    const muted = !s.isMicMuted;
-    track.enabled = !muted;
-    // un-muting while deafened also undeafens, like Discord
-    const isDeafened = muted ? s.isDeafened : false;
-    callState.update((c) => ({ ...c, isMicMuted: muted, isDeafened }));
-    if (!isDeafened) this.applyAllVolumes();
-    app().SetMicMuted?.(muted);
-    if (muted) app().SetVADState?.(false, 0);
-  }
-
-  // Deafen silences everyone and the mic; undeafen restores the mic as it was (Discord-style).
-  toggleDeafen() {
-    const s = get(callState);
-    const deaf = !s.isDeafened;
-    let micMuted;
-    if (deaf) {
-      this.micMutedBeforeDeafen = s.isMicMuted;
-      micMuted = true;
-    } else {
-      micMuted = this.micMutedBeforeDeafen ?? false;
-    }
-    const track = this.mic?.getAudioTracks()[0];
-    if (!track) micMuted = true;
-    else track.enabled = !micMuted;
-    app().SetMicMuted?.(micMuted);
-    if (micMuted) app().SetVADState?.(false, 0);
-    if (deaf) this.stopWhisper();
-    callState.update((c) => ({ ...c, isDeafened: deaf, isMicMuted: micMuted, speaking: {} }));
-    this.applyAllVolumes();
-    this.applyWhisperVolume();
-    this.reportWhisperState();
-  }
-
-  async setMicDevice(deviceId) {
-    callState.update((s) => ({ ...s, micDeviceId: deviceId }));
-    savePrefs({ mic: deviceId });
-    if (!this.pc) return;
-    const next = await this.openMic().catch((e) => {
-      log.warn('call', 'the chosen microphone did not open', errAttrs(e));
-      this.notify(String(e?.message || e));
-      return null;
-    });
-    if (!next) return;
-    const track = next.getAudioTracks()[0];
-    track.enabled = !get(callState).isMicMuted;
-    try {
-      await this.tx.mic.sender.replaceTrack(track);
-    } catch (e) {
-      log.error('call', 'could not switch the microphone in the call', errAttrs(e));
-      next.getTracks().forEach((t) => t.stop());
-      return;
-    }
-    track.onended = () => log.warn('call', 'microphone stopped (unplugged or taken by the system)');
-    log.info('call', 'microphone switched', { label: track.label });
-    await this.stopWhisper();
-    this.mic?.getTracks().forEach((t) => t.stop());
-    this.mic = next;
-    await this.openWhisperBranch();
-    this.startLevelMonitor();
-    callState.update((s) => ({ ...s, hasMic: true }));
-  }
-
   async setCameraDevice(deviceId) {
     callState.update((s) => ({ ...s, camDeviceId: deviceId }));
     savePrefs({ cam: deviceId });
@@ -270,20 +186,6 @@ class CallService {
       await this.stopCamera();
       await this.startCamera();
     }
-  }
-
-  async refreshDevices() {
-    try {
-      const list = await navigator.mediaDevices.enumerateDevices();
-      callState.update((s) => ({
-        ...s,
-        devices: {
-          mics: list.filter((d) => d.kind === 'audioinput').map((d, i) => ({ id: d.deviceId, label: d.label || tr('call.dev.mic', { n: i + 1 }) })),
-          cams: list.filter((d) => d.kind === 'videoinput').map((d, i) => ({ id: d.deviceId, label: d.label || tr('call.dev.cam', { n: i + 1 }) })),
-          outs: list.filter((d) => d.kind === 'audiooutput').map((d, i) => ({ id: d.deviceId, label: d.label || tr('call.dev.out', { n: i + 1 }) })),
-        },
-      }));
-    } catch (e) { log.warn('call', 'could not list media devices', errAttrs(e)); }
   }
 
   async loadQualities() {
@@ -978,6 +880,6 @@ function mix(target, ...parts) {
     }
   }
 }
-mix(CallService, CallStats, CallWhisper, CallBridge, CallEvents, CallAudio);
+mix(CallService, CallStats, CallWhisper, CallBridge, CallEvents, CallAudio, CallMic);
 
 export const callService = new CallService();

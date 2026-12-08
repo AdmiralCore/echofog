@@ -1,11 +1,11 @@
 // A part of the call service (call.service.js).
 import { get } from 'svelte/store';
 import { paceKind } from '../pace-loop.js';
-import { setSink } from '../sounds.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { videoStreams, callState, savePrefs, app, speakLevels } from './call-state.js';
 import { LOCAL_LINES, AUDIO_SLOTS, VIDEO_SLOTS, STREAM_AUDIO_SLOTS, PREVIEW_SLOTS, WHISPER_TX } from './call-sdp.js';
+import { setSink } from '../sounds.js';
 
 export const SPEAKING_LEVEL = 0.035;
 // the loudness of a voice as the ring of a tile draws it: peer -> 0..1 (rms of 0.25 is full), only while they speak
