@@ -78,10 +78,9 @@ func (s *Server) applyRemovalsLocked(removals []*removal, now time.Time) error {
 	return errors.Join(errs...)
 }
 
-// applyRemovalLocked counts out one queue of an expiry pass. A record that cannot be read or
-// written back does not keep the letters in the index: they have expired, so every later request
-// would meet them again and fail, for every queue. They leave the totals as those of a queue that
-// is gone do; only a write that failed puts them back.
+// applyRemovalLocked counts out one queue of an expiry pass. A damaged record does not keep the
+// letters in the index: they leave the totals as those of a queue that is gone do. A read that
+// failed puts them back without an error, so the next pass tries again and the others are served.
 func (s *Server) applyRemovalLocked(r *removal, now time.Time) error {
 	raw, err := s.cfg.Store.Get(queueKey(r.queue))
 	var rec queueRecord
@@ -94,8 +93,11 @@ func (s *Server) applyRemovalLocked(r *removal, now time.Time) error {
 	switch {
 	case err == nil:
 		return s.countOutLocked(r, &rec, now)
+	case errors.Is(err, ErrCorrupt) || errors.Is(err, store.ErrValueDamaged):
+		s.log.Error("mailbox: a damaged queue record; its counters stay as they are", "queue", queueTag(r.queue), "err", err)
 	case !errors.Is(err, store.ErrNotFound):
-		s.log.Error("mailbox: a queue record cannot be used; its counters stay as they are", "err", err)
+		s.log.Warn("mailbox: read failed; letters wait for the next pass", "queue", queueTag(r.queue), "err", err)
+		return s.takeBackLocked(s.restoreEntries(r), nil)
 	}
 	return s.countOutLocked(r, nil, now)
 }
@@ -137,17 +139,10 @@ func (b *expiredBatch) of(q []byte, public bool) *removal {
 // removeExpiredLocked deletes the letter the index entry key names and notes it in gone.
 func (s *Server) removeExpiredLocked(gone *expiredBatch, key, q, id []byte, public bool) error {
 	// The snapshot of the pass may be stale: a queue entry earlier in it removes its items'
-	// entries. Read the entry again; no entry found means no deduction.
-	fresh, err := s.cfg.Store.Get(key)
-	if errors.Is(err, store.ErrNotFound) {
+	// entries. The entry is read again; no entry found means no deduction.
+	size, ok := s.expiredSizeLocked(key, q, id)
+	if !ok {
 		return nil
-	}
-	if err != nil {
-		return err
-	}
-	size, err := parseExpiryIndexValue(fresh)
-	if err != nil {
-		return err
 	}
 	if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
 		return err

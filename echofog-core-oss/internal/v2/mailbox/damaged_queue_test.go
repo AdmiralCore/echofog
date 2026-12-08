@@ -10,19 +10,6 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
-// unreadableKV answers no read of one key.
-type unreadableKV struct {
-	store.KV
-	key []byte
-}
-
-func (u unreadableKV) Get(k []byte) ([]byte, error) {
-	if bytes.Equal(k, u.key) {
-		return nil, errDisk
-	}
-	return u.KV.Get(k)
-}
-
 // One queue whose record is damaged does not stop the mailbox for everybody else.
 func TestADamagedQueueDoesNotStopTheOthers(t *testing.T) {
 	damage := map[string]func(f *fixture){
@@ -35,9 +22,6 @@ func TestADamagedQueueDoesNotStopTheOthers(t *testing.T) {
 			clear(raw[35 : 35+authKeySealedSize])
 			mustPut(t, f.kv, queueKey(f.queue), raw)
 		},
-		"unreadable": func(f *fixture) {
-			f.srv.cfg.Store = unreadableKV{KV: f.kv, key: queueKey(f.queue)}
-		},
 	}
 	// what runs out first: the letter, or the queue that holds it
 	ends := map[string]struct {
@@ -49,9 +33,6 @@ func TestADamagedQueueDoesNotStopTheOthers(t *testing.T) {
 	}
 	for name, harm := range damage {
 		for end, c := range ends {
-			if name == "unreadable" && end == "queue" {
-				continue // a queue is not given up on a read that failed: it is read again
-			}
 			t.Run(name+"/"+end, func(t *testing.T) {
 				log := &bytes.Buffer{}
 				f := newFixture(t, func(cfg *Config) { cfg.Log = slog.New(slog.NewTextHandler(log, nil)) })

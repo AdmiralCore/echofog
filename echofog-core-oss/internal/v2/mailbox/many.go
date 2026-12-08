@@ -231,6 +231,7 @@ func (s *Server) FetchMany(ctx context.Context, p Peer, m FetchManyFrame) (Items
 	reads := make([]QueueProof, 0, len(m.Queues))
 	keys := make([]string, 0, len(m.Queues))
 	seen := map[string]bool{}
+	var unread error
 	for _, q := range m.Queues {
 		if len(q.Queue) != QueueSize || len(q.After) != 0 && len(q.After) != ItemSize || seen[string(q.Queue)] {
 			return out, ErrBadRequest
@@ -238,7 +239,9 @@ func (s *Server) FetchMany(ctx context.Context, p Peer, m FetchManyFrame) (Items
 		seen[string(q.Queue)] = true
 		key, err := s.authKeyOf(q.Queue)
 		if err != nil {
-			return Items{Req: m.Req}, err
+			s.log.Warn("mailbox: read failed; a queue is passed over", "queue", queueTag(q.Queue), "err", err)
+			unread = err
+			continue
 		}
 		if VerifyAuth(key, q.Auth, OpFetch, p.SID, q.Queue, m.Req) != nil {
 			out.Unknown = append(out.Unknown, q.Queue)
@@ -274,6 +277,10 @@ func (s *Server) FetchMany(ctx context.Context, p Peer, m FetchManyFrame) (Items
 		if len(ended) > 0 {
 			out.Unknown = append(out.Unknown, ended...)
 		}
+		// with nothing to give, the queue that could not be read is the answer
+		if unread != nil && len(items) == 0 && len(out.Unknown) == 0 {
+			return Items{Req: m.Req}, unread
+		}
 		if len(items) > 0 || len(out.Unknown) > 0 || wait <= 0 || !s.now().Before(deadline) {
 			return out, nil
 		}
@@ -307,28 +314,37 @@ func (s *Server) readMany(reads []QueueProof, limit int) (out []Item, more bool,
 	if err := s.pruneExpiredLocked(now); err != nil {
 		return nil, false, nil, err
 	}
-	var used int
+	var (
+		used   int
+		failed error // a queue that cannot be read does not take the letters of the others with it
+	)
 	for _, q := range reads {
 		rec, err := s.loadQueueLocked(q.Queue, now)
 		if errors.Is(err, ErrUnknownQueue) {
 			ended = append(ended, q.Queue)
 			continue
 		}
-		if err != nil {
-			return nil, false, nil, err
+		var items []Item
+		var left bool
+		switch {
+		case err != nil:
+		case len(out) >= limit:
+			left = rec.Count > 0
+		default:
+			items, left, err = s.pageLocked(q.Queue, rec, q.After, limit-len(out), now, &used)
 		}
-		if len(out) >= limit {
-			more = more || rec.Count > 0
+		if err != nil {
+			s.log.Warn("mailbox: read failed; a queue is passed over", "queue", queueTag(q.Queue), "err", err)
+			failed = err
 			continue
-		}
-		items, left, err := s.pageLocked(q.Queue, rec, q.After, limit-len(out), now, &used)
-		if err != nil {
-			return nil, false, nil, err
 		}
 		for i := range items {
 			items[i].Queue = append([]byte(nil), q.Queue...)
 		}
 		out, more = append(out, items...), more || left
+	}
+	if len(out) == 0 && len(ended) == 0 && failed != nil {
+		return nil, false, nil, failed
 	}
 	return out, more, ended, nil
 }

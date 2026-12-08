@@ -376,13 +376,13 @@ func (s *Server) hideOwners() error {
 	prefix := []byte("q/")
 	var start []byte
 	for {
-		entries, err := s.cfg.Store.ScanFrom(prefix, start, 64)
+		entries, err := s.page(prefix, start, 64)
 		if err != nil {
 			return fmt.Errorf("mailbox: reading queues: %w", err)
 		}
 		for _, e := range entries {
 			start = e.Key
-			if len(e.Value) == 0 || e.Value[0] == queueRecordVersion {
+			if e.damaged || len(e.Value) == 0 || e.Value[0] == queueRecordVersion {
 				continue
 			}
 			rec, err := s.queueFrom(e.Value)
@@ -1175,12 +1175,19 @@ func (s *Server) removeAckedLocked(ids [][]byte, rec queueRecord, gone *removal)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
-		if err != nil {
+		damaged := errors.Is(err, store.ErrValueDamaged)
+		if err != nil && !damaged {
 			return err
 		}
-		stored, _, err := parseItemValue(raw)
-		if err != nil {
-			return err
+		var stored int64
+		if !damaged {
+			stored, _, err = parseItemValue(raw)
+		}
+		if damaged || err != nil {
+			if err := s.dropDamagedLocked(gone, id); err != nil {
+				return err
+			}
+			continue
 		}
 		if err := s.cfg.Store.Delete(itemKey(gone.queue, id)); err != nil {
 			return err
@@ -1473,9 +1480,9 @@ func (s *Server) removeAllLocked(rec queueRecord, gone *removal) error {
 	prefix := itemPrefix(q)
 	var start []byte
 	for {
-		entries, err := s.cfg.Store.ScanFrom(prefix, start, 64)
+		entries, err := s.page(prefix, start, 64)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: letters of a queue: %w", errNotRead, err)
 		}
 		if len(entries) == 0 {
 			return nil
@@ -1487,8 +1494,11 @@ func (s *Server) removeAllLocked(rec queueRecord, gone *removal) error {
 			}
 			id := e.Key[len(prefix):]
 			stored, blob, err := parseItemValue(e.Value)
-			if err != nil {
-				return err
+			if e.damaged || err != nil {
+				if err := s.dropDamagedLocked(gone, id); err != nil {
+					return err
+				}
+				continue
 			}
 			if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
 				return err
@@ -1534,16 +1544,16 @@ func (s *Server) putQueueLocked(q []byte, rec queueRecord, now time.Time) error 
 // s.mu.
 func (s *Server) pruneExpiredLocked(now time.Time) error {
 	nowNanos := now.UnixNano()
-	oldest, err := s.cfg.Store.Scan([]byte(expiryIndexPrefix), 1)
+	oldest, err := s.page([]byte(expiryIndexPrefix), nil, 1)
 	if err != nil || len(oldest) == 0 {
 		return err
 	}
-	if expires, _, _, _, _, err := parseExpiryKey(oldest[0].Key); err != nil || expires > nowNanos {
-		return err
+	if expires, _, _, _, _, err := parseExpiryKey(oldest[0].Key); err == nil && expires > nowNanos {
+		return nil
 	}
 	var cursor []byte
 	for {
-		entries, err := s.cfg.Store.ScanFrom([]byte(expiryIndexPrefix), cursor, pruneBatch)
+		entries, err := s.page([]byte(expiryIndexPrefix), cursor, pruneBatch)
 		if err != nil {
 			return err
 		}
@@ -1559,7 +1569,10 @@ func (s *Server) pruneExpiredLocked(now time.Time) error {
 		for _, e := range entries {
 			expires, public, isQueue, q, id, err := parseExpiryKey(e.Key)
 			if err != nil {
-				return stop(err)
+				s.log.Warn("mailbox: a damaged expiry index entry dropped", "reason", "its key names no letter")
+				s.drop("a damaged expiry index entry", e.Key)
+				cursor = append(cursor[:0], e.Key...)
+				continue
 			}
 			if expires > nowNanos {
 				live = true
@@ -1598,19 +1611,28 @@ func (s *Server) expireQueueEntryLocked(q []byte, expires int64, indexKey []byte
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return s.cfg.Store.Delete(indexKey)
-	case err != nil:
-		return err
+	case err != nil && !errors.Is(err, store.ErrValueDamaged):
+		s.log.Warn("mailbox: read failed; a queue waits for the next pass", "queue", queueTag(q), "err", err)
+		return nil
 	}
-	rec, err := s.queueFrom(raw)
+	var rec queueRecord
+	if err == nil {
+		rec, err = s.queueFrom(raw)
+	}
 	if err != nil {
 		// the entry would stop every request; the letters have their own, the record its store TTL
-		s.log.Error("mailbox: a damaged queue record; the queue is left to the store", "err", err)
+		s.log.Error("mailbox: a damaged queue record; the queue is left to the store", "queue", queueTag(q), "err", err)
 		return s.cfg.Store.Delete(indexKey)
 	}
 	if rec.Expires*int64(time.Second) != expires {
 		return s.cfg.Store.Delete(indexKey)
 	}
-	return s.expireQueueLocked(q, rec, now)
+	err = s.expireQueueLocked(q, rec, now)
+	if errors.Is(err, errNotRead) {
+		s.log.Warn("mailbox: read failed; a queue waits for the next pass", "queue", queueTag(q), "err", err)
+		return nil
+	}
+	return err
 }
 
 // itemsLocked returns one page and reaps expired records left by an older layout. Live expiry is
@@ -1646,7 +1668,7 @@ scan:
 		if n <= 0 {
 			break
 		}
-		entries, err := s.cfg.Store.ScanFrom(prefix, start, n)
+		entries, err := s.page(prefix, start, n)
 		if err != nil {
 			return nil, false, err
 		}
@@ -1660,8 +1682,11 @@ scan:
 			}
 			id := e.Key[len(prefix):]
 			stored, blob, err := parseItemValue(e.Value)
-			if err != nil {
-				return nil, false, err
+			if e.damaged || err != nil {
+				if err := s.dropDamagedLocked(gone, id); err != nil {
+					return nil, false, errors.Join(err, s.countOutLocked(gone, &rec, now))
+				}
+				continue
 			}
 			expires := s.itemExpiry(stored)
 			if now.UnixNano() >= expires {
