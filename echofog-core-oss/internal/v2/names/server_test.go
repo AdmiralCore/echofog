@@ -43,7 +43,7 @@ func TestWhatAClaimIsRefusedFor(t *testing.T) {
 	assert.Equal(t, StatusInvalid, w.claim("bob", "bobby", func(b *objpb.NameClaim) { b.Server = make([]byte, 32) }).Status, "made for another server")
 	assert.Equal(t, StatusInvalid, w.claim("bob", "bobby", func(b *objpb.NameClaim) { b.Kind = 2 }).Status)
 	assert.Equal(t, StatusInvalid, w.claim("bob", "bobby", func(b *objpb.NameClaim) { b.Reach = "echofog://join?v=2" }).Status, "reach without findable")
-	assert.Equal(t, StatusInvalid, w.claim("bob", "bobby", released).Status, "releasing a name that is not held")
+	assert.Equal(t, StatusOK, w.claim("bob", "bobby", released).Status, "a release is ok also when there is nothing")
 	assert.Equal(t, StatusStale, w.claim("bob", "bobby", func(b *objpb.NameClaim) { b.Issued -= 11 * 60 }).Status)
 	assert.Equal(t, StatusStale, w.claim("bob", "bobby", func(b *objpb.NameClaim) { b.Issued += 11 * 60 }).Status)
 	assert.Equal(t, StatusInvalid, w.srv.Claim([]byte("not an object")).Status)

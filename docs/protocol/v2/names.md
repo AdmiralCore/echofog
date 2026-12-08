@@ -67,7 +67,8 @@ Rules:
 - **Renaming** is accepted at most once per 30 days. The old name is then released.
 - **Term.** A name is held until `issued + 180 days` of its newest claim. The app renews by itself: at start and once a day, if
   its newest claim is older than 30 days, or `reach` needs refreshing (below).
-- **A release** names the name held or the one the account waits for in the queue (§7); it takes both away.
+- **A release** gives up whatever the account holds and whatever it waits for in the queue (§7), whichever valid name it
+  says, and is `ok` also when there is neither: the app may not know which of its claims arrived.
 - **Release and expiry.** After a release or the end of the term the name is not given to **another** account for 90 days (its
   skeleton too); the former holder can take it back.
 - **Who can be findable.** For now only a node without a listener (hidden mode): whoever comes in by the link of any

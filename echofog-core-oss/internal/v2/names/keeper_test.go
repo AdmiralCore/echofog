@@ -183,3 +183,41 @@ func TestKeeperKeepsTurningOffThroughAnotherWish(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 	assert.False(t, k.State().Findable)
 }
+
+// A claim that waits is not forgotten because a later wish is refused or does not arrive: the app
+// still knows of it and can withdraw it.
+func TestKeeperDoesNotForgetAWaitingClaim(t *testing.T) {
+	for _, later := range []string{"refused", "unheard"} {
+		t.Run(later, func(t *testing.T) {
+			w, net, _, k := newKeeperWorld(t)
+			ctx := context.Background()
+			w.srv.cfg.QueueAfter = 1
+			require.Equal(t, StatusOK, w.claim("first", "first").Status)
+			got, err := k.Claim(ctx, "alice", true)
+			require.NoError(t, err)
+			require.Equal(t, "queued", got.Status)
+			w.pass(time.Second)
+
+			if later == "refused" {
+				got, err = k.Claim(ctx, "admin", true)
+				require.NoError(t, err)
+				require.Equal(t, "reserved", got.Status)
+				require.NotNil(t, k.State().Pending)
+				assert.Equal(t, "alice", k.State().Pending.Name)
+			} else {
+				net.down[w.device] = true
+				_, err = k.Claim(ctx, "bobby", true)
+				require.NoError(t, err)
+				net.down[w.device] = false
+			}
+			w.pass(time.Second)
+			got, err = k.Release(ctx)
+			require.NoError(t, err)
+			require.Equal(t, "ok", got.Status)
+			w.pass(2 * time.Hour)
+			_, err = k.cfg.Client.Lookup(ctx, "alice")
+			assert.ErrorIs(t, err, ErrNotFound)
+			assert.Nil(t, k.State().Pending)
+		})
+	}
+}

@@ -56,7 +56,10 @@ type PendingWish struct {
 	Findable, Release bool
 	// Also is the name held while the wish is about another: it is released, or taken out of
 	// search, whatever becomes of that other one.
-	Also    string
+	Also string
+	// Prior is an earlier wish the server may still keep waiting: it comes back if this one is
+	// refused, so that no claim of ours is forgotten while the server may act on it.
+	Prior   *PendingWish
 	Status  string
 	RetryAt time.Time
 }
@@ -152,19 +155,18 @@ func (k *Keeper) Release(ctx context.Context) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	// the claim that waits, or whose answer was lost, is withdrawn as much as the name held
-	w := PendingWish{Name: s.Name, Release: true}
-	if s.Pending != nil && s.Pending.Name != s.Name {
-		w.Name, w.Also = s.Pending.Name, s.Name
+	// a claim that waits, or whose answer was lost, is withdrawn as much as the name held
+	name := s.Name
+	if s.Pending != nil {
+		name = s.Pending.Name
 	}
-	if w.Name == "" {
+	if name == "" {
 		if err := k.cfg.Invites.Revoke(ctx); err != nil {
 			return Outcome{}, fmt.Errorf("names: revoke the link: %w", err)
 		}
-		s.Pending = nil
 		return Outcome{Status: statusName(StatusOK)}, k.save(s)
 	}
-	return k.apply(ctx, w)
+	return k.apply(ctx, PendingWish{Name: name, Release: true})
 }
 
 // Tick sends the wish that waits once its time has come, and renews the name held when that is due
@@ -207,7 +209,18 @@ func (k *Keeper) apply(ctx context.Context, w PendingWish) (Outcome, error) {
 	if !w.Findable && !w.Release && s.Findable && s.Name != w.Name {
 		w.Also = s.Name
 	}
-	w.Status, w.RetryAt = "unavailable", time.Time{}
+	w.Status, w.RetryAt, w.Prior = "unavailable", time.Time{}, nil
+	if old := s.Pending; old != nil && !w.Release {
+		if old.Prior != nil && old.Status != "queued" {
+			old = old.Prior // the one the server said it keeps
+		}
+		if old.Release || old.Name != w.Name {
+			prior := *old
+			prior.Prior, prior.Also, prior.Status, prior.RetryAt = nil, "", "unavailable", time.Time{}
+			prior.Findable = prior.Findable && w.Findable
+			w.Prior = &prior
+		}
+	}
 	s.Pending = &w
 	if err := k.save(s); err != nil {
 		return Outcome{}, err
@@ -252,32 +265,28 @@ func (k *Keeper) apply(ctx context.Context, w PendingWish) (Outcome, error) {
 			s.Name, s.Renamed = w.Name, now
 		}
 		s.Findable, s.Renewed, s.ReachEnds = w.Findable, now, ends
+	default:
+		// refused: what the server may still keep of the earlier wish is still wanted
+		s.Pending = s.Pending.Prior
+		return out, k.save(s)
 	}
 	s.Pending = nil
 	return out, k.save(s)
 }
 
-// withdraw releases what the server may hold or keep waiting for the account: the name of the wish,
-// and when the server knows nothing of it, the one held before.
+// withdraw releases whatever the server holds or keeps waiting for the account.
 func (k *Keeper) withdraw(ctx context.Context, s kept) (Outcome, error) {
-	for _, name := range []string{s.Pending.Name, s.Pending.Also} {
-		if name == "" {
-			continue
-		}
-		out, err := k.send(ctx, Wish{Name: name, Release: true})
-		switch {
-		case err != nil:
-			return Outcome{}, err
-		case waits(out.Status):
-			return k.wait(s, out)
-		case out.Status == statusName(StatusOK):
-			s = kept{Renamed: s.Renamed}
-			return out, k.save(s)
-		}
+	out, err := k.send(ctx, Wish{Name: s.Pending.Name, Release: true})
+	switch {
+	case err != nil:
+		return Outcome{}, err
+	case waits(out.Status):
+		return k.wait(s, out)
+	case out.Status == statusName(StatusOK):
+		return out, k.save(kept{Renamed: s.Renamed})
 	}
-	// the server knows of neither
-	s = kept{Renamed: s.Renamed}
-	return Outcome{Status: statusName(StatusOK)}, k.save(s)
+	s.Pending = nil
+	return out, k.save(s)
 }
 
 // send gives one claim to the server. An error is not an answer about the wish.
