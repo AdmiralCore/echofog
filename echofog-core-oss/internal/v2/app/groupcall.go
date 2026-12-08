@@ -667,7 +667,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 	if len(md) > maxCallWire || a.cfg.Groups == nil || a.cfg.Convs == nil || a.cfg.PubOf == nil {
 		return true
 	}
-	w, et, ok := parseCallWire(md)
+	w, et, ok := parseCallWire(a.registry(), md)
 	if !ok {
 		return true
 	}
@@ -821,7 +821,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 		// the switches of a room come from a moderator's announcement (call-events.md §5.1); an event for
 		// the screen only when one changed, so that a repeated announcement is not a stream of them
 		if w.R != "" && len(w.S) > 0 && l.RightsIn(c, peer, w.R).Moderate {
-			if applied, changed := a.gc.applySwitches(key, w.S); changed {
+			if applied, changed := a.gc.applySwitches(a.registry(), key, w.S); changed {
 				evs = append(evs, cfgEvent(w.G, w.R, w.C, applied))
 				if on, set := applied["stage"]; set && !on {
 					sev, spost := a.stageSwitchedOff(g, key)
@@ -885,7 +885,7 @@ func (a *App) OnGroupCall(ctx context.Context, from [32]byte, pm *chatpb.Persona
 			in = switchesWire(map[string]bool{"throw": *w.X})
 		}
 		g.heardMod = true // a moderator has told the room's state (vwhisper.md §10)
-		if applied, _ := a.gc.applySwitches(key, in); len(applied) > 0 {
+		if applied, _ := a.gc.applySwitches(a.registry(), key, in); len(applied) > 0 {
 			evs = append(evs, cfgEvent(w.G, w.R, w.C, applied))
 			if on, set := applied["stage"]; set && !on {
 				sev, spost := a.stageSwitchedOff(g, key)

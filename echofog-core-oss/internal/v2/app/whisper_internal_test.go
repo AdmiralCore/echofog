@@ -75,11 +75,11 @@ func TestAModeratorsAnnouncementTellsTheRoomState(t *testing.T) {
 
 // vwhisper.md §4: wv and wk are registry members, read by their exact key.
 func TestWhisperMembersAreInTheRegistryAndReadByExactKey(t *testing.T) {
-	if !knownSwitch("whisper") {
+	if !builtinEvents.knownSwitch("whisper") {
 		t.Fatal("whisper is not a room switch")
 	}
 	good := `fogcall2:{"v":1,"k":"alive","g":"g","c":"call_x","o":"` + strings.Repeat("a", 64) + `","wv":1,"wk":"` + wkOf(7) + `"}`
-	w, _, ok := parseCallWire(good)
+	w, _, ok := parseCallWire(builtinEvents, good)
 	if !ok || w.WV != 1 || w.WK != wkOf(7) {
 		t.Fatalf("parse = %+v, %v", w, ok)
 	}
@@ -87,7 +87,7 @@ func TestWhisperMembersAreInTheRegistryAndReadByExactKey(t *testing.T) {
 		strings.Replace(good, `"wk"`, `"Wk"`, 1),
 		strings.Replace(good, `"wv"`, `"WV"`, 1),
 	} {
-		if _, _, ok := parseCallWire(bad); ok {
+		if _, _, ok := parseCallWire(builtinEvents, bad); ok {
 			t.Fatalf("a member under another spelling was read: %s", bad)
 		}
 	}

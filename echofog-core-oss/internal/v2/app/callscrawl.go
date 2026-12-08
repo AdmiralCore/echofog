@@ -119,7 +119,7 @@ func (a *App) SendRoomScrawl(ctx context.Context, group, room, callID string, wi
 	if err != nil {
 		return ErrBadGroup
 	}
-	return a.sendCallEvent(ctx, callEventTypes["scrawl"], group, room, callID, callWire{E: raw})
+	return a.sendCallEvent(ctx, a.registry().types["scrawl"], group, room, callID, callWire{E: raw})
 }
 
 // ---- running comment -----------------------------------------------------------------------------------------
@@ -197,11 +197,12 @@ func (a *App) SendRoomDanmaku(ctx context.Context, group, room, callID, text, to
 	if err != nil {
 		return ErrBadGroup
 	}
-	return a.sendCallEvent(ctx, callEventTypes["danmaku"], group, room, callID, callWire{E: raw})
+	return a.sendCallEvent(ctx, a.registry().types["danmaku"], group, room, callID, callWire{E: raw})
 }
 
-func init() {
-	registerEvent(eventType{
+// registerScrawls adds the types of scrawls and running comments.
+func registerScrawls(r *eventRegistry) {
+	r.register(eventType{
 		Kind: "scrawl", Screen: "callscrawl", Size: callEventMaxBytes, Burst: 5, Window: time.Second,
 		Who: whoMember, Switch: "scrawl", NeverJournal: true, OffErr: ErrScrawlsOff, FastErr: ErrEventTooFast,
 		Decode: decodeScrawl,
@@ -211,7 +212,7 @@ func init() {
 			ev.Scrawl = &seg
 		},
 	})
-	registerEvent(eventType{
+	r.register(eventType{
 		Kind: "danmaku", Screen: "calldanmaku", Size: callEventMaxBytes, Burst: 1, Window: 2 * time.Second,
 		Who: whoMember, Switch: "danmaku", NeverJournal: true, OffErr: ErrCommentsOff, FastErr: ErrEventTooFast,
 		Decode: decodeDanmaku,

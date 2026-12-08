@@ -51,7 +51,7 @@ func callNodes(in map[string]int64, self string) [][32]byte {
 // throw is an event of the registry (call-events.md): its rate, its switch and its checks are the
 // type's.
 func (a *App) ThrowRoomReaction(ctx context.Context, group, room, callID, target, kind string) error {
-	return a.sendCallEvent(ctx, callEventTypes["throw"], group, room, callID, callWire{Th: kind, P: target})
+	return a.sendCallEvent(ctx, a.registry().types["throw"], group, room, callID, callWire{Th: kind, P: target})
 }
 
 // SetRoomThrows turns throws in a voice room on or off. Only one who moderates the room (the room's
