@@ -1,10 +1,11 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 // FREEZE-3c, found by the acceptance of FREEZE-3/3b (G3, G4, G5). Source checks: the wiring is what these name.
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const service = read('../src/lib/services/call.service.js');
+const service = callSource();
 const tile = read('../src/lib/components/call/ParticipantTile.svelte');
 const rebuild = () => service.slice(service.indexOf('async rebuildNow('), service.indexOf('/** The person pressed retry on a failed link. */'));
 

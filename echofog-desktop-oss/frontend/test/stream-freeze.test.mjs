@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -11,7 +12,7 @@ import call from '../src/lib/i18n/ns/call.js';
 
 const settle = () => new Promise((r) => setImmediate(r));
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const service = read('../src/lib/services/call.service.js');
+const service = callSource();
 const tile = read('../src/lib/components/call/StreamTile.svelte');
 
 // a keeper with controllable time: wait() and timeout() resolve when the test says so

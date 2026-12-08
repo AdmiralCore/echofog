@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -69,7 +70,7 @@ test('a stuck decoder that starts to decode again is no stall', async () => {
 
 // FREEZE-1f item 2: a rebuild waiting for its pause is cancelled when a shown frame arrives (the picture is alive)
 test('a shown frame cancels the rebuild that waits for its pause (wiring in the call service)', () => {
-  const service = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+  const service = callSource();
   const onProgress = [...service.matchAll(/onProgress: \(\) => \{([^}]*)\}/g)].map((m) => m[1]);
   assert.ok(onProgress.length >= 2, 'both watches reset the escalation on progress');
   for (const body of onProgress) assert.match(body, /this\.rebuild\?\.cancel\(\)/);

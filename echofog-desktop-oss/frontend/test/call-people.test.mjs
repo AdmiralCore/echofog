@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -77,7 +78,7 @@ test('the roster is read again while a call lasts, and no longer after it', asyn
 const src = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
 
 test('the roster, the faces of a call and the words are wired', () => {
-  assert.match(src('services/call.service.js'), /rememberCallPeople\(r\.people, r\.unknown\)/);
+  assert.match(callSource(), /rememberCallPeople\(r\.people, r\.unknown\)/);
   assert.match(src('stores/call.store.js'), /followCallPeople\(callState, /);
   assert.match(src('components/call/ParticipantMenu.svelte'), /src=\{\$peerAvatar\(peer\)\}/);
   assert.match(src('components/call/StagePanel.svelte'), /src=\{\$peerAvatar\(h\.peer\)\}/);

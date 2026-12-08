@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -58,7 +59,7 @@ test('a link in the preview of a chat is named by what it is', () => {
   assert.equal(labelCardLinks('join us: echofog-group:2:' + data + ' please', labels), 'join us: Invitation to a group please');
   assert.equal(labelCardLinks('see https://example.com/a#b', labels), 'see https://example.com/a#b');
   assert.equal(labelCardLinks('hello', labels), 'hello');
-  assert.match(read('stores/chats.js'), /labelCardLinks\(m\.text/, 'the preview of the list uses it');
+  assert.match(chatsSource(), /labelCardLinks\(m\.text/, 'the preview of the list uses it');
 });
 
 // 4. a space has its calls in its voice rooms on both: the head offers no call button for a space, the phone included

@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -61,7 +62,7 @@ test('the smoothing moves a fraction of the way and ignores a bad reading', () =
 });
 
 test('the call service uses the loop instead of a fixed 100 ms', () => {
-  const src = read('services/call.service.js');
+  const src = callSource();
   assert.ok(!/const PLAYOUT_MS\s*=\s*100/.test(src), 'the fixed playout target is gone');
   assert.match(src, /createPace\(/);
 });

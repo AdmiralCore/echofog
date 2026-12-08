@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -71,7 +72,7 @@ test('the phone screen of a call carries the camera: the other picture full, min
 });
 
 test('the service puts the camera out when the host says the window went behind, and reads a refusal', () => {
-  const s = read('services/call.service.js');
+  const s = callSource();
   assert.match(s, /EventsOn\('call:camera_off'/);
   assert.match(s, /EventsOn\('call:camera_denied'/);
   assert.match(s, /cameraConstraints\(/);

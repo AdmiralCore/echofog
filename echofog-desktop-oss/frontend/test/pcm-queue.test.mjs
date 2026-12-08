@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -109,7 +110,7 @@ test('the worklet text runs where the browser runs it and plays what it is sent'
 });
 
 test('the call service plays through that queue and has no second copy of it', () => {
-  const src = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+  const src = callSource();
   assert.match(src, /from '\.\.\/pcm-queue\.js'/);
   assert.match(src, /new Blob\(\[pcmPlayerSource\(\)\]/);
   assert.doesNotMatch(src, /class EchofogPcm|const PCM_PLAYER/);

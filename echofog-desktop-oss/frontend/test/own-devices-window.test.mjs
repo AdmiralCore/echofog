@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ test('the bell follows the node: set by a silence that runs, cleared by none or 
 });
 
 test('the window reads the silence again on a change from another device and when the list is loaded', () => {
-  const store = read('../src/lib/stores/chats.js');
+  const store = chatsSource();
   assert.match(store, /if \(ev\.prefs && !ev\.ref\.channel\) await mutedFromNode\(id, ev\.ref\);/);
   const load = store.slice(store.indexOf('export async function loadChats'));
   assert.match(load.slice(0, load.indexOf('\n}')), /mutedFromNode\(c\.id, c\.ref\)/);

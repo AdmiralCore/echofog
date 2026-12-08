@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -100,7 +101,7 @@ test('the texts exist in ru and en and Russian is neutral', () => {
 });
 
 test('the reaction itself is not changed: the store sends the same reaction as before', () => {
-  const chats = read('lib/stores/chats.js');
+  const chats = chatsSource();
   assert.match(chats, /App\.ChatReact\(ref, id, emoji, on\)/, 'the call of a reaction is the old one');
   assert.doesNotMatch(chats, /soundreact/, 'the chat store knows nothing about sounds');
 });

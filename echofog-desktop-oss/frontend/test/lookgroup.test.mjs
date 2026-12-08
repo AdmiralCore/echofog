@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -291,7 +292,7 @@ test('the feed, the files of a group and the search do not show the attachment o
   const list = G.withoutLookFiles([att('0123456789ab-group-look.png', true), att('0123456789ab-group-look.png'), att('group-look.png'), { id: 't', text: 'hi', file: null }, att('cat.png')]);
   assert.deepEqual(list.map((m) => m.id), ['0123456789ab-group-look.png', 'group-look.png', 't', 'cat.png']);
   const { rd } = await import('./colorlab.mjs');
-  const src = rd('../src/lib/stores/chats.js');
+  const src = chatsSource();
   for (const call of ['ChatThreads', 'ChatPins']) assert.ok(src.includes('shown(((await App.' + call + '('), call);
   assert.match(src, /shown\(\(ev\.messages \|\| \[\]\)\.map\(norm\)\)/, 'events of the open chat');
   assert.match(src, /messages\.set\(shown\(/, 'the feed');
@@ -372,7 +373,7 @@ test('a silent attachment is hidden by the mark of the core, whatever its name; 
 
 test('norm() marks a message from the mark of the core; the chat row is not moved by a silent message (the core keeps lastId and the time)', async () => {
   const { rd } = await import('./colorlab.mjs');
-  const src = rd('../src/lib/stores/chats.js');
+  const src = chatsSource();
   assert.match(src, /lookFile: hasLookFile\(m\),/);
   assert.match(src, /lastId: d\.last \? d\.last\.id : ''/, 'the row takes its last message from the core, which skips a silent one');
   const models = rd('../wailsjs/go/models.ts');

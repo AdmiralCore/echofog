@@ -1,9 +1,10 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { isNoRightError } from '../src/lib/rights.js';
 
-const chats = readFileSync(new URL('../src/lib/stores/chats.js', import.meta.url), 'utf8');
+const chats = chatsSource();
 
 test('a write in a timeout is an expected refusal, not a fault', () => {
   assert.equal(isNoRightError(new Error('Вы в тайм-ауте до 14:05')), true);

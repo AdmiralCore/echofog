@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -109,7 +110,7 @@ test('the older browsers\' playoutDelayHint is used in seconds when jitterBuffer
 });
 
 test('the call service routes its tracks through the loop and stops it with the connection', () => {
-  const src = read('services/call.service.js');
+  const src = callSource();
   assert.match(src, /from '\.\.\/pace-loop\.js'/);
   assert.match(src, /paceKind\(slot, ev\.track\.kind\)/);
   assert.match(src, /this\.pace\.add\(ev\.receiver, kind, slot\)/);
@@ -149,7 +150,7 @@ test('a watched picture that stays behind its target is reported by its slot, a 
 });
 
 test('the call service asks the app to catch up, by the slot of the track', () => {
-  const s = read('services/call.service.js');
+  const s = callSource();
   assert.match(s, /catchUp: \(slot\) => app\(\)\.CallCatchUpView\?\.\(slot\)/);
   assert.match(s, /this\.pace\.add\(ev\.receiver, kind, slot\)/);
 });

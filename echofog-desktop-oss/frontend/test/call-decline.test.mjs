@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,7 +18,7 @@ test('the button of the window refuses at the core, the other ways of putting a 
   assert.match(of('refuseIncomingCall'), /App\.DeclineCall\(/);
   assert.doesNotMatch(of('declineIncomingCall'), /DeclineCall/);
   assert.equal(store.match(/DeclineCall\(/g).length, 1);
-  assert.doesNotMatch(read('../src/lib/stores/chats.js'), /refuseIncomingCall|DeclineCall/);
+  assert.doesNotMatch(chatsSource(), /refuseIncomingCall|DeclineCall/);
 });
 
 test('on the phone the two buttons refuse at the core, "answered elsewhere" does not', () => {

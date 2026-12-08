@@ -20,12 +20,17 @@ export async function resolve(specifier, context, next) {
 // the store under test must not pull in (the whole app) are replaced by what the test puts in globalThis.__stub.
 const REAL = [/^svelte(\/internal|\/store)?$/, /(^|\/)stores\/avatarlive\.js$/, /(^|\/)avatarlive\.js$/, /(^|\/)stores\/feed\.js$/, /(^|\/)motion\.js$/, /^(\.\.\/)+booth\.js$/, /(^|\/)whisper\.js$/, /(^|\/)overlay\.js$/, /(^|\/)LiveAvatar\.svelte$/, /(^|\/)AccentPicker\.svelte$/, /(^|\/)stage\.js$/, /(^|\/)features\.js$/, /(^|\/)voice\.js$/, /(^|\/)drafts\.js$/, /^\.\.\/thumb\.js$/, /(^|\/)platform\.js$/, /(^|\/)phonecall\.js$/, /(^|\/)delivery\.js$/, /(^|\/)missed\.js$/, /(^|\/)calltag\.js$/];
 
+// The files a store or a service under test is split into are part of it: they come stubbed in the same way.
+const PART = /(from\s+["'])(\.\/(?:call|chats)-\w+\.js)(["'])/g;
+const isPart = (spec) => /^\.\/(call|chats)-\w+\.js/.test(spec);
+
 function stubImports(code) {
   let k = 0;
   return code
+    .replace(PART, '$1$2?stubbed$3')
     .replace(/^import\s+["'][^"']*\.css["'];?$/gm, '')
     .replace(/^import\s+([^;]*?)\s+from\s+["']([^"']+)["'];?$/gm, (all, what, spec) => {
-      if (REAL.some((r) => r.test(spec))) return all;
+      if (isPart(spec) || REAL.some((r) => r.test(spec))) return all;
       const def = what.match(/^([A-Za-z_$][\w$]*)\s*(?:,|$)/);
       const named = what.match(/\{([^}]*)\}/);
       const id = `__m${++k}`;

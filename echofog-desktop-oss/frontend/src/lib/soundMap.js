@@ -9,9 +9,9 @@ export const SOUND_MAP = [
   { event: 'ui.dialog.open', sound: 'open', where: 'soundMap.js' },
   { event: 'ui.dialog.close', sound: 'close', where: 'soundMap.js' },
   { event: 'chat.send', sound: 'send', where: 'stores/chats.js' },
-  { event: 'chat.receive.open', sound: 'receiveOpen', where: 'stores/chats.js' },
-  { event: 'chat.receive', sound: 'receive', where: 'stores/chats.js' },
-  { event: 'chat.mention', sound: 'mention', where: 'stores/chats.js' },
+  { event: 'chat.receive.open', sound: 'receiveOpen', where: 'stores/chats-notify.js' },
+  { event: 'chat.receive', sound: 'receive', where: 'stores/chats-notify.js' },
+  { event: 'chat.mention', sound: 'mention', where: 'stores/chats-notify.js' },
   { event: 'chat.reaction', sound: 'reaction', where: 'stores/soundreact.js' },
   { event: 'file.received', sound: 'fileIn', where: 'stores/files.js' },
   { event: 'file.sent', sound: 'fileOut', where: 'stores/files.js' },
@@ -31,7 +31,7 @@ export const SOUND_MAP = [
   { event: 'call.screen.start', sound: 'screenOn', where: 'soundMap.js' },
   { event: 'call.screen.stop', sound: 'screenOff', where: 'soundMap.js' },
   { event: 'error', sound: 'error', where: 'soundsBind.js' },
-  { event: 'invite.accepted', sound: 'invite', where: 'stores/chats.js' },
+  { event: 'invite.accepted', sound: 'invite', where: 'stores/chats-list.js' },
 ];
 
 /** The sounds of the interface itself: the switch "sounds of clicks" silences them. */

@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -201,7 +202,7 @@ test('the tile has a line of evenness in ru and en, and the window feeds the sna
   assert.match(call.ru['call.st.pace'], /ровность/i);
   const tile = readFileSync(new URL('../src/lib/components/call/StreamStats.svelte', import.meta.url), 'utf8');
   assert.match(tile, /call\.st\.pace/);
-  const svc = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+  const svc = callSource();
   assert.match(svc, /observeVideo/);
   assert.match(svc, /qpAvg: n\.qpAvg/);
 });

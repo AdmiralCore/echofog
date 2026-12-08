@@ -1,9 +1,10 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = (rel) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
-const store = src('src/lib/stores/chats.js');
+const store = chatsSource();
 const chatsView = src('src/lib/views/Chats.svelte');
 const rail = src('src/lib/features/chat/SpacesRail.svelte');
 const shell = src('src/lib/views/Shell.svelte');
@@ -23,7 +24,7 @@ test('one shared selector leaves out a deleted space, but not the one that is op
     /export const listedChats = derived\(\[chats, activeId\], \(\[\$chats, \$activeId\]\) => \$chats\.filter\(\(c\) => !c\.closed \|\| c\.id === \$activeId\)\);/,
     'the selector is defined once, in the store',
   );
-  assert.match(store, /import \{ writable, get, derived \} from 'svelte\/store';/, 'derived is imported');
+  assert.match(store, /import \{[^}]*\bderived\b[^}]*\} from 'svelte\/store';/, 'derived is imported');
 });
 
 // the chat switcher of a space (ChannelBar) lists the chats too: a deleted space must not be there either

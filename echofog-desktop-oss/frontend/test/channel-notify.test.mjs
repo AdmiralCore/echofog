@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -31,7 +32,7 @@ test('the rule is the nearest one set: channel, category, space, else all', () =
 test('the window passes inherit to the node and the node scope "*" is the whole space', () => {
   const s = read('chatnotify.js');
   assert.match(s, /SCOPE_MODES/);
-  assert.match(read('stores/chats.js'), /resolveMode\(/);
+  assert.match(chatsSource(), /resolveMode\(/);
 });
 
 test('the counters and the rule are drawn: channel row, space rail, channel menu', () => {

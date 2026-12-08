@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,7 +20,7 @@ const CALL_PANEL = src('components/call/CallPathPanel.svelte');
 const RELAY = src('components/RelayCard.svelte');
 const SITE_CHECK = src('components/SiteCheck.svelte');
 const OPEN_LINK = src('components/OpenLink.svelte');
-const CHATS = src('stores/chats.js');
+const CHATS = chatsSource();
 const REQUEST_BAR = src('features/chat/RequestBar.svelte');
 const PROFILE = src('features/chat/ContactProfile.svelte');
 const CHATS_TEXT = src('i18n/ns/chats.js');

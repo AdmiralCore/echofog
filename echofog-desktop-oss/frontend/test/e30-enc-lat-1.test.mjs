@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rates } from '../src/lib/services/streamrates.js';
@@ -28,6 +29,6 @@ test('performance state 0 and an idle encoder are values; what is not measured i
 
 test('the stats of the app capture carry the card state to the log', async () => {
   const { readFileSync } = await import('node:fs');
-  const service = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+  const service = callSource();
   assert.match(service, /gpu: n\.gpu\b/);
 });

@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -8,7 +9,7 @@ import { grabFrame } from '../src/lib/frameshots.js';
 // the link that did not come back is rebuilt by the core, and the window moves onto the new bridge.
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const booth = read('../src/lib/booth.js');
-const service = read('../src/lib/services/call.service.js');
+const service = callSource();
 const stream = read('../src/lib/stores/booth.js');
 const tile = read('../src/lib/components/call/StreamTile.svelte');
 const freezeOne = read('./stream-freeze.test.mjs');

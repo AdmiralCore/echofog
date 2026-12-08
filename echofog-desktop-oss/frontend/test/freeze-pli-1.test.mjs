@@ -1,10 +1,11 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 // FREEZE-PLI-1 (frontend): the window's stuck decoder asks the core for a key picture of each stream it shows; the
 // request goes to the core, which sends it up the stream's tree (the core's own limit, one a second per stream).
-const service = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+const service = callSource();
 
 test('requestKeyframe asks the core for each stream on the window, not an unnamed request', () => {
   const s = service.indexOf('  requestKeyframe() {');

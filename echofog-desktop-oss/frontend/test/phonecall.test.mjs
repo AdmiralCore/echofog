@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -60,7 +61,7 @@ test('the store and the screens of a call follow the host', () => {
   assert.match(store, /EventsOn\('call:incoming', async \(ev\) => \{\s*if \(!ev \|\| hostRings\(globalThis\.window\)\) return;/);
   assert.match(store, /followHost\(\{/);
   assert.match(store, /export function ringIncoming\([^)]*\) \{\s*if \(!offers\('groupCall'\)\) return;/);
-  assert.match(src('services/call.service.js'), /EventsOn\('call:resync'/);
+  assert.match(callSource(), /EventsOn\('call:resync'/);
   const overlay = src('components/ui/CallOverlay.svelte');
   assert.match(overlay, /<PhoneCall \/>/);
   const screen = src('components/call/PhoneCall.svelte');

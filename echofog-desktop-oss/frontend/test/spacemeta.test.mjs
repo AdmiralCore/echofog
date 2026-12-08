@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,7 +7,7 @@ import chats from '../src/lib/i18n/ns/chats.js';
 // The name and the description of a space: whoever may manage the group changes them in the space
 // settings, and every member sees them (the chat row comes from the core).
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-const store = read('../src/lib/stores/chats.js');
+const store = chatsSource();
 const info = read('../src/lib/features/chat/ChatInfo.svelte');
 const mock = read('../src/lib/dev/mock.js');
 const bindings = read('../wailsjs/go/main/App.js');
