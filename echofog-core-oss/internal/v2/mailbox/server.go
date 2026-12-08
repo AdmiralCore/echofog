@@ -1681,18 +1681,11 @@ scan:
 				continue
 			}
 			id := e.Key[len(prefix):]
-			stored, blob, err := parseItemValue(e.Value)
-			if e.damaged || err != nil {
-				if err := s.dropDamagedLocked(gone, id); err != nil {
-					return nil, false, errors.Join(err, s.countOutLocked(gone, &rec, now))
-				}
-				continue
+			stored, blob, ok, err := s.liveLetterLocked(gone, id, e, now)
+			if err != nil {
+				return nil, false, errors.Join(err, s.countOutLocked(gone, &rec, now))
 			}
-			expires := s.itemExpiry(stored)
-			if now.UnixNano() >= expires {
-				if err := s.reapLocked(gone, id, expires, int64(len(blob))); err != nil {
-					return nil, false, errors.Join(err, s.countOutLocked(gone, &rec, now))
-				}
+			if !ok {
 				continue
 			}
 			if live >= limit {

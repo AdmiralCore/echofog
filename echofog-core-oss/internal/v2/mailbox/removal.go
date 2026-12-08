@@ -153,3 +153,16 @@ func (s *Server) removeExpiredLocked(gone *expiredBatch, key, q, id []byte, publ
 	gone.of(q, public).add(bytes.Clone(key), size)
 	return nil
 }
+
+// liveLetterLocked reads a letter of a page. One that is damaged or has expired is removed into
+// gone instead, and ok is false.
+func (s *Server) liveLetterLocked(gone *removal, id []byte, e scanned, now time.Time) (stored int64, blob []byte, ok bool, err error) {
+	stored, blob, err = parseItemValue(e.Value)
+	if e.damaged || err != nil {
+		return 0, nil, false, s.dropDamagedLocked(gone, id)
+	}
+	if expires := s.itemExpiry(stored); now.UnixNano() >= expires {
+		return 0, nil, false, s.reapLocked(gone, id, expires, int64(len(blob)))
+	}
+	return stored, blob, true, nil
+}
