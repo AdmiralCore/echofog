@@ -23,6 +23,10 @@ func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 	if hide == nil {
 		hide = runtime.WindowHide
 	}
+	// first, so that a link clicked now starts the app again and does not bring this window back
+	if stop := a.stopLinks.Load(); stop != nil {
+		(*stop)()
+	}
 	hide(ctx)
 	slog.Info("app: window hidden, closing")
 	return false

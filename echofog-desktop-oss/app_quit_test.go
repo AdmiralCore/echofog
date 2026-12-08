@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"net"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,4 +55,49 @@ func TestStartWithAFreeProfileSaysNothing(t *testing.T) {
 		sayClosing:  func(bool) { t.Error("the window was told about a previous run") },
 	}
 	a.awaitPreviousRun("p")
+}
+
+// ownProfile points everything the app keeps for a user at a folder of the test.
+func ownProfile(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	for _, name := range []string{"USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "XDG_CACHE_HOME"} {
+		t.Setenv(name, home)
+	}
+}
+
+// A link clicked while the app closes must not bring the hidden window back: the new process starts instead.
+func TestAClosingAppTakesNoMoreLinks(t *testing.T) {
+	ownProfile(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a := &App{hideWindow: func(context.Context) {}}
+	a.serveLinkHandoff(ctx)
+	data, err := os.ReadFile(linkHandoffFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, _, _ := strings.Cut(string(data), " ")
+	a.beforeClose(ctx)
+	if _, err := os.Stat(linkHandoffFile()); !os.IsNotExist(err) {
+		t.Errorf("the way to the closing window is still written down: %v", err)
+	}
+	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		conn.Close()
+		t.Error("the closing window still listens for links")
+	}
+}
+
+// The password opens the profile only after the previous run has let it go.
+func TestLoginAsksForThePreviousRun(t *testing.T) {
+	ownProfile(t)
+	var asked atomic.Int32
+	a := NewApp()
+	a.profileHeld = func(string) bool { asked.Add(1); return false }
+	a.ctx = context.Background()
+	a.SelectProfile("p")
+	_ = a.Login("pass123") // there is no such profile: what is before the opening is the point
+	if asked.Load() == 0 {
+		t.Error("the login did not ask whether the profile is held")
+	}
 }
