@@ -11,4 +11,3 @@ operator.token
 recovery-phrase.txt
 *.key
 *.pem
-.claude

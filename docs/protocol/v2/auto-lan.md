@@ -527,7 +527,7 @@ Package `internal/v2/lan` unless noted. Names are suggestions.
 
 About 1.8k lines of production code and 2.1k of tests (the vectors and the pending-contact state included): **M**, 5–7 working days, one executor, one acceptor with the
 security review (class A), full §4 and race on `lan`, `node`, `links`. The lab runs (R1/R10 on real segments) stay
-local, as a patch under `lab-private`, not committed (`CLAUDE.md` item 9). Open implementation checks, not wire
+local, as a patch under `lab-private`, not committed. Open implementation checks, not wire
 questions: `links.Invite` for a visible (non-hidden) node; `DialOpt` endpoint override; call module offline waits;
 Windows firewall prompt; `golang.org/x/net` multicast API on every build target.
 
