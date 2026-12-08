@@ -43,7 +43,7 @@ func (n *Node) awaitProfile() bool {
 // waits for the first.
 func (n *Node) useProfile() (done func(), err error) {
 	n.profileMu.Lock()
-	if n.Storage != nil || n.rootFileSound() {
+	if n.Storage != nil || n.rootFileSound() || !n.hasDatabase() {
 		return n.profileMu.Unlock, nil
 	}
 	db, err := n.openDB()

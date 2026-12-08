@@ -119,8 +119,8 @@ func (n *Node) TonRecoveryPhrase(appPassword []byte) ([]string, error) {
 	}
 	defer done()
 	probe := identity.NewProtectedIdentity(profileStore{n})
-	if err := probe.Load(appPassword); err != nil {
-		return nil, ErrWrongPassword
+	if err := passwordError(probe.Load(appPassword)); err != nil {
+		return nil, err
 	}
 	return tonwallet.DeriveRecoveryPhrase(n.identity)
 }

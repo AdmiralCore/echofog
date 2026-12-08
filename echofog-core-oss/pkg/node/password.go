@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/awnumar/memguard"
-	"github.com/echofog/echofog-core/internal/protection/core/identity"
 )
 
 // ChangePassword seals the identity root again with newPassword, after checking oldPassword. The
@@ -21,41 +20,49 @@ func (n *Node) ChangePassword(oldPassword, newPassword []byte) error {
 	if len(newPassword) == 0 {
 		return errors.New("the new password is empty")
 	}
-	done, err := n.useProfile()
+	retire, err := n.sealNewPassword(oldPassword, newPassword)
 	if err != nil {
 		return err
+	}
+	// after the operation has given the database back: it cannot go while it is open
+	if retire {
+		n.finishRemoval()
+	}
+	n.Logger.Info("App password changed")
+	return nil
+}
+
+// sealNewPassword is ChangePassword up to the new password being in place. retire says that the old
+// database is to go.
+func (n *Node) sealNewPassword(oldPassword, newPassword []byte) (retire bool, err error) {
+	done, err := n.useProfile()
+	if err != nil {
+		return false, err
 	}
 	defer done()
 	// UnlockKey, Save and remember wipe what they are given: each gets its own copy
 	key, err := n.identity.UnlockKey(append([]byte(nil), oldPassword...))
-	if errors.Is(err, identity.ErrInvalidPass) {
-		return ErrWrongPassword
-	}
 	if err != nil {
-		return err
+		return false, passwordError(err)
 	}
 	memguard.WipeBytes(key)
 
 	// what the remembered unlock keeps, read while it still opens
 	remembered, askPayments := n.RememberedUnlock()
 	// protocol 2: the old database holds the old password and goes with it. Noted before the new one
-	// is written, so that a stop in between leaves nothing of the old.
-	retire := n.Cfg.IsV2() && n.hasDatabase() && n.rootFileSound()
+	// is written, so that a stop in between leaves nothing of the old; it goes only once the identity
+	// file is sound, which the write of the new password makes it if the move at login did not.
+	retire = n.Cfg.IsV2() && n.hasDatabase()
 	if retire {
 		if err := n.markRemoval(); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := n.identity.Save(append([]byte(nil), newPassword...)); err != nil {
 		if retire {
 			err = errors.Join(err, removeIfThere(rootFilePath(n.Cfg)+removingExt))
 		}
-		return fmt.Errorf("could not seal the identity with the new password: %w", err)
-	}
-	if retire {
-		if err := n.removeOldDatabase(); err != nil {
-			n.Logger.Warn("The old database could not be removed yet; the next start does it", "err", err)
-		}
+		return false, fmt.Errorf("could not seal the identity with the new password: %w", err)
 	}
 	if remembered {
 		if err := n.remember(rememberProtector, append([]byte(nil), newPassword...), askPayments); err != nil {
@@ -63,6 +70,5 @@ func (n *Node) ChangePassword(oldPassword, newPassword []byte) error {
 			_ = ForgetUnlock(n.Cfg)
 		}
 	}
-	n.Logger.Info("App password changed")
-	return nil
+	return retire, nil
 }

@@ -320,6 +320,7 @@ func (n *Node) Login(appPassword []byte) error {
 	// Load wipes what it is given, and the move to the root file needs the password once more
 	again := append([]byte(nil), appPassword...)
 	defer memguard.WipeBytes(again)
+	n.takeOverRecord(func(record []byte) ([]byte, error) { return identity.RecordKey(record, again) })
 	err := idMgr.Load(appPassword)
 	if err != nil {
 		// release the database: the next attempt (a fresh node, with the right password) must be
@@ -356,10 +357,16 @@ func (n *Node) VerifyPassword(appPassword []byte) error {
 	}
 	defer done()
 	probe := identity.NewProtectedIdentity(profileStore{n})
-	if err := probe.Load(appPassword); err != nil {
+	return passwordError(probe.Load(appPassword))
+}
+
+// passwordError is what a check of the password reports: a root that does not open is a wrong
+// password, a root that cannot be read says why instead.
+func passwordError(err error) error {
+	if errors.Is(err, identity.ErrInvalidPass) {
 		return ErrWrongPassword
 	}
-	return nil
+	return err
 }
 
 // VerifyProfilePassword reports whether appPassword unlocks the identity stored for cfg's profile,
@@ -373,7 +380,7 @@ func VerifyProfilePassword(cfg *config.AppConfig, appPassword []byte) error {
 	if !n.IsRegistered() {
 		return errors.New("profile is not registered")
 	}
-	if !n.rootFileSound() {
+	if !n.rootFileSound() && n.hasDatabase() {
 		if err := n.initDB(); err != nil {
 			return err
 		}
@@ -385,10 +392,7 @@ func VerifyProfilePassword(cfg *config.AppConfig, appPassword []byte) error {
 		}
 	}()
 	idMgr := identity.NewProtectedIdentity(profileStore{n})
-	if err := idMgr.Load(appPassword); err != nil {
-		return ErrWrongPassword
-	}
-	return nil
+	return passwordError(idMgr.Load(appPassword))
 }
 
 func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPassword []byte) error {

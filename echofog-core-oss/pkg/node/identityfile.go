@@ -45,6 +45,9 @@ func RemoveIdentityFiles(cfg *config.AppConfig) error {
 			return fmt.Errorf("removing the identity file: %w", err)
 		}
 	}
+	if err := removeRepairCopies(cfg.Storage.DatabasePath); err != nil {
+		return fmt.Errorf("removing the copies of the old identity: %w", err)
+	}
 	return ForgetUnlock(cfg)
 }
 

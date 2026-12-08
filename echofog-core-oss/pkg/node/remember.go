@@ -192,6 +192,7 @@ func (n *Node) LoginRemembered() (askPayments bool, err error) {
 	if err := n.openForLogin(); err != nil {
 		return false, err
 	}
+	n.takeOverRecord(func([]byte) ([]byte, error) { return append([]byte(nil), key...), nil })
 	idMgr := identity.NewProtectedIdentity(profileStore{n})
 	if err := idMgr.LoadWithKey(key); err != nil {
 		// release the database, as Login does: the password screen comes next and opens it again

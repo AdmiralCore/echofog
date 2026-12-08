@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/awnumar/memguard"
 	"github.com/echofog/echofog-core/internal/protection/core/identity"
 )
 
@@ -19,12 +20,12 @@ import (
 // starts, or at once when the password changes. It is never removed unless the file is sound.
 
 const (
-	removingExt   = ".removing" // beside the root file: the removal is under way, finish it
-	startsExt     = ".starts"   // beside the root file: how many starts have left the database in place
-	startsKept    = 3           // the start that removes it
-	receivedName  = "downloads" // received files, where there was no home folder to put them in
-	movedPrefix   = "v1-"       // for a received file whose name is taken already
-	repairPattern = ".backup-*" // the copies a repair of the database makes beside it
+	removingExt  = ".removing" // beside the root file: the removal is under way, finish it
+	startsExt    = ".starts"   // beside the root file: how many starts have left the database in place
+	startsKept   = 3           // the start that removes it
+	receivedName = "downloads" // received files, where there was no home folder to put them in
+	movedPrefix  = "v1-"       // for a received file whose name is taken already
+	repairCopy   = ".backup-"  // a repair copies the database beside it under its name, this and the time
 )
 
 // what badger and its repair keep in a database folder; nothing else there is ours to delete
@@ -48,11 +49,12 @@ func (n *Node) rootFileSound() bool {
 	return err == nil && identity.CheckRootFile(data) == nil
 }
 
-// openForLogin settles what is left of the old database, then opens it if the login needs it:
-// protocol 1 always, protocol 2 only while the profile has no sound root file.
+// openForLogin finishes a removal that was cut short, then opens the database if the login needs
+// it: protocol 1 always; protocol 2 only while the profile has no sound root file, and never to
+// make one where there is none.
 func (n *Node) openForLogin() error {
-	n.settleOldDatabase()
-	if n.Cfg.IsV2() && n.rootFileSound() {
+	n.finishRemoval()
+	if n.Cfg.IsV2() && (n.rootFileSound() || !n.hasDatabase()) {
 		return nil
 	}
 	return n.initDB()
@@ -67,66 +69,89 @@ func (n *Node) openForNewProfile() error {
 	return n.initDB()
 }
 
-// settleOldDatabase finishes a removal that was cut short and takes over what an older build sealed
-// since the root was copied. A failure leaves things as they are for the next start.
-func (n *Node) settleOldDatabase() {
+// finishRemoval carries out a removal of the old database that was cut short.
+func (n *Node) finishRemoval() {
 	n.profileMu.Lock()
 	defer n.profileMu.Unlock()
-	path := rootFilePath(n.Cfg)
-	if exists(path + removingExt) {
-		if err := n.removeOldDatabase(); err != nil {
-			n.Logger.Warn("The old database could not be removed yet", "err", err)
-		}
+	if !exists(rootFilePath(n.Cfg) + removingExt) {
 		return
 	}
-	file, err := identity.ReadRootFile(path)
-	if err != nil || !identity.IsCopiedRootFile(file) || !n.hasDatabase() {
-		return
-	}
-	if err := n.takeOverRecord(file); err != nil {
-		n.Logger.Warn("The identity record of the database could not be compared with the identity file", "err", err)
+	if err := n.removeOldDatabase(); err != nil {
+		n.Logger.Warn("The old database could not be removed yet", "err", err)
 	}
 }
 
-// takeOverRecord replaces a copied root file whose record has changed: only an older build writes
-// the record once there is a file (writeRoot removes it), after a new password or a restore there.
-func (n *Node) takeOverRecord(file []byte) error {
-	// protocol 1 keeps the database open from here on: opening it twice a login would cost seconds on a slow disk
-	if !n.Cfg.IsV2() {
-		if err := n.initDB(); err != nil {
-			return err
-		}
+// takeOverRecord is run at a login, before the root is read: it replaces a copied root file whose
+// record has changed and opens with what was given. Only an older build writes the record once
+// there is a file (writeRoot removes it), after a new password or a restore there. unlockKey gives
+// what the login's password becomes for the record.
+func (n *Node) takeOverRecord(unlockKey func(record []byte) ([]byte, error)) {
+	n.profileMu.Lock()
+	defer n.profileMu.Unlock()
+	if err := n.compareRecord(unlockKey); err != nil {
+		n.Logger.Warn("The identity record of the database differs from the identity file and was not taken over", "err", err)
 	}
+}
+
+func (n *Node) compareRecord(unlockKey func([]byte) ([]byte, error)) error {
+	path := rootFilePath(n.Cfg)
+	file, err := identity.ReadRootFile(path)
+	if err != nil || !identity.IsCopiedRootFile(file) || !n.hasDatabase() {
+		return nil // no copy to compare: reading the root deals with a file that does not read
+	}
+	record, err := n.databaseRecord()
+	if err != nil || record == nil {
+		return err
+	}
+	copied, err := identity.RootFileOfRecord(record)
+	if err != nil || bytes.Equal(copied, file) {
+		return err
+	}
+	// the two differ: the database may hold the newer one, so it is not counted towards removal
+	if err := removeIfThere(path + startsExt); err != nil {
+		return err
+	}
+	key, err := unlockKey(record)
+	if err != nil {
+		return err
+	}
+	defer memguard.WipeBytes(key)
+	proved, err := identity.CopyRoot(record, key)
+	if err != nil {
+		return err
+	}
+	if err := identity.WriteRootFile(path, proved); err != nil {
+		return err
+	}
+	n.Logger.Warn("An older version of the app sealed the identity again; the identity file now follows it")
+	return nil
+}
+
+// databaseRecord reads the identity record, nil where the database has none, opening the database
+// for the time of it if the node does not keep it open.
+func (n *Node) databaseRecord() ([]byte, error) {
 	db := n.Storage
 	if db == nil {
 		opened, err := n.openDB()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer opened.Close()
 		db = opened
 	}
 	db = profileStore{n}.below(db)
 	if !db.Exists([]byte(identity.RootRecordKey)) {
-		return nil
+		return nil, nil
 	}
 	record, err := db.Get([]byte(identity.RootRecordKey))
 	if err != nil {
-		return fmt.Errorf("reading the identity record: %w", err)
+		return nil, fmt.Errorf("reading the identity record: %w", err)
 	}
-	copied, err := identity.RootFileOfRecord(record)
-	if err != nil || bytes.Equal(copied, file) {
-		return err
-	}
-	path := rootFilePath(n.Cfg)
-	if err := identity.WriteRootFile(path, copied); err != nil {
-		return err
-	}
-	n.Logger.Warn("An older version of the app sealed the identity again; the identity file now follows it")
-	return removeIfThere(path + startsExt)
+	return record, nil
 }
 
-// countStart is called when protocol 2 has started: the third such start removes the database.
+// countStart is called when protocol 2 has started: the third such start in a row that found the
+// database holding nothing newer than the file removes it.
 func (n *Node) countStart() {
 	n.profileMu.Lock()
 	defer n.profileMu.Unlock()
@@ -248,14 +273,22 @@ func isDatabaseFile(name string) bool {
 	return false
 }
 
+// removeRepairCopies deletes the copies repairs made beside the database. They are found by name,
+// not by pattern: a folder of the path may have the signs of one in its name.
 func removeRepairCopies(dir string) error {
-	copies, err := filepath.Glob(filepath.Clean(dir) + repairPattern)
+	dir = filepath.Clean(dir)
+	entries, err := os.ReadDir(filepath.Dir(dir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, c := range copies {
-		errs = append(errs, os.RemoveAll(c))
+	for _, e := range entries {
+		if e.IsDir() && strings.HasPrefix(e.Name(), filepath.Base(dir)+repairCopy) {
+			errs = append(errs, os.RemoveAll(filepath.Join(filepath.Dir(dir), e.Name())))
+		}
 	}
 	return errors.Join(errs...)
 }
