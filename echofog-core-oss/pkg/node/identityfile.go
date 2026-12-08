@@ -35,6 +35,21 @@ func rootFilePath(cfg *config.AppConfig) string {
 	return db + "." + rootFileName
 }
 
+// ErrKeyDamaged is a profile whose identity file does not read and has nothing to stand in for it.
+var ErrKeyDamaged = identity.ErrRootDamaged
+
+// KeyDamaged reports that the identity file of cfg's profile is damaged and that nothing else of
+// the profile gives the identity back: no password opens it. A database that is held or has the
+// record, and a file of a later version, do not count.
+func KeyDamaged(cfg *config.AppConfig) bool {
+	data, err := os.ReadFile(rootFilePath(cfg))
+	if err != nil || !errors.Is(identity.CheckRootFile(data), identity.ErrRootDamaged) {
+		return false
+	}
+	// any password will do: damage is found before one is used
+	return errors.Is(VerifyProfilePassword(cfg, []byte("-")), identity.ErrRootDamaged)
+}
+
 // RemoveIdentityFiles deletes the root file of cfg's profile, the copies set aside beside it and
 // the remembered unlock: what whoever replaces the profile's identity has to take away along with
 // the database, or the old identity goes on being the one that opens.

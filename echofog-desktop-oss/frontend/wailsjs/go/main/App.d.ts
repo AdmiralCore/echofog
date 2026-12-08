@@ -140,6 +140,8 @@ export function DeclineFile(arg1:string):Promise<void>;
 
 export function DeleteContact(arg1:string):Promise<void>;
 
+export function DeleteDamagedProfile(arg1:string,arg2:string):Promise<void>;
+
 export function DeleteGroup(arg1:string,arg2:string):Promise<void>;
 
 export function DeleteProfile(arg1:string,arg2:string):Promise<void>;
@@ -175,6 +177,8 @@ export function GetVolunteer():Promise<node.VolunteerStatus>;
 export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
 
 export function PickFiles(arg1:string,arg2:string):Promise<Array<main.PickedFile>>;
+
+export function ProfileKeyDamaged(arg1:string):Promise<boolean>;
 
 export function SaveSpaceMeta(arg1:string,arg2:string,arg3:string):Promise<void>;
 

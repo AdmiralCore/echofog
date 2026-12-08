@@ -249,6 +249,9 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 	// then stop the node to release the database before the directory is removed.
 	if isActive && activeAPI != nil {
 		if err := activeAPI.VerifyPassword(appPassword); err != nil {
+			if errors.Is(err, api.ErrKeyDamaged) {
+				return errKeyDamaged
+			}
 			a.pw.failed()
 			slog.Warn("Profile deletion refused: wrong app password", "profile", profileName)
 			return errors.New("wrong app password")

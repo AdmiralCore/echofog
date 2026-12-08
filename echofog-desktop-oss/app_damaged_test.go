@@ -96,6 +96,7 @@ func TestASoundProfileIsNotRemovedByItsName(t *testing.T) {
 // it without the password.
 func TestTheOpenProfileIsNotRemovedByItsName(t *testing.T) {
 	app, dir := registeredAndClosed(t, "open")
+	app.SelectProfile("open")
 	if err := app.Login("right-pass"); err != nil {
 		t.Fatal(err)
 	}
