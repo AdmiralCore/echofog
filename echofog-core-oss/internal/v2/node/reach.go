@@ -542,7 +542,7 @@ func (r *Runtime) cutSessions(node [32]byte) {
 		if r.track() {
 			go func(est *session.Established) {
 				defer r.wg.Done()
-				closeRevoked(est)
+				closeAtOnce(est)
 			}(est)
 		}
 	}
