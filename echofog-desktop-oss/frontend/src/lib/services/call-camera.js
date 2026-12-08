@@ -2,11 +2,11 @@
 import { get } from 'svelte/store';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
-import { onPhone } from '../platform.js';
-import { cameraQualityId, openCamera, cameraConstraints, cameraProblem, putCameraTrack, watchSending, videoSent, nextFacing } from '../phonecamera.js';
 import { streamErrorMessage } from '../call-errors.js';
 import { callState, savePrefs, app, videoStreams, safeCall } from './call-state.js';
 import { applySenderQuality } from './call-sdp.js';
+import { onPhone } from '../platform.js';
+import { cameraQualityId, openCamera, cameraConstraints, cameraProblem, putCameraTrack, watchSending, videoSent, nextFacing } from '../phonecamera.js';
 
 // The CallCamera part of CallService: its methods are copied onto the service (call.service.js).
 export class CallCamera {

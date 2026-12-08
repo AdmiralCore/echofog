@@ -36,5 +36,5 @@ test('the service puts no raw core message into streamError or a watch notice', 
   assert.doesNotMatch(SERVICE, /streamError:\s*String\(/, 'a raw message reaches the call stage');
   assert.match(SERVICE, /streamError:\s*streamErrorMessage\(/, 'stream errors are translated');
   assert.match(SERVICE, /streamErrorMessage\(err, tr, 'call\.err\.watch'\)/, 'a failed watch is translated too');
-  assert.match(SERVICE, /import \{ callErrorMessage, streamErrorMessage \} from '\.\.\/call-errors\.js'/, 'the service uses the translator');
+  assert.match(SERVICE, /import \{[^}]*\bstreamErrorMessage\b[^}]*\} from '\.\.\/call-errors\.js'/, 'the service uses the translator');
 });
