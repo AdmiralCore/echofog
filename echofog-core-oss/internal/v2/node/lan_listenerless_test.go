@@ -29,6 +29,7 @@ type ordinaryPC struct {
 	dialer         *lanDialer
 	real           bool // real noise3 sockets over loopback
 	marked         atomic.Bool
+	apart          atomic.Bool // the other is not among the contacts to look for yet: the two are not found
 	opened, closed atomic.Int32
 }
 
@@ -89,8 +90,13 @@ func (p *ordinaryPC) startLAN(t *testing.T, seg *segment, other *ordinaryPC, ip 
 		p.rt.Status()
 	}
 	l, err := p.rt.StartLAN(node.LANOptions{
-		Listen:   listen,
-		Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
+		Listen: listen,
+		Contacts: func() []node.LANContact {
+			if p.apart.Load() {
+				return nil
+			}
+			return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}}
+		},
 		Settings: func() lan.Settings { read(); return lan.Settings{Mode: lan.ModeAuto} },
 		Own:      func(string) bool { read(); return p.marked.Load() },
 		Marked:   p.marked.Load,

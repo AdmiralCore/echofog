@@ -649,5 +649,10 @@ func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
 	return r.lanFeature.Load().onOwnNetwork(d, at)
 }
 
+// LANHeard is a valid probe of the device: it is on the network, and nothing yet says where to dial it.
+func LANHeard(r *Runtime, d DeviceID, addr netip.Addr) {
+	r.lanFeature.Load().note(lan.Event{Kind: lan.EventNearbyOn, Device: lan.DeviceID(d), Addr: addr})
+}
+
 // OnDirectDialForTest is told every attempt to dial a card itself.
 func (r *Runtime) OnDirectDialForTest(f func(*objects.Card)) { r.onDirectDial = f }
