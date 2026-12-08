@@ -165,6 +165,33 @@ func (l *LAN) lanPathLocked(d DeviceID, s *mux.Session) (uint64, bool) {
 	return 0, false
 }
 
+// dropPaths closes the paths the live sessions have over the marked networks, each session going on over
+// another of its paths; the only path of a session stays. It is for the choice of "relay only", and runs
+// before the tick that forgets the networks.
+func (l *LAN) dropPaths() {
+	type local struct {
+		s  *mux.Session
+		id uint64
+	}
+	var all []local
+	l.nearMu.Lock()
+	for d := range l.near {
+		est := l.r.liveMainSession(d)
+		if est == nil || est.Session == nil {
+			continue
+		}
+		for _, id := range est.Session.PathsOfKind(mux.PathDirect) {
+			if l.ownAddrLocked(d, l.r.pathAddr(est.Session, id)) {
+				all = append(all, local{est.Session, id})
+			}
+		}
+	}
+	l.nearMu.Unlock()
+	for _, p := range all {
+		_ = p.s.AbandonPath(p.id, 0)
+	}
+}
+
 // hasPath says whether a session of the main identity to the device carries now.
 func (r *Runtime) hasPath(peer DeviceID) bool {
 	est := r.liveMainSession(peer)

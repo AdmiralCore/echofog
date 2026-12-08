@@ -165,6 +165,9 @@ func (r *Runtime) StartLAN(opt LANOptions) (*LAN, error) {
 	l.settings = func() lan.Settings {
 		st := opt.Settings()
 		st.Strict = st.Strict || r.RelayOnlyChosen()
+		if r.cfg.Profile.LowPower { // saving power: no beacon, listener or dial; paths that live stay
+			st.Mode = lan.ModeOff
+		}
 		return st
 	}
 	l.mgr = lan.NewManager(lan.ManagerConfig{
@@ -329,7 +332,10 @@ func (r *Runtime) lanAddPath(ctx context.Context, ev lan.Event, est *session.Est
 	}
 	r.lanEndpoints(ctx, ev, card, allowed, func(dctx context.Context, opt DialOpt) error {
 		opt.PathKind, opt.unproven, opt.repair = mux.PathDirect, true, true
-		_, err := r.addPathTo(dctx, est, opt, false)
+		id, err := r.addPathTo(dctx, est, opt, false)
+		if err == nil && r.RelayOnlyChosen() { // chosen while this was being dialed
+			_ = est.Session.AbandonPath(id, 0)
+		}
 		return err
 	})
 }
