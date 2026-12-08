@@ -1,18 +1,18 @@
 // A part of the chats store (chats.js), which is what the rest of the app imports.
 import { get } from 'svelte/store';
-import { dropDrafts } from './drafts.js';
 import { App, errText } from '../api.js';
 import { playEvent } from '../sounds.js';
 import { tr } from '../i18n/index.js';
-import { unseen } from '../missed.js';
 import { missedBook, forgetMissed } from './missed.js';
 import { chatIdOf, chatError, chats, closeOpen, patch, activeId } from './chats-state.js';
 import { avatarSrc, preview, norm } from './chats-message.js';
-import { mutedFromNode } from './chats-notify.js';
 import { openChat } from './chats-open.js';
+import { listen } from './chats-events.js';
+import { dropDrafts } from './drafts.js';
+import { unseen } from '../missed.js';
+import { mutedFromNode } from './chats-notify.js';
 import { withEntryConsent } from './entryconsent.js';
 import { contactName } from '../labels.js';
-import { listen } from './chats-events.js';
 
 // a chat-list row from the core's entry
 export function rowOf(d) {

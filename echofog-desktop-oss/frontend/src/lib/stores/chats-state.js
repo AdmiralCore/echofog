@@ -1,8 +1,8 @@
 // A part of the chats store (chats.js), which is what the rest of the app imports.
 import { get, writable, derived } from 'svelte/store';
+import { missedBook } from './missed.js';
 import { callState } from '../services/call.service.js';
 import { seen } from '../missed.js';
-import { missedBook } from './missed.js';
 
 export const inCall = () => get(callState).inCall;
 

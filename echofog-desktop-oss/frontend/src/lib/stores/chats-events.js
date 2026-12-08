@@ -1,20 +1,20 @@
 // A part of the chats store (chats.js), which is what the rest of the app imports.
 import { get } from 'svelte/store';
-import { dropDrafts } from './drafts.js';
 import { App, on } from '../api.js';
-import { callState } from '../services/call.service.js';
-import { incomingCall, declineIncomingCall, peerInfo, convergeGroupCall, ringIncoming } from './call.store.js';
 import { tr } from '../i18n/index.js';
 import { nextState } from '../delivery.js';
-import { addMissed } from '../missed.js';
 import { missedBook } from './missed.js';
-import { otherRoomSeen, followMove, otherRoomEnded } from './rooms.js';
 import { chatIdOf, chats, activeId, focused, seeMissed, patch, activeChannel, messages, hasOlder, thread, quotes, pins, chatNote, nameOfPeer, membersVersion, closeOpen, activeGroupCalls } from './chats-state.js';
 import { shown, norm, upsert, before, beforeInThread, report, withState } from './chats-message.js';
-import { mutedFromNode, muted, playIfAllowed, followedReplySound, setGroupCall, refreshGroupCalls } from './chats-notify.js';
-import { loadChannels, loadVoiceRoster } from './chats-channels.js';
 import { reloadOpen, threadsShown, threads, threadsSoon, loadPins, reload } from './chats-open.js';
 import { revs, loadChats, rowOf } from './chats-list.js';
+import { dropDrafts } from './drafts.js';
+import { callState } from '../services/call.service.js';
+import { incomingCall, declineIncomingCall, peerInfo, convergeGroupCall, ringIncoming } from './call.store.js';
+import { addMissed } from '../missed.js';
+import { otherRoomSeen, followMove, otherRoomEnded } from './rooms.js';
+import { mutedFromNode, muted, playIfAllowed, followedReplySound, setGroupCall, refreshGroupCalls } from './chats-notify.js';
+import { loadChannels, loadVoiceRoster } from './chats-channels.js';
 
 export let listening = false;
 
