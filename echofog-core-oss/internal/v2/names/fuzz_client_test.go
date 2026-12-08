@@ -91,7 +91,12 @@ func FuzzServerAnswers(f *testing.F) {
 func FuzzParseList(f *testing.F) {
 	k := signerOf(f, "names")
 	f.Add("#names v=1 key=AA device=AA role=primary\n")
-	f.Add(listLine(k, [32]byte{1}, "primary") + "\n" + listLine(k, [32]byte{2}, "copy") + "\n")
+	two := listLine(k, [32]byte{1}, "primary") + "\n" + listLine(k, [32]byte{2}, "copy") + "\n"
+	if len(ParseList(two)) != 2 {
+		f.Fatalf("the seed with node= is not read: %q", two)
+	}
+	f.Add(two)
+	f.Add("#names v=1 key=AA device=AA node=AA role=primary\n")
 	f.Fuzz(func(t *testing.T, text string) {
 		if got := ParseList(text); len(got) > maxServers {
 			t.Fatalf("%d servers", len(got))
