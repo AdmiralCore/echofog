@@ -27,18 +27,21 @@ func TestIdentityRootSealedAtTheOldSettingIsUpgraded(t *testing.T) {
 	}
 	im.PanicButton()
 
-	// turn the stored root into one sealed the old way
-	root := readRoot(t, st)
-	if root.Algorithm != kdfCurrent {
-		t.Fatalf("a new root is sealed with %q, want %q", root.Algorithm, kdfCurrent)
+	// turn the stored root into the record of a build that sealed it the old way
+	root := readSealed(t, st)
+	if root.kdf != kdfNow || root.version != rootBound {
+		t.Fatalf("a new root is sealed at %+v version %d", root.kdf, root.version)
 	}
-	plain := openRoot(t, root, pass)
-	old := passwordKey(pass, root.Salt, kdfT1)
-	aead, _ := chacha20poly1305.NewX(old)
-	root.EncryptedData = aead.Seal(nil, root.Nonce, plain, nil)
-	root.Algorithm = kdfT1
-	raw, _ := proto.Marshal(root)
-	if err := st.Set([]byte("system:identity:root"), raw); err != nil {
+	plain, err := root.open(root.passwordKey(pass))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.kdf = kdfFirst
+	aead, _ := chacha20poly1305.NewX(root.passwordKey(pass))
+	raw, _ := proto.Marshal(&IdentityKeysInStorage{
+		EncryptedData: aead.Seal(nil, root.nonce, plain, nil), Salt: root.salt, Nonce: root.nonce, Algorithm: kdfT1,
+	})
+	if err := st.Set([]byte(RootRecordKey), raw); err != nil {
 		t.Fatal(err)
 	}
 
@@ -49,8 +52,8 @@ func TestIdentityRootSealedAtTheOldSettingIsUpgraded(t *testing.T) {
 	if got, _ := im2.GetOwnPeerID(); got != want {
 		t.Fatal("the old root opened to another identity")
 	}
-	if up := readRoot(t, st); up.Algorithm != kdfCurrent {
-		t.Fatalf("after unlock the root is still sealed with %q", up.Algorithm)
+	if up := readSealed(t, st); up.kdf != kdfNow {
+		t.Fatalf("after unlock the root is still sealed at %+v", up.kdf)
 	}
 
 	im3 := newIdentityManager(st)
@@ -62,25 +65,15 @@ func TestIdentityRootSealedAtTheOldSettingIsUpgraded(t *testing.T) {
 	}
 }
 
-func readRoot(t *testing.T, st interface{ Get([]byte) ([]byte, error) }) *IdentityKeysInStorage {
+func readSealed(t *testing.T, st interface{ Get([]byte) ([]byte, error) }) *sealedRoot {
 	t.Helper()
-	raw, err := st.Get([]byte("system:identity:root"))
+	raw, err := st.Get([]byte(RootRecordKey))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var r IdentityKeysInStorage
-	if err := proto.Unmarshal(raw, &r); err != nil {
-		t.Fatal(err)
-	}
-	return &r
-}
-
-func openRoot(t *testing.T, r *IdentityKeysInStorage, pass []byte) []byte {
-	t.Helper()
-	aead, _ := chacha20poly1305.NewX(passwordKey(pass, r.Salt, r.Algorithm))
-	plain, err := aead.Open(nil, r.Nonce, r.EncryptedData, nil)
+	r, err := parseRoot(raw)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return plain
+	return r
 }

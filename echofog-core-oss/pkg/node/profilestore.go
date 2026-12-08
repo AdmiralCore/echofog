@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/protection/core/identity"
 	"github.com/echofog/echofog-core/internal/storage"
 )
 
@@ -86,7 +87,11 @@ func (p profileStore) db() storage.Storage {
 	return nil
 }
 
+// Set and Get take the identity's sealed root to its file (identityfile.go).
 func (p profileStore) Set(key, value []byte) error {
+	if string(key) == identity.RootRecordKey {
+		return p.n.writeRoot(p.db(), value)
+	}
 	if db := p.db(); db != nil {
 		return db.Set(key, value)
 	}
@@ -94,6 +99,9 @@ func (p profileStore) Set(key, value []byte) error {
 }
 
 func (p profileStore) Get(key []byte) ([]byte, error) {
+	if string(key) == identity.RootRecordKey {
+		return p.n.readRoot(p.db())
+	}
 	if db := p.db(); db != nil {
 		return db.Get(key)
 	}

@@ -203,6 +203,7 @@ func (n *Node) LoginRemembered() (askPayments bool, err error) {
 		}
 		return false, fmt.Errorf("corrupted identity: %w", err)
 	}
+	n.moveRootToFile(func() ([]byte, error) { return append([]byte(nil), key...), nil })
 
 	n.identity = idMgr
 	n.SetUserKey(append([]byte(nil), key...))

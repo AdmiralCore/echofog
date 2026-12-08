@@ -354,6 +354,14 @@ message ReachBody {
   repeated ReachAnchor anchors = 5; // <= 2: the mailbox relays of the author
   ReachQueue space_queue = 6;       // the author's queue for this group, on one of the anchors
   bytes seal_key = 7;               // X25519 key (32 bytes) letters to the author are sealed to
+  AdmitPointer admit = 8;           // the admission queue of an author who may let in (group-invite.md 1.4)
+}
+
+// AdmitPointer names where the introduction of an admission queue lies (objects.md 10.4).
+message AdmitPointer {
+  bytes anchor = 1; // node ID (32 bytes) of the mail anchor
+  bytes token = 2;  // 16 bytes
+  bytes sum = 3;    // the first 8 bytes of SHA-256 of what lies there
 }
 
 // ReachAnchor is one anchor of a member, compactly: enough to forward a deposit to it.

@@ -111,6 +111,8 @@ type Engine struct {
 	limit *ratelimit.Keyed[[32]byte]
 	// wide bounds the changes of members carried to everybody, by author
 	wide *ratelimit.Keyed[[32]byte]
+	// distributed bounds what no member brought (Accept), by conversation
+	distributed *ratelimit.Keyed[convlog.ConvID]
 
 	mu      sync.Mutex
 	told    sync.Mutex                // orders Waits before Waited (waiting.go)
@@ -136,14 +138,15 @@ func New(cfg Config) (*Engine, error) {
 	e := &Engine{
 		cfg: cfg, now: cfg.Now,
 		byNode: map[[32]byte][32]byte{}, byID: map[types.PeerID][32]byte{}, passed: map[string]bool{},
-		greeted: map[[32]byte]time.Time{},
-		news:    newNewsState(),
-		jitter:  cfg.Jitter,
-		rounds:  newRoundState(),
-		aside:   make(chan struct{}, asideSends),
-		limit:   ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
-		wide:    ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
-		cardq:   newCardAsks(),
+		greeted:     map[[32]byte]time.Time{},
+		news:        newNewsState(),
+		jitter:      cfg.Jitter,
+		rounds:      newRoundState(),
+		aside:       make(chan struct{}, asideSends),
+		limit:       ratelimit.NewKeyed[[32]byte](EventRate, EventBurst, 4096),
+		wide:        ratelimit.NewKeyed[[32]byte](wideRate, wideBurst, 4096),
+		distributed: ratelimit.NewKeyed[convlog.ConvID](distributorRate, distributorBurst, 4096),
+		cardq:       newCardAsks(),
 	}
 	if e.now == nil {
 		e.now = time.Now
@@ -361,27 +364,8 @@ func (e *Engine) onEvent(ctx context.Context, from [32]byte, raw []byte) error {
 	default:
 		return nil
 	}
-	_, fresh, err := e.log.Ingest(c, raw)
-	if c.Kind == convlog.KindGroup && err == nil {
-		e.exchanged(c, pub) // any letter of a member ends the waiting for its answer
-	}
-	switch {
-	case errors.Is(err, convlog.ErrStore):
+	if _, err := e.accept(ctx, Origin{Peer: &from}, c, raw); errors.Is(err, convlog.ErrStore) {
 		return err
-	case errors.Is(err, convlog.ErrNotParticipant) || errors.Is(err, convlog.ErrForbidden):
-		// not taken as it came: what allows it may not have reached us yet; ask the sender
-		if c.Kind != convlog.KindGroup {
-			e.askSync(ctx, from, c, nil)
-		} else if e.banned(c, pub) {
-			// a banned account is told nothing, and not asked: the question names what we hold
-		} else if undo, ok := e.mayAsk(c, pub, false); ok {
-			e.askSync(ctx, from, c, undo)
-		}
-	case err == nil && fresh && c.Kind == convlog.KindGroup:
-		e.markActive(c)
-		// taken from a push: what a comparison brings, as after an announcement, does not come here
-		e.repeatNews(c, raw, false)
-		e.passOn(ctx, c, from, raw)
 	}
 	return nil
 }

@@ -115,6 +115,22 @@ func (s *Sender) Deposit(ctx context.Context, via [32]byte, t Target, blob []byt
 	return d.Status, nil
 }
 
+// DepositProved deposits blob on an open connection to the relay of a public queue, with the proof of
+// work the relay asks for; the status is the relay's answer.
+func DepositProved(ctx context.Context, conn Conn, queue, blob []byte) (uint32, error) {
+	dep := Deposit{Req: 1, Queue: queue, Blob: blob}
+	got, err := conn.Deposit(ctx, dep)
+	if err != nil || got.Status != StatusPowRequired {
+		return got.Status, err
+	}
+	if dep.Pow, err = minePow(ctx, queue, blob, DefaultPowBits); err != nil {
+		return 0, err
+	}
+	dep.Req = 2
+	got, err = conn.Deposit(ctx, dep)
+	return got.Status, err
+}
+
 // minePow finds a proof of work of bits leading zero bits for a deposit (services.md 5.2). The cost is
 // about 2^bits hashes; ctx is looked at every few thousand.
 func minePow(ctx context.Context, queue, blob []byte, bits uint32) (uint64, error) {

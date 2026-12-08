@@ -60,13 +60,13 @@ func (s *Service) fanOut(it *item, res *dht.Resolved) {
 		s.items[id] = c
 		s.hidden.Store(id, true)
 		s.addLocked(c)
-		_ = s.persist(c)
+		s.persistOrLog(c)
 		made = true
 	}
 	if complete {
 		it.Fanned = true
 	}
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	to := it.To
 	s.mu.Unlock()
 	if made {
@@ -96,7 +96,7 @@ func (s *Service) familyConfirmed(msg [16]byte, to [32]byte) {
 		return
 	}
 	it.Fam = true
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	id, was := it.ID, it.State == StateDelivered
 	s.mu.Unlock()
 	if !was {

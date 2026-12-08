@@ -693,6 +693,7 @@ func New(cfg Config) (*Runtime, error) {
 		OnPunch:       r.relayc.onPunch,
 		OnDgramAttach: r.relayc.onDgramAttach,
 		OnGrant:       r.onPassGrant,
+		Log:           r.log,
 	})
 	if err := r.openReachStore(); err != nil {
 		return nil, err

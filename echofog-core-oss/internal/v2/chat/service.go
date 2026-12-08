@@ -550,7 +550,7 @@ func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.Persona
 	it.Seq = s.seq
 	s.items[id] = it
 	s.addLocked(it)
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	if !it.Control && !it.Wire {
 		s.talkLocked(to)
 	}
@@ -645,7 +645,7 @@ func (s *Service) set(it *item, st State, next time.Time) {
 	if !next.IsZero() {
 		it.Next = s.afterWayLocked(it, next.UnixNano())
 	}
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	to, told, shown := it.To, it.Told, shownLocked(it)
 	s.mu.Unlock()
 	if st == StateDelivered && len(told) > 0 {
@@ -732,7 +732,7 @@ func (s *Service) envelope(it *item, res *dht.Resolved) bool {
 		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
 		it.Sealed = s.cfg.Now().UnixNano()
 		s.resizeLocked(it)
-		_ = s.persist(it)
+		s.persistOrLog(it)
 		if it.Init {
 			_ = s.cfg.Store.Delete(anewKey(it.To)) // the new session is on its way with it
 			s.forgetBoxedLocked(it.To)
@@ -1108,7 +1108,7 @@ func (s *Service) forceFresh(node [32]byte) {
 		if it.To == node && it.active() && len(it.Env) > 0 {
 			it.Env = nil
 			s.resizeLocked(it)
-			_ = s.persist(it)
+			s.persistOrLog(it)
 		}
 	}
 }
@@ -1268,7 +1268,7 @@ func (s *Service) invalidate(node [32]byte) {
 		if it.To == node && it.active() && len(it.Env) > 0 {
 			it.Env = nil
 			s.resizeLocked(it)
-			_ = s.persist(it)
+			s.persistOrLog(it)
 		}
 	}
 }

@@ -70,7 +70,7 @@ func (e *Engine) TakeOwn(ctx context.Context, pm *chatpb.PersonalMessageProto) (
 	if cid, ok := convlog.PeekConv(raw); !ok || cid != c.ID {
 		return true, nil
 	}
-	if _, _, err := e.log.Ingest(c, raw); errors.Is(err, convlog.ErrStore) {
+	if _, err := e.accept(ctx, Origin{}, c, raw); errors.Is(err, convlog.ErrStore) {
 		return true, err
 	}
 	return true, nil

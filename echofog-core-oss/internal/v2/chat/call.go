@@ -140,7 +140,7 @@ func (s *Service) startAnewLocked(it *item) {
 		if o != it && o.To == it.To && o.active() && len(o.Env) > 0 {
 			o.Env, o.Next = nil, s.cfg.Now().UnixNano()
 			s.resizeLocked(o)
-			_ = s.persist(o)
+			s.persistOrLog(o)
 		}
 	}
 }
@@ -177,12 +177,8 @@ func (s *Service) inTime(ctx context.Context, it *item) (context.Context, contex
 
 // deliver is Link.Deliver of an item.
 func (s *Service) deliver(ctx context.Context, it *item, device [32]byte, env []byte) (uint32, error) {
-	ctx, cancel, err := s.inTime(ctx, it)
-	defer cancel()
-	if err != nil {
-		return 0, err
-	}
-	return s.cfg.Link.Deliver(ctx, device, env)
+	r, err := (callCarrier{s}).Send(ctx, &Parcel{ID: it.ID, Account: it.To, Device: device, Envelope: env, it: it})
+	return r.Status, err
 }
 
 // AskAddress asks the account for its current address through its recovery queue, as often as

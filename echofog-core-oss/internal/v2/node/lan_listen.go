@@ -38,8 +38,9 @@ func (r *Runtime) listenerless() bool {
 	return err == nil && lanBaseAddr(card) == nil
 }
 
-// setLANMask puts the LAN masking key into the peer card or takes it out, and tells the sessions of a change.
-func (r *Runtime) setLANMask(on bool) {
+// setLANMask puts the LAN masking key into the peer card or takes it out, and tells the sessions of a change: those
+// with a contact too, so that a network marked while connected is used without a reconnect (auto-lan.md §5.3).
+func (r *Runtime) setLANMask(on bool, contacts func() []LANContact) {
 	var key keys.AKey
 	if on {
 		key = r.cfg.Device.Masking().Public()
@@ -57,7 +58,11 @@ func (r *Runtime) setLANMask(on bool) {
 		r.log.Warn("node: the peer card with the LAN key", "err", err)
 		return
 	}
-	r.pushPeerCard(card.Envelope)
+	var devices []DeviceID
+	for _, c := range contacts() {
+		devices = append(devices, c.Device)
+	}
+	r.pushPeerCard(card.Envelope, devices...)
 }
 
 // syncListener makes the card and the listeners follow the switch and the networks. It runs after every tick.
@@ -71,7 +76,7 @@ func (l *LAN) syncListener() {
 	st := l.settings()
 	on := l.opt.Marked != nil && l.opt.Marked() && !st.Anonymous && !st.Strict && st.Mode != lan.ModeOff &&
 		(st.Mode == lan.ModeOn || !st.Proxy) && l.r.listenerless()
-	l.r.setLANMask(on)
+	l.r.setLANMask(on, l.opt.Contacts)
 	want := map[netip.Addr]bool{}
 	if on {
 		for _, ifc := range l.mgr.MarkedInterfaces() {

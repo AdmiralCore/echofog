@@ -144,10 +144,10 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		it.Second, second = true, false
 		s.oweLocked(it, targets[1:], gone, now)
 		it.OwedAt = now.UnixNano()
-		_ = s.persist(it)
+		s.persistOrLog(it)
 	case second && s.pausedLocked(targets[1]):
 		it.Second, second = true, false
-		_ = s.persist(it)
+		s.persistOrLog(it)
 	}
 	var order []int
 	var away []int // refused a moment ago: not waited for while another anchor is there
@@ -243,7 +243,7 @@ func (s *Service) post(ctx context.Context, qm QueueMail, book Addresses, it *it
 		it.Stale, it.Why = false, ""
 	}
 	if it.active() && s.items[it.ID] == it {
-		_ = s.persist(it)
+		s.persistOrLog(it)
 	}
 	recovery := it.Recovery
 	s.mu.Unlock()
@@ -460,7 +460,7 @@ func (s *Service) markStale(to [32]byte) {
 	for _, it := range s.items {
 		if it.To == to && it.active() && !it.Control && !it.Stale {
 			it.Stale, it.Why = true, whyStale
-			_ = s.persist(it)
+			s.persistOrLog(it)
 			told = append(told, it.ID)
 		}
 	}
@@ -479,7 +479,7 @@ func (s *Service) why(it *item, reason string) {
 	}
 	it.Why = reason
 	if it.active() && s.items[it.ID] == it {
-		_ = s.persist(it)
+		s.persistOrLog(it)
 	}
 }
 

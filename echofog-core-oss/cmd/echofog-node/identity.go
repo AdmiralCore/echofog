@@ -216,6 +216,9 @@ func restoreCmd(args []string) int {
 		if !*force {
 			fatal("an identity already exists in %s; add --force to replace it (its messages and contacts are deleted)", k.dataDir)
 		}
+		if err := node.RemoveIdentityFiles(n.Cfg); err != nil {
+			fatal("cannot remove the old identity: %v", err)
+		}
 		for _, old := range []string{"db", "v2"} { // the v2 store is sealed by the old identity
 			if err := os.RemoveAll(filepath.Join(k.dataDir, old)); err != nil {
 				fatal("cannot remove the old identity: %v", err)
