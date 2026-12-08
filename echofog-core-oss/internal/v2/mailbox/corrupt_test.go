@@ -18,6 +18,8 @@ type badRecordKV struct {
 	store.KV
 	bad []byte
 	err error
+	// getOnly leaves the scans whole: the record fails when it is read by its key
+	getOnly bool
 }
 
 func (b *badRecordKV) Get(k []byte) ([]byte, error) {
@@ -33,7 +35,7 @@ func (b *badRecordKV) Salvage(prefix, start []byte, limit int) ([]store.Entry, [
 	var damaged [][]byte
 	for _, e := range all {
 		switch {
-		case !bytes.Equal(e.Key, b.bad):
+		case b.getOnly || !bytes.Equal(e.Key, b.bad):
 			entries = append(entries, e)
 		case errors.Is(b.err, store.ErrValueDamaged):
 			damaged = append(damaged, e.Key)
@@ -204,6 +206,7 @@ func TestAFailedReadOfAnExpiredQueueIsTriedAgain(t *testing.T) {
 			w.otherWorks(t)
 			w.otherWorks(t)
 			w.assertLogged(t, "read failed")
+			w.assertTotals(t, 4) // nothing is counted out while the read fails
 			w.kv.bad = nil
 			w.clock.Advance(w.srv.lim.ItemTTL - c.after + time.Second)
 			if err := w.prune(); err != nil {
@@ -214,19 +217,59 @@ func TestAFailedReadOfAnExpiredQueueIsTriedAgain(t *testing.T) {
 	}
 }
 
-// A queue that cannot be read does not take the other queues of one request with it.
-func TestFetchManyPassesOverAQueueThatCannotBeRead(t *testing.T) {
+// An index entry that cannot be read is not damage: its letter and the entry stay.
+func TestAnIndexEntryThatCannotBeReadKeepsItsLetter(t *testing.T) {
 	w := newTwoQueues(t, 0)
+	w.kv.bad, w.kv.err, w.kv.getOnly = w.index[0], errDisk, true
+	w.clock.Advance(w.srv.lim.ItemTTL + time.Second)
 	w.otherWorks(t)
-	w.kv.bad, w.kv.err = queueKey(w.queue), errDisk
+	w.assertLogged(t, "read failed")
+	w.assertTotals(t, 2) // the letter that waits and the one just deposited
+	for _, key := range [][]byte{w.index[0], itemKey(w.queue, w.ids[0])} {
+		if _, err := w.fixture.kv.Get(key); err != nil {
+			t.Fatalf("a record was dropped on a failed read: %v", err)
+		}
+	}
+}
+
+// fetchBoth is one FETCH_MANY of the two queues.
+func (w *twoQueues) fetchBoth(t *testing.T) (Items, error) {
+	t.Helper()
 	p := w.peer(1)
 	m := FetchManyFrame{Req: 5, Max: 10}
 	for _, q := range [][]byte{w.queue, w.other} {
 		m.Queues = append(m.Queues, QueueProof{Queue: q, Auth: signFor(t, w.signer, OpFetch, p.SID, q, 5)})
 	}
-	got, err := w.srv.FetchMany(context.Background(), p, m)
-	if err != nil || len(got.Items) != 1 || len(got.Unknown) != 0 {
-		t.Fatalf("%d letters, %d queues unknown, err %v", len(got.Items), len(got.Unknown), err)
+	return w.srv.FetchMany(context.Background(), p, m)
+}
+
+// A queue that cannot be read does not take the other queues of one request with it, whether its
+// record fails or its letters do.
+func TestFetchManyPassesOverAQueueThatCannotBeRead(t *testing.T) {
+	for name, key := range map[string]func(w *twoQueues) []byte{
+		"record":  func(w *twoQueues) []byte { return queueKey(w.queue) },
+		"letters": func(w *twoQueues) []byte { return itemKey(w.queue, w.ids[0]) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newTwoQueues(t, 0)
+			w.otherWorks(t)
+			w.kv.bad, w.kv.err = key(w), errDisk
+			got, err := w.fetchBoth(t)
+			if err != nil || len(got.Items) != 1 || len(got.Unknown) != 0 {
+				t.Fatalf("%d letters, %d queues unknown, err %v", len(got.Items), len(got.Unknown), err)
+			}
+		})
+	}
+}
+
+// A queue record that does not open is lost for good, as one that does not parse: the queue is
+// named unknown, and does not turn every request that names it into an error.
+func TestFetchManyNamesADamagedQueueUnknown(t *testing.T) {
+	w := newTwoQueues(t, 0)
+	w.kv.bad, w.kv.err = queueKey(w.queue), store.ErrValueDamaged
+	got, err := w.fetchBoth(t)
+	if err != nil || len(got.Unknown) != 1 || !bytes.Equal(got.Unknown[0], w.queue) {
+		t.Fatalf("unknown %x, err %v", got.Unknown, err)
 	}
 }
 
