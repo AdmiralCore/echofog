@@ -53,11 +53,14 @@ func FuzzExpandBlob(f *testing.F) {
 			f.Fatal(err)
 		}
 		copy(account[:], card.Account.Key())
-		f.Add([]byte(s))
+		f.Add([]byte(s), byte(0))
+		f.Add([]byte(s), byte(1)) // the link is of another account than the card
 	}
-	f.Add([]byte("echofog://join?v=2&card=AAAA"))
-	f.Fuzz(func(t *testing.T, blob []byte) {
-		short := objects.ShortLink{Account: account}
+	f.Add([]byte("echofog://join?v=2&card=AAAA"), byte(0))
+	f.Fuzz(func(t *testing.T, blob []byte, other byte) {
+		want := account
+		want[0] ^= other
+		short := objects.ShortLink{Account: want}
 		sum := sha256.Sum256(blob)
 		copy(short.Sum[:], sum[:])
 		svc, err := links.New(links.Config{Cards: nil, Clock: atTime(now), LinkCards: handed(blob)})
@@ -73,7 +76,7 @@ func FuzzExpandBlob(f *testing.F) {
 			t.Fatalf("the long link does not parse: %v", err)
 		}
 		card, err := objects.VerifyCard(pl.Card, now)
-		if err != nil || string(card.Account.Key()) != string(account[:]) {
+		if err != nil || string(card.Account.Key()) != string(want[:]) {
 			t.Fatalf("a card of another account: %v", err)
 		}
 	})
