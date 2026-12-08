@@ -225,6 +225,25 @@ func TestWhatAnOlderBuildSealedSinceIsTakenOver(t *testing.T) {
 	}
 }
 
+// A record that the password does not open is not taken over, however it differs: it may be what a
+// repair of the database left. The database then stays, the record in it may be the newer one.
+func TestARecordThePasswordDoesNotOpenReplacesNothing(t *testing.T) {
+	p := newOldProfile(t)
+	cfg := protocol2(p.cfg)
+	oneStart(t, cfg, oldPassword)
+	before, err := os.ReadFile(efk(cfg))
+	require.NoError(t, err)
+	olderBuildSeals(t, cfg, "another-pass")
+
+	for range 4 {
+		oneStart(t, cfg, oldPassword)
+	}
+	after, err := os.ReadFile(efk(cfg))
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.True(t, hasDatabase(cfg))
+}
+
 func TestProtocol1KeepsItsDatabase(t *testing.T) {
 	p := newOldProfile(t)
 	inDatabase(t, p.cfg, func(txn *badger.Txn) error { return txn.Set([]byte("contacts:alice"), []byte("x")) })
