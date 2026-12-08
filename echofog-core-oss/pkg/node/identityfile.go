@@ -1,0 +1,115 @@
+package node
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/awnumar/memguard"
+	"github.com/echofog/echofog-core/internal/config"
+	"github.com/echofog/echofog-core/internal/protection/core/identity"
+	"github.com/echofog/echofog-core/internal/storage"
+)
+
+// The sealed identity root lives in a file of the profile, not in the database: the database is
+// what protocol 2 otherwise has no use for, and a new password written over its record leaves the
+// old one, which the old password opens, in its files. A profile of an older build still has the
+// record; the first login copies it to the file. The record stays, so the older build still works,
+// until a new root is written.
+
+const (
+	rootFileName = "identity.efk"
+	rootBadExt   = ".bad" // a damaged root file is kept beside the one that replaces it
+)
+
+// rootFilePath is the root file of cfg's profile: in the profile folder, next to its database
+// "db". A database of another name gets a file named after it, so that two of them in one folder
+// never share a root.
+func rootFilePath(cfg *config.AppConfig) string {
+	db := filepath.Clean(cfg.Storage.DatabasePath)
+	if filepath.Base(db) == "db" {
+		return filepath.Join(filepath.Dir(db), rootFileName)
+	}
+	return db + "." + rootFileName
+}
+
+// readRoot gives the identity its sealed root: the file, or the record of the database where there
+// is no file yet or the file is damaged. db is nil while the database is closed.
+func (n *Node) readRoot(db storage.Storage) ([]byte, error) {
+	path := rootFilePath(n.Cfg)
+	data, err := identity.ReadRootFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if db == nil {
+			return nil, errProfileClosed
+		}
+		return db.Get([]byte(identity.RootRecordKey))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reading the identity file: %w", err)
+	}
+	damaged := identity.CheckRootFile(data)
+	if damaged == nil {
+		return data, nil
+	}
+	// a file of a newer build is not damaged, and with no record there is nothing to put in its place
+	if !errors.Is(damaged, identity.ErrRootDamaged) || db == nil || !db.Exists([]byte(identity.RootRecordKey)) {
+		return nil, damaged
+	}
+	if err := os.Rename(path, path+rootBadExt); err != nil {
+		return nil, errors.Join(damaged, err)
+	}
+	n.Logger.Warn("The identity file is damaged; it is set aside and made again from the database", "kept_as", path+rootBadExt)
+	return db.Get([]byte(identity.RootRecordKey))
+}
+
+// writeRoot keeps a newly sealed root in the file and drops the record of the database, which
+// would go on opening to the old password if the file were ever lost.
+func (n *Node) writeRoot(db storage.Storage, data []byte) error {
+	if err := identity.WriteRootFile(rootFilePath(n.Cfg), data); err != nil {
+		return err
+	}
+	if db == nil || !db.Exists([]byte(identity.RootRecordKey)) {
+		return nil
+	}
+	// the new root is in place: a failure here must not read as a password that did not change
+	if err := db.Delete([]byte(identity.RootRecordKey)); err != nil {
+		n.Logger.Warn("The old identity record could not be removed from the database", "err", err)
+	}
+	return nil
+}
+
+// moveRootToFile copies the record of an older build to the root file, once the profile has
+// opened. unlockKey gives what opens it and is only called when there is something to copy. A move
+// that fails leaves the record in use, and the next login tries again.
+func (n *Node) moveRootToFile(unlockKey func() ([]byte, error)) {
+	if err := n.copyRootRecord(unlockKey); err != nil {
+		n.Logger.Warn("The identity could not be moved to its file; it stays in the database for now", "err", err)
+	}
+}
+
+func (n *Node) copyRootRecord(unlockKey func() ([]byte, error)) error {
+	path := rootFilePath(n.Cfg)
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return err // nil: the file is there already
+	}
+	db := profileStore{n}.db()
+	if db == nil || !db.Exists([]byte(identity.RootRecordKey)) {
+		return nil
+	}
+	record, err := db.Get([]byte(identity.RootRecordKey))
+	if err != nil {
+		return fmt.Errorf("reading the identity record: %w", err)
+	}
+	key, err := unlockKey()
+	if err != nil {
+		return err
+	}
+	defer memguard.WipeBytes(key)
+	data, err := identity.CopyRoot(record, key)
+	if err != nil {
+		return err
+	}
+	return identity.WriteRootFile(path, data)
+}

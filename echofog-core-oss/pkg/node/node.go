@@ -259,9 +259,11 @@ func (n *Node) openDB() (storage.Storage, error) {
 }
 
 func (n *Node) IsRegistered() bool {
-	manifestPath := filepath.Join(n.Cfg.Storage.DatabasePath, "MANIFEST")
-	if _, err := os.Stat(manifestPath); !os.IsNotExist(err) {
-		return true
+	// either is enough: nothing may register over a root file whose database is gone
+	for _, path := range []string{filepath.Join(n.Cfg.Storage.DatabasePath, "MANIFEST"), rootFilePath(n.Cfg)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			return true
+		}
 	}
 	return false
 }
@@ -315,6 +317,9 @@ func (n *Node) Login(appPassword []byte) error {
 	}
 
 	idMgr := identity.NewProtectedIdentity(profileStore{n})
+	// Load wipes what it is given, and the move to the root file needs the password once more
+	again := append([]byte(nil), appPassword...)
+	defer memguard.WipeBytes(again)
 	err := idMgr.Load(appPassword)
 	if err != nil {
 		// release the database: the next attempt (a fresh node, with the right password) must be
@@ -323,6 +328,7 @@ func (n *Node) Login(appPassword []byte) error {
 		n.Storage = nil
 		return fmt.Errorf("invalid app password or corrupted identity: %w", err)
 	}
+	n.moveRootToFile(func() ([]byte, error) { return idMgr.UnlockKey(again) })
 
 	n.identity = idMgr
 	n.SetUserKey(appPassword)

@@ -59,20 +59,33 @@ func TestASavedRootIsAVersion2File(t *testing.T) {
 	require.ErrorIs(t, load(t, data, "typo"), ErrInvalidPass)
 }
 
-func TestAWeakenedOrAlteredHeaderIsRefused(t *testing.T) {
+// A setting outside what builds write is refused before it is worked: no Argon2id is run at it.
+func TestASettingOutsideTheLimitsIsRefused(t *testing.T) {
 	data := sealedFile(t, "right-pass")
 	for name, edit := range map[string]func([]byte){
-		"fewer passes":         func(b []byte) { binary.BigEndian.PutUint32(b[atTime:], 1) },
-		"less memory":          func(b []byte) { binary.BigEndian.PutUint32(b[atMemory:], 8*1024) },
-		"too much memory":      func(b []byte) { binary.BigEndian.PutUint32(b[atMemory:], 4*1024*1024) },
-		"endless passes":       func(b []byte) { binary.BigEndian.PutUint32(b[atTime:], 1<<30) },
-		"no lanes":             func(b []byte) { b[atMemory+4] = 0 },
+		"fewer passes":    func(b []byte) { binary.BigEndian.PutUint32(b[atTime:], 1) },
+		"less memory":     func(b []byte) { binary.BigEndian.PutUint32(b[atMemory:], 8*1024) },
+		"too much memory": func(b []byte) { binary.BigEndian.PutUint32(b[atMemory:], 4*1024*1024) },
+		"endless passes":  func(b []byte) { binary.BigEndian.PutUint32(b[atTime:], 1<<30) },
+		"no lanes":        func(b []byte) { b[atMemory+4] = 0 },
+		"too many lanes":  func(b []byte) { b[atMemory+4] = 255 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, CheckRootFile(altered(data, edit)), ErrRootDamaged)
+		})
+	}
+}
+
+// Within the limits the header is authenticated: an edit of it opens with no password.
+func TestAnAlteredHeaderOpensWithNoPassword(t *testing.T) {
+	data := sealedFile(t, "right-pass")
+	for name, edit := range map[string]func([]byte){
 		"another salt":         func(b []byte) { b[atSalt]++ },
 		"more passes":          func(b []byte) { binary.BigEndian.PutUint32(b[atTime:], 4) },
 		"said to be version 1": func(b []byte) { b[atVersion] = 1 },
 	} {
 		t.Run(name, func(t *testing.T) {
-			require.Error(t, load(t, altered(data, edit), "right-pass"))
+			require.ErrorIs(t, load(t, altered(data, edit), "right-pass"), ErrInvalidPass)
 		})
 	}
 }
