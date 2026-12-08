@@ -250,32 +250,14 @@ func (e *Engine) pickLive(list [][32]byte, n int) [][32]byte {
 	return append(out, pick(away, n-len(out))...)
 }
 
-// Publish sends an event this account appended to the others of the conversation: all of them, or at
-// most MaxFanout of a large group; the other members of it who are online are told that it exists,
-// and ask for it (services.md §11.1).
+// Publish sends an event this account appended: a copy of a direct chat to the other devices, and the event to the
+// others of the conversation by its transport.
 func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error {
 	e.markActive(c)
-	e.repeatNews(c, raw, true)
 	if c.Kind == convlog.KindDM && e.cfg.Own != nil {
 		e.copyOwn(c, raw)
 	}
-	members := e.recipients(c)
-	pm := &chatpb.PersonalMessageProto{ConvEvent: raw}
-	if c.Kind == convlog.KindGroup && e.cfg.Letters != nil && len(members) <= MailLimit {
-		// those who are away get it into their queues; the others as without letters
-		members = e.writeAway(c, members, pm)
-	}
-	if c.Kind != convlog.KindGroup || len(members) <= MeshLimit {
-		return e.sendAll(ctx, members, pm)
-	}
-	to := e.pickLive(members, MaxFanout)
-	err := e.sendAll(ctx, to, pm)
-	skip := map[[32]byte]bool{}
-	for _, pub := range to {
-		skip[pub] = true
-	}
-	e.announce(c, raw, members, skip)
-	return err
+	return p2p{e}.Publish(ctx, c, raw)
 }
 
 // sendAll sends one message to several accounts; it fails only when it reached none of them.
