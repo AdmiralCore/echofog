@@ -14,6 +14,7 @@ import (
 
 // fakeInvites hands out one link until it is revoked.
 type fakeInvites struct {
+	listens       bool // the node has a listener: it is not hidden
 	link          string
 	ends          time.Time
 	made, revoked int
@@ -32,7 +33,7 @@ func newKeeperWorld(t *testing.T) (*world, *fakeNet, *fakeInvites, *Keeper) {
 	account, err := identity.FromMnemonic(mnemonicA, "")
 	require.NoError(t, err)
 	inv := &fakeInvites{link: reachLink(t, account, w.now), ends: w.now.Add(20 * 24 * time.Hour)}
-	k := NewKeeper(KeeperConfig{Client: c, Invites: inv, Account: func(use func(*keys.Signer) error) error {
+	k := NewKeeper(KeeperConfig{Client: c, Invites: inv, Hidden: func() bool { return !inv.listens }, Account: func(use func(*keys.Signer) error) error {
 		return account.WithSigner(use)
 	}})
 	return w, net, inv, k
@@ -239,4 +240,63 @@ func TestKeeperDoesNotKeepABadName(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ok", got.Status)
 	assert.Empty(t, k.State().Name)
+}
+
+// names.md §3: by the link of a node with a listener its address could be learnt.
+func TestKeeperRefusesSearchOnANodeThatIsNotHidden(t *testing.T) {
+	_, _, inv, k := newKeeperWorld(t)
+	ctx := context.Background()
+	inv.listens = true
+
+	out, err := k.Claim(ctx, "alice", true)
+	if err != nil || out.Status != "names-needs-hidden" {
+		t.Fatalf("claim: %+v, %v", out, err)
+	}
+	if st := k.State(); st.Name != "" || st.Pending != nil {
+		t.Fatalf("the refused wish was kept: %+v", st)
+	}
+	if out, err = k.Claim(ctx, "alice", false); err != nil || out.Status != "ok" {
+		t.Fatalf("a name without search: %+v, %v", out, err)
+	}
+	if out, err = k.SetFindable(ctx, true); err != nil || out.Status != "names-needs-hidden" {
+		t.Fatalf("switch: %+v, %v", out, err)
+	}
+	if st := k.State(); st.Findable || st.Pending != nil {
+		t.Fatalf("state: %+v", st)
+	}
+}
+
+// A node that was hidden and got a listener leaves the search at the next tick, not at the renewal.
+func TestKeeperLeavesSearchOnceTheNodeListens(t *testing.T) {
+	_, _, inv, k := newKeeperWorld(t)
+	ctx := context.Background()
+	if out, err := k.Claim(ctx, "alice", true); err != nil || out.Status != "ok" {
+		t.Fatalf("claim: %+v, %v", out, err)
+	}
+	inv.listens = true
+	revoked := inv.revoked
+	if err := k.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := k.State(); st.Findable || st.Pending != nil || inv.revoked == revoked {
+		t.Fatalf("state: %+v, revoked %d", st, inv.revoked)
+	}
+}
+
+// The same for a wish that was still waiting for a relay.
+func TestKeeperDoesNotSendAWaitingSearchWishOnceTheNodeListens(t *testing.T) {
+	w, net, inv, k := newKeeperWorld(t)
+	ctx := context.Background()
+	net.down[w.device] = true
+	if _, err := k.Claim(ctx, "alice", true); err != nil {
+		t.Fatal(err)
+	}
+	net.down[w.device], inv.listens = false, true
+	w.pass(time.Hour)
+	if err := k.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st := k.State(); st.Name != "alice" || st.Findable || st.Pending != nil {
+		t.Fatalf("state: %+v", st)
+	}
 }
