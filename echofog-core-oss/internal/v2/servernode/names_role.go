@@ -76,9 +76,10 @@ func (s *Server) openNames() (*node.NamesRole, error) {
 	if err != nil {
 		return nil, fmt.Errorf("names key: %w", err)
 	}
-	device := s.device.ID()
-	s.namesLine = fmt.Sprintf("#names v=1 key=%s device=%s role=primary",
-		base64.RawURLEncoding.EncodeToString(key.Public()), base64.RawURLEncoding.EncodeToString(device[:]))
+	device, nodeID := s.device.ID(), s.account.NodeID()
+	s.namesLine = fmt.Sprintf("#names v=1 key=%s device=%s node=%s role=primary",
+		base64.RawURLEncoding.EncodeToString(key.Public()), base64.RawURLEncoding.EncodeToString(device[:]),
+		base64.RawURLEncoding.EncodeToString(nodeID[:]))
 	if err := writePrivate(filepath.Join(s.dir, namesLineFile), []byte(s.namesLine+"\n")); err != nil {
 		return nil, err
 	}
