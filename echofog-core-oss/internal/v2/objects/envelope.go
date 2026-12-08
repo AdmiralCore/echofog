@@ -196,6 +196,12 @@ func newBody(label string) proto.Message {
 		return &pb.Anchors{}
 	case LabelOwnDevices:
 		return &pb.OwnRecord{}
+	case LabelNameClaim:
+		return &pb.NameClaim{}
+	case LabelNameRecord:
+		return &pb.NameRecord{}
+	case LabelNameRemoval:
+		return &pb.NameRemoval{}
 	}
 	return nil
 }

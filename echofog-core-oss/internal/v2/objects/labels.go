@@ -16,6 +16,9 @@ const (
 	LabelRelease     = "echofog/release/2"
 	LabelAnchors     = "echofog/anchors/1"
 	LabelOwnDevices  = "echofog/own-devices/1"
+	LabelNameClaim   = "echofog/name-claim/1"
+	LabelNameRecord  = "echofog/name-record/1"
+	LabelNameRemoval = "echofog/name-removal/1"
 )
 
 const (
@@ -65,6 +68,9 @@ var labels = map[string]LabelInfo{
 	LabelRelease:     {20000, 20480, 400 * day},
 	LabelAnchors:     {508, MaxAnchorsObject, 30 * day},
 	LabelOwnDevices:  {5000, 6144, 30 * day},
+	LabelNameClaim:   {17000, 17200, 180 * day},
+	LabelNameRecord:  {18000, 18200, 7 * day},
+	LabelNameRemoval: {64, 256, 90 * day},
 }
 
 // Limits returns the limits of a known label.

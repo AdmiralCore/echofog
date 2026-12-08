@@ -19,6 +19,7 @@
   import { minute } from '../../stores/minute.js';
   import { useChat } from './context.js';
   import NotifyChoice from './NotifyChoice.svelte';
+  import ContactName from '../../components/ContactName.svelte';
 
   /** A contact's profile: the name and picture I gave them (seen on this device only), quick
    *  actions, what our chat holds (media, files, links), and the rarer things under "More". */
@@ -177,6 +178,8 @@
   {#if offers('notify')}
     <NotifyChoice {conv} />
   {/if}
+
+  <ContactName peerId={$isV2 && !conv.request ? conv.peerId : ''} />
 
   {#if safety}
     <div class="safety">

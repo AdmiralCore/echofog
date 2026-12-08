@@ -37,6 +37,7 @@ capitals.
 | [wrapped.md](wrapped.md) | the recap of a group for a month or a year (most talkative, top meme, night owl, biggest combo, voice time) counted on the device from signed log events: the items, why nobody is named, the hide-me switch and the 9:16 card (application layer, no server) |
 | [soundreact.md](soundreact.md) | sound reactions: a group's set of short Ogg Opus sounds bound to reaction emoji (log kind `SOUND`), the receiver's checks, and the rules of playing (application layer) |
 | [cluster.md](cluster.md) | operator clusters: root key and masters, membership, `cluster/2`, cluster pass, anonymous reports |
+| [names.md](names.md) | user names on the official servers: claim and record, `names/1`, privacy of lookups, threat model (specified, not built) |
 | [security.md](security.md) | claimed properties, the attack each defeats, mapping to v1 weaknesses, residual risks |
 | [platforms.md](platforms.md) | gomobile builds (Android, iOS), non-portable pieces and their fallbacks, capability profile and flags, mobile testing |
 | [CHANGES-from-v1.md](CHANGES-from-v1.md) | what changed and why, tied to weakness IDs |

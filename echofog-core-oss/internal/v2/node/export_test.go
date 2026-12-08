@@ -657,6 +657,24 @@ func LANHeard(r *Runtime, d DeviceID, addr netip.Addr) {
 // OnDirectDialForTest is told every attempt to dial a card itself.
 func (r *Runtime) OnDirectDialForTest(f func(*objects.Card)) { r.onDirectDial = f }
 
+// OnCircuitForTest is told every circuit about to be asked of a relay, and whether it asks for addresses.
+func (r *Runtime) OnCircuitForTest(f func(wantAddr bool)) { r.onCircuit = f }
+
+// AnchorCardForTest is the card a circuit through the anchor of a link would use.
+func (r *Runtime) AnchorCardForTest(ctx context.Context, a objects.Anchor) (*objects.Card, error) {
+	return r.anchorCard(ctx, a)
+}
+
+// FetchAnchorCardForTest runs the fetch of the card of an anchor a link named.
+func (r *Runtime) FetchAnchorCardForTest(ctx context.Context, a objects.Anchor) bool {
+	return r.fetchAnchorCard(ctx, a)
+}
+
+// OnAnchorDialForTest is told every address of an anchor about to be dialed for its card.
+func (r *Runtime) OnAnchorDialForTest(f func(BootstrapTarget)) {
+	r.anchorDialHook = func(t BootstrapTarget) DialOpt { f(t); return DialOpt{} }
+}
+
 // DepositToAdmitForTest hands blob to the queue as the delivery does, after the queue was marked as an
 // admission queue on the anchor of node ID anchor, the way OfferAdmit marks it.
 func (r *Runtime) DepositToAdmitForTest(ctx context.Context, anchor, device [32]byte, queue [16]byte, blob []byte) error {

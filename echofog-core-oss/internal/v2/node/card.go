@@ -380,13 +380,16 @@ func (r *Runtime) doneWanting(node [32]byte) {
 }
 
 func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
+	card, hs, targets := r.anchorWays(ctx, a)
+	if card != nil {
+		return r.IngestPeerCard(card.Env.Raw) == nil
+	}
 	if r.namedAddressBarred() {
 		// the card from the DHT needs no dial of an address somebody named
-		r.wantAnchorDHT(a.Node, a.HS[:])
+		r.wantAnchorDHT(a.Node, hs[:])
 		return false
 	}
-	for _, addr := range a.Addrs {
-		t := BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])}
+	for _, t := range targets {
 		var opt DialOpt
 		if r.anchorDialHook != nil {
 			opt = r.anchorDialHook(t)
@@ -394,7 +397,7 @@ func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
 		dctx, cancel := context.WithTimeout(ctx, anchorCardTimeout)
 		res, err := r.DialBootstrap(dctx, t, opt)
 		cancel()
-		if err != nil || res.Card == nil || cardOfListed([]*objects.Card{res.Card}, SignedAnchor{Node: a.Node, HS: a.HS}) == nil {
+		if err != nil || res.Card == nil || cardOfListed([]*objects.Card{res.Card}, SignedAnchor{Node: a.Node, HS: hs}) == nil {
 			continue
 		}
 		if r.IngestPeerCard(res.Card.Env.Raw) == nil {

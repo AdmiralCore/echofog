@@ -192,7 +192,8 @@ message SuiteParams {
   - `invite` (2): delivered in an invitation link (§10.3); carries `invite_id`; never forwarded. One
     exception: an address-less `invite` card may be carried in a reach record (event kind 14) of a
     group's end-to-end encrypted log, whose secret is a group one; it never leaves the group
-    ([drafts/reach-card.md](drafts/reach-card.md) §6, W4).
+    ([drafts/reach-card.md](drafts/reach-card.md) §6, W4). A second exception: the owner may publish an address-less invitation
+    link under its user name ([names.md](names.md) §3).
 - **Scope and flag consistency** (validity rules):
   - a `public` card has neither `unlisted` nor `invite-scoped` and no `invite_id`;
   - an `invite` card has an 8-byte `invite_id` and both `unlisted` and `invite-scoped`;

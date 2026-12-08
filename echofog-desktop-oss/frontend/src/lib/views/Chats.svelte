@@ -25,6 +25,7 @@
   import { loadTransfers } from '../stores/files.js';
   import { draftLines } from '../stores/drafts.js';
   import QRScan from './QRScan.svelte';
+  import NameSearch from '../components/NameSearch.svelte';
   import { lan, isNearby } from '../stores/lan.js';
   import { decodeQrFile } from '../qrfile.js';
   import Avatar from '../components/ui/Avatar.svelte';
@@ -407,6 +408,7 @@
                 <label class="with-icon qr-file"><Icon name="upload" size={15} /> {$t('lan.qr.file')}<input type="file" accept="image/*" on:change={fromFile} hidden /></label>
                 <p class="small faint">{$t('lan.qr.fileHint')} {$t('lan.qr.pasteHint')}</p>
               </form>
+              <NameSearch on:added={loadChats} />
             {/if}
           {:else if panel === 'group'}
             <form class="stack tight space-form" on:submit|preventDefault={createSpace}>
