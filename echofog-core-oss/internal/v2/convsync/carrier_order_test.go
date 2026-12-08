@@ -203,11 +203,13 @@ func TestTheWaysOfAnAnswer(t *testing.T) {
 func TestWhatTakingAnEventSends(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
+		bringer  int // member 1 wrote it
 		sessions []int
 		want     []string
 	}{
-		{"without sessions nothing", nil, nil},
-		{"passed on to those with a session", []int{1, 2}, []string{"short 2 event"}},
+		{"without sessions nothing", 1, nil, nil},
+		{"passed on to those with a session, not to the author", 1, []int{1, 2}, []string{"short 2 event"}},
+		{"not back to the one who brought it", 2, []int{1, 2, 3}, []string{"short 3 event"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newMailWorld(t, 4)
@@ -216,7 +218,7 @@ func TestWhatTakingAnEventSends(t *testing.T) {
 			raw := said(t, author, w.group, "from one")
 			tape := taped(w, 0, true, tc.sessions...)
 			pm := &chatpb.PersonalMessageProto{ConvEvent: raw}
-			if taken, err := taker.Take(context.Background(), NodeOf(w.ms[1].pub), pm); !taken || err != nil {
+			if taken, err := taker.Take(context.Background(), NodeOf(w.ms[tc.bringer].pub), pm); !taken || err != nil {
 				t.Fatalf("taken %v, %v", taken, err)
 			}
 			tape.check(t, "the first", tc.want...)
