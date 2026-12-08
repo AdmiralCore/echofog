@@ -227,3 +227,28 @@ message Artifact {
 message OwnRecord {
   bytes sealed = 1;
 }
+
+// ---------------------------------------------------------------------------------------------
+// echofog/name-claim/1 and echofog/name-record/1 (names.md §3, §4)
+
+message NameClaim {
+  uint32 kind = 1;                      // 1 official name; 2 TON DNS, 3 t.me reserved
+  string name = 2;
+  uint64 issued = 3;                    // unix seconds; rises with every claim of the account
+  bool findable = 4;
+  bool release = 5;                     // give the name up
+  string reach = 6;                     // a contact link, <= 16384; empty unless findable
+  bytes server = 7;                     // device ID of the name server it is made for
+}
+
+message NameRecord {
+  bytes claim = 1;                      // the name-claim/1 envelope as received
+  uint64 since = 2;                     // when this account first got this name
+  uint64 checked = 3;                   // when this record was signed
+}
+
+// NameRemoval is the body of name-removal/1: the operator took a name away.
+message NameRemoval {
+  string name = 1;
+  uint64 removed = 2;                   // when; the name goes to nobody for 90 days after it
+}
