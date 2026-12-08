@@ -83,3 +83,7 @@ export async function safeCall(method, ...args) {
 }
 
 export const short = (id) => (id ? String(id).slice(0, 12) : '');
+
+export function savePrefs(p) {
+  try { localStorage.setItem(PREF, JSON.stringify({ ...loadPrefs(), ...p })); } catch (_) { /* private mode */ }
+}

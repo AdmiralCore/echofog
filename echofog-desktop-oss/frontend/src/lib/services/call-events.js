@@ -3,8 +3,8 @@ import { get } from 'svelte/store';
 import { on as EventsOn } from '../api.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
-import { rememberCallPeople } from '../stores/callnodes.js';
 import { callState, app, short } from './call-state.js';
+import { rememberCallPeople } from '../stores/callnodes.js';
 
 export const AUTO_WATCH_CAMERAS = 3;
 

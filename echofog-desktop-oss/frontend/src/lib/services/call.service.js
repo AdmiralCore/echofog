@@ -13,7 +13,7 @@ import { nativeLimit } from './streamrates.js';
 import { observeVideo, probeScreenHz, screenHz } from '../framepace.js';
 import { createLinkKeeper } from '../medialink.js';
 import { createDeferredRetry, createRebuildGate, createNoFrameEscalation, createShowWatch, shownFrames, readInbound } from '../bridgewatch.js';
-import { PREF, loadPrefs, app, callState, freshState, short, speakLevels, videoStreams, safeCall } from './call-state.js';
+import { app, callState, freshState, short, speakLevels, videoStreams, savePrefs, safeCall } from './call-state.js';
 import { bridgeOffer, LOCAL_LINES, AUDIO_SLOTS, VIDEO_SLOTS, LOCAL, WHISPER_TX, STREAM_AUDIO_SLOTS, bridgeAnswer, waitIceGathering, PREVIEW_SLOTS, applyAudioBitrate, SCREEN_AUDIO_KBPS, applySenderQuality, rateKbps } from './call-sdp.js';
 import { CallStats } from './call-stats.js';
 import { CallWhisper } from './call-whisper.js';
@@ -22,9 +22,6 @@ import { CallEvents } from './call-events.js';
 export { speakLevels, callState, videoStreams } from './call-state.js';
 export { opusStereo } from './call-sdp.js';
 
-function savePrefs(p) {
-  try { localStorage.setItem(PREF, JSON.stringify({ ...loadPrefs(), ...p })); } catch (_) { /* private mode */ }
-}
 const SPEAKING_LEVEL = 0.035;
 // the loudness of a voice as the ring of a tile draws it: peer -> 0..1 (rms of 0.25 is full), only while they speak
 const LEVEL_FULL = 0.25;
