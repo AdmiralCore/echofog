@@ -43,7 +43,7 @@ func (c *testClock) Advance(d time.Duration) {
 
 // user is one account with one device, a store and a Crypto.
 type user struct {
-	t     *testing.T
+	t     testing.TB
 	clock *testClock
 	tw    *identity.Throwaway
 	key   *secret.Value
@@ -54,7 +54,7 @@ type user struct {
 	dl    *objects.DeviceList
 }
 
-func newUser(t *testing.T, clock *testClock) *user {
+func newUser(t testing.TB, clock *testClock) *user {
 	t.Helper()
 	// memguard locks pages and the quota of a Windows process is small: the buffers leaked by one
 	// test are released after it (the v1 tests do the same), or a later test hangs in Purge.
@@ -135,7 +135,7 @@ func (u *user) bundle() *objects.Prekeys {
 }
 
 // pair makes a and b and a session a -> b with the first message "hello"; it returns b's plaintext.
-func pair(t *testing.T) (a, b *user, init []byte, clock *testClock) {
+func pair(t testing.TB) (a, b *user, init []byte, clock *testClock) {
 	t.Helper()
 	clock = newClock()
 	a, b = newUser(t, clock), newUser(t, clock)
@@ -147,7 +147,7 @@ func pair(t *testing.T) (a, b *user, init []byte, clock *testClock) {
 	return a, b, init, clock
 }
 
-func accept(t *testing.T, to, from *user, init []byte) ([]byte, error) {
+func accept(t testing.TB, to, from *user, init []byte) ([]byte, error) {
 	t.Helper()
 	raw, err := from.c.Prekeys()
 	if err != nil {
