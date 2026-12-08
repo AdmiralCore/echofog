@@ -55,8 +55,21 @@ func TestWeeklyChecksAreSpread(t *testing.T) {
 	assert.Zero(t, due(), "not at once after adding")
 	w.pass(8 * 24 * time.Hour)
 	assert.Zero(t, due(), "nor all at once after the app was off")
-	w.pass(overdueSpread)
-	assert.Equal(t, 5, due())
+	// each comes at its own time within the day that follows
+	first, last, seen := time.Time{}, time.Time{}, map[[32]byte]bool{}
+	for step := time.Duration(0); step <= 24*time.Hour; step += 15 * time.Minute {
+		for _, node := range nodes {
+			if !seen[node] && c.CheckDue(node) {
+				seen[node], last = true, w.now
+				if first.IsZero() {
+					first = w.now
+				}
+			}
+		}
+		w.pass(15 * time.Minute)
+	}
+	assert.Len(t, seen, 5)
+	assert.Greater(t, last.Sub(first), 2*time.Hour, "not as a batch")
 
 	_, err := c.Check(context.Background(), nodes[0])
 	require.NoError(t, err)
