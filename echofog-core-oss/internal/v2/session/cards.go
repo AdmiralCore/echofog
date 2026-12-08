@@ -398,10 +398,14 @@ type controlSource struct {
 	// sess is the mux session the frame arrived on; it is set right after the session exists, a frame
 	// that beats it is dropped (PUNCH frames are retried by their sender).
 	sess *atomic.Pointer[mux.Session]
+	// cards limits the CARD_UPDATE frames of this session.
+	cards *cardGate
 }
 
 // newControlSource is the state of one session's control frames.
-func newControlSource(peer [32]byte) controlSource { return controlSource{peer: peer} }
+func newControlSource(peer [32]byte) controlSource {
+	return controlSource{peer: peer, cards: new(cardGate)}
+}
 
 func (c *Control) handle(src controlSource, f frame.Frame) {
 	if c == nil {
@@ -440,6 +444,12 @@ func (c *Control) handle(src controlSource, f frame.Frame) {
 		return
 	}
 	now := clockOr(c.cfg.Clock).Now()
+	if ok, tell := src.cards.take(now); !ok {
+		if tell && c.cfg.Log != nil {
+			c.cfg.Log.Info("session: card updates over the limit are dropped", "burst", cardUpdateBurst, "every", cardUpdateEvery)
+		}
+		return
+	}
 	card, err := c.verify(f.Payload, now)
 	if err != nil {
 		// A forged or damaged card proves nothing about its sender and is not counted as
