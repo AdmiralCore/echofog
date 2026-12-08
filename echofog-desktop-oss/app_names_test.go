@@ -15,7 +15,9 @@ type fakeNames struct {
 	err   error
 }
 
-func (f *fakeNames) note(format string, args ...any) { f.asked = append(f.asked, fmt.Sprintf(format, args...)) }
+func (f *fakeNames) note(format string, args ...any) {
+	f.asked = append(f.asked, fmt.Sprintf(format, args...))
+}
 
 func (f *fakeNames) NamesState() (api.NamesStateDTO, error) {
 	f.note("state")

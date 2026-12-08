@@ -30,6 +30,7 @@ type App struct {
 	files          *fileTickets   // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
 	pw             pwThrottle     // wrong passwords slow down (app_devguard.go)
 	linkGuest      linkGuestState // the first-run screen "Sign in from another device" (app_linkguest.go)
+	names          namesCore      // set by tests only: stands for the node in the name methods (app_names.go)
 
 	// stopLinks ends the taking of links from later processes; it stands apart from mu, which a slow stop holds
 	stopLinks atomic.Pointer[func()]
