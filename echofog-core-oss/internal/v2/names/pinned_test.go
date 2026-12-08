@@ -21,15 +21,44 @@ func TestPinnedAsFindsTheContactOfAName(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// The weekly check goes by when this node asked, not by what time the server says it checked.
-func TestCheckKeepsWhenItWasAsked(t *testing.T) {
+// names.md §8: a name that is released or hidden just loses the mark; "moved" is another key.
+func TestAGoneNameIsNotShownAsMoved(t *testing.T) {
 	w, _, c := newClientWorld(t)
+	ctx := context.Background()
 	node := [32]byte{5}
-	require.NoError(t, c.Pin(node, Person{Name: "nobody"}))
-	assert.True(t, c.CheckDue(node))
-	_, err := c.Check(context.Background(), node)
+	require.NoError(t, c.Pin(node, Person{Name: "alice", Checked: w.now}))
+	got, err := c.Check(ctx, node)
 	require.NoError(t, err)
-	assert.False(t, c.CheckDue(node))
+	require.Equal(t, CheckGone, got)
+	m, _ := c.Mark(node)
+	checked, moved := m.Shown()
+	assert.False(t, moved)
+	assert.True(t, checked.IsZero(), "no mark is shown")
+}
+
+// names.md §8: each contact is checked at a random time of its own, never all at once.
+func TestWeeklyChecksAreSpread(t *testing.T) {
+	w, _, c := newClientWorld(t)
+	var nodes [][32]byte
+	for i := byte(1); i <= 5; i++ {
+		nodes = append(nodes, [32]byte{i})
+		require.NoError(t, c.Pin(nodes[i-1], Person{Name: "name" + string(rune('a'+i))}))
+	}
+	due := func() (n int) {
+		for _, node := range nodes {
+			if c.CheckDue(node) {
+				n++
+			}
+		}
+		return n
+	}
+	assert.Zero(t, due(), "not at once after adding")
 	w.pass(8 * 24 * time.Hour)
-	assert.True(t, c.CheckDue(node))
+	assert.Zero(t, due(), "nor all at once after the app was off")
+	w.pass(overdueSpread)
+	assert.Equal(t, 5, due())
+
+	_, err := c.Check(context.Background(), nodes[0])
+	require.NoError(t, err)
+	assert.False(t, c.CheckDue(nodes[0]))
 }
