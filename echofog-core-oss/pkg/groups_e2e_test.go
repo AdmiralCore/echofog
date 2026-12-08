@@ -40,6 +40,19 @@ func postAsSoonAsLetIn(t *testing.T, a *node.NodeApi, group, text string) {
 	require.NoError(t, err)
 }
 
+// logWhoKnowsWhom writes down each node's view of the group: its members and the peers it is connected to.
+func logWhoKnowsWhom(t *testing.T, group string, nodes ...*node.NodeApi) {
+	t.Helper()
+	for i, a := range nodes {
+		members, err := a.ListGroupMembers(group)
+		names := make([]string, 0, len(members))
+		for _, m := range members {
+			names = append(names, m.PeerID[:min(8, len(m.PeerID))])
+		}
+		t.Logf("node %d of %d: members %v (err %v), %d peers connected", i+1, len(nodes), names, err, len(a.GetPeers()))
+	}
+}
+
 // Three real nodes: a group made by Alice, joined by Bob and Carol with invites. Messages reach
 // everybody over the real encrypted transport, and a call started in the group rings the others.
 func TestThreeNodesShareAGroup(t *testing.T) {
@@ -80,6 +93,12 @@ func TestThreeNodesShareAGroup(t *testing.T) {
 	_, err = carol.JoinGroup(invite)
 	require.NoError(t, err)
 
+	// if this wait ever runs out, say who knew whom: the failure has not been reproduced
+	t.Cleanup(func() {
+		if t.Failed() {
+			logWhoKnowsWhom(t, g.ID, alice, bob, carol)
+		}
+	})
 	// everybody learns who is in the group
 	require.Eventually(t, func() bool {
 		for _, a := range []*node.NodeApi{alice, bob, carol} {
