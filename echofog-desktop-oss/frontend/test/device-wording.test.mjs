@@ -4,15 +4,20 @@ import { readFileSync } from 'node:fs';
 
 // These texts are shown on the phone too: they name the device, not a computer.
 const shared = {
-  access: ['access.addressNote'],
+  access: ['access.addressNote', 'access.title', 'access.hint', 'access.hintNoVpn', 'access.inviteNote',
+    'access.noLink', 'access.private', 'access.publicNode', 'access.sharedHidden', 'access.mode.hiddenText',
+    'access.mode.hiddenTextNoVpn', 'access.mode.publicText', 'access.mode.publicTextNoVpn'],
   anon: ['anon.hint'],
   call: ['call.st.verdict.decoder'],
   callpath: ['callpath.reason.checking', 'callpath.fix.forward', 'callpath.fix.forwardAny'],
-  chats: ['chats.confirm.deleteContact'],
-  files: ['files.st.unknown'],
+  chats: ['chats.confirm.deleteContact', 'chats.confirm.deleteGroup'],
+  files: ['files.st.unknown', 'files.cleared'],
   lan: ['lan.state.off', 'lan.locked.anonymous'],
   nat: ['nat.title', 'nat.connecting', 'nat.forward.d'],
   netproxy: ['netproxy.calls.directWarn'],
+  password: ['password.hint'],
+  settings: ['settings.directSocketHint'],
+  storage: ['storage.hint'],
 };
 
 test('shared texts do not call the device a computer', () => {
