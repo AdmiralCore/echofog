@@ -1,8 +1,8 @@
 // "My node is not reachable from the Internet" help, shown on the relay card (NatHelp.svelte).
 export default {
   en: {
-    'nat.title': 'This computer cannot be reached from the Internet',
-    'nat.connecting': 'Checking how this computer connects…',
+    'nat.title': 'This device cannot be reached from the Internet',
+    'nat.connecting': 'Checking how this device connects…',
     'nat.worksAnyway': 'Chats and calls work anyway. Only serving others as a relay or public exit needs this; a hidden exit for your own people works without it.',
     'nat.howTo': 'How to become reachable',
     'nat.hide': 'Hide',
@@ -10,7 +10,7 @@ export default {
     'nat.upnp.t': 'Turn on UPnP or NAT-PMP on the router',
     'nat.upnp.d': 'In the router settings, enable UPnP (or NAT-PMP / PCP). The app then asks for a port automatically; it retries every 15 minutes, or restart the app.',
     'nat.forward.t': 'Forward a port by hand',
-    'nat.forward.d': 'Set a fixed port below ({port}), then on the router forward that port — both UDP and TCP — to this computer. The change applies after a restart.',
+    'nat.forward.d': 'Set a fixed port below ({port}), then on the router forward that port — both UDP and TCP — to this device. The change applies after a restart.',
     'nat.forward.any': 'set one first',
     'nat.white.t': 'Ask your provider for a public ("white") IP',
     'nat.white.d': 'If the router has no public address (common on mobile and some home ISPs, called CGNAT), no port forward can help. A public IPv4 from the provider fixes it.',
@@ -20,8 +20,8 @@ export default {
     'nat.vps.d': 'A cheap rented server with a public IP runs echofog-node and is reachable at once. Share its link so your other devices and friends join through it.',
   },
   ru: {
-    'nat.title': 'До этого компьютера нельзя подключиться из интернета',
-    'nat.connecting': 'Определяем, как подключён этот компьютер…',
+    'nat.title': 'До этого устройства нельзя подключиться из интернета',
+    'nat.connecting': 'Определяем, как подключено это устройство…',
     'nat.worksAnyway': 'Чаты и звонки работают в любом случае. Это нужно только чтобы быть релеем или публичным выходом для других; скрытый выход для своих работает и без этого.',
     'nat.howTo': 'Как стать доступным',
     'nat.hide': 'Скрыть',
@@ -29,7 +29,7 @@ export default {
     'nat.upnp.t': 'Включите UPnP или NAT-PMP на роутере',
     'nat.upnp.d': 'В настройках роутера включите UPnP (или NAT-PMP / PCP). Тогда приложение само запросит порт; оно повторяет попытку каждые 15 минут, или перезапустите приложение.',
     'nat.forward.t': 'Пробросьте порт вручную',
-    'nat.forward.d': 'Задайте фиксированный порт ниже ({port}), затем на роутере пробросьте этот порт — и UDP, и TCP — на этот компьютер. Изменение применится после перезапуска.',
+    'nat.forward.d': 'Задайте фиксированный порт ниже ({port}), затем на роутере пробросьте этот порт — и UDP, и TCP — на это устройство. Изменение применится после перезапуска.',
     'nat.forward.any': 'сначала задайте его',
     'nat.white.t': 'Попросите у провайдера публичный («белый») IP',
     'nat.white.d': 'Если у роутера нет публичного адреса (часто на мобильном интернете и у некоторых провайдеров — это CGNAT), проброс порта не поможет. Публичный IPv4 от провайдера решает проблему.',

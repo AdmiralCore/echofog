@@ -2,7 +2,7 @@
 export default {
   en: {
     'anon.title': 'Anonymous mode',
-    'anon.hint': 'Who may see this computer’s IP address. Applies when the app next starts.',
+    'anon.hint': 'Who may see this device’s IP address. Applies when the app next starts.',
     'anon.mode.off': 'Off',
     'anon.mode.offHint': 'The nodes this app links to see your address, as usual',
     'anon.mode.tor': 'Through Tor',
@@ -29,7 +29,7 @@ export default {
   },
   ru: {
     'anon.title': 'Анонимный режим',
-    'anon.hint': 'Кто может видеть IP-адрес этого компьютера. Применяется при следующем запуске.',
+    'anon.hint': 'Кто может видеть IP-адрес этого устройства. Применяется при следующем запуске.',
     'anon.mode.off': 'Выключен',
     'anon.mode.offHint': 'Узлы, с которыми связывается приложение, видят ваш адрес, как обычно',
     'anon.mode.tor': 'Через Tor',

@@ -273,6 +273,8 @@ final class AccountScreens {
     private volatile long linkStarted;
     /** What the person pasted as entry nodes; kept for a retry. */
     private String entryText = "";
+    /** The country on the screen, suggested by the system until the person changes it. */
+    private String countryText;
     private Runnable poll;
 
     private File guestDir() {
@@ -314,6 +316,12 @@ final class AccountScreens {
         title(R.string.link_title);
         text(activity.getString(R.string.link_hint), 15);
         text(activity.getString(R.string.link_warn), 15).setTypeface(Typeface.DEFAULT_BOLD);
+        text(activity.getString(R.string.link_country), 15);
+        EditText country = new EditText(activity);
+        guard(country, InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
+        country.setSingleLine(true);
+        country.setText(countryText != null ? countryText : java.util.Locale.getDefault().getCountry());
+        column.addView(country, wide());
         text(activity.getString(R.string.link_entry), 15);
         EditText entry = new EditText(activity);
         guard(entry, InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -324,6 +332,7 @@ final class AccountScreens {
         Button go = button(R.string.link_start);
         go.setOnClickListener(v -> {
             entryText = entry.getText().toString();
+            countryText = country.getText().toString();
             startLink(go);
         });
         button(R.string.back).setOnClickListener(v -> back());
@@ -337,9 +346,13 @@ final class AccountScreens {
         previous = this::cancelLink;
         showLink();
         java.util.List<String> entries = LinkSteps.entryLines(entryText);
+        String country = LinkSteps.countryCode(countryText);
         new Thread(() -> {
             try {
                 Mobile.linkGuestStart(guestDir().getAbsolutePath(), new GuestCallbacks());
+                if (!country.isEmpty()) {
+                    Mobile.linkGuestSetCountry(country);
+                }
                 for (String line : entries) {
                     Mobile.linkGuestAddEntry(line);
                 }

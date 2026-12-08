@@ -21,7 +21,7 @@ export default {
     'access.showQR': 'Show QR code',
     'access.qrAlt': 'Invitation link QR code',
     'access.inviteNote': 'Whoever has this link can connect to this computer: give it only to people you trust. It carries a secret.',
-    'access.addressNote': 'Where others reach this computer. It carries no secret.',
+    'access.addressNote': 'Where others reach this device. It carries no secret.',
     'access.noLink': 'This computer does not know an address others can reach it at yet. Wait until it is connected.',
     'access.rotate': 'New link',
     'access.rotateConfirm': 'Make a new link? The old one will let nobody new in. People who already joined stay until you remove them.',
