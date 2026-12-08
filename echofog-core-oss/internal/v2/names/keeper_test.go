@@ -221,3 +221,22 @@ func TestKeeperDoesNotForgetAWaitingClaim(t *testing.T) {
 		})
 	}
 }
+
+// A name against the rules typed without a network does not get in the way of giving up the one held.
+func TestKeeperDoesNotKeepABadName(t *testing.T) {
+	w, net, _, k := newKeeperWorld(t)
+	ctx := context.Background()
+	_, err := k.Claim(ctx, "alice", true)
+	require.NoError(t, err)
+	w.pass(time.Second)
+	net.down[w.device] = true
+	got, err := k.Claim(ctx, "ab", true)
+	require.NoError(t, err)
+	assert.Equal(t, "bad-name", got.Status)
+	assert.Nil(t, k.State().Pending)
+	net.down[w.device] = false
+	got, err = k.Release(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "ok", got.Status)
+	assert.Empty(t, k.State().Name)
+}

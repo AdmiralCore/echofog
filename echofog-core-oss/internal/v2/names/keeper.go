@@ -126,7 +126,13 @@ func (k *Keeper) State() State {
 func (k *Keeper) Claim(ctx context.Context, name string, findable bool) (Outcome, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return k.apply(ctx, PendingWish{Name: strings.ToLower(name), Findable: findable})
+	name = strings.ToLower(name)
+	// a name the rules do not allow is never kept: offline it would stand in for the one held,
+	// and no later release could name that
+	if !Valid(name) {
+		return Outcome{Status: statusName(StatusBadName)}, nil
+	}
+	return k.apply(ctx, PendingWish{Name: name, Findable: findable})
 }
 
 // SetFindable turns «Меня можно найти по имени» on or off for the name held or waited for.
