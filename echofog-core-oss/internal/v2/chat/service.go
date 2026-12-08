@@ -810,66 +810,15 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 	// read the device and the envelope under the same lock they are written with (ЧМ-6).
 	s.mu.Lock()
 	to, device, env := it.To, it.Device, it.Env
-	boxed := s.boxedLocked(it)
-	first := s.startingLocked(it)
-	var firstBoxed bool
-	var firstNext int64
-	if first != nil {
-		firstBoxed, firstNext = first.State == StateMailbox, first.Next
+	f := facts{own: own, recovery: it.Recovery, boxed: s.boxedLocked(it)}
+	l1 := leg{it: it, to: to, device: device, env: env, queues: queues}
+	if first := s.startingLocked(it); first != nil {
+		f.behind, f.firstBoxed, l1.behind, l1.firstNext = true, first.State == StateMailbox, true, first.Next
 	}
 	s.mu.Unlock()
-	if own {
-		s.sendToOwn(ctx, it, device, env, queues, first != nil)
-		return
-	}
-	if it.Recovery {
-		s.ask(ctx, it, to, env)
-		return
-	}
-	if open, ok := s.cfg.Link.(OpenLink); ok && it.races() && len(it.Only) != 32 {
-		switch {
-		case boxed:
-			// it waits in the mailbox: the call that may find the device is not waited for
-			s.keepBoxed(ctx, it, to, env)
-			s.callBack(ctx, it, device, env)
-		case first != nil && firstBoxed:
-			// the letter that starts the session is in the mailbox: this one follows it there, the
-			// only way on which it cannot get there first
-			if !s.deposit(ctx, to, it, env, CallAfter) {
-				s.retry(it, s.keepState(it))
-			}
-		case first != nil:
-			// the first is nowhere yet: this one waits for it
-			s.set(it, s.keepState(it), time.Unix(0, max(firstNext, s.cfg.Now().Add(time.Second).UnixNano())))
-		default:
-			s.race(ctx, open, it, to, device, env)
-		}
-		return
-	}
-	s.dlOut(it, "sent", "direct", "call")
-	status, err := s.deliver(ctx, it, device, env)
-	if s.sent(it, device, env, status, err) {
-		return
-	}
-	if len(it.Only) == 32 {
-		s.retry(it, StateWaiting) // sealed for one device: no mailbox of the account could hand it to the right one
-		return
-	}
-	// not reachable directly: a mailbox takes it once; the recipient's receipt confirms it
-	s.mu.Lock()
-	// The same writers (invalidate, forceFresh) may drop the envelope between the failed delivery
-	// and the mailbox hand-off: read what Mail gets under s.mu (ЧМ-6).
-	to, env = it.To, it.Env
-	inBox := s.boxedLocked(it)
-	s.mu.Unlock()
-	if inBox {
-		s.keepBoxed(ctx, it, to, env)
-		return
-	}
-	if s.deposit(ctx, to, it, env, mailboxRetry) {
-		return
-	}
-	s.retry(it, StateWaiting)
+	_, open := s.cfg.Link.(OpenLink)
+	f.races = open && it.races() && len(it.Only) != 32
+	s.walk(ctx, &l1, planWays(f))
 }
 
 // report tells a directory that wants to know what a send learned.
