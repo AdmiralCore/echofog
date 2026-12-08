@@ -29,6 +29,9 @@ type Invites interface {
 type KeeperConfig struct {
 	Client  *Client
 	Invites Invites
+	// Hidden says whether the node is without a listener: only such a node can be found by name
+	// (names.md §3). Nil counts as a node that listens.
+	Hidden func() bool
 	// Account lends the account key for one claim.
 	Account func(use func(*keys.Signer) error) error
 }
@@ -43,8 +46,13 @@ type Keeper struct {
 // NewKeeper returns a keeper over the client's store.
 func NewKeeper(cfg KeeperConfig) *Keeper { return &Keeper{cfg: cfg} }
 
-// Outcome is how a wish went: "ok", the refusal of names.md §5, "unavailable", "no-relay" or
-// "too-hard".
+// NeedsHidden is the refusal to a node with a listener that asks to be found by name.
+const NeedsHidden = "names-needs-hidden"
+
+func (k *Keeper) hidden() bool { return k.cfg.Hidden != nil && k.cfg.Hidden() }
+
+// Outcome is how a wish went: "ok", the refusal of names.md §5, "unavailable", "no-relay",
+// "too-hard" or NeedsHidden.
 type Outcome struct {
 	Status  string
 	RetryAt time.Time
@@ -132,6 +140,9 @@ func (k *Keeper) Claim(ctx context.Context, name string, findable bool) (Outcome
 	if !Valid(name) {
 		return Outcome{Status: statusName(StatusBadName)}, nil
 	}
+	if findable && !k.hidden() {
+		return Outcome{Status: NeedsHidden}, nil
+	}
 	return k.apply(ctx, PendingWish{Name: name, Findable: findable})
 }
 
@@ -139,6 +150,9 @@ func (k *Keeper) Claim(ctx context.Context, name string, findable bool) (Outcome
 func (k *Keeper) SetFindable(ctx context.Context, on bool) (Outcome, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if on && !k.hidden() {
+		return Outcome{Status: NeedsHidden}, nil
+	}
 	s, err := k.load()
 	if err != nil {
 		return Outcome{}, err
@@ -188,7 +202,13 @@ func (k *Keeper) Tick(ctx context.Context) error {
 		return err
 	}
 	now := k.cfg.Client.cfg.Now()
+	listens := !k.hidden()
 	switch {
+	// the node got a listener since it asked to be found: that stops now, whatever is due
+	case listens && s.Pending != nil && s.Pending.Findable:
+		_, err = k.apply(ctx, PendingWish{Name: s.Pending.Name})
+	case listens && s.Pending == nil && s.Findable:
+		_, err = k.apply(ctx, PendingWish{Name: s.Name})
 	case s.Pending != nil:
 		if now.Before(s.Pending.RetryAt) {
 			return nil
