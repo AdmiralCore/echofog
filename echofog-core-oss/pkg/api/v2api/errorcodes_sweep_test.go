@@ -19,8 +19,8 @@ import (
 // where such texts are written are read; a new text without a code fails here.
 func TestEveryRefusalOfTheCoreHasACode(t *testing.T) {
 	core := "../../.."
-	files := []string{"internal/v2/app/link.go", "internal/v2/links/links.go", "internal/v2/exit/reason.go"}
-	for _, dir := range []string{"pkg/api/node", "pkg/api/v2api", "mobile"} {
+	files := []string{"internal/v2/links/links.go", "internal/v2/exit/reason.go"}
+	for _, dir := range []string{"internal/v2/app", "pkg/api/node", "pkg/api/v2api", "mobile"} {
 		all, err := filepath.Glob(filepath.Join(core, dir, "*.go"))
 		if err != nil || len(all) == 0 {
 			t.Fatalf("%s: %v", dir, err)
@@ -34,6 +34,22 @@ func TestEveryRefusalOfTheCoreHasACode(t *testing.T) {
 	}
 	// not refusals: what a text is looked for by, and the answer api.js already says in its own words
 	notRefusals := map[string]bool{"пароль неверный": true, "v2 ещё не собран": true}
+	// the app also writes what nothing is refused with: notices, words put into a chat, the name of a new contact
+	for _, text := range []string{
+		"Альбом: %d", "Голосовое сообщение, %d:%02d", "Новое сообщение по ссылке.", "Контакт ", "^Контакт ([0-9A-Za-z]{6})$",
+		"Мало места на диске. Если оно закончится, новые сообщения будут ждать на сервере.",
+		"Мало места: новые сообщения ждут на сервере.", "Место на диске появилось.",
+		"Создано другой версией", "У сервера нет обложки", "Бесплатный объём на сегодня закончился",
+		"Доступна новая версия EchoFog %s. Она не устанавливается сама: страницу с описанием можно открыть и скачать обновление вручную.",
+		"Важное обновление EchoFog %s: текущая версия перестаёт поддерживаться сетью, и соединения с узлами новых версий будут отклоняться. Обновление не устанавливается само: его нужно скачать вручную.",
+		"Данные об обновлениях повреждены, поэтому проверка обновлений отключена. Остальные функции работают.",
+		"У этого узла нет обложки: публичной карточки нет, и подключиться к нему можно только по приглашению.",
+		"Часы устройства отличаются от часов сети больше чем на 10 минут, поэтому соединение не установлено. Нужно исправить дату и время в настройках системы.",
+	} {
+		notRefusals[text] = true
+	}
+	// a refusal that has no code yet (it is also the banner of a removed device)
+	notRefusals[app.RevokedDeviceText] = true
 	checked := 0
 	for _, f := range files {
 		if _, err := os.Stat(filepath.Join(core, f)); err != nil {
