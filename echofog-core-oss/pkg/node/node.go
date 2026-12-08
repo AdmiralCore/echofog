@@ -273,7 +273,7 @@ func (n *Node) Register(appPassword []byte, mnemonicPassphrase []byte) (string, 
 		return "", errors.New("node is already registered, please login")
 	}
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForNewProfile(); err != nil {
 		return "", err
 	}
 
@@ -312,7 +312,7 @@ func (n *Node) Login(appPassword []byte) error {
 		return errors.New("node is not registered, please register first")
 	}
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForLogin(); err != nil {
 		return err
 	}
 
@@ -320,15 +320,18 @@ func (n *Node) Login(appPassword []byte) error {
 	// Load wipes what it is given, and the move to the root file needs the password once more
 	again := append([]byte(nil), appPassword...)
 	defer memguard.WipeBytes(again)
+	n.takeOverRecord(func(record []byte) ([]byte, error) { return identity.RecordKey(record, again) })
 	err := idMgr.Load(appPassword)
 	if err != nil {
 		// release the database: the next attempt (a fresh node, with the right password) must be
 		// able to open it, or one typo locks the user out until the app restarts
-		n.Storage.Close()
-		n.Storage = nil
+		n.closeProfile()
 		return fmt.Errorf("invalid app password or corrupted identity: %w", err)
 	}
 	n.moveRootToFile(func() ([]byte, error) { return idMgr.UnlockKey(again) })
+	if n.Cfg.IsV2() {
+		n.closeProfile()
+	}
 
 	n.identity = idMgr
 	n.SetUserKey(appPassword)
@@ -354,10 +357,16 @@ func (n *Node) VerifyPassword(appPassword []byte) error {
 	}
 	defer done()
 	probe := identity.NewProtectedIdentity(profileStore{n})
-	if err := probe.Load(appPassword); err != nil {
+	return passwordError(probe.Load(appPassword))
+}
+
+// passwordError is what a check of the password reports: a root that does not open is a wrong
+// password, a root that cannot be read says why instead.
+func passwordError(err error) error {
+	if errors.Is(err, identity.ErrInvalidPass) {
 		return ErrWrongPassword
 	}
-	return nil
+	return err
 }
 
 // VerifyProfilePassword reports whether appPassword unlocks the identity stored for cfg's profile,
@@ -371,8 +380,10 @@ func VerifyProfilePassword(cfg *config.AppConfig, appPassword []byte) error {
 	if !n.IsRegistered() {
 		return errors.New("profile is not registered")
 	}
-	if err := n.initDB(); err != nil {
-		return err
+	if !n.rootFileSound() && n.hasDatabase() {
+		if err := n.initDB(); err != nil {
+			return err
+		}
 	}
 	defer func() {
 		if n.Storage != nil {
@@ -381,10 +392,7 @@ func VerifyProfilePassword(cfg *config.AppConfig, appPassword []byte) error {
 		}
 	}()
 	idMgr := identity.NewProtectedIdentity(profileStore{n})
-	if err := idMgr.Load(appPassword); err != nil {
-		return ErrWrongPassword
-	}
-	return nil
+	return passwordError(idMgr.Load(appPassword))
 }
 
 func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPassword []byte) error {
@@ -392,7 +400,7 @@ func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPasswor
 		return errors.New("node is already registered on this device, please clear data or use Login")
 	}
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForNewProfile(); err != nil {
 		return err
 	}
 
@@ -435,7 +443,7 @@ func (n *Node) RecoverFromRoot(root []byte, newAppPassword []byte) error {
 	if len(root) != 64 {
 		return errors.New("the root of a key tree is 64 bytes")
 	}
-	if err := n.initDB(); err != nil {
+	if err := n.openForNewProfile(); err != nil {
 		return err
 	}
 	idMgr := identity.NewProtectedIdentity(profileStore{n})
@@ -496,8 +504,8 @@ func (n *Node) V2DataDir() (string, error) {
 	return dir, nil
 }
 
-// startOffline brings up what v2 may use before its own stack exists: the sealed storage, the
-// identity and the wallet. It creates no transport, dispatcher, swarm or v1 service, so it opens
+// startOffline brings up what v2 may use before its own stack exists: the identity and the
+// wallet. It creates no transport, dispatcher, swarm or v1 service, so it opens
 // no socket and starts no goroutine that talks to the network.
 func (n *Node) startOffline() error {
 	n.Logger.Info("EchoFog Core is starting in v2 mode without the v1 network...", "version", config.CurrentProtocolVersion)
@@ -508,10 +516,6 @@ func (n *Node) startOffline() error {
 	activeAccount, err := n.identity.GetActiveAccount()
 	if err != nil {
 		return fmt.Errorf("failed to get active account: %w", err)
-	}
-	// messages, contacts and groups are stored encrypted from here on
-	if err := n.sealStorage(activeAccount); err != nil {
-		return fmt.Errorf("failed to open encrypted storage: %w", err)
 	}
 	n.ID, _ = n.identity.GetPeerID()
 	privBytes, pubBytes, _ := activeAccount.GetIdentityKey()
@@ -528,6 +532,7 @@ func (n *Node) startOffline() error {
 		return fmt.Errorf("v2 data directory: %w", err)
 	}
 	n.closeProfile()
+	n.countStart()
 	n.Logger.Info("Node started in v2 mode: the v1 network is off")
 	return nil
 }

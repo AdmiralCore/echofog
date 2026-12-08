@@ -189,14 +189,14 @@ func (n *Node) LoginRemembered() (askPayments bool, err error) {
 	}
 	defer memguard.WipeBytes(key)
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForLogin(); err != nil {
 		return false, err
 	}
+	n.takeOverRecord(func([]byte) ([]byte, error) { return append([]byte(nil), key...), nil })
 	idMgr := identity.NewProtectedIdentity(profileStore{n})
 	if err := idMgr.LoadWithKey(key); err != nil {
 		// release the database, as Login does: the password screen comes next and opens it again
-		n.Storage.Close()
-		n.Storage = nil
+		n.closeProfile()
 		if errors.Is(err, identity.ErrInvalidPass) {
 			_ = ForgetUnlock(n.Cfg)
 			return false, ErrRememberedStale
@@ -204,6 +204,9 @@ func (n *Node) LoginRemembered() (askPayments bool, err error) {
 		return false, fmt.Errorf("corrupted identity: %w", err)
 	}
 	n.moveRootToFile(func() ([]byte, error) { return append([]byte(nil), key...), nil })
+	if n.Cfg.IsV2() {
+		n.closeProfile()
+	}
 
 	n.identity = idMgr
 	n.SetUserKey(append([]byte(nil), key...))

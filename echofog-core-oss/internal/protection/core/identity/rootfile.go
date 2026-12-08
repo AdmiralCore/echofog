@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/awnumar/memguard"
 	"golang.org/x/crypto/argon2"
@@ -247,6 +248,33 @@ func CopyRoot(record, key []byte) ([]byte, error) {
 	return data, nil
 }
 
+// RootFileOfRecord is the root file a record of an older build copies to. Unlike CopyRoot it is
+// not proved to open: it is for telling whether the record is still the one that was copied.
+func RootFileOfRecord(record []byte) ([]byte, error) {
+	r, err := parseRootRecord(record)
+	if err != nil {
+		return nil, err
+	}
+	return r.encode(), nil
+}
+
+// RecordKey is what passphrase becomes for a record of an older build; CopyRoot proves whether it
+// opens the record.
+func RecordKey(record, passphrase []byte) ([]byte, error) {
+	r, err := parseRootRecord(record)
+	if err != nil {
+		return nil, err
+	}
+	return r.passwordKey(passphrase), nil
+}
+
+// IsCopiedRootFile says that data is a sound root file still holding the root as an older build
+// sealed it: no password has been written to it since.
+func IsCopiedRootFile(data []byte) bool {
+	r, err := parseRootFile(data)
+	return err == nil && r.version == rootCopied
+}
+
 // ReadRootFile reads the root file at path. It does not check it (see CheckRootFile).
 func ReadRootFile(path string) ([]byte, error) {
 	f, err := os.Open(path)
@@ -258,7 +286,8 @@ func ReadRootFile(path string) ([]byte, error) {
 }
 
 // WriteRootFile puts data at path whole or not at all: it is written beside it, flushed to the
-// disk, read back and only then given the name. No copy of what was there before is kept, which
+// disk, read back and only then given the name, and the name is flushed too: what is deleted on
+// the strength of this file must not outlast it after a power cut. No copy of what was there before is kept, which
 // would go on opening to the old password.
 func WriteRootFile(path string, data []byte) (err error) {
 	if err := CheckRootFile(data); err != nil {
@@ -283,7 +312,10 @@ func WriteRootFile(path string, data []byte) (err error) {
 	if !bytes.Equal(back, data) {
 		return errors.New("what was written does not read back")
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
 }
 
 func writeFlushed(path string, data []byte) (err error) {

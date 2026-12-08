@@ -38,11 +38,12 @@ func (n *Node) awaitProfile() bool {
 	}
 }
 
-// useProfile opens the database for one operation, if the node does not keep it open, and returns what closes it again.
-// Operations take turns: the second waits for the first.
+// useProfile takes the profile for one operation on the identity and returns what gives it back. The root is in its
+// file, so the database is opened only for a profile that has no sound one yet. Operations take turns: the second
+// waits for the first.
 func (n *Node) useProfile() (done func(), err error) {
 	n.profileMu.Lock()
-	if n.Storage != nil {
+	if n.Storage != nil || n.rootFileSound() || !n.hasDatabase() {
 		return n.profileMu.Unlock, nil
 	}
 	db, err := n.openDB()
@@ -74,12 +75,17 @@ type heldStore struct{ storage.Storage }
 // else the one the operation under way has opened.
 type profileStore struct{ n *Node }
 
+// below is st without the encrypting layer: the identity root is encrypted itself.
+func (profileStore) below(st storage.Storage) storage.Storage {
+	if sealed, ok := st.(*storage.Sealed); ok {
+		return sealed.Inner()
+	}
+	return st
+}
+
 func (p profileStore) db() storage.Storage {
 	if st := p.n.Storage; st != nil {
-		if sealed, ok := st.(*storage.Sealed); ok {
-			return sealed.Inner()
-		}
-		return st
+		return p.below(st)
 	}
 	if h := p.n.held.Load(); h != nil {
 		return h.Storage

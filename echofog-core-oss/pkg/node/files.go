@@ -34,7 +34,7 @@ func (n *Node) DownloadDir() string {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join(n.Cfg.Storage.DatabasePath, "downloads")
+		return filepath.Join(filepath.Dir(n.Cfg.Storage.DatabasePath), receivedName)
 	}
 	return filepath.Join(home, "Downloads", "EchoFog")
 }
