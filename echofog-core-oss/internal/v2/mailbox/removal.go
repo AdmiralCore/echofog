@@ -5,6 +5,7 @@ package mailbox
 // written, the entries are put back, and the expiry pass counts the letters out later.
 
 import (
+	"bytes"
 	"errors"
 	"time"
 
@@ -111,5 +112,49 @@ func (s *Server) reapLocked(gone *removal, id []byte, expires, size int64) error
 		return nil
 	}
 	gone.add(index, size)
+	return nil
+}
+
+// expiredBatch gathers the letters an expiry pass removes, queue by queue in the order met.
+type expiredBatch struct {
+	queues []*removal
+	byID   map[string]*removal
+}
+
+func (b *expiredBatch) of(q []byte, public bool) *removal {
+	r := b.byID[string(q)]
+	if r == nil {
+		r = &removal{queue: bytes.Clone(q), public: public}
+		if b.byID == nil {
+			b.byID = make(map[string]*removal)
+		}
+		b.byID[string(q)] = r
+		b.queues = append(b.queues, r)
+	}
+	return r
+}
+
+// removeExpiredLocked deletes the letter the index entry key names and notes it in gone.
+func (s *Server) removeExpiredLocked(gone *expiredBatch, key, q, id []byte, public bool) error {
+	// The snapshot of the pass may be stale: a queue entry earlier in it removes its items'
+	// entries. Read the entry again; no entry found means no deduction.
+	fresh, err := s.cfg.Store.Get(key)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	size, err := parseExpiryIndexValue(fresh)
+	if err != nil {
+		return err
+	}
+	if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
+		return err
+	}
+	if err := s.cfg.Store.Delete(key); err != nil {
+		return err
+	}
+	gone.of(q, public).add(bytes.Clone(key), size)
 	return nil
 }

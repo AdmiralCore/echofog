@@ -1551,12 +1551,11 @@ func (s *Server) pruneExpiredLocked(now time.Time) error {
 			return nil
 		}
 		var (
-			deltas []*removal
-			byKey  = make(map[string]*removal)
-			live   bool
+			gone expiredBatch
+			live bool
 		)
 		// stop ends the pass on an error: what it removed is still counted out
-		stop := func(err error) error { return errors.Join(err, s.applyRemovalsLocked(deltas, now)) }
+		stop := func(err error) error { return errors.Join(err, s.applyRemovalsLocked(gone.queues, now)) }
 		for _, e := range entries {
 			expires, public, isQueue, q, id, err := parseExpiryKey(e.Key)
 			if err != nil {
@@ -1567,47 +1566,22 @@ func (s *Server) pruneExpiredLocked(now time.Time) error {
 				break
 			}
 			if isQueue {
-				if err := s.applyRemovalsLocked(deltas, now); err != nil {
+				if err := s.applyRemovalsLocked(gone.queues, now); err != nil {
 					return err
 				}
-				deltas, byKey = nil, make(map[string]*removal)
+				gone = expiredBatch{}
 				if err := s.expireQueueEntryLocked(q, expires, e.Key, now); err != nil {
 					return err
 				}
 				cursor = append(cursor[:0], e.Key...)
 				continue
 			}
-			// The snapshot may be stale: a queue entry earlier in this pass removes its items'
-			// entries. Read the entry again; no entry found means no deduction.
-			fresh, err := s.cfg.Store.Get(e.Key)
-			if errors.Is(err, store.ErrNotFound) {
-				cursor = append(cursor[:0], e.Key...)
-				continue
-			}
-			if err != nil {
+			if err := s.removeExpiredLocked(&gone, e.Key, q, id, public); err != nil {
 				return stop(err)
 			}
-			size, err := parseExpiryIndexValue(fresh)
-			if err != nil {
-				return stop(err)
-			}
-			if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
-				return stop(err)
-			}
-			if err := s.cfg.Store.Delete(e.Key); err != nil {
-				return stop(err)
-			}
-			key := string(q)
-			d := byKey[key]
-			if d == nil {
-				d = &removal{queue: append([]byte(nil), q...), public: public}
-				byKey[key] = d
-				deltas = append(deltas, d)
-			}
-			d.add(bytes.Clone(e.Key), size)
 			cursor = append(cursor[:0], e.Key...)
 		}
-		if err := s.applyRemovalsLocked(deltas, now); err != nil {
+		if err := s.applyRemovalsLocked(gone.queues, now); err != nil {
 			return err
 		}
 		if live || len(entries) < pruneBatch {
