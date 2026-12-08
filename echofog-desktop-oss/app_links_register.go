@@ -17,7 +17,9 @@ var wailsBindingsEnv = []string{"tsprefix", "tssuffix", "tsoutputtype"}
 var profileRootEnv = []string{"USERPROFILE", "APPDATA", "LOCALAPPDATA"}
 
 // shouldRegisterLinkScheme says whether a run started from exe may write the handler, and why not when it may not.
-func shouldRegisterLinkScheme(exe string, env func(string) string, tempDirs []string) (bool, string) {
+// profileDir is the user profile from the process token: a run whose USERPROFILE is another folder (an isolated
+// test root, on any drive) does not write the handler; an unknown profile does not either.
+func shouldRegisterLinkScheme(exe string, env func(string) string, tempDirs []string, profileDir string) (bool, string) {
 	if env(envNoURLRegister) == "1" {
 		return false, envNoURLRegister + "=1"
 	}
@@ -37,12 +39,19 @@ func shouldRegisterLinkScheme(exe string, env func(string) string, tempDirs []st
 			return false, k + " points into a temporary folder"
 		}
 	}
+	if normPath(profileDir) == "" {
+		return false, "the user profile of the process is unknown"
+	}
+	if normPath(env("USERPROFILE")) != normPath(profileDir) {
+		return false, "USERPROFILE is not the user's profile (isolated run)"
+	}
 	return true, ""
 }
 
-// mayReplaceLinkOwner says whether a run may rewrite the current handler command. A handler that points to a
-// program which exists and is not in a temporary folder is kept: the first installed copy owns the links.
-func mayReplaceLinkOwner(current, ours string, exists func(string) bool, tempDirs []string) bool {
+// mayReplaceLinkOwner says whether a run may rewrite the current handler command. Rules: no handler, or a
+// handler whose program is gone or sits in a temporary folder, is written; a handler from an installed copy is
+// kept by a portable copy; an installed copy always writes; portable copies: the last one started owns the links.
+func mayReplaceLinkOwner(current, ours string, exists func(string) bool, tempDirs, installDirs []string) bool {
 	if current == "" {
 		return true
 	}
@@ -50,7 +59,13 @@ func mayReplaceLinkOwner(current, ours string, exists func(string) bool, tempDir
 		return false
 	}
 	target := commandProgram(current)
-	return target == "" || !exists(target) || inAnyDir(target, tempDirs)
+	if target == "" || !exists(target) || inAnyDir(target, tempDirs) {
+		return true
+	}
+	if inAnyDir(target, installDirs) && !inAnyDir(commandProgram(ours), installDirs) {
+		return false
+	}
+	return true
 }
 
 // commandProgram is the program a registry or Run command line starts: the first token, quotes removed.

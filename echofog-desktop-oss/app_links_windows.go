@@ -19,7 +19,8 @@ func registerLinkScheme() {
 		return
 	}
 	temps := registerTempDirs()
-	if ok, why := shouldRegisterLinkScheme(exe, os.Getenv, temps); !ok {
+	installs := registerInstallDirs()
+	if ok, why := shouldRegisterLinkScheme(exe, os.Getenv, temps, processProfileDir()); !ok {
 		slog.Info("echofog:// handler not registered", "reason", why)
 		return
 	}
@@ -30,7 +31,7 @@ func registerLinkScheme() {
 		if cur == command {
 			return
 		}
-		if !mayReplaceLinkOwner(cur, command, fileExists, temps) {
+		if !mayReplaceLinkOwner(cur, command, fileExists, temps, installs) {
 			slog.Info("echofog:// handler kept: another installed copy owns it", "owner", commandProgram(cur))
 			return
 		}
