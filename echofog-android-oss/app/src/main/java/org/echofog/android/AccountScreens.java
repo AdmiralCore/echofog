@@ -273,7 +273,7 @@ final class AccountScreens {
     private volatile long linkStarted;
     /** What the person pasted as entry nodes; kept for a retry. */
     private String entryText = "";
-    /** The country on the screen, suggested by the system until the person changes it. */
+    /** The country on the screen, from the telephony until the person changes it. */
     private String countryText;
     private Runnable poll;
 
@@ -320,7 +320,7 @@ final class AccountScreens {
         EditText country = new EditText(activity);
         guard(country, InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         country.setSingleLine(true);
-        country.setText(countryText != null ? countryText : java.util.Locale.getDefault().getCountry());
+        country.setText(countryText != null ? countryText : LinkCountry.ofTelephony(activity).toUpperCase(java.util.Locale.ROOT));
         column.addView(country, wide());
         text(activity.getString(R.string.link_entry), 15);
         EditText entry = new EditText(activity);
@@ -330,6 +330,7 @@ final class AccountScreens {
         column.addView(entry, wide());
         text(activity.getString(R.string.link_entry_hint), 13);
         Button go = button(R.string.link_start);
+        LinkCountry.require(country, go);
         go.setOnClickListener(v -> {
             entryText = entry.getText().toString();
             countryText = country.getText().toString();
@@ -350,9 +351,7 @@ final class AccountScreens {
         new Thread(() -> {
             try {
                 Mobile.linkGuestStart(guestDir().getAbsolutePath(), new GuestCallbacks());
-                if (!country.isEmpty()) {
-                    Mobile.linkGuestSetCountry(country);
-                }
+                Mobile.linkGuestSetCountry(country);
                 for (String line : entries) {
                     Mobile.linkGuestAddEntry(line);
                 }

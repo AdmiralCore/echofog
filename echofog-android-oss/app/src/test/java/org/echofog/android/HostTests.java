@@ -2740,6 +2740,9 @@ public final class HostTests {
         check(LinkSteps.entryLines(" a \r\n\n b ").equals(java.util.Arrays.asList("a", "b")), "one line a server, blanks dropped");
         check(LinkSteps.entryLines("  ").isEmpty() && LinkSteps.entryLines(null).isEmpty(), "no lines");
         check(LinkSteps.countryCode(" UA ").equals("ua"), "the typed country");
+        check(LinkSteps.telephonyCountry("pl", "ua").equals("pl"), "the network says where the phone is");
+        check(LinkSteps.telephonyCountry("", "UA").equals("ua") && LinkSteps.telephonyCountry(null, "ua").equals("ua"), "else the SIM");
+        check(LinkSteps.telephonyCountry("", null).isEmpty(), "neither: the person says it");
         check(LinkSteps.countryCode("").isEmpty() && LinkSteps.countryCode(null).isEmpty()
                 && LinkSteps.countryCode("ukr").isEmpty() && LinkSteps.countryCode("1a").isEmpty(), "not a country");
         check(LinkSteps.of("", "", false, "") == LinkSteps.Step.STARTING, "no invitation yet: starting");

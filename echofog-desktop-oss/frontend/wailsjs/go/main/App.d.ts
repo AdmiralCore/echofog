@@ -688,7 +688,7 @@ export function LinkDeviceScan(arg1:string):Promise<string>;
 
 export function LinkDeviceConfirm(arg1:boolean,arg2:string,arg3:string):Promise<void>;
 
-export function LinkGuestStart(arg1:string):Promise<string>;
+export function LinkGuestStart(arg1:string,arg2:string):Promise<string>;
 
 export function LinkGuestMatched(arg1:boolean):Promise<void>;
 

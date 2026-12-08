@@ -136,6 +136,7 @@ final class CoreHost implements Bridge.Core {
         String as = state.current();
         Mobile.start(config(context, as), callbacks(context), new KeystoreSecretStore());
         state.coreStarted(as); // once for each start that succeeded
+        Mobile.setCountryHint(LinkCountry.ofTelephony(context));
         watchNetwork();
         Context from = context;
         // answers given from a notification while nothing ran; a thread of its own: it waits for sends
@@ -269,6 +270,7 @@ final class CoreHost implements Bridge.Core {
 
     void networkChanged() {
         try {
+            Mobile.setCountryHint(LinkCountry.ofTelephony(context));
             Mobile.networkChanged();
         } catch (Exception e) {
             Log.w(TAG, "network change not applied: " + e.getClass().getSimpleName());

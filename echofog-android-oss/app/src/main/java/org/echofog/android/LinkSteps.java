@@ -49,6 +49,12 @@ final class LinkSteps {
         return code.matches("[a-z]{2}") ? code : "";
     }
 
+    /** The country by the telephony: where the network is, else the SIM; "" when neither says. */
+    static String telephonyCountry(String network, String sim) {
+        String code = countryCode(network);
+        return code.isEmpty() ? countryCode(sim) : code;
+    }
+
     /** The entry lines the person pasted: one per line, blank lines and the spaces around dropped. */
     static java.util.List<String> entryLines(String text) {
         java.util.List<String> lines = new java.util.ArrayList<>();
