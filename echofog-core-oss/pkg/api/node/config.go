@@ -52,3 +52,12 @@ func GetAvailableProfiles() ([]string, error) {
 func VerifyProfilePassword(profileName, appPassword string) error {
 	return node.VerifyProfilePassword(config.DefaultConfig(profileName), []byte(appPassword))
 }
+
+// ErrKeyDamaged is what a password check gives where no password can open the profile.
+var ErrKeyDamaged = node.ErrKeyDamaged
+
+// ProfileKeyDamaged reports that no password can open the named profile: its key file is damaged
+// and nothing else gives the key back.
+func ProfileKeyDamaged(profileName string) bool {
+	return node.KeyDamaged(config.DefaultConfig(profileName))
+}

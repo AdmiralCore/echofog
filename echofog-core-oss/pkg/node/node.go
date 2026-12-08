@@ -320,7 +320,7 @@ func (n *Node) Login(appPassword []byte) error {
 	// Load wipes what it is given, and the move to the root file needs the password once more
 	again := append([]byte(nil), appPassword...)
 	defer memguard.WipeBytes(again)
-	n.takeOverRecord(func(record []byte) ([]byte, error) { return identity.RecordKey(record, again) })
+	recordLeft := n.takeOverRecord(func(record []byte) ([]byte, error) { return identity.RecordKey(record, again) })
 	err := idMgr.Load(appPassword)
 	if err != nil {
 		// release the database: the next attempt (a fresh node, with the right password) must be
@@ -328,6 +328,7 @@ func (n *Node) Login(appPassword []byte) error {
 		n.closeProfile()
 		return fmt.Errorf("invalid app password or corrupted identity: %w", err)
 	}
+	n.warnRecordLeft(recordLeft)
 	n.moveRootToFile(func() ([]byte, error) { return idMgr.UnlockKey(again) })
 	if n.Cfg.IsV2() {
 		n.closeProfile()

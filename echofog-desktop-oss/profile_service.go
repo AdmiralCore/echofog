@@ -118,6 +118,9 @@ func (s *defaultProfileService) DeleteProfile(profileName string, appPassword st
 		verify = api.VerifyProfilePassword
 	}
 	if err := verify(profileName, appPassword); err != nil {
+		if errors.Is(err, api.ErrKeyDamaged) {
+			return errKeyDamaged
+		}
 		slog.Warn("Profile deletion refused: wrong app password", "profile", profileName)
 		return errWrongAppPassword
 	}

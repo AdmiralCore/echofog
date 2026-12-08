@@ -16,6 +16,7 @@
   import Checkbox from '../components/ui/Checkbox.svelte';
   import Badge from '../components/ui/Badge.svelte';
   import LinkNewDevice from '../components/LinkNewDevice.svelte';
+  import DamagedProfile from '../components/DamagedProfile.svelte';
   import { t, lang, locale, LANGUAGES } from '../i18n/index.js';
   import { features, loadFeatures } from '../features.js';
   import { offers } from '../platform.js';
@@ -129,6 +130,17 @@
   let delName = '';
   let delPassword = '';
 
+  // the profile in front of the person whose key file is damaged, '' if it opens as usual
+  let damaged = '';
+  $: checkDamaged($screen === 'login' ? $profile : $screen === 'profiles' ? delName : '');
+  async function checkDamaged(name) {
+    try {
+      damaged = name && (await App.ProfileKeyDamaged(name)) ? name : '';
+    } catch (_) {
+      damaged = '';
+    }
+  }
+
   function askDelete(name) {
     delName = delName === name ? '' : name;
     delPassword = '';
@@ -189,7 +201,9 @@
               </button>
               <IconButton icon="trash" label={$t('auth.deleteProfileNamed', { name })} pressed={delName === name} disabled={busy} on:click={() => askDelete(name)} />
             </div>
-            {#if delName === name}
+            {#if delName === name && damaged === name}
+              <DamagedProfile {name} cancellable on:cancel={cancelDelete} on:removed={cancelDelete} />
+            {:else if delName === name}
               <form class="del-confirm" on:submit|preventDefault={confirmDelete}>
                 <p class="small muted">{$t('auth.confirmDelete', { name })}</p>
                 <p class="small faint">{$t('auth.deletePasswordHint')}</p>
@@ -214,13 +228,17 @@
         <h2>{$t('auth.welcomeBack', { name: $profile })}</h2>
       </div>
       {#if $unlockNote}<p class="small warn" role="status">{$t('remember.reason.' + $unlockNote.reason, { error: $unlockNote.error })}</p>{/if}
-      <form class="stack" on:submit|preventDefault={() => run(() => login(password, rememberMe))}>
-        <Input type="password" label={$t('auth.password')} bind:value={password} />
-        {#if rememberOffer}
-          <Checkbox bind:checked={rememberMe} label={$t('remember.loginCheckbox')} hint={rememberMe ? $t('remember.loginHint') : ''} />
-        {/if}
-        <Button variant="primary" size="lg" block type="submit" icon="lockOpen" loading={busy} disabled={!password}>{busy ? $t('auth.unlocking') : $t('auth.unlock')}</Button>
-      </form>
+      {#if damaged === $profile}
+        <DamagedProfile name={$profile} on:removed={() => go('profiles')} />
+      {:else}
+        <form class="stack" on:submit|preventDefault={() => run(() => login(password, rememberMe))}>
+          <Input type="password" label={$t('auth.password')} bind:value={password} />
+          {#if rememberOffer}
+            <Checkbox bind:checked={rememberMe} label={$t('remember.loginCheckbox')} hint={rememberMe ? $t('remember.loginHint') : ''} />
+          {/if}
+          <Button variant="primary" size="lg" block type="submit" icon="lockOpen" loading={busy} disabled={!password}>{busy ? $t('auth.unlocking') : $t('auth.unlock')}</Button>
+        </form>
+      {/if}
       <div class="row links">
         <Button variant="ghost" size="sm" on:click={() => go('profiles')}>{$t('auth.otherProfile')}</Button>
         <span class="grow"></span>

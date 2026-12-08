@@ -192,7 +192,7 @@ func (n *Node) LoginRemembered() (askPayments bool, err error) {
 	if err := n.openForLogin(); err != nil {
 		return false, err
 	}
-	n.takeOverRecord(func([]byte) ([]byte, error) { return append([]byte(nil), key...), nil })
+	recordLeft := n.takeOverRecord(func([]byte) ([]byte, error) { return append([]byte(nil), key...), nil })
 	idMgr := identity.NewProtectedIdentity(profileStore{n})
 	if err := idMgr.LoadWithKey(key); err != nil {
 		// release the database, as Login does: the password screen comes next and opens it again
@@ -203,6 +203,7 @@ func (n *Node) LoginRemembered() (askPayments bool, err error) {
 		}
 		return false, fmt.Errorf("corrupted identity: %w", err)
 	}
+	n.warnRecordLeft(recordLeft)
 	n.moveRootToFile(func() ([]byte, error) { return append([]byte(nil), key...), nil })
 	if n.Cfg.IsV2() {
 		n.closeProfile()

@@ -85,8 +85,8 @@ export const NAMES_NOT_ON_PHONE = split({
     'GetTonWallet GetVault SendTon SendUsdt SetSupportPercent VaultCancelWithdraw VaultDeposit ' +
     'VaultExecuteWithdraw VaultRequestWithdraw',
   host:
-    'ChangePassword CheckRecoveryPhrase DeleteProfile ForgetUnlock GetRememberedUnlock Lock Login ' +
-    'Logout Recover Register RememberUnlock TriggerPanicButton ' +
+    'ChangePassword CheckRecoveryPhrase DeleteDamagedProfile DeleteProfile ForgetUnlock GetRememberedUnlock Lock Login ' +
+    'Logout ProfileKeyDamaged Recover Register RememberUnlock TriggerPanicButton ' +
     // opening a received file in another program: the phone only keeps it (ShowTransferFile)
     'OpenTransferFile',
   desktop:

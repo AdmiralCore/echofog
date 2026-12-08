@@ -146,6 +146,16 @@ export async function lock() {
 
 export async function removeProfile(name, appPassword) {
   await App.DeleteProfile(name, appPassword);
+  await forgetRemoved(name);
+}
+
+/** A profile with a damaged key file takes no password: its typed name confirms the removal. */
+export async function removeDamagedProfile(name, typedName) {
+  await App.DeleteDamagedProfile(name, typedName);
+  await forgetRemoved(name);
+}
+
+async function forgetRemoved(name) {
   forgetDrafts(name);
   wipeMissed();
   forgetLocalTraces(undefined, name); // the page's storage outlives the profile (SEC-REST-1)

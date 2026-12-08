@@ -266,6 +266,10 @@ export function DeleteContact(arg1) {
   return window['go']['main']['App']['DeleteContact'](arg1);
 }
 
+export function DeleteDamagedProfile(arg1, arg2) {
+  return window['go']['main']['App']['DeleteDamagedProfile'](arg1, arg2);
+}
+
 export function DeleteGroup(arg1, arg2) {
   return window['go']['main']['App']['DeleteGroup'](arg1, arg2);
 }
@@ -336,6 +340,10 @@ export function OfferDroppedFiles(arg1, arg2, arg3) {
 
 export function PickFiles(arg1, arg2) {
   return window['go']['main']['App']['PickFiles'](arg1, arg2);
+}
+
+export function ProfileKeyDamaged(arg1) {
+  return window['go']['main']['App']['ProfileKeyDamaged'](arg1);
 }
 
 export function SaveSpaceMeta(arg1, arg2, arg3) {

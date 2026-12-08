@@ -567,6 +567,9 @@ const impl = {
   IsRegistered: () => !new URLSearchParams(location.search).has('fresh'),
   // the app password to delete a profile in the preview is "demo"; anything else is refused
   DeleteProfile: (_name, pw) => { if (pw !== 'demo') throw new Error('wrong app password'); return null; },
+  // ?mock&damaged shows the removal of a profile whose key file does not read
+  ProfileKeyDamaged: () => new URLSearchParams(location.search).has('damaged'),
+  DeleteDamagedProfile: () => null,
   Login: () => null,
   Register: () => 'abandon ability able about above absent absorb abstract absurd abuse access accident',
   CheckRecoveryPhrase: (p) => {

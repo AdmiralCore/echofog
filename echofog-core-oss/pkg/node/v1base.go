@@ -84,12 +84,17 @@ func (n *Node) finishRemoval() {
 // takeOverRecord is run at a login, before the root is read: it replaces a copied root file whose
 // record has changed and opens with what was given. Only an older build writes the record once
 // there is a file (writeRoot removes it), after a new password or a restore there. unlockKey gives
-// what the login's password becomes for the record.
-func (n *Node) takeOverRecord(unlockKey func(record []byte) ([]byte, error)) {
+// what the login's password becomes for the record. The error says why a differing record stayed.
+func (n *Node) takeOverRecord(unlockKey func(record []byte) ([]byte, error)) error {
 	n.profileMu.Lock()
 	defer n.profileMu.Unlock()
-	if err := n.compareRecord(unlockKey); err != nil {
-		n.Logger.Warn("The identity record of the database differs from the identity file and was not taken over", "err", err)
+	return n.compareRecord(unlockKey)
+}
+
+// warnRecordLeft is for a login that has succeeded: a mistyped password must not repeat it.
+func (n *Node) warnRecordLeft(why error) {
+	if why != nil {
+		n.Logger.Warn("The identity record of the database differs from the identity file and was not taken over", "err", why)
 	}
 }
 
