@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { linkCountryOk } from '../src/lib/linkguest.js';
-import { shortRetry, SHORT_RETRY_MS } from '../src/lib/shortlink.js';
+import { askLink, shortRetry, SHORT_RETRY_MS } from '../src/lib/shortlink.js';
 
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
@@ -23,5 +23,37 @@ test('an open contact window asks again while the short link is not there', () =
   assert.equal(shortRetry({ shortPending: true }), SHORT_RETRY_MS);
   assert.equal(shortRetry({ shortPending: false }), 0);
   assert.equal(shortRetry(null), 0);
-  assert.match(read('../src/lib/views/Chats.svelte'), /shortRetry\(v2Link\)/);
+  const view = read('../src/lib/views/Chats.svelte');
+  assert.match(view, /await askLink\(\{/);
+  assert.match(view, /again: \(ms\) => \(linkTimer = setTimeout\(loadMyLink, ms\)\)/);
+});
+
+// the answers of the core one after another; an Error is thrown
+async function ask(answers, shown = null) {
+  const seen = { shown, delays: [], failed: [] };
+  for (const answer of answers) {
+    await askLink({
+      shown: seen.shown,
+      get: async () => { if (answer instanceof Error) throw answer; return answer; },
+      show: (v) => (seen.shown = v),
+      again: (ms) => seen.delays.push(ms),
+      fail: (err) => seen.failed.push(err.message),
+    });
+  }
+  return seen;
+}
+
+test('the long link is asked for again until the short one takes its place', async () => {
+  const long = { link: 'long', shortPending: true };
+  const short = { link: 'short', shortPending: false };
+  const seen = await ask([long, new Error('busy'), short]);
+  assert.deepEqual(seen.delays, [SHORT_RETRY_MS, SHORT_RETRY_MS]);
+  assert.equal(seen.shown, short);
+  assert.deepEqual(seen.failed, [], 'a shown link stays through an error');
+});
+
+test('an error with no link to keep is handed on, and no retry of the short link follows', async () => {
+  const seen = await ask([new Error('no node')]);
+  assert.deepEqual(seen.failed, ['no node']);
+  assert.deepEqual(seen.delays, []);
 });

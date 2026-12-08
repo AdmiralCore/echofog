@@ -33,6 +33,9 @@ const guestReadyWait = 90 * time.Second
 // linkCopyKey is where the copy of the account that came with a link waits for the first start of the real profile.
 const linkCopyKey = "linkcopy"
 
+// startGuestNode starts the node of the guest; a test looks at the guest here instead.
+var startGuestNode = (*NodeApi).StartNode
+
 // LinkGuest is the guest node of a new device.
 type LinkGuest struct {
 	api *NodeApi
@@ -66,7 +69,7 @@ func StartLinkGuest(ctx context.Context, country string) (*LinkGuest, string, er
 	if err := g.api.SetCountry(country); err != nil {
 		return fail(fmt.Errorf("guest: %w", err))
 	}
-	if err := g.api.StartNode(); err != nil {
+	if err := startGuestNode(g.api); err != nil {
 		return fail(fmt.Errorf("guest: %w", err))
 	}
 	a := g.api.v2App()
