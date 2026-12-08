@@ -16,6 +16,7 @@ import { createDeferredRetry, createRebuildGate, createNoFrameEscalation, create
 import { rememberCallPeople } from '../stores/callnodes.js';
 import { PREF, loadPrefs, app, callState, freshState, short, speakLevels, videoStreams, safeCall } from './call-state.js';
 import { bridgeOffer, LOCAL_LINES, AUDIO_SLOTS, VIDEO_SLOTS, LOCAL, WHISPER_TX, STREAM_AUDIO_SLOTS, bridgeAnswer, waitIceGathering, applySenderQuality, PREVIEW_SLOTS, applyAudioBitrate, SCREEN_AUDIO_KBPS, rateKbps } from './call-sdp.js';
+import { CallStats } from './call-stats.js';
 export { speakLevels, callState, videoStreams } from './call-state.js';
 export { opusStereo } from './call-sdp.js';
 
@@ -31,8 +32,6 @@ const SPEAKING_LEVEL = 0.035;
 // the loudness of a voice as the ring of a tile draws it: peer -> 0..1 (rms of 0.25 is full), only while they speak
 const LEVEL_FULL = 0.25;
 const AUTO_WATCH_CAMERAS = 3;
-// how often the WebRTC numbers go into the log while in a call
-const STATS_EVERY_MS = 60_000;
 
 /** The call ended while a rebuild of the bridge was under way (FREEZE-3c G4). */
 class CallEnded extends Error {}
@@ -1476,44 +1475,6 @@ class CallService {
     pc.onicecandidateerror = (ev) => log.warn('call', 'ICE candidate error', { code: ev.errorCode, text: ev.errorText });
   }
 
-  // Once a minute (and when leaving): what the browser sends and receives, so a frozen stream,
-  // lost packets or an encoder held back by the CPU show up in the log.
-  startStatsLog() {
-    clearInterval(this.statsTimer);
-    this.prevStats = {};
-    this.statsTimer = setInterval(() => this.logStats('periodic').catch(() => {}), STATS_EVERY_MS);
-  }
-
-  async logStats(when) {
-    const pc = this.pc;
-    if (!pc) return;
-    const report = await pc.getStats();
-    const prev = this.prevStats || {};
-    const now = {};
-    const out = [];
-    const inn = [];
-    let lost = 0;
-    report.forEach((r) => {
-      if (r.type === 'outbound-rtp' && r.bytesSent > 0) {
-        now[r.id] = r;
-        const limit = r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? r.qualityLimitationReason : '';
-        const enc = r.kind === 'video' && r.encoderImplementation ? ` enc:${r.encoderImplementation}${r.powerEfficientEncoder ? '(hw)' : ''}` : '';
-        out.push(`${r.kind}${r.frameWidth ? ` ${r.frameWidth}x${r.frameHeight}@${Math.round(r.framesPerSecond || 0)}` : ''} ${rateKbps(r, prev[r.id])}kbps${enc}${limit ? ' limited:' + limit : ''}`);
-        if (limit && prev[r.id]?.qualityLimitationReason !== r.qualityLimitationReason) {
-          log.warn('call', 'our ' + r.kind + ' is held back', { by: limit, width: r.frameWidth, height: r.frameHeight, fps: r.framesPerSecond });
-        }
-      }
-      if (r.type === 'inbound-rtp' && r.bytesReceived > 0) {
-        now[r.id] = r;
-        lost += r.packetsLost || 0;
-        inn.push(`${r.kind} ${rateKbps(r, prev[r.id])}kbps lost:${r.packetsLost || 0}` +
-          (r.kind === 'video' ? ` ${r.frameWidth || 0}x${r.frameHeight || 0}@${Math.round(r.framesPerSecond || 0)} dropped:${r.framesDropped || 0} freezes:${r.freezeCount || 0}` : ''));
-      }
-    });
-    this.prevStats = now;
-    log.info('call', 'media stats ' + when, { state: pc.connectionState, sending: out.join(' | ') || 'nothing', receiving: inn.join(' | ') || 'nothing', lost });
-  }
-
   // The screen's sound must not carry the call back to the viewers. Returns how it is kept out:
   // 'own-audio-excluded', 'echo-cancel', or 'none' when neither worked (the user is told).
   async guardScreenAudio(sound, canExcludeOwn) {
@@ -1555,5 +1516,17 @@ function rms(analyser, data) {
   for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
   return Math.sqrt(sum / data.length);
 }
+
+// The parts of the service live in the call-*.js files beside this one.
+function mix(target, ...parts) {
+  for (const part of parts) {
+    for (const name of Object.getOwnPropertyNames(part.prototype)) {
+      if (name === 'constructor') continue;
+      if (name in target.prototype) throw new Error('two parts of the call service have ' + name);
+      Object.defineProperty(target.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
+    }
+  }
+}
+mix(CallService, CallStats);
 
 export const callService = new CallService();
