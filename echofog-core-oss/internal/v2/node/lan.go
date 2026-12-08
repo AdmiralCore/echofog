@@ -165,7 +165,7 @@ func (r *Runtime) StartLAN(opt LANOptions) (*LAN, error) {
 	l.settings = func() lan.Settings {
 		st := opt.Settings()
 		st.Strict = st.Strict || r.RelayOnlyChosen()
-		if r.cfg.Profile.LowPower { // saving power: no beacon, listener or dial; paths that live stay
+		if r.savingPower.Load() { // saving power: no beacon, listener or dial; paths that live stay
 			st.Mode = lan.ModeOff
 		}
 		return st

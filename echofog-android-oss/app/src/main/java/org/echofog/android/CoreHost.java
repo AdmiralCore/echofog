@@ -1,6 +1,9 @@
 package org.echofog.android;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
@@ -81,14 +84,15 @@ final class CoreHost implements Bridge.Core {
     }
 
     /**
-     * Tells the core of changes of the network, for as long as the process lives: with the service or
-     * without it. A change is passed on once it has settled.
+     * Tells the core of changes of the network and of power saving, for as long as the process lives: with the
+     * service or without it. A change of the network is passed on once it has settled.
      */
     private synchronized void watchNetwork() {
         if (watching) {
             return;
         }
         watching = true;
+        watchPower();
         context.getSystemService(ConnectivityManager.class)
                 .registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
                     private void settle() {
@@ -111,6 +115,17 @@ final class CoreHost implements Bridge.Core {
                         settle();
                     }
                 });
+    }
+
+    /** Passes a change of power saving on to the core, behind its start. */
+    private void watchPower() {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        context.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context from, Intent intent) {
+                life.then(() -> Mobile.lowPower(power.isPowerSaveMode()));
+            }
+        }, new IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED));
     }
 
     private void startCore() throws Exception {

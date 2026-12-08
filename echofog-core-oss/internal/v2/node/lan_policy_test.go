@@ -1,6 +1,7 @@
 package node_test
 
 import (
+	"net/netip"
 	"testing"
 	"time"
 
@@ -47,4 +48,29 @@ func TestLANOnlySessionComesUpThroughTheRelayWithRelayOnly(t *testing.T) {
 	}
 	letter(t, a, b, "after the choice")
 	waitFor(t, 20*time.Second, "the letter after the choice", toB.has("after the choice"))
+}
+
+// Power saving counts from the moment it is switched, not from the start of the node: on, the beacons and the listener
+// are gone; off, they are back.
+func TestLANFollowsPowerSavingSwitchedOnTheRun(t *testing.T) {
+	a := newPC(t, false, asBuilt, func(c *node.Config) { c.Profile.LowPower = true })
+	b := newPC(t, false, asBuilt)
+	a.marked.Store(true)
+	talkingOverRelay(t, a, b)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	sockets := func() int {
+		seg.mu.Lock()
+		defer seg.mu.Unlock()
+		return len(seg.conns)
+	}
+	looks := func() bool { return sockets() > 0 && a.lanMask(t) && a.opened.Load() > a.closed.Load() }
+	quiet := func() bool { return sockets() == 0 && !a.lanMask(t) && a.opened.Load() == a.closed.Load() }
+
+	for range 2 {
+		a.rt.SetLowPower(false)
+		waitFor(t, 10*time.Second, "the search runs", looks)
+		a.rt.SetLowPower(true)
+		waitFor(t, 10*time.Second, "the search is gone", quiet)
+	}
 }

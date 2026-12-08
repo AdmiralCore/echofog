@@ -406,7 +406,7 @@ func (r *Runtime) addPathTo(ctx context.Context, est *session.Established, opt D
 		closeInjected()
 		return 0, ErrPathFeature
 	}
-	if _, _, hasActive := est.Paths(); r.cfg.Profile.LowPower && hasActive && !replace {
+	if _, _, hasActive := est.Paths(); r.savingPower.Load() && hasActive && !replace {
 		closeInjected()
 		return 0, ErrTooManyPaths
 	}

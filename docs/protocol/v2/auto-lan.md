@@ -212,7 +212,8 @@ from 2 s to 30 s. When the local path fails, the session falls back to another o
 its call and its stream are not broken; streams opened on the failed path are reset as on any path failure. Streams
 already open on an earlier path stay there. None of this happens where the feature is off (§8), in particular with
 "relay only" and in the anonymous mode, nor for a session without `path-migration`, nor under `low_power`. Choosing
-"relay only" closes at once the local paths of the live sessions that have another path; the sessions go on over it.
+"relay only" closes at once the local paths of the live sessions that have another path; the sessions go on over it. A
+session that has no path but the local one is closed and dialed anew through a relay: a short break, and no direct way.
 Under `low_power` (§8) paths that already live stay.
 
 ## 6. What an observer sees
@@ -306,7 +307,7 @@ Setting `network.lan_discovery` ∈ `auto` (default) | `on` | `off`, stored in t
 | proxy mode (SOCKS5/Tor for own traffic) | off unless the user sets `on` (a datagram that does not go through the proxy would contradict the promise) |
 | **`auto`** (the default) | nothing is sent or read, except on a network the user **marked as their own** (the switch "look for devices on this network"); what the OS calls private is not enough |
 | OS says the network is **public** (Windows `NetworkListManager` category, NetworkManager connectivity zone) | `auto` = off where the OS is asked. The computer does not ask: Windows often calls a home Wi-Fi public, so the user's mark alone decides |
-| `low_power` (a phone saving its battery) | no beacon, no listener, no new local dial; paths that already live stay |
+| `low_power` (a phone saving its battery) | no beacon, no listener, no new local dial; paths that already live stay. It counts from the moment the phone switches power saving on or off |
 | a **full-tunnel VPN / TUN** (`tunmode`) is up | `auto` = off (presence on the LAN while the user chose a tunnel is not wanted); `on` keeps it, bound to the real interface only |
 | the UDP port cannot be bound, the group cannot be joined, or the OS refuses multicast | **silent degradation**: the feature stays off for that interface, the switch shows "unavailable on this network", nothing else is affected |
 | a network is identified by a hash of the **hardware address of its default gateway**, never by its name | where it cannot be read (no default route, macOS, iOS) the network cannot be marked and `auto` is off; the profile keeps the last 32 marks, no name or address in a log |

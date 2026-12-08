@@ -121,7 +121,7 @@ func (l *LAN) due(now time.Time, allowed func() bool) (out []lanTry) {
 				n.aside = time.Time{}
 				continue
 			}
-			if !est.HasFeature(frame.FeaturePathMigration) || l.r.cfg.Profile.LowPower {
+			if !est.HasFeature(frame.FeaturePathMigration) || l.r.savingPower.Load() {
 				continue
 			}
 			if n.aside.IsZero() {

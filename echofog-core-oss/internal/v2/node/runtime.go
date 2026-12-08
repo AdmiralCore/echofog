@@ -426,6 +426,7 @@ type Runtime struct {
 	callRoute         atomic.Uint32
 	relayChosen       atomic.Bool // the user chose a relay-only call route (RelayOnlyChosen)
 	lanFeature        atomic.Pointer[LAN]
+	savingPower       atomic.Bool   // Profile.LowPower as of now (SetLowPower)
 	lanPort           atomic.Uint32 // of the LAN listener of a node without one of its own; 0: none
 	callSignals       atomic.Pointer[signalHolder]
 	dht               *dht.Table
@@ -599,6 +600,7 @@ func New(cfg Config) (*Runtime, error) {
 	} else {
 		r.rules.Store(routepolicy.Default())
 	}
+	r.savingPower.Store(cfg.Profile.LowPower)
 	if egress != nil {
 		r.callRoute.Store(uint32(route.Relay)) // calls go through a relay behind a proxy
 	}
@@ -1191,6 +1193,15 @@ func (r *Runtime) Background() Background {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.background
+}
+
+// SetLowPower says that the device started or stopped saving power. It rules the local network and the standby
+// paths from now on; what else Profile.LowPower sets stays as the node was started.
+func (r *Runtime) SetLowPower(on bool) {
+	r.savingPower.Store(on)
+	if l := r.lanFeature.Load(); l != nil {
+		go l.Poke()
+	}
 }
 
 // SetBackground applies the app lifecycle state to live sessions (platforms.md §2). suspended

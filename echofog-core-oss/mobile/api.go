@@ -133,6 +133,18 @@ func Background(state string) error {
 	return inst.setState(node.Background(state))
 }
 
+// LowPower tells the core that the device started or stopped saving power (PowerManager's power save mode): the
+// start configuration says only how it was then. Nearby contacts are not looked for while it saves.
+func LowPower(on bool) error {
+	inst, release, err := use()
+	if err != nil {
+		return err
+	}
+	defer release()
+	inst.rt.SetLowPower(on)
+	return nil
+}
+
 type command func(ctx context.Context, i *instance, raw []byte) (any, error)
 
 // decode reads the arguments of a command; unknown fields are refused.
