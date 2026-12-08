@@ -20,7 +20,7 @@ type answering struct {
 	reads          int
 }
 
-func (s *answering) Open(context.Context, [32]byte) (Stream, func(), error) {
+func (s *answering) Open(context.Context, ServerLine) (Stream, func(), error) {
 	c := *s
 	return &c, func() {}, nil
 }
