@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"context"
-	"sync"
 	"testing"
 	"time"
 
@@ -35,41 +34,29 @@ func sessionTeam(t *testing.T, n int) (*gWorld, []*gNode, string) {
 }
 
 func TestTwoRoomsMadeAtOnceOverSessionsBecomeOne(t *testing.T) {
-	both := 0
-	for rep := 0; rep < 20; rep++ {
+	for rep := 0; rep < 4; rep++ {
 		w, ns, id := sessionTeam(t, 2)
 		alice, bob := ns[0], ns[1]
-		stop := w.pump()
-		var wg sync.WaitGroup
-		made := make([]app.GroupCallInfo, 2)
-		for i, n := range []*gNode{alice, bob} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				time.Sleep(time.Duration(i*rep*5) * time.Millisecond)
-				c, err := n.app.StartRoomCall(context.Background(), id, "room")
-				if err != nil {
-					t.Error(err)
-				}
-				made[i] = c
-			}()
+		first, second := alice, bob
+		if rep%2 == 1 { // so that either room is the first to be told of
+			first, second = bob, alice
 		}
-		wg.Wait()
-		stop()
+		// nothing is delivered in between: both make a room before either has heard of the other
+		a, b := enterRoom(t, first, id).CallID, enterRoom(t, second, id).CallID
+		if a == b {
+			t.Fatalf("run %d: one room before anything was delivered", rep)
+		}
 		w.drain()
 		x, y := roomOf(t, alice, id).CallID, roomOf(t, bob, id).CallID
 		if x != y {
 			t.Fatalf("run %d: two rooms", rep)
 		}
-		if a, b := made[0].CallID, made[1].CallID; a != b {
-			both++
-			want := a
-			if hashLess(b, a) {
-				want = b
-			}
-			if x != want {
-				t.Fatalf("run %d: the room with the greater hash stayed", rep)
-			}
+		want := a
+		if hashLess(b, a) {
+			want = b
+		}
+		if x != want {
+			t.Fatalf("run %d: the room with the greater hash stayed", rep)
 		}
 		for i := 0; i < 3; i++ {
 			w.later(20 * time.Second)
@@ -81,9 +68,6 @@ func TestTwoRoomsMadeAtOnceOverSessionsBecomeOne(t *testing.T) {
 		if a, b := roomOf(t, alice, id).CallID, roomOf(t, bob, id).CallID; a != x || b != x {
 			t.Fatalf("run %d: the rooms went back and forth", rep)
 		}
-	}
-	if both == 0 {
-		t.Fatal("no run made two rooms: the test tries nothing")
 	}
 }
 
