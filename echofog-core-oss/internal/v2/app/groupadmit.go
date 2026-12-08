@@ -123,6 +123,12 @@ func (a *App) lookAtAdmits(ctx context.Context, rt admitRuntime, spaces []convlo
 			chat.Journal(nil, "admission queue not ready", "space", chat.ShortID(c.ID[:]), "err", err)
 			continue // what the log holds stays
 		}
+		if !a.mayAdmit(c, self) { // the right went while the anchor was answering
+			cctx, cancel := context.WithTimeout(ctx, publishTimeout)
+			a.closeAdmit(cctx, c.Group)
+			cancel()
+			continue
+		}
 		if a.setAdmit(c.Group, &convlog.AdmitPointer{Anchor: anchor[:], Token: token[:], Sum: sum[:]}) {
 			a.kickSpaces() // a new pointer goes into the record
 		}
