@@ -85,6 +85,18 @@ func (s *Session) Usable(kind PathKind) bool {
 	return false
 }
 
+// PreferPath makes a path the one this side sends on, if it is proven and not failing, and says whether it is now.
+func (s *Session) PreferPath(id uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := s.paths[id]
+	if p == nil || !p.healthyLocked() {
+		return false
+	}
+	s.active = p
+	return true
+}
+
 // PathsOfKind returns the IDs of the live paths of a kind.
 func (s *Session) PathsOfKind(kind PathKind) []uint64 {
 	s.mu.Lock()

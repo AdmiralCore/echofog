@@ -12,9 +12,11 @@ Status: specification, no code. The service number 9 `names` ([registries.md](re
 - **Name server.** A role of an official node. It keeps the records, enforces the rules and signs what it answers with the
   **names key**, an Ed25519 key of its own (not the list key, not a release key, not the node's identity).
 - **How a client knows it.** The signed list of entry nodes ([bootstrap-list.md](bootstrap-list.md) §2) carries lines
-  `#names v=1 key=<base64url akey> device=<base64url device ID> role=primary|copy`. They are comments, so builds that do not know
+  `#names v=1 key=<base64url akey> device=<base64url device ID> node=<base64url node ID> role=primary|copy`. They are comments, so builds that do not know
   them skip them. They count only inside a list that passes §2 there (embedded or fetched). At most 4 lines. A build without such
   a line has no names features and shows none.
+  The list carries **no card** of the server (a card lives days, and one that ran out would spoil the whole list): the client
+  takes a card it holds or finds in the DHT under `node`, and uses it only if it is in its term and of `device`.
 - **One writer.** Names are unique, so one server (`role=primary`) accepts claims. A `copy` serves lookups and search from
   records the primary signed and never signs a record itself. While the primary does not answer, registering and every other
   change **wait** (the app keeps the wish and tries again, and says so), and lookups and search go to the copy. A record lives 7
@@ -65,14 +67,20 @@ Rules:
 - **Renaming** is accepted at most once per 30 days. The old name is then released.
 - **Term.** A name is held until `issued + 180 days` of its newest claim. The app renews by itself: at start and once a day, if
   its newest claim is older than 30 days, or `reach` needs refreshing (below).
+- **A release** gives up whatever the account holds and whatever it waits for in the queue (§7), whichever valid name it
+  says, and is `ok` also when there is neither: the app may not know which of its claims arrived.
 - **Release and expiry.** After a release or the end of the term the name is not given to **another** account for 90 days (its
   skeleton too); the former holder can take it back.
+- **Who can be findable.** For now only a node without a listener (hidden mode): whoever comes in by the link of any
+  other node would be handed its card with its addresses. The app of such a node refuses the switch with
+  `names-needs-hidden` and says: «Поиск по имени работает в скрытом режиме: иначе по имени можно узнать адрес
+  устройства» / "Search by name works in hidden mode: otherwise a device's address could be learnt from its name".
 - **`reach`.** The account key alone does not reach somebody without a public listener, so with `findable` the claim carries a
   contact link. It leads through our relays and rendezvous only and **names no address of its owner**, whatever kind of node
   the owner is:
   - an invitation link as a reach-only node makes it ([drafts/reach-card.md](drafts/reach-card.md) §2, §3): a card of scope
     `invite` with `s`, **without addresses and masking keys**, reached by the rendezvous ID of the invitation at the official
-    relays (a node with a listener registers it there too);
+    relays;
   - `i=` with anchors that are relays of the signed list;
   - an optional `n=`, an entry line of the signed list ([bootstrap-list.md](bootstrap-list.md) §5).
 
@@ -157,7 +165,8 @@ The server sees no client address (§6), so limits by address do not exist. What
   again answers `queued` or, once it is taken, `ok` with the record. The queue holds at most 10000 claims, each for at most 24
   hours; only when it is full is the answer `rate`.
 - **Lookups and searches** have a global bound per second; over it, `rate` with `retry_at`. **Renewals** (a claim for the name
-  the account holds) have one of their own, of the same size and with the same answer: they are cheap and each writes a claim.
+  the account holds) are bounded for each account apart, 10 in an hour, with the same answer: they are cheap and each writes a claim, and
+  nobody else's renewals hold an account up. A claim that turns *findable* off is outside the bound.
 - **Per relay:** the relay's own limits on circuits to one target apply.
 - Reserved names, look-alikes, one name per account and the 30 and 90 days (§2, §3). Accounts are free, so none of this stops a
   determined squatter, so the operator has commands on the server: `echofog-node v2 names remove NAME` takes a name away

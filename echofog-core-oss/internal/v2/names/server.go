@@ -24,6 +24,9 @@ const (
 	defaultQueueAfter = 1000
 	defaultQueueCap   = 10000
 	defaultPerSecond  = 50
+	// renewalsPerHour is what one account may renew its name: far above what the app sends, and a
+	// bound on what a puzzle of renewalBits can make the server write
+	renewalsPerHour = 10
 
 	renewalBits = 12
 	lookupBits  = 14
@@ -50,7 +53,7 @@ type Config struct {
 	// Reserved is what the operator adds to the reserved names.
 	Reserved []string
 	// QueueAfter new names in an hour make the next claim wait; QueueCap bounds the waiting ones;
-	// PerSecond bounds lookups and searches together, and apart from them renewals; MaxBits caps every puzzle. Zero: the defaults.
+	// PerSecond bounds lookups and searches together; MaxBits caps every puzzle. Zero: the defaults.
 	QueueAfter, QueueCap, PerSecond int
 	MaxBits                         uint32
 	Log                             *slog.Logger
@@ -66,13 +69,10 @@ type Server struct {
 
 	mu sync.Mutex
 	// fresh are the times new names were taken in the last hour.
-	fresh  []time.Time
-	second int64
-	asked  int
-	// renewSecond and renewed count the renewals of a second, bounded as the lookups are
-	renewSecond int64
-	renewed     int
-	lastSeq     uint64
+	fresh   []time.Time
+	second  int64
+	asked   int
+	lastSeq uint64
 	// queueLen is how many claims wait.
 	queueLen int
 
@@ -126,6 +126,9 @@ type account struct {
 	Held      string // the name last held
 	Renamed   uint64
 	Waiting   uint64 // its place in the queue, 0 none
+	// Renewals counts the renewals of the hour that began at Since
+	Renewals int
+	Since    uint64
 }
 
 type waiting struct {
@@ -526,20 +529,28 @@ func (s *Server) claim(t *tx, c *Claim, raw []byte, now time.Time) Answer {
 		a.Highest, a.Last, a.FromQueue = issued, hash[:], false
 	}
 	if c.Body.GetRelease() {
-		if cur == nil || cur.Name != name || c.Body.GetFindable() {
+		// a release gives up whatever the account holds or waits for, whichever name it says:
+		// the app may not know which of its claims the server has
+		if c.Body.GetFindable() {
 			return Answer{Status: StatusInvalid}
 		}
 		accept()
-		t.release(cur, now)
+		if cur != nil {
+			t.release(cur, now)
+		}
 		t.write(accountKey(c.Account), a)
 		return Answer{Status: StatusOK}
 	}
 	if cur != nil && cur.Name == name {
-		if now.Unix() != s.renewSecond {
-			s.renewSecond, s.renewed = now.Unix(), 0
-		}
-		if s.renewed++; s.renewed > s.cfg.PerSecond {
-			return Answer{Status: StatusRate, RetryAt: retry(now.Add(time.Second))}
+		// the bound is the account's own, so that nobody else's renewals hold it up; taking
+		// oneself out of search is never held up at all
+		if !cur.Findable || c.Body.GetFindable() {
+			if until := time.Unix(int64(a.Since), 0).Add(time.Hour); !now.Before(until) {
+				a.Since, a.Renewals = uint64(now.Unix()), 0
+			} else if a.Renewals >= renewalsPerHour {
+				return Answer{Status: StatusRate, RetryAt: retry(until)}
+			}
+			a.Renewals++
 		}
 		accept()
 		cur.Claim, cur.Issued, cur.Findable = raw, issued, c.Body.GetFindable()

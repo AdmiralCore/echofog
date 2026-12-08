@@ -3,6 +3,7 @@ package names
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +21,10 @@ import (
 )
 
 func listLine(key *keys.Signer, device [32]byte, role string) string {
-	return fmt.Sprintf("#names v=1 key=%s device=%s role=%s", base64.RawURLEncoding.EncodeToString(key.Public()),
-		base64.RawURLEncoding.EncodeToString(device[:]), role)
+	return fmt.Sprintf("#names v=1 key=%s device=%s node=%s role=%s", base64.RawURLEncoding.EncodeToString(key.Public()),
+
+		base64.RawURLEncoding.EncodeToString(device[:]),
+		base64.RawURLEncoding.EncodeToString(append([]byte{9}, device[1:]...)), role)
 }
 
 func TestParseListLines(t *testing.T) {
@@ -78,7 +81,8 @@ type fakeNet struct {
 	claims  [][]byte // the claims as they were sent
 }
 
-func (f *fakeNet) Open(ctx context.Context, device [32]byte) (Stream, func(), error) {
+func (f *fakeNet) Open(ctx context.Context, line ServerLine) (Stream, func(), error) {
+	device := line.Device
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.unknown {
@@ -322,4 +326,27 @@ func TestAStaleClaimIsSignedAnew(t *testing.T) {
 	_, err = c.Send(ctx, alice, Wish{Name: "alice"})
 	require.NoError(t, err)
 	require.NotEqual(t, net.claims[len(net.claims)-2], net.claims[len(net.claims)-1])
+}
+
+// A claim that waits is repeated with the link it was made with only while that is still the link:
+// a link that was replaced or revoked must not be published.
+func TestAWaitingClaimDoesNotCarryAReplacedLink(t *testing.T) {
+	w, net, c := newClientWorld(t)
+	ctx := context.Background()
+	alice := signerOf(t, "alice")
+	net.down[w.device] = true
+	send := func(reach string) []byte {
+		_, err := c.Send(ctx, alice, Wish{Name: "alice", Findable: true, Reach: reach})
+		require.ErrorIs(t, err, ErrUnavailable)
+		b, err := c.cfg.KV.Get(pendingKey)
+		require.NoError(t, err)
+		return b
+	}
+	first := send("echofog://old")
+	require.Equal(t, first, send("echofog://old"))
+	var p pending
+	require.NoError(t, json.Unmarshal(send("echofog://new"), &p))
+	claim, err := OpenClaim(p.Claim)
+	require.NoError(t, err)
+	require.Equal(t, "echofog://new", claim.Body.GetReach())
 }

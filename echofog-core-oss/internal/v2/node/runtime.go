@@ -102,6 +102,10 @@ type Config struct {
 	// nil means the node has no queue. MailboxVia are the forwarding relays F it hands deposits to
 	// (default: the same). ChatContacts lists the accounts told about a new queue.
 	MailboxRelays func() [][32]byte
+	// ListedRelay is the card of a relay of the signed entry list by node ID, nil for any other. Such a
+	// relay is reached by that card: the addresses a link writes beside its ID are the publisher's own
+	// and would show it who opens the link (SEC-REVIEW-NAMES 1). Nil: no list.
+	ListedRelay func(node [32]byte) *objects.Card
 	// Names makes the node a name server (names.md); nil: it is none.
 	Names *NamesRole
 	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
@@ -476,6 +480,7 @@ type Runtime struct {
 	reachRemoteHook netip.AddrPort
 	reachDialHook   func(netip.AddrPort) DialOpt
 	onDirectDial    func(*objects.Card) // test seam: every attempt to dial a card itself, whatever comes of it
+	onCircuit       func(wantAddr bool) // test seam: every circuit about to be asked of a relay
 	reachSignHook   func([]byte) ([]byte, error)
 	anchorBook      anchorBook
 	anchorKick      chan struct{} // a new anchor list: its cards are asked for at once

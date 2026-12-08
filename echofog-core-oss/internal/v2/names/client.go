@@ -32,19 +32,24 @@ var (
 	ErrNotFound = errors.New("names: not found")
 	// ErrServerUnknown: the signed list has no card of the name server's device, so it cannot be dialed.
 	ErrServerUnknown = errors.New("names-server-unknown")
+	// ErrNoRelay: no relay can carry the request, which never goes directly (names.md §6).
+	ErrNoRelay = errors.New("names: no relay to the server")
+	// ErrTooHard: the puzzle is above what a client takes on (names.md §7).
+	ErrTooHard = errors.New("names: the puzzle is too hard")
 )
 
 // ServerLine is one `#names` line of the signed list.
 type ServerLine struct {
-	Key     keys.AKey
-	Device  [32]byte
-	Primary bool
+	Key keys.AKey
+	// Node is where the card of the server is looked for, Device what that card has to be of.
+	Node, Device [32]byte
+	Primary      bool
 }
 
 // Net opens a names/1 stream to a name server: a session of its own, under a throwaway identity,
 // through a relay and never directly (names.md §6). close ends the session.
 type Net interface {
-	Open(ctx context.Context, device [32]byte) (st Stream, close func(), err error)
+	Open(ctx context.Context, server ServerLine) (st Stream, close func(), err error)
 }
 
 // ClientConfig is what the node gives the client.
@@ -116,13 +121,14 @@ func ParseList(text string) []ServerLine {
 	var out []ServerLine
 	for _, line := range strings.Split(text, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 5 || f[0] != "#names" || f[1] != "v=1" {
+		if len(f) != 6 || f[0] != "#names" || f[1] != "v=1" {
 			continue
 		}
 		key, okKey := strings.CutPrefix(f[2], "key=")
 		device, okDevice := strings.CutPrefix(f[3], "device=")
-		role, okRole := strings.CutPrefix(f[4], "role=")
-		if !okKey || !okDevice || !okRole || role != "primary" && role != "copy" {
+		node, okNode := strings.CutPrefix(f[4], "node=")
+		role, okRole := strings.CutPrefix(f[5], "role=")
+		if !okKey || !okNode || !okDevice || !okRole || role != "primary" && role != "copy" {
 			continue
 		}
 		k, err := base64.RawURLEncoding.DecodeString(key)
@@ -133,11 +139,15 @@ func ParseList(text string) []ServerLine {
 		if err != nil {
 			continue
 		}
+		n, err := base64.RawURLEncoding.DecodeString(node)
+		if err != nil || len(n) != 32 {
+			continue
+		}
 		d, err := base64.RawURLEncoding.DecodeString(device)
 		if err != nil || len(d) != 32 {
 			continue
 		}
-		out = append(out, ServerLine{Key: akey, Device: [32]byte(d), Primary: role == "primary"})
+		out = append(out, ServerLine{Key: akey, Node: [32]byte(n), Device: [32]byte(d), Primary: role == "primary"})
 		if len(out) == maxServers {
 			break
 		}
@@ -164,11 +174,11 @@ func (c *Client) servers() (all []ServerLine, primary ServerLine, err error) {
 }
 
 // ask is one request in a session of its own: HELLO, the puzzle, the request and its answer.
-func (c *Client) ask(ctx context.Context, device [32]byte, purpose uint32, work []byte, typ uint64,
+func (c *Client) ask(ctx context.Context, server ServerLine, purpose uint32, work []byte, typ uint64,
 	request func(solution []byte) proto.Message, want uint64, answer proto.Message) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*requestTerm)
 	defer cancel()
-	st, done, err := c.cfg.Net.Open(ctx, device)
+	st, done, err := c.cfg.Net.Open(ctx, server)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
@@ -199,7 +209,7 @@ func (c *Client) ask(ctx context.Context, device [32]byte, purpose uint32, work 
 		return err
 	}
 	if puzzle.GetBits() > maxBitsTaken {
-		return ErrUnavailable
+		return fmt.Errorf("%w: %w", ErrUnavailable, ErrTooHard)
 	}
 	solution := Solve(puzzle.GetChallenge(), work, puzzle.GetBits())
 	if ctx.Err() != nil {
@@ -241,7 +251,7 @@ func (c *Client) Send(ctx context.Context, account *keys.Signer, w Wish) (Answer
 			}
 		}
 		res := &pb.Result{}
-		if err := c.ask(ctx, primary.Device, PurposeClaim, raw, TypeClaim, func(s []byte) proto.Message {
+		if err := c.ask(ctx, primary, PurposeClaim, raw, TypeClaim, func(s []byte) proto.Message {
 			return &pb.Claim{Req: 2, Claim: raw, Solution: s}
 		}, TypeResult, res); err != nil {
 			return Answer{}, err
@@ -274,7 +284,9 @@ func (c *Client) waiting(account *keys.Signer, primary ServerLine, w Wish) ([]by
 		return nil, false
 	}
 	claim, err := OpenClaim(p.Claim)
-	if err != nil || !claim.Account.Equal(account.Public()) || !bytes.Equal(claim.Body.GetServer(), primary.Device[:]) {
+	// a link replaced since must not be published again, even at the price of the place in the queue
+	if err != nil || !claim.Account.Equal(account.Public()) || !bytes.Equal(claim.Body.GetServer(), primary.Device[:]) ||
+		w.Findable && claim.Body.GetReach() != w.Reach {
 		return nil, false
 	}
 	return p.Claim, true
@@ -361,7 +373,7 @@ func (c *Client) Lookup(ctx context.Context, name string) (Person, error) {
 	}
 	for _, s := range all {
 		res := &pb.Record{}
-		err = c.ask(ctx, s.Device, PurposeLookup, []byte(name), TypeLookup, func(sol []byte) proto.Message {
+		err = c.ask(ctx, s, PurposeLookup, []byte(name), TypeLookup, func(sol []byte) proto.Message {
 			return &pb.Lookup{Req: 2, Name: name, Solution: sol}
 		}, TypeRecord, res)
 		if err != nil {
@@ -429,7 +441,7 @@ func (c *Client) Search(ctx context.Context, prefix string) ([]string, bool, err
 	}
 	for _, s := range all {
 		res := &pb.Found{}
-		err = c.ask(ctx, s.Device, PurposeSearch, []byte(prefix), TypeSearch, func(sol []byte) proto.Message {
+		err = c.ask(ctx, s, PurposeSearch, []byte(prefix), TypeSearch, func(sol []byte) proto.Message {
 			return &pb.Search{Req: 2, Prefix: prefix, Solution: sol}
 		}, TypeFound, res)
 		if err != nil {

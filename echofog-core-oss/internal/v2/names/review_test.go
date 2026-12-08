@@ -9,8 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/echofog/echofog-core/internal/v2/identity"
-	"github.com/echofog/echofog-core/internal/v2/keys"
 	objpb "github.com/echofog/echofog-core/internal/v2/objects/pb"
 )
 
@@ -51,37 +49,31 @@ func TestClientDoesNotTakeAClaimThatRanOut(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNotFound)
 }
 
-// A contact link under a name names relays of the list. Today only the node ID is compared: the key and the
-// addresses beside it are the publisher's own, and a searcher who lacks that relay's card dials them.
-func TestReachCannotNameAnAddressOfItsOwnForAListedRelay(t *testing.T) {
-	t.Skip("open (SEC-REVIEW-NAMES 1), taken by NAMES-CLIENT part 2: the app takes the cards of relays from the list or the DHT only")
-	w := newWorld(t, func(c *Config) { c.IsRelay = func(n [32]byte) bool { return n == testRelay } })
-	account, err := identity.FromMnemonic(mnemonicA, "")
-	require.NoError(t, err)
-	// reachLink puts a key and an address of its own beside the node ID of testRelay
-	link := reachLink(t, account, w.now)
-	var raw []byte
-	require.NoError(t, account.WithSigner(func(s *keys.Signer) error {
-		raw, err = SealClaim(s, &objpb.NameClaim{Kind: KindOfficial, Name: "alice", Findable: true, Reach: link,
-			Issued: uint64(w.now.Unix()), Server: w.device[:]})
-		return err
-	}))
-	assert.Equal(t, StatusInvalid, w.srv.Claim(raw).Status)
-}
-
-// A renewal costs 12 bits and writes up to 16 KiB: the server takes only so many of them in a second.
-func TestRenewalsHaveABoundPerSecond(t *testing.T) {
-	w := newWorld(t, func(c *Config) { c.PerSecond = 2 })
+// A renewal costs 12 bits and writes up to 16 KiB, so an account gets only so many in an hour. The
+// bound is its own: others renewing do not hold it up, and taking oneself out of search is outside it.
+func TestRenewalsHaveABoundPerAccount(t *testing.T) {
+	w := newWorld(t)
 	require.Equal(t, StatusOK, w.claim("a", "alice").Status)
-	first := w.body("alice")
-	renew := func(n uint64) Answer {
-		return w.srv.Claim(w.seal("a", &objpb.NameClaim{Kind: KindOfficial, Name: "alice", Issued: first.GetIssued() + n, Server: w.device[:]}))
+	require.Equal(t, StatusOK, w.claim("b", "bobby").Status)
+	issued := w.body("alice").GetIssued()
+	renew := func(who, name string, findable bool) Answer {
+		issued++
+		return w.srv.Claim(w.seal(who, &objpb.NameClaim{Kind: KindOfficial, Name: name, Findable: findable,
+			Issued: issued, Server: w.device[:]}))
 	}
-	assert.Equal(t, StatusOK, renew(0).Status)
-	assert.Equal(t, StatusOK, renew(1).Status)
-	over := renew(2)
+	require.Equal(t, StatusOK, renew("a", "alice", true).Status)
+	for range renewalsPerHour {
+		renew("b", "bobby", false)
+	}
+	over := renew("b", "bobby", false)
 	assert.Equal(t, StatusRate, over.Status)
-	assert.Equal(t, uint64(w.now.Unix()+1), over.RetryAt)
-	w.pass(time.Second)
-	assert.Equal(t, StatusOK, renew(2).Status, "the refused claim was not taken, so the same one is")
+	assert.Equal(t, uint64(w.now.Add(time.Hour).Unix()), over.RetryAt)
+	for range renewalsPerHour - 1 {
+		require.Equal(t, StatusOK, renew("a", "alice", true).Status, "another's renewals do not count")
+	}
+	require.Equal(t, StatusRate, renew("a", "alice", true).Status)
+	assert.Equal(t, StatusOK, renew("a", "alice", false).Status, "out of search whatever the count")
+	w.pass(time.Hour)
+	issued = uint64(w.now.Unix())
+	assert.Equal(t, StatusOK, renew("b", "bobby", false).Status)
 }
