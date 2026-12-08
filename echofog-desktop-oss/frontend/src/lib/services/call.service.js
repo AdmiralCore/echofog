@@ -1,4 +1,4 @@
-import { writable, get } from 'svelte/store';
+import { get } from 'svelte/store';
 import { createPace, paceKind } from '../pace-loop.js';
 import { pcmPlayerSource } from '../pcm-queue.js';
 import { on as EventsOn } from '../api.js';
@@ -7,19 +7,17 @@ import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
 import { callTag } from '../calltag.js';
 import { onPhone } from '../platform.js';
-import { cameraConstraints, cameraQualityId, cameraProblem, nextFacing, openCamera, putCameraTrack, videoSent, watchSending } from '../phonecamera.js';
+import { cameraQualityId, openCamera, cameraConstraints, cameraProblem, putCameraTrack, watchSending, videoSent, nextFacing } from '../phonecamera.js';
 import { callErrorMessage, streamErrorMessage } from '../call-errors.js';
 import { nativeLimit } from './streamrates.js';
-import { observeVideo, screenHz, probeScreenHz } from '../framepace.js';
+import { observeVideo, probeScreenHz, screenHz } from '../framepace.js';
 import { createLinkKeeper } from '../medialink.js';
 import { opusVoice, voiceSaveTraffic } from '../voicecbr.js';
-import { createShowWatch, shownFrames, createNoFrameEscalation, createRebuildGate, createDeferredRetry, readInbound } from '../bridgewatch.js';
+import { createDeferredRetry, createRebuildGate, createNoFrameEscalation, createShowWatch, shownFrames, readInbound } from '../bridgewatch.js';
 import { rememberCallPeople } from '../stores/callnodes.js';
+import { PREF, loadPrefs, app, callState, freshState, short, speakLevels, videoStreams, safeCall } from './call-state.js';
+export { speakLevels, callState, videoStreams } from './call-state.js';
 
-const PREF = 'echofog.devices';
-function loadPrefs() {
-  try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch (_) { return {}; }
-}
 function savePrefs(p) {
   try { localStorage.setItem(PREF, JSON.stringify({ ...loadPrefs(), ...p })); } catch (_) { /* private mode */ }
 }
@@ -51,75 +49,9 @@ const SCREEN_AUDIO_KBPS = 160;
 const SPEAKING_LEVEL = 0.035;
 // the loudness of a voice as the ring of a tile draws it: peer -> 0..1 (rms of 0.25 is full), only while they speak
 const LEVEL_FULL = 0.25;
-export const speakLevels = writable({});
 const AUTO_WATCH_CAMERAS = 3;
 // how often the WebRTC numbers go into the log while in a call
 const STATS_EVERY_MS = 60_000;
-
-const app = () => window.go?.main?.App || {};
-
-function freshState(prev = {}) {
-  return {
-    inCall: false,
-    connecting: false,
-    error: null,
-    callId: null,
-    self: prev.self || '',
-    coordinator: '',
-    members: [],
-    isMicMuted: false,
-    isDeafened: false,
-    isScreenSharing: false,
-    isCameraOn: false,
-    hasMic: true,
-    speaking: {},          // peer -> true while their level is above the threshold
-    activeStreams: [],     // [{ streamId, broadcaster, mediaType, bitrate, width, height, fps, qualityId }]
-    watching: [],          // stream IDs we receive
-    focusedStreamId: null, // stream shown large on the stage
-    qualities: prev.qualities || [],
-    selectedQualityId: prev.selectedQualityId || '1080p60',
-    streamQualityId: null,
-    streamError: null,
-    bridgeRecovering: false, // the window's link to the core is being restored: the tiles say so instead of a frozen picture
-    bridgeFailed: false,     // restored three times in a row without success: the person decides (retry)
-    slots: {},             // slot -> { kind, peer, streamId }
-    peerVolume: prev.peerVolume || {}, // peer -> 0..2 (1 = 100%)
-    streamVolume: prev.streamVolume || {}, // stream -> 0..2: the sound of a watched stream
-    screenAudio: false,    // our shared screen carries its sound
-    localMuted: prev.localMuted || {}, // peer -> true: muted for us only
-    reported: {},
-    screenStreamId: null,
-    cameraStreamId: null,
-    cameraFacing: prev.cameraFacing || 'user', // the side a phone's camera faces
-    cameraHd: !!prev.cameraHd, // a phone sends 360p, 720p by the user's choice
-    cameraProblem: '', // why the camera is not on: denied | busy | none | failed
-    devices: prev.devices || { mics: [], cams: [], outs: [] },
-    micDeviceId: prev.micDeviceId ?? loadPrefs().mic ?? '',
-    camDeviceId: prev.camDeviceId ?? loadPrefs().cam ?? '',
-    outDeviceId: prev.outDeviceId ?? loadPrefs().out ?? '',
-    // what a shared screen keeps when the encoder is short of time or bitrate: 'motion' its frame
-    // rate (games, films), 'detail' its sharpness (text, slides)
-    screenMode: prev.screenMode || loadPrefs().screenMode || 'motion',
-    // how a screen is captured: 'native' by the app itself on the GPU (Windows; up to the screen's
-    // refresh rate), 'webview' by the webview and its picker (slower). Remembered under a new key:
-    // the first builds chose the webview for its sound, which the app's own capture now has too.
-    screenCapture: prev.screenCapture || loadPrefs().screenCaptureMode || 'native',
-    nativeScreen: prev.nativeScreen || { available: false, reason: '' },
-    screenNative: false,   // our shared screen goes through the app's own capture
-    screenSound: prev.screenSound ?? loadPrefs().screenSound ?? true, // the app's own capture shares the computer's sound
-    screenSource: null,    // { kind, title, app } of it
-    sourcePicker: null,    // { sources } while the user picks what to share
-    // where a broadcaster's camera sits over their screen, for us: shape, place as fractions of the
-    // free room, width as a fraction of the tile, or hidden
-    pip: prev.pip || { shape: 'rounded', x: 1, y: 1, w: 0.2, hidden: false, ...loadPrefs().pip },
-    notice: null,
-    whisperTo: '', // the call peer this node whispers to now ('' none)
-  };
-}
-
-export const callState = writable(freshState());
-/** slot -> MediaStream for remote video, plus 'local:screen' / 'local:camera' previews. */
-export const videoStreams = writable({});
 
 /** The call ended while a rebuild of the bridge was under way (FREEZE-3c G4). */
 class CallEnded extends Error {}
@@ -1625,17 +1557,6 @@ class CallService {
     return get(callState);
   }
 }
-
-async function safeCall(method, ...args) {
-  try {
-    return await app()[method]?.(...args);
-  } catch (e) {
-    log.warn('call', 'call to the core failed', errAttrs(e, { method }));
-    return undefined;
-  }
-}
-
-const short = (id) => (id ? String(id).slice(0, 12) : '');
 
 function audioSettings(track) {
   const s = track.getSettings?.() || {};
