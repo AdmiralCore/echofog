@@ -296,7 +296,11 @@ func applyLinkSeed(dataDir string, ss SecretStore, st *store.Store) error {
 	}
 	if seed.Country != "" {
 		host := phoneHost{st.Store(mobileNS)}
-		if have, err := host.Country(); err == nil && have == "" { // a choice that is there stays
+		have, err := host.Country()
+		if err != nil {
+			return err
+		}
+		if have == "" { // a choice that is there stays
 			if err := host.KeepCountry(seed.Country); err != nil {
 				return err
 			}

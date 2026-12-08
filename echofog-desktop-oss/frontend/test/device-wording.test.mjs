@@ -11,13 +11,13 @@ const shared = {
   call: ['call.st.verdict.decoder'],
   callpath: ['callpath.reason.checking', 'callpath.fix.forward', 'callpath.fix.forwardAny'],
   chats: ['chats.confirm.deleteContact', 'chats.confirm.deleteGroup'],
-  files: ['files.st.unknown', 'files.cleared'],
+  files: ['files.st.unknown'],
   lan: ['lan.state.off', 'lan.locked.anonymous'],
   nat: ['nat.title', 'nat.connecting', 'nat.forward.d'],
   netproxy: ['netproxy.calls.directWarn'],
   password: ['password.hint'],
   settings: ['settings.directSocketHint'],
-  storage: ['storage.hint'],
+  storage: ['storage.hint', 'files.cleared'],
 };
 
 test('shared texts do not call the device a computer', () => {

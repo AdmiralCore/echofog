@@ -2,7 +2,7 @@
 export default {
   en: {
     'password.title': 'App password',
-    'password.hint': 'It opens your keys on this computer. Changing it keeps your identity, recovery phrase, wallet and messages. Other computers where you restored this identity keep their own passwords.',
+    'password.hint': 'It opens your keys on this device. Changing it keeps your identity, recovery phrase, wallet and messages. Other devices where you restored this identity keep their own passwords.',
     'password.current': 'Current password',
     'password.new': 'New password',
     'password.repeat': 'Repeat the new password',
@@ -12,7 +12,7 @@ export default {
   },
   ru: {
     'password.title': 'Пароль приложения',
-    'password.hint': 'Он открывает ваши ключи на этом компьютере. После смены личность, фраза восстановления, кошелёк и сообщения остаются прежними. На других компьютерах, где вы восстановили эту личность, свои пароли.',
+    'password.hint': 'Он открывает ваши ключи на этом устройстве. После смены личность, фраза восстановления, кошелёк и сообщения остаются прежними. На других устройствах, где вы восстановили эту личность, свои пароли.',
     'password.current': 'Текущий пароль',
     'password.new': 'Новый пароль',
     'password.repeat': 'Повторите новый пароль',

@@ -28,6 +28,9 @@ func TestAPhoneThatIsANewDeviceLinksThroughAGuest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := LinkGuestSetCountry("UA"); err != nil {
+		t.Fatal(err)
+	}
 	// a test has no server to hold the queue of the guest: the guest says so until it has one
 	if text, err := LinkGuestInvitation(); err != nil || text != "" {
 		t.Fatalf("an invitation without a queue: %q %v", text, err)
@@ -115,6 +118,9 @@ func TestAPhoneThatIsANewDeviceLinksThroughAGuest(t *testing.T) {
 	mu.Lock()
 	i := cur
 	mu.Unlock()
+	if got, err := i.chosenCountry(); err != nil || got != "ua" {
+		t.Fatalf("the country said to the guest is not the profile's: %q %v", got, err)
+	}
 	if !bytes.Equal(i.device.Public(), inv.Device) {
 		t.Fatal("the device is not the one of the invitation")
 	}
