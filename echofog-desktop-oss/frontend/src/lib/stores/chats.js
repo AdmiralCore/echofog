@@ -1,46 +1,30 @@
-import { writable, get, derived } from 'svelte/store';
+import { get, writable } from 'svelte/store';
 import { dropDrafts, reviveDrafts } from './drafts.js';
 import { withEntryConsent } from './entryconsent.js';
 import { messageThumb } from '../thumb.js';
-import { App, on, errText } from '../api.js';
+import { App, errText, on } from '../api.js';
 import { playEvent } from '../sounds.js';
-import { soundFor, toggleBell, mutedWith, resolveMode } from '../notifychoices.js';
+import { toggleBell, mutedWith, resolveMode, soundFor } from '../notifychoices.js';
 import { callState } from '../services/call.service.js';
-import { ringIncoming, incomingCall, declineIncomingCall, convergeGroupCall, peerInfo } from './call.store.js';
+import { incomingCall, declineIncomingCall, peerInfo, convergeGroupCall, ringIncoming } from './call.store.js';
 import { tr, lang } from '../i18n/index.js';
-import { contactName, albumLabel } from '../labels.js';
+import { albumLabel, contactName } from '../labels.js';
 import { labelCardLinks } from '../linkcards.js';
-import { clearTransfers, onGroupPost } from './files.js';
+import { onGroupPost, clearTransfers } from './files.js';
 import { saved } from './saved.js';
 import { reactionGate } from './feed.js';
 import { clockText, parseVoice } from '../voice.js';
 import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';
 import { nextState, resendHow } from '../delivery.js';
 import { onPhone } from '../platform.js';
-import { addMissed, seen, unseen } from '../missed.js';
-import { missedBook, wipeMissed, forgetMissed } from './missed.js';
+import { unseen, addMissed } from '../missed.js';
+import { missedBook, forgetMissed, wipeMissed } from './missed.js';
 import { otherRoomSeen, followMove, otherRoomEnded } from './rooms.js';
+import { activeGroupCalls, chats, chatIdOf, chatError, channels, inCall, activeId, focused, seeMissed, patch, activeChannel, messages, hasOlder, thread, quotes, pins, chatNote, nameOfPeer, membersVersion, closeOpen, mainChannel, openConv, voiceRoster, openRef, refOf } from './chats-state.js';
+export { chats, activeId, listedChats, activeGroupCalls, channels, activeChannel, mainChannel, voiceRoster, messages, hasOlder, pins, thread, quotes, chatError, chatNote, membersVersion, refOf } from './chats-state.js';
 
 // states after which a message of mine waits for nothing
 const SETTLED = ['delivered', 'read', 'expired'];
-
-const inCall = () => get(callState).inCall;
-
-// Chats run on the core's conversation log (ChatList, ChatHistory, ChatSend… and the conv:change
-// event): every chat, direct or group, is a list of messages that can be answered, commented,
-// edited, deleted, reacted to and pinned. See echofog-core-oss/docs/design/conversation-log.md.
-
-/** Conversations: { id ('d:<peer>' | 'g:<group>'), kind: 'direct' | 'group', groupKind ('group' | 'channel'), ref,
- *  name, peerId, pubKey, groupId, online, last (preview line), lastId, ts, unread, request (a stranger who wrote
- *  first), blocked, myRole, members, upgraded (the chat runs on the log), can (what I may do here, from the core:
- *  send, files, react, pin, manage, invite, call), readOnly (= !can.send) }. The core decides every right. */
-export const chats = writable([]);
-export const activeId = writable('');
-// the chats the windows show (the chat list, the rail of spaces, the unread count): a space its owner
-// deleted is an archive and leaves them, unless it is the one open
-export const listedChats = derived([chats, activeId], ([$chats, $activeId]) => $chats.filter((c) => !c.closed || c.id === $activeId));
-/** Group calls going on right now, by chat id ('g:<group>'): { callId, coordinator, from } */
-export const activeGroupCalls = writable({});
 
 function setGroupCall(chatId, call) {
   activeGroupCalls.update((m) => {
@@ -82,38 +66,10 @@ async function mutedFromNode(id, ref) {
   } catch (_) { /* the node does not answer: the bell stays */ }
 }
 
-/** The open group's channels and voice rooms (ChatChannels), and the channel shown ('' the main one). */
-export const channels = writable([]);
-export const activeChannel = writable('');
-/** The open group's main channel settings (ChatMainChannel): { name, topic, readOnly, slowSecs, open, canSend }. */
-export const mainChannel = writable({});
-/** Who is in each voice room of the open group now (ChatVoiceRoster): { [channelId]: [peerId] }. A room
- *  whose read failed has no entry: its row keeps the list's own members. */
-export const voiceRoster = writable({});
-/** Messages of the open conversation, oldest first (see norm). Comments in threads are not here. */
-export const messages = writable([]);
-/** Whether the open conversation has older messages than those loaded. */
-export const hasOlder = writable(false);
-/** Pinned messages of the open conversation, most recently pinned first. */
-export const pins = writable([]);
-/** The open thread: { root (id), messages (oldest first) }, or null. */
-export const thread = writable(null);
-/** Messages answered by loaded ones that are not loaded themselves, by id (null: not there). */
-export const quotes = writable({});
-export const chatError = writable('');
-/** A hint that is not an error, e.g. that members are offline and get the message later. */
-export const chatNote = writable('');
-/** Goes up whenever the member list or the roles of some group changed. */
-export const membersVersion = writable(0);
-
 let listening = false;
 let olderCursor = '';
 
 const PAGE = 50;
-
-/** The core's name for a chat. */
-export const refOf = (conv) => (conv.kind === 'group' ? { kind: 'group', id: conv.groupId } : { kind: 'dm', id: conv.peerId });
-const chatIdOf = (ref) => (ref.kind === 'group' ? 'g:' : 'd:') + ref.id;
 
 // the furthest state each message of mine was reported in, for the messages the report beat to
 // the screen (a fast confirmation comes before ChatSend returns)
@@ -208,18 +164,12 @@ function upsert(list, m, cmp, olderUnloaded) {
   return [...list.slice(0, j), m, ...list.slice(j)];
 }
 
-function patch(id, fn) {
-  chats.update((list) => list.map((c) => (c.id === id ? fn(c) : c)));
-}
-
 /** A picture kept as base64 (a contact's), as an image address; '' without one. */
 export function avatarSrc(b64) {
   if (!b64) return '';
   const type = b64.startsWith('/9j/') ? 'jpeg' : b64.startsWith('iVBOR') ? 'png' : b64.startsWith('R0lG') ? 'gif' : 'webp';
   return `data:image/${type};base64,${b64}`;
 }
-
-const seeMissed = (peer) => missedBook.update((book) => seen(book, peer));
 
 // a chat-list row from the core's entry
 function rowOf(d) {
@@ -343,9 +293,6 @@ async function changed(ev) {
   if (msgs.some((m) => m.id in q)) quotes.set({ ...q, ...Object.fromEntries(msgs.filter((m) => m.id in q).map((m) => [m.id, m])) });
   if (msgs.some((m) => m.pinned || get(pins).some((p) => p.id === m.id))) loadPins();
 }
-
-/** Whether the window is in front: messages read in a background window do not count as read. */
-const focused = writable(typeof document === 'undefined' || document.hasFocus());
 /** Tells the node whether the window is shown: it checks active groups only while it is. */
 function tellWindow() {
   try {
@@ -467,25 +414,6 @@ function listen() {
   refreshGroupCalls();
   setInterval(refreshGroupCalls, 20_000);
   setInterval(loadVoiceRoster, 20_000); // who came into or left a voice room of the open group
-}
-
-function nameOfPeer(peerId) {
-  const c = get(chats).find((x) => x.peerId === peerId);
-  return c ? c.name : (peerId || '').slice(0, 8);
-}
-
-const openConv = () => get(chats).find((c) => c.id === get(activeId));
-/** The core's name for the open chat's shown channel. */
-const openRef = (conv) => (get(activeChannel) ? { ...conv.ref, channel: get(activeChannel) } : conv.ref);
-
-function closeOpen() {
-  activeId.set('');
-  messages.set([]);
-  hasOlder.set(false);
-  pins.set([]);
-  thread.set(null);
-  quotes.set({});
-  voiceRoster.set({});
 }
 
 export async function openChat(id) {
