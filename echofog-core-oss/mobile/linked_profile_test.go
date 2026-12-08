@@ -129,7 +129,7 @@ func TestTheLinkedProfileKeepsTheEntryOfTheGuest(t *testing.T) {
 	dir := t.TempDir()
 	entries := []byte("the entry of the guest")
 	pk := &app.LinkPackage{Root: bip39.NewSeed(phrase, ""), Device: make([]byte, 96), List: []byte{1}}
-	if err := makeLinkedProfile(dir, pk, entries, ss); err != nil {
+	if err := makeLinkedProfile(dir, pk, entries, "ua", ss); err != nil {
 		t.Fatal(err)
 	}
 	acc, err := loadAccount(config{DataDir: dir}, ss)
@@ -147,5 +147,8 @@ func TestTheLinkedProfileKeepsTheEntryOfTheGuest(t *testing.T) {
 	got, err := st.Store(mobileNS).Get([]byte(entriesKey))
 	if err != nil || !bytes.Equal(got, entries) {
 		t.Fatalf("the entry of the linked profile: %q, %v", got, err)
+	}
+	if got, err := st.Store(mobileNS).Get([]byte(countryKey)); err != nil || string(got) != "ua" {
+		t.Fatalf("the country of the linked profile: %q, %v", got, err)
 	}
 }

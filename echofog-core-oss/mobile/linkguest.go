@@ -87,6 +87,11 @@ func LinkGuestAddEntry(line string) error {
 	return i.addBootstrapNode(strings.TrimSpace(line))
 }
 
+// LinkGuestSetCountry tells the running guest the country of the person.
+func LinkGuestSetCountry(choice string) error { return nil }
+
+func guestCountry() string { return "" }
+
 // guestEntries is the stored entry list of the running guest, nil when it has none.
 func guestEntries() []byte {
 	mu.Lock()
@@ -164,7 +169,7 @@ func LinkGuestReceive(dataDir, guestDir string, ss SecretStore) (string, error) 
 	guestText = ""
 	mu.Unlock()
 	_ = os.RemoveAll(guestDir)
-	if err := makeLinkedProfile(dataDir, pk, entries, ss); err != nil {
+	if err := makeLinkedProfile(dataDir, pk, entries, "", ss); err != nil {
 		return "", err
 	}
 	if len(pk.Copy) == 0 {
@@ -193,7 +198,7 @@ func wipePackage(pk *app.LinkPackage) {
 }
 
 // makeLinkedProfile seals the root as the account of dataDir and keeps the rest of the package for the first start.
-func makeLinkedProfile(dataDir string, pk *app.LinkPackage, entries []byte, ss SecretStore) error {
+func makeLinkedProfile(dataDir string, pk *app.LinkPackage, entries []byte, country string, ss SecretStore) error {
 	if len(pk.Device) != 96 || len(pk.List) == 0 {
 		return errors.New("mobile: the package of the link is incomplete")
 	}

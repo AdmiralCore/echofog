@@ -43,6 +43,11 @@ final class LinkSteps {
         return (invitation == null || invitation.isEmpty()) && nowMs - startedMs >= START_LIMIT_MS;
     }
 
+    /** The two-letter country the person typed, in lower case; "" when the text is none. */
+    static String countryCode(String text) {
+        return "";
+    }
+
     /** The entry lines the person pasted: one per line, blank lines and the spaces around dropped. */
     static java.util.List<String> entryLines(String text) {
         java.util.List<String> lines = new java.util.ArrayList<>();

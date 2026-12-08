@@ -2739,6 +2739,9 @@ public final class HostTests {
         check(!LinkSteps.startTimedOut("echofog://link/1?x", 1_000, 1_000_000), "an invitation never times out");
         check(LinkSteps.entryLines(" a \r\n\n b ").equals(java.util.Arrays.asList("a", "b")), "one line a server, blanks dropped");
         check(LinkSteps.entryLines("  ").isEmpty() && LinkSteps.entryLines(null).isEmpty(), "no lines");
+        check(LinkSteps.countryCode(" UA ").equals("ua"), "the typed country");
+        check(LinkSteps.countryCode("").isEmpty() && LinkSteps.countryCode(null).isEmpty()
+                && LinkSteps.countryCode("ukr").isEmpty() && LinkSteps.countryCode("1a").isEmpty(), "not a country");
         check(LinkSteps.of("", "", false, "") == LinkSteps.Step.STARTING, "no invitation yet: starting");
         check(LinkSteps.of(null, null, false, null) == LinkSteps.Step.STARTING, "nulls are no answer");
         check(LinkSteps.of("echofog://link/1?x", "", false, "") == LinkSteps.Step.INVITATION, "an invitation, nobody answered");
