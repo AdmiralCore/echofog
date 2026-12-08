@@ -171,6 +171,19 @@ func TestARemovalCutShortIsFinishedAtTheNextStart(t *testing.T) {
 		require.NoFileExists(t, efk(cfg)+".removing")
 		require.Zero(t, opened.Load(), "a half removed database must not be opened")
 	})
+	t.Run("never while the file is unsound", func(t *testing.T) {
+		p := newOldProfile(t)
+		cfg := protocol2(p.cfg)
+		root, err := loggedIn(t, cfg, oldPassword)
+		require.NoError(t, err)
+		put(t, efk(cfg)+".removing", "")
+		damage(t, efk(cfg))
+
+		again, err := loggedIn(t, cfg, oldPassword)
+		require.NoError(t, err, "the database is what holds the identity here")
+		require.Equal(t, root, again)
+		require.True(t, hasDatabase(cfg))
+	})
 	t.Run("stopped between the new password and the removal", func(t *testing.T) {
 		cfg := protocol2(rememberProfile(t))
 		reg := node.NewNode(context.Background(), cfg, "reg")
