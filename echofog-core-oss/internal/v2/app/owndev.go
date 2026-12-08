@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -36,7 +37,7 @@ const (
 )
 
 type syncMsg struct {
-	K     string `json:"k"` // "read", "mute", "rule", "call" or "hist"
+	K     string `json:"k"` // "read", "mute", "rule", "call", "ring" or "hist"
 	Kind  string `json:"t,omitempty"`
 	ID    string `json:"i,omitempty"`
 	Ch    string `json:"c,omitempty"`
@@ -148,15 +149,15 @@ func (a *App) ownDevice(device [32]byte) bool {
 	return false
 }
 
-// takeOwn takes what another device of this account says. An error only for a copy that could not be written down:
-// it is to come again. Everything else that does not fit is dropped.
+// takeOwn takes what another device of this account says. An error only for a copy that could not be written down or
+// is over the rate: it is to come again. Everything else that does not fit is dropped.
 func (a *App) takeOwn(ctx context.Context, device [32]byte, pm *chatpb.PersonalMessageProto) error {
 	if !a.ownDevice(device) {
 		return nil
 	}
 	if strings.HasPrefix(pm.GetMetadata(), convsync.OwnCopyPrefix) {
 		if t, ok := a.cfg.Convs.(ownTaker); ok {
-			if _, err := t.TakeOwn(ctx, pm); errors.Is(err, convlog.ErrStore) {
+			if _, err := t.TakeOwn(ctx, pm); errors.Is(err, convlog.ErrStore) || errors.Is(err, convsync.ErrBusy) {
 				return err
 			}
 		}
@@ -210,13 +211,42 @@ func (a *App) applySync(ctx context.Context, m syncMsg) {
 			_ = cv.Log().MarkReadIn(c, ref.Channel, eid) // a message not here yet is read when it comes and is read again
 		}
 	case "mute":
-		_ = a.muteUntil(ref, m.Until)
+		if a.muteUntil(ref, m.Until) == nil {
+			a.tellPrefs(ctx, ref)
+		}
 	case "rule":
-		_ = a.setNotify(ref, m.Mode)
+		if a.setNotify(ref, m.Mode) == nil {
+			a.tellPrefs(ctx, ref)
+		}
 	case "call":
 		if a.ring != nil && len(m.Call) > 0 && len(m.Call) <= 128 {
 			a.ring.Elsewhere(m.Call)
 		}
+	case "ring":
+		// the invitation another device got: ID the caller, Event the coordinator, Until when it was stored
+		from, ok := nodeBytes(m.ID)
+		if a.ring != nil && ok && chatpb.ValidCallID(m.Call) && len(m.Event) == 64 && m.Until > 0 {
+			a.ring.Forwarded(from, m.Call, m.Event, time.Unix(m.Until, 0))
+		}
+	}
+}
+
+// tellPrefs tells the window that the choices of ref changed without it.
+func (a *App) tellPrefs(ctx context.Context, ref ChatRef) {
+	c, err := a.resolve(ctx, ref, false)
+	if err != nil {
+		return
+	}
+	cv, err := a.convs()
+	if err != nil {
+		return
+	}
+	meta, ok := cv.Log().Meta(c)
+	if !ok {
+		return
+	}
+	if e, ok := a.entry(c, meta); ok && !e.hidden {
+		a.publishChat(ConvChange{Ref: ref, Conversation: e, Prefs: true})
 	}
 }
 
@@ -237,6 +267,11 @@ func (a *App) TakeFromOwnDevice(ctx context.Context, in chat.Incoming) (bool, er
 
 // ownNode reports whether node is this account's own.
 func (a *App) ownNode(node [32]byte) bool { return node == a.cfg.Self && a.cfg.Self != [32]byte{} }
+
+// sayRinging passes an invitation on to the other devices: a caller with an old device list reaches one of them.
+func (a *App) sayRinging(from [32]byte, callID, coordinator string, stored time.Time) {
+	a.sayOwn(syncMsg{K: "ring", ID: hex.EncodeToString(from[:]), Call: callID, Event: coordinator, Until: stored.Unix()}, syncCallLife)
+}
 
 // sayAnswered tells the other devices that the call was answered or refused here.
 func (a *App) sayAnswered(callID string) { a.sayOwn(syncMsg{K: "call", Call: callID}, syncCallLife) }

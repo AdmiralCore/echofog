@@ -159,15 +159,26 @@ Implementations MUST check, for every generated key, that the wire map `W(repr)`
 z      = X25519(sk, mask_pub)               initiator            (all-zero z: abort)
        = X25519(mask_sk, u)                 responder, u = forward_map(repr)
 okm    = HKDF-SHA256(ikm = z, salt = empty,
-                     info = "echofog/noise3/keys" ‖ mask_pub(32) ‖ u_e(32), L = 192)
+                     info = "echofog/noise3/keys" ‖ mask_pub(32) ‖ u_e(32), L = 64)
 k_sel  = okm[0:32]      selector key
 k_init = okm[32:64]     key of the Init datagram
-k_i2r  = okm[64:96]     data packets initiator → responder
-k_r2i  = okm[96:128]    data packets responder → initiator
-hp_i2r = okm[128:160]   packet-number protection key initiator → responder
-hp_r2i = okm[160:192]   packet-number protection key responder → initiator
 sel    = HMAC-SHA256(k_sel, repr)[0:16]
 ```
+
+The keys of the data packets also take a **responder nonce** `r`: 16 bytes the responder draws at random
+for every flow it creates (§2.6).
+
+```
+okm_d  = HKDF-SHA256(ikm = z, salt = r,
+                     info = "echofog/noise3/data" ‖ mask_pub(32) ‖ u_e(32), L = 128)
+k_i2r  = okm_d[0:32]    data packets initiator → responder
+k_r2i  = okm_d[32:64]   data packets responder → initiator
+hp_i2r = okm_d[64:96]   packet-number protection key initiator → responder
+hp_r2i = okm_d[96:128]  packet-number protection key responder → initiator
+```
+
+So a flow made a second time from the same Init has data keys of its own: no (key, nonce) pair repeats and
+packets recorded from the first flow do not open in the second.
 
 The selector depends on `z`. Computing it requires `sk` (known only to the initiator) or `mask_sk`
 (known only to the responder); `mask_pub` alone is not enough. The selector is a cheap pre-check before
@@ -254,9 +265,8 @@ A datagram that does not belong to an established flow (§2.6) is treated as a c
 3. Open `box` with `k_init`; failure: drop.
 4. `|ts − now| > 300 s`: drop.
 5. Replay cache keyed by `sel`, kept for 900 s: a hit is dropped. The cache is **one for every listener
-   that takes Inits for the masking key** (all addresses of a node): the responder's keys of a flow come
-   from the Init and the masking key alone, so an Init taken twice could seal two different packets under
-   one key and nonce (the random start of §2.6 only makes that unlikely). The cache SHOULD be persisted across restarts (a
+   that takes Inits for the masking key** (all addresses of a node): a replayed Init must get no answer,
+   or whoever recorded it learns that the node is there (V1). The cache SHOULD be persisted across restarts (a
    Bloom filter flushed at least every `uniform(8, 12)` s). A responder that keeps its masking key across
    restarts also drops an Init whose `ts` is earlier than the moment its cache came into being in this
    process: what was taken just before a restart may be missing from the stored copy. (An initiator whose
@@ -264,9 +274,9 @@ A datagram that does not belong to an established flow (§2.6) is treated as a c
 6. **Flow choice.** The flow key is the source IP:port. If no flow exists for it, create one with this
    Init's keys (a *pending* flow). If a pending flow exists for it (an earlier Init within the last
    10 s, no data packet received yet), this Init is a *sibling*: its `inner` is delivered to the same
-   flow and its keys are kept as alternates. The responder sends all its packets with the keys of the
-   **first** Init of the flow; the initiator, which holds all its outstanding key sets, adopts whichever
-   set the first authenticated responder packet uses and discards the others.
+   flow. The data keys of a flow come from its **first** Init and its nonce (§2.3); the initiator, which
+   holds all its outstanding key sets, adopts whichever set opens the first responder packet and discards
+   the others.
 7. Limits: 4096 pending flows in total, 64 per source IP; when full, a **random** pending flow is
    evicted (an attacker cannot predict which honest flow to push out).
 8. Pass `inner` to the inner QUIC stack. The inner stack sees one stable virtual address per flow, so
@@ -297,6 +307,15 @@ pn        = u32(n mod 2^32) XOR mask
 
 This is QUIC's header protection (RFC 9001 §5.4.4) applied to a 4-byte packet number.
 
+**The nonce on the wire.** Until it has received an authenticated data packet of the initiator on the flow,
+the responder sends every packet as `r(16) ‖ pn(4) ‖ box`; after that as `pn(4) ‖ box`. The initiator sends
+no data packet before it has opened a responder packet (§2.4), so it knows `r` when it first needs `k_i2r`.
+Before adopting keys it reads only the long form, trying `r` with each outstanding key set. After that it
+reads the short form and, until the first short one has opened, also a long form with the same `r`
+(reordering); from then on the long form is dropped. A new flow (a new Init after a dead flow) has a new `r`.
+The 16 bytes count toward the datagram ceiling and the anti-amplification limit; the inner QUIC datagram
+limit leaves room for them.
+
 - `dir` is `i2r` or `r2i`; `n` is the packet number of that direction, increasing by one per packet (the
   Init does not count). The initiator starts at 0. The responder starts each flow at a number drawn at
   random from `[0, 2^31)`; the initiator accepts any of them. A sender MUST NOT send with `n ≥ 2^62`.
@@ -320,7 +339,8 @@ This is QUIC's header protection (RFC 9001 §5.4.4) applied to a 4-byte packet n
   been sending, it starts a new flow with a new Init (new ephemeral). The inner QUIC connection
   continues on it: to the responder's inner stack the new flow is a new path of the same QUIC
   connection, and QUIC's own path validation applies.
-- Overhead: 22 bytes plus padding. Flows idle for 120 s are deleted.
+- Overhead: 22 bytes plus padding (and the 16 bytes of `r` in the responder's first packets). Flows idle
+  for 120 s are deleted.
 
 ### 2.7 Junk and decoys
 
@@ -394,7 +414,11 @@ For every UDP packet:
    limit. The node MUST NOT send Version Negotiation or a stateless reset to an unadmitted source, and
    MUST NOT send Retry before step 2 succeeds (V1).
 4. Replay cache: the 32-byte tokens, kept 900 s, shared by every listener that uses the same masking
-   key, persisted across restarts (Bloom filter).
+   key, persisted across restarts (Bloom filter). A node that persists the cache also treats a hello whose
+   `ts` is earlier than the moment the cache came into being in this process as a stranger's (it goes to
+   the cover): what was taken just before a restart may be missing from the stored copy. (A client whose
+   clock is behind by `d` seconds is not admitted for the first `d` seconds after the node starts.) The
+   same holds for reality2-tcp and ws2, which share the cache.
 
 Cover forwarding uses one outbound UDP socket per stranger source, at most 1024; when full, only
 forwarding sessions idle for more than 30 s are evicted, and a new stranger beyond that is forwarded
@@ -817,7 +841,17 @@ record  = u16(1 + len(body)) ‖ kind(u8) ‖ body
           kind 0: body = plaintext frames      (only before the handshake completes, only HS_* frames)
           kind 1: body = sealed
           other kinds: reserved; a record with an unknown kind ends the path
+plaintext of an ordered record (class 1) = u16(len(data)) ‖ data(len ≤ 16384) ‖ zeros
 ```
+
+- **Lengths of records of letters.** The records that carry the streams of chat/2 and mailbox/2 are filled
+  with zeros, the 2-byte length prefix of the record included, to the next of **1248, 4320 or 16450** bytes
+  (16450 is the largest record). On a pipe of the whole carrier, letters take records of their own,
+  apart from the frames of other streams and the datagrams written with them.
+- **All other records have no zeros**, and `SEALED` datagrams none of this padding: they may be a call in
+  real time, which a class would make several times larger.
+- A receiver ignores the content of the padding; a plaintext shorter than 2 bytes, or with `len` above what
+  follows it, ends the path.
 
 - **One counter `n` per direction per session**, shared by all paths, all pipes, records and
   datagrams alike. A sender never reuses a value (with two relay paths and per-path counters the same
@@ -830,8 +864,8 @@ record  = u16(1 + len(body)) ‖ kind(u8) ‖ body
 - **Replay protection for datagrams.** `SEALED` datagrams (on relay datagram circuits and in sealed
   mode) use a sliding window of 4096 values per direction per session, over the datagram `n` values
   only.
-- **Stream circuits** carry records; the plaintext of a sealed record is a sequence of connection-level
-  mux frames (§5.2). The `u16` length value (`1 + len(body)`, the kind byte and the body, without the
+- **Stream circuits** carry records; the `data` of the sealed records of a pipe, put together, is a
+  sequence of connection-level mux frames (§5.2). The `u16` length value (`1 + len(body)`, the kind byte and the body, without the
   2-byte prefix itself) is at most 16384 + 64. The switch from kind 0 to kind 1 is explicit: the first
   record after the handshake has kind 1, and a kind-0 record after that ends the path.
 - A `SEALED` datagram whose plaintext is again a `SEALED` datagram, a `SEALED` datagram on a path that

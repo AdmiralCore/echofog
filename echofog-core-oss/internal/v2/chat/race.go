@@ -107,7 +107,11 @@ func (s *Service) boxed(it *item, env []byte, next time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	it.State, it.Since, it.Boxed, it.Next = StateMailbox, s.cfg.Now().Unix(), envMark(env), s.afterWayLocked(it, next.UnixNano())
+	// an envelope made anew does not give the letter a new term: it counts from the first deposit
+	if it.State != StateMailbox || it.Resealed == 0 {
+		it.Since = s.cfg.Now().Unix()
+	}
+	it.State, it.Boxed, it.Next = StateMailbox, envMark(env), s.afterWayLocked(it, next.UnixNano())
 	_ = s.persist(it)
 	shown := shownLocked(it)
 	s.mu.Unlock()
@@ -145,16 +149,23 @@ func (s *Service) answered(it *item, device [32]byte, env []byte, status uint32)
 	}
 }
 
-// reseal drops the envelope of a refused item of catch-up, so that it is sealed anew when it goes again. Letters go
-// ahead of pages, and once the ratchet has moved on far enough the recipient no longer has the key of an envelope made
-// before: sending the same bytes again would never open. An envelope that starts a session stays.
+// maxReseals bounds how often one item is sealed anew: each envelope takes a key of the sending chain, and the
+// recipient follows a chain only so far past what it has opened.
+const maxReseals = 8
+
+// reseal drops the envelope of a refused letter or page, so that it is sealed anew when it goes again. Once the ratchet
+// has moved on far enough the recipient no longer has the key of an envelope made before: sending the same bytes again
+// would never open. The ID stays, so a recipient who did take it shows it once. An envelope that starts a session stays,
+// as does what the node says of itself and of a call.
 func (s *Service) reseal(it *item) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if it.bulk() && !it.Init {
-		it.Env = nil
-		s.resizeLocked(it)
+	if it.Init || it.Control || it.Receipt || it.Recovery || it.Call || it.Resealed >= maxReseals {
+		return
 	}
+	it.Env = nil
+	it.Resealed++
+	s.resizeLocked(it)
 }
 
 // current says whether the item still waits to be sent with this envelope.

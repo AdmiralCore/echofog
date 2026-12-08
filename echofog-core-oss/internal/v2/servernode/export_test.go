@@ -24,3 +24,6 @@ func SetNamesRejoin(d time.Duration) func() {
 
 // Runtime is the runtime of an open server.
 func Runtime(s *Server) *node.Runtime { return s.rt }
+
+// CardDevices is the device list the server puts into its cards.
+func CardDevices(s *Server) []byte { return s.devices }

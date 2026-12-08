@@ -27,6 +27,8 @@ type AppLayer interface {
 	LinkScan(text string) (string, error)
 	LinkConfirm(ctx context.Context, yes bool, code, password string) error
 	MakeDevicePrimary() error
+	TakeOverAccount(password string) error
+	RevokeDevice(id string) error
 	Preview(text string) (app.LinkInfo, error)
 	AddByLink(ctx context.Context, text string) (app.Contact, error)
 	Contacts() ([]app.Contact, error)
@@ -102,6 +104,8 @@ type EntryScreen interface {
 	AddBootstrapNode(line string) error
 	// RemoveBootstrapNode forgets one of the user's entries.
 	RemoveBootstrapNode(line string) error
+	// ForgetRemembered forgets a remembered node by its ID, or all of them for "".
+	ForgetRemembered(id string) error
 }
 
 // ContactBackend is the protocol 2 contacts backend.
@@ -142,7 +146,7 @@ func (b *NetBackend) GetContactLink() (ContactLinkView, error) {
 	if err != nil {
 		return ContactLinkView{}, Err(err)
 	}
-	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix()}, nil
+	return ContactLinkView{Link: l.URL, WebLink: l.Web, ExpiresAt: l.Expires.Unix(), FullLink: l.Full, FullWebLink: l.FullWeb, ShortPending: l.ShortPending}, nil
 }
 
 func (b *NetBackend) RevokeContactLink() error {
@@ -312,7 +316,7 @@ func (b *NetBackend) RemoveJoinedPeer(peerID string) error {
 // GetDeviceState tells whether this device may write to chats or only reads (MULTIDEVICE-1).
 func (b *NetBackend) GetDeviceState() (DeviceStateDTO, error) {
 	s := b.app.DeviceState()
-	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner}, nil
+	return DeviceStateDTO{Devices: s.Devices, Primary: s.Primary, ReadOnly: s.ReadOnly, Banner: s.Banner, Revoked: s.Revoked, Erase: s.Erase, CanTakeOver: s.CanTakeOver}, nil
 }
 
 // GetDevices lists the devices of the account, this one first.
@@ -320,7 +324,7 @@ func (b *NetBackend) GetDevices() ([]DeviceDTO, error) {
 	list := b.app.Devices()
 	out := make([]DeviceDTO, 0, len(list))
 	for _, d := range list {
-		out = append(out, DeviceDTO{Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added})
+		out = append(out, DeviceDTO{ID: d.ID, Label: d.Label, Primary: d.Primary, This: d.This, Added: d.Added})
 	}
 	return out, nil
 }
@@ -337,6 +341,11 @@ func (b *NetBackend) LinkDeviceConfirm(yes bool, code, password string) error {
 	ctx, cancel := Ctx()
 	defer cancel()
 	return Err(b.app.LinkConfirm(ctx, yes, code, password))
+}
+
+// TakeOverAccount makes this device the main one when the old one is gone; the others are removed.
+func (b *NetBackend) TakeOverAccount(password string) error {
+	return Err(b.app.TakeOverAccount(password))
 }
 
 // MakeDevicePrimary makes this device the main one of the account: the others stay listed and only read.
@@ -525,10 +534,22 @@ func (b *NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
 	return b.entries.BootstrapNodes(len(b.app.NetStatus().Peers))
 }
 
-// AddBootstrapNode saves one of the user's entries and dials it at once.
+// AddBootstrapNode saves one of the user's entries and dials it at once. A short link is fetched to its
+// full form first: the list keeps what it can read without a network.
 func (b *NetBackend) AddBootstrapNode(entry string) error {
 	if b.entries == nil {
 		return ErrNotBuilt
+	}
+	if x, ok := b.app.(interface {
+		ExpandLink(ctx context.Context, text string) (string, error)
+	}); ok {
+		ctx, cancel := Ctx()
+		defer cancel()
+		long, err := x.ExpandLink(ctx, entry)
+		if err != nil {
+			return Err(err)
+		}
+		entry = long
 	}
 	return b.entries.AddBootstrapNode(entry)
 }
@@ -541,8 +562,19 @@ func (b *NetBackend) RemoveBootstrapNode(entry string) error {
 	return b.entries.RemoveBootstrapNode(entry)
 }
 
+// ForgetRemembered forgets a remembered node, or all of them.
+func (b *NetBackend) ForgetRemembered(id string) error {
+	if b.entries == nil {
+		return ErrNotBuilt
+	}
+	return b.entries.ForgetRemembered(id)
+}
+
 // ConnectionReport of a protocol 2 node is the report of the app layer with the latest problems of the
 // log, in the form for publication and in the full one.
 func (b *NetBackend) ConnectionReport(appVersion string) ConnectionReport {
 	return NewConnectionReport(b.app, appVersion)
 }
+
+// RevokeDevice removes a lost device from the account.
+func (b *NetBackend) RevokeDevice(id string) error { return Err(b.app.RevokeDevice(id)) }

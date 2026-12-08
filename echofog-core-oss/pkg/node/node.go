@@ -63,6 +63,13 @@ type Node struct {
 
 	IsReady bool
 
+	// profileMu takes the operations on a closed database in turn; held is the one open for the operation under way
+	// (profilestore.go)
+	profileMu sync.Mutex
+	held      atomic.Pointer[heldStore]
+	// profileWait is how long a stop waits for such an operation; zero is profileStopWait.
+	profileWait time.Duration
+
 	userKey *memguard.Enclave
 
 	identity *identity.ProtectedIdentity
@@ -208,13 +215,27 @@ func (n *Node) initDB() error {
 	if n.Storage != nil {
 		return nil
 	}
+	db, err := n.openDB()
+	if err != nil {
+		return err
+	}
+	n.Storage = db
+	return nil
+}
+
+// opening is called at each opening of the node's database; a test counts them.
+var opening = func() {}
+
+// openDB opens the node's database, repairing it first when a killed process left it damaged.
+func (n *Node) openDB() (storage.Storage, error) {
+	opening()
 	opts := nodeBadgerOptions(n.Cfg.Storage.DatabasePath)
 
 	_ = os.MkdirAll(n.Cfg.Storage.DatabasePath, 0755)
 
 	// a table left unwritten by a killed process would make badger panic on open
 	if ids, backup, err := storage.RepairUnwrittenTables(n.Cfg.Storage.DatabasePath); err != nil {
-		return fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
+		return nil, fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
 	} else if len(ids) > 0 {
 		n.Logger.Warn("Database: removed tables that were never written (the app was closed while saving); the last moments may be missing",
 			"tables", ids, "copy_before_repair", backup)
@@ -224,7 +245,7 @@ func (n *Node) initDB() error {
 	if ids, backup, err := storage.RepairBrokenTables(n.Cfg.Storage.DatabasePath, storage.SalvageOptions{
 		BaseTableSize: opts.BaseTableSize, BlockSize: opts.BlockSize, Compression: opts.Compression,
 		BloomFalsePos: opts.BloomFalsePositive}); err != nil {
-		return fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
+		return nil, fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
 	} else if len(ids) > 0 {
 		n.Logger.Warn("Database: rebuilt tables whose end never reached the disk (the app or the computer went down while saving); the blocks the damage reached are missing",
 			"tables", ids, "copy_before_repair", backup)
@@ -232,10 +253,9 @@ func (n *Node) initDB() error {
 
 	db, err := badger.Open(opts)
 	if err != nil {
-		return fmt.Errorf("failed to open badger db: %w", err)
+		return nil, fmt.Errorf("failed to open badger db: %w", err)
 	}
-	n.Storage = storage.NewBadgerStorage(db)
-	return nil
+	return storage.NewBadgerStorage(db), nil
 }
 
 func (n *Node) IsRegistered() bool {
@@ -255,7 +275,7 @@ func (n *Node) Register(appPassword []byte, mnemonicPassphrase []byte) (string, 
 		return "", err
 	}
 
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 
 	mnemonic, err := idMgr.GenerateNewIdentity(mnemonicPassphrase)
 	if err != nil {
@@ -294,7 +314,7 @@ func (n *Node) Login(appPassword []byte) error {
 		return err
 	}
 
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 	err := idMgr.Load(appPassword)
 	if err != nil {
 		// release the database: the next attempt (a fresh node, with the right password) must be
@@ -319,10 +339,15 @@ func (n *Node) SetUserKey(appPassword []byte) {
 // VerifyPassword reports whether appPassword unlocks this logged-in node's identity. It reuses the
 // already-open storage (no second database handle), so it is safe to call on a running node.
 func (n *Node) VerifyPassword(appPassword []byte) error {
-	if n.Storage == nil {
+	if n.identity == nil {
 		return errors.New("node is not logged in")
 	}
-	probe := identity.NewProtectedIdentity(n.Storage)
+	done, err := n.useProfile()
+	if err != nil {
+		return err
+	}
+	defer done()
+	probe := identity.NewProtectedIdentity(profileStore{n})
 	if err := probe.Load(appPassword); err != nil {
 		return ErrWrongPassword
 	}
@@ -349,7 +374,7 @@ func VerifyProfilePassword(cfg *config.AppConfig, appPassword []byte) error {
 			n.Storage = nil
 		}
 	}()
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 	if err := idMgr.Load(appPassword); err != nil {
 		return ErrWrongPassword
 	}
@@ -365,7 +390,7 @@ func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPasswor
 		return err
 	}
 
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 
 	err := idMgr.Restore([]byte(mnemonic), mnemonicPassphrase)
 	if err != nil {
@@ -407,7 +432,7 @@ func (n *Node) RecoverFromRoot(root []byte, newAppPassword []byte) error {
 	if err := n.initDB(); err != nil {
 		return err
 	}
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 	if err := idMgr.RestoreRoot(append([]byte(nil), root...)); err != nil {
 		return fmt.Errorf("failed to recover identity from the root: %w", err)
 	}
@@ -496,6 +521,7 @@ func (n *Node) startOffline() error {
 	if _, err := n.V2DataDir(); err != nil {
 		return fmt.Errorf("v2 data directory: %w", err)
 	}
+	n.closeProfile()
 	n.Logger.Info("Node started in v2 mode: the v1 network is off")
 	return nil
 }
@@ -972,6 +998,9 @@ func (n *Node) EnsureConnected(ctx context.Context, peer types.PeerID) error {
 
 func (n *Node) Stop() { n.shutdown(true) }
 
+// StopKeepingLog is Stop for a caller that has more to write about it; it closes the log itself (logging.Close).
+func (n *Node) StopKeepingLog() { n.shutdown(false) }
+
 // shutdown stops everything the node started. closeLog also releases the shared log file; a failed
 // start keeps it, since the app goes on logging.
 func (n *Node) shutdown(closeLog bool) {
@@ -1016,6 +1045,9 @@ func (n *Node) shutdown(closeLog bool) {
 			n.Transport.Close()
 		}
 		// 7. FINALLY close BadgerDB when no background goroutine can access it
+		if !n.awaitProfile() {
+			n.Logger.Warn("stopping while an operation still has the profile database open")
+		}
 		if n.Storage != nil {
 			n.Storage.Close()
 		}

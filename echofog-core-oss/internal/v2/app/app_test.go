@@ -184,6 +184,9 @@ type fakeLinks struct {
 	redeemed     []string
 	redeemErr    error
 	peer         node.Peer
+	full         string
+	expandErr    error
+	expanded     []string
 }
 
 func (f *fakeLinks) ContactLink(context.Context) (*links.Link, error) {
@@ -839,6 +842,16 @@ func TestReportSaysWhenTheAnchorsShareANetwork(t *testing.T) {
 	r.rt.status.AnchorsNotDiverse = false
 	if rep := r.a.Report(); strings.Contains(rep, "mail anchors") {
 		t.Fatalf("report:\n%s", rep)
+	}
+}
+
+// The report says what the relays answered to the dials that went through them (DIAL-ERR).
+func TestReportSaysWhatTheRelayAnswered(t *testing.T) {
+	r := newRig(t, app.ModeHidden)
+	r.rt.status = node.Status{Sessions: sessions(), RelayFailed: []node.DirectSkip{{Reason: "unavailable", Peers: 2}}}
+	_ = r.a.Start(context.Background())
+	if rep := r.a.Report(); !strings.Contains(rep, "relay did not connect: unavailable (peers: 2)") {
+		t.Fatalf("report lacks the answer of the relay: %q", rep)
 	}
 }
 

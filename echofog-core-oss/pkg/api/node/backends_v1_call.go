@@ -69,6 +69,9 @@ func (n *NodeApi) InviteToCall(pubKeyHex string) (CallInvite, error) {
 	return n.callDomain().InviteToCall(pubKeyHex)
 }
 
+// DeclineCall refuses a call that rings.
+func (n *NodeApi) DeclineCall(callID string) error { return n.callDomain().DeclineCall(callID) }
+
 func (n *NodeApi) JoinCall(callID string, coordPeerID string) (string, error) {
 	return n.callDomain().JoinCall(callID, coordPeerID)
 }

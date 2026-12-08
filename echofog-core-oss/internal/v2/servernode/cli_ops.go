@@ -241,8 +241,8 @@ func cmdCreate(restore bool, args []string, env func(string) string, stdin io.Re
 			return err
 		}
 		fmt.Fprintf(out, "\n%s %s\n%s\n\n", tr(lang, "восстановлена нода:", "restored node:"), nodeID,
-			tr(lang, "Перед запуском сверить этот ID с ID потерянной ноды: другая правильная фраза даёт другую ноду. Устройство новое: строку входа, ссылки и приглашения нужно раздать заново. Пропуска, приглашения и сохранённые сообщения прежнего сервера не восстанавливаются.",
-				"Before starting, check that this is the ID of the lost node: another valid phrase gives another node. The device is new: hand out the entry line, links and invitations again. The passes, invitations and stored messages of the lost server do not come back."))
+			tr(lang, "Перед запуском сверить этот ID с ID потерянной ноды: другая правильная фраза даёт другую ноду. Затем при остановленной ноде выполнить: echofog-node v2 takeover --confirm-wipe-other-devices (без этого нода не получит список устройств). Устройство новое: строку входа, ссылки и приглашения нужно раздать заново. Пропуска, приглашения и сохранённые сообщения прежнего сервера не восстанавливаются.",
+				"Before starting, check that this is the ID of the lost node: another valid phrase gives another node. Then, with the node stopped, run: echofog-node v2 takeover --confirm-wipe-other-devices (without it the node has no device list). The device is new: hand out the entry line, links and invitations again. The passes, invitations and stored messages of the lost server do not come back."))
 	} else {
 		phrase, err := InitLang(dataDir, cfg, lang)
 		if err != nil {

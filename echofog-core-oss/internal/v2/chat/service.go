@@ -75,6 +75,8 @@ type Incoming struct {
 	// Stored is when the letter lay down on the mailbox relay, by the relay's clock; for one that came
 	// over a session, when it came. Zero: not known.
 	Stored time.Time
+	// Envelope is the SHA-256 of the envelope it came in; zero: not known (a letter taken up again).
+	Envelope [32]byte
 }
 
 // Events receives what happens; any field may be nil.
@@ -101,22 +103,32 @@ type Self struct {
 
 // ServiceConfig configures a Service.
 type ServiceConfig struct {
-	Self   Self
-	Crypto Crypto
-	Dir    Directory
-	Link   Link
-	Mail   Mail
-	Store  store.KV
-	Now    func() time.Time
-	Events Events
-	Log    *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
+	// ReceiptDelay draws how long a delivery receipt waits for others to the same account (services.md
+	// 4.4); nil: 1-3 s at random. A zero delay sends it at once.
+	ReceiptDelay func() time.Duration
+	Self         Self
+	Crypto       Crypto
+	Dir          Directory
+	Link         Link
+	Mail         Mail
+	Store        store.KV
+	Now          func() time.Time
+	Events       Events
+	Log          *slog.Logger // the delivery journal (deliverylog.go); nil means slog.Default
 	// Intro is this account's own introduction, carried by the letter that starts a session; nil or
 	// a nil result: none.
 	Intro func() *chatpb.Intro
 	// CardHash names the version of our card in every personal message; nil or a nil result: none.
 	CardHash func() []byte
+	// Revoked says the account removed the device; nil: no device is refused.
+	Revoked func(account, device [32]byte) bool
 	// OwnDevices lists the other devices of this account (owndev.go); nil: the directory is asked.
 	OwnDevices func() [][32]byte
+	// OwnPeers reaches the other devices of this account by the cards they gave, never by the directory
+	// (owndev.go); nil: they are looked up like anybody.
+	OwnPeers OwnPeers
+	// OwnCarry adds to a wire for the own devices what they need to take it; may be nil.
+	OwnCarry func(*chatpb.PersonalMessageProto) *chatpb.PersonalMessageProto
 	// Introducing, when set, is told of a letter whose introduction held, before it is handed over.
 	Introducing func(from [32]byte, envelope []byte)
 	// Addresses says where an account receives mail; nil: what it announced into MailDir. It is used
@@ -178,6 +190,7 @@ type Stats struct {
 	PerPeer map[[32]byte]int
 	Bytes   int
 	Seen    int
+	Held    int // delivery receipts that still wait before they enter the outbox (receipts.go)
 }
 
 // Service is the delivery side of chat/2: outbox, receiving, deduplication and recovery.
@@ -214,6 +227,7 @@ type Service struct {
 	woke   map[[32]byte]time.Time // when a new address of an account last woke its letters
 	ways   uint64                 // how many times a way to an account came (RetryNow); an attempt that began before one is stale
 	items  map[[16]byte]*item
+	held   map[[32]byte]*heldReceipt  // delivery receipts waiting to go together (receipts.go)
 	talked map[[32]byte]int64         // unix seconds of the last letter with an account (talk.go)
 	busy   map[[32]byte]chan struct{} // accounts a worker has; closed when it lets go
 	// incoming holds the letters being taken in now; closed when the copy at work is done
@@ -235,6 +249,7 @@ type Service struct {
 	// counters (accounting.go): active outbox items, by account, receipts by account, bytes
 	count    int
 	perPeer  map[[32]byte]int
+	dirN     int // records of contacts queued for own devices
 	receipts map[[32]byte]int
 	bytes    int
 	// remembered incoming IDs: in all and by sender device
@@ -253,6 +268,9 @@ type Service struct {
 	// fresh marks accounts whose peer asked for a new session inside a message that opened
 	// (control Reset): the next attempt with them starts a fresh PQXDH (services.md 4.4).
 	fresh map[[32]byte]bool
+	// lastWord is when a letter of a device last opened, resealRate what was made anew for an account (overtake.go)
+	lastWord   map[[32]byte]int64
+	resealRate map[[32]byte]overtakeRate
 	// boxedStart: accounts whose session start was left in a mailbox, until when (call.go)
 	boxedStart map[[32]byte]int64
 	// the other devices of this account, as last asked for (owndev.go)
@@ -296,6 +314,10 @@ type item struct {
 	Attempts  int      `json:"attempts"`
 	Next      int64    `json:"next"` // unix nanoseconds
 	ForceInit bool     `json:"force_init,omitempty"`
+	Resealed  int      `json:"resealed,omitempty"` // how often an envelope of it was sealed anew: refused or overtaken
+	Sealed    int64    `json:"sealed,omitempty"`   // when its envelope was made, unix nanoseconds
+	SealSeq   uint64   `json:"seal_seq,omitempty"` // the last Seq when it was made anew (overtake.go)
+	Passed    int64    `json:"passed,omitempty"`   // when a later letter was confirmed, unix nanoseconds
 	Control   bool     `json:"control,omitempty"`
 	// Fan-out to the devices of an account (MULTIDEVICE-4): the item of the message goes to one device;
 	// for each other device a copy is made that carries the same message ID on the wire.
@@ -339,6 +361,9 @@ type item struct {
 	Call bool `json:"call,omitempty"`
 	// Space: an event or a comparison of a space not yet tried over an open session (space.go).
 	Space bool `json:"space,omitempty"`
+	// Low: a wire that takes the room of catch-up; Dir: a record of a contact, which has room of its own
+	Low bool `json:",omitempty"`
+	Dir bool `json:",omitempty"`
 	// News: it was queued as news of a space, and stays catch-up of one whatever way it takes.
 	News bool `json:"news,omitempty"`
 	// Until, unix nanoseconds, bounds a call signal and an announcement of a room; zero: unbounded.
@@ -383,7 +408,7 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 	}
 	s := &Service{cfg: cfg, items: map[[16]byte]*item{}, wayc: make(chan struct{}), talked: map[[32]byte]int64{}, busy: map[[32]byte]chan struct{}{}, incoming: map[[32]byte]chan struct{}{}, lanes: map[[32]byte][]call{}, asked: map[[32]byte]*asking{}, announced: map[[32]byte][16]byte{}, inviting: map[string]time.Time{}, calls: make(chan struct{}, callLanes), hedge: DirectHedge, wake: make(chan struct{}, 1), again: map[[32]byte]bool{}, places: make(chan struct{}, passWorkers), spaces: make(chan struct{}, spaceWorkers),
 		perPeer: map[[32]byte]int{}, bulkPeer: map[[32]byte]int{}, receipts: map[[32]byte]int{}, seenDev: map[[32]byte]int{}, resolveCache: map[[32]byte]resolveEntry{},
-		unauth: map[[32]byte][]failure{}, desync: map[[32]byte]*desync{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}}
+		unauth: map[[32]byte][]failure{}, desync: map[[32]byte]*desync{}, fresh: map[[32]byte]bool{}, boxedStart: map[[32]byte]int64{}, lastWord: map[[32]byte]int64{}, resealRate: map[[32]byte]overtakeRate{}}
 	var after []byte
 	for {
 		// a damaged record costs its message, not the start of the chat
@@ -464,7 +489,7 @@ func (s *Service) put(to [32]byte, m *chatpb.PersonalMessageProto, forceInit, re
 
 // putTo is put with a device that alone is written to (only; zero: any), and a term after which the item is let go
 // (life; zero: none of its own).
-func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool) ([16]byte, error) {
+func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.PersonalMessageProto, forceInit, recovery, space bool, mark ...func(*item)) ([16]byte, error) {
 	var id [16]byte
 	if m == nil {
 		return id, errors.New("chat: no message")
@@ -492,6 +517,10 @@ func (s *Service) putTo(to, only [32]byte, life time.Duration, m *chatpb.Persona
 		Control: msg.GetControl() != nil, Receipt: recovery || msg.GetControl().GetDelivered() != nil || msg.GetControl().GetRead() != nil, Wire: msg.GetMetadata() != "", Sync: len(msg.GetConvSync()) > 0, Created: now.Unix(), Recovery: recovery, Space: space, News: space, Call: msg.GetCall() != nil, Carry: msg.GetControl().GetMailboxes() != nil}
 	if only != ([32]byte{}) {
 		it.Only = only[:]
+	}
+	it.Dir = len(it.Only) == 32 && strings.HasPrefix(msg.GetMetadata(), ContactWirePrefix)
+	for _, f := range mark {
+		f(it)
 	}
 	// a call and the word of a window go ahead of the pace; any other wire (a forward, an album, a voice message) is
 	// counted in it like a letter
@@ -638,6 +667,10 @@ func (s *Service) afterWayLocked(it *item, next int64) int64 {
 	if it.trying && it.tried != s.ways {
 		return s.cfg.Now().UnixNano()
 	}
+	// a letter that may have been overtaken is looked at when its receipt has had its time (overtake.go)
+	if due := it.Passed + int64(overtakeWait); it.Passed != 0 && due > s.cfg.Now().UnixNano() {
+		next = min(next, due)
+	}
 	return next
 }
 
@@ -697,6 +730,7 @@ func (s *Service) envelope(it *item, res *dht.Resolved) bool {
 			return false
 		}
 		it.Env, it.Device, it.ForceInit = env, pk.DeviceID, false
+		it.Sealed = s.cfg.Now().UnixNano()
 		s.resizeLocked(it)
 		_ = s.persist(it)
 		if it.Init {
@@ -733,7 +767,19 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		delete(lookups, lk) // looked up again, for a new start
 	}
 	s.mu.Unlock()
+	own := len(it.Only) == 32 && s.cfg.OwnPeers != nil
+	var queues []MailTarget
 	l, ok := lookups[lk]
+	if own {
+		// no card, no way: the item rests until a card comes (RetryNow) or its term ends
+		res, targets, has := s.cfg.OwnPeers.Peer([32]byte(it.Only))
+		if !has {
+			s.dlOut(it, "not-sent", "", "no-own-device-card")
+			s.set(it, s.keepState(it), s.cfg.Now().Add(noCardPause))
+			return
+		}
+		l, ok, queues = lookup{res: res}, true, targets
+	}
 	if !ok {
 		s.mu.Lock()
 		forced := it.ForceInit || s.fresh[it.To]
@@ -755,6 +801,7 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		s.retry(it, s.keepState(it))
 		return
 	}
+	s.overtaken(it)
 	if !s.envelope(it, res) {
 		return
 	}
@@ -771,6 +818,10 @@ func (s *Service) attempt1(ctx context.Context, it *item, lookups map[[32]byte]l
 		firstBoxed, firstNext = first.State == StateMailbox, first.Next
 	}
 	s.mu.Unlock()
+	if own {
+		s.sendToOwn(ctx, it, device, env, queues, first != nil)
+		return
+	}
 	if it.Recovery {
 		s.ask(ctx, it, to, env)
 		return
@@ -916,7 +967,7 @@ func (s *Service) build(it *item, pk *objects.Prekeys, dl *objects.DeviceList) (
 	if err != nil {
 		return nil, err
 	}
-	env, err := chatcrypto.SealEnvelope(dl.NodeID, [32]byte(ik.Key()), raw)
+	env, err := chatcrypto.SealEnvelope(dl.NodeID, [32]byte(ik.Key()), pk.Body.GetSealKem(), raw)
 	if err != nil {
 		return nil, err
 	}
@@ -957,7 +1008,7 @@ func (s *Service) arriving(ctx context.Context, h [32]byte) (done func()) {
 }
 
 // dispatch hands an opened letter on. An error means the application did not take it.
-func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64) error {
+func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.PersonalMessageProto, stored int64, envelope [32]byte) error {
 	s.heard(node)
 	s.noteCard(context.Background(), node, pm.GetCardHash())
 	if c := pm.GetControl(); c != nil {
@@ -990,6 +1041,10 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 				s.mu.Lock()
 				it, ok := s.items[mid]
 				confirmed := ok && it.To == node && it.State != StateFailed
+				var seq uint64
+				if confirmed && it.Device == device {
+					seq = it.Seq
+				}
 				s.mu.Unlock()
 				if confirmed {
 					s.dlOut(it, "receipt", "", "")
@@ -999,6 +1054,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 						s.set(it, StateDelivered, time.Time{})
 					}
 				}
+				s.passed(node, device, seq)
 				s.deviceConfirmed(mid, node, device)
 			}
 			return nil
@@ -1019,7 +1075,7 @@ func (s *Service) dispatch(node, device [32]byte, id [16]byte, pm *chatpb.Person
 		s.mu.Unlock()
 	}
 	if f := s.cfg.Events.Message; f != nil {
-		in := Incoming{ID: id, From: node, Device: device, Message: pm}
+		in := Incoming{ID: id, From: node, Device: device, Message: pm, Envelope: envelope}
 		if stored > 0 {
 			in.Stored = time.Unix(stored, 0)
 		}

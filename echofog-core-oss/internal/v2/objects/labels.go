@@ -18,6 +18,7 @@ const (
 	LabelNameClaim   = "echofog/name-claim/1"
 	LabelNameRecord  = "echofog/name-record/1"
 	LabelNameRemoval = "echofog/name-removal/1"
+	LabelOwnDevices  = "echofog/own-devices/1"
 )
 
 const (
@@ -31,6 +32,11 @@ const (
 	UnknownLabelMaxEnvelope = 2048
 	// UnknownLabelStoreLifetime clips the stored lifetime of objects with unknown labels.
 	UnknownLabelStoreLifetime = 24 * hour
+
+	// MaxDevicesEnvelope holds the largest device list (16 devices, 64 removals, 32 chain entries: under 9 KiB), and
+	// MaxCardEnvelope a card that carries it; frames and introductions that carry either allow 16 KiB.
+	MaxDevicesEnvelope = 10752
+	MaxCardEnvelope    = 15360
 
 	// CardMaxLifetime and InviteCardMaxLifetime are the card lifetimes (objects.md §3.2, D12).
 	CardMaxLifetime       = 7 * day
@@ -54,9 +60,9 @@ type LabelInfo struct {
 }
 
 var labels = map[string]LabelInfo{
-	LabelCard:        {3800, 4096, InviteCardMaxLifetime},
+	LabelCard:        {14848, MaxCardEnvelope, InviteCardMaxLifetime},
 	LabelPrekeys:     {6144, 8192, 30 * day},
-	LabelDevices:     {4096, 6144, 30 * day},
+	LabelDevices:     {10240, MaxDevicesEnvelope, 30 * day},
 	LabelMailboxHint: {6144, 6400, 6 * hour},
 	LabelName:        {512, 768, 30 * day},
 	LabelRelease:     {20000, 20480, 400 * day},
@@ -64,6 +70,7 @@ var labels = map[string]LabelInfo{
 	LabelNameClaim:   {17000, 17200, 180 * day},
 	LabelNameRecord:  {18000, 18200, 7 * day},
 	LabelNameRemoval: {64, 256, 90 * day},
+	LabelOwnDevices:  {5000, 6144, 30 * day},
 }
 
 // Limits returns the limits of a known label.

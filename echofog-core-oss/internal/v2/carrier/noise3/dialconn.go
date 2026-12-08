@@ -36,7 +36,9 @@ type dialConn struct {
 	writeMu     sync.Mutex
 	conn        net.PacketConn
 	sets        []packet.Keys
-	adopted     *packet.Keys
+	adopted     *packet.DataKeys
+	nonce       [packet.NonceLen]byte // the responder's, once adopted
+	plain       bool                  // an answer without the nonce has come: no later one carries it
 	sendN       uint64
 	recvWin     packet.Window
 	lastAuth    time.Time
@@ -172,6 +174,7 @@ func (c *dialConn) restart(now time.Time) error {
 	c.remote = remote
 	c.sets = nil
 	c.adopted = nil
+	c.plain = false
 	c.sendN = 0
 	c.recvWin = packet.Window{}
 	c.lastAuth = now
@@ -301,22 +304,29 @@ func (c *dialConn) handle(d []byte, now time.Time) {
 	if c.closed {
 		return
 	}
-	highest := c.recvWin.Highest()
 	if c.adopted != nil {
-		if n, inner, err := packet.OpenData(c.adopted.KR2I, c.adopted.HPR2I, d, highest); err == nil {
-			if c.recvWin.Check(n) {
-				c.recvWin.Commit(n)
-				c.lastAuth = now
-				c.pc.deliver(inner, clientVAddr)
-			}
+		if c.receive(d, now) {
+			c.plain = true
 			return
 		}
+		// Until the responder has heard from us its packets carry the nonce, and one may arrive late.
+		if !c.plain && len(d) > packet.NonceLen && [packet.NonceLen]byte(d) == c.nonce {
+			c.receive(d[packet.NonceLen:], now)
+		}
+		return
 	}
-	// The responder sends everything with the keys of the first Init of the flow; adopt the
-	// first set that authenticates the packet and drop the rest.
+	// The first answer: the nonce, then a data packet under the keys of one of the outstanding Inits (the
+	// first of the flow). Adopt that set and drop the rest.
+	if len(d) < packet.NonceLen+packet.DataOverhead {
+		return
+	}
+	nonce := [packet.NonceLen]byte(d)
 	for i := len(c.sets) - 1; i >= 0; i-- {
-		k := c.sets[i]
-		n, inner, err := packet.OpenData(k.KR2I, k.HPR2I, d, highest)
+		keys, err := c.sets[i].Data(nonce)
+		if err != nil {
+			continue
+		}
+		n, inner, err := packet.OpenData(keys.KR2I, keys.HPR2I, d[packet.NonceLen:], c.recvWin.Highest())
 		if err != nil {
 			continue
 		}
@@ -325,8 +335,8 @@ func (c *dialConn) handle(d []byte, now time.Time) {
 			return
 		}
 		c.recvWin.Commit(n)
-		adopted := k
-		c.adopted = &adopted
+		c.adopted = &keys
+		c.nonce = nonce
 		c.sets = nil
 		c.lastAuth = now
 		if c.onRTT != nil && !c.firstInit.IsZero() {
@@ -338,6 +348,20 @@ func (c *dialConn) handle(d []byte, now time.Time) {
 		c.pc.deliver(inner, clientVAddr)
 		return
 	}
+}
+
+// receive takes a data packet under the adopted keys and says whether they authenticate it. c.mu is held.
+func (c *dialConn) receive(d []byte, now time.Time) bool {
+	n, inner, err := packet.OpenData(c.adopted.KR2I, c.adopted.HPR2I, d, c.recvWin.Highest())
+	if err != nil {
+		return false
+	}
+	if c.recvWin.Check(n) {
+		c.recvWin.Commit(n)
+		c.lastAuth = now
+		c.pc.deliver(inner, clientVAddr)
+	}
+	return true
 }
 
 func (c *dialConn) Close() error {

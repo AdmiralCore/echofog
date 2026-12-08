@@ -68,6 +68,8 @@ type DialOpt struct {
 	sharedSecret bool
 	// oneRelay keeps a relayed dial to the first relay it would try: it sends one CONNECT.
 	oneRelay bool
+	// lanLink marks a dial of a neighbour on the local link: its socket goes through Profile.BindLAN.
+	lanLink bool
 
 	// Card is the verified peer card to dial. When nil the runtime takes the newest card of the
 	// peer from its card book.

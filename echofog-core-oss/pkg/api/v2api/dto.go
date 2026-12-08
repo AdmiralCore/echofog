@@ -37,12 +37,19 @@ type JoinedPeer struct {
 // ContactLinkView is the permanent contact link of the "Me" screen. Link is a bearer secret for a
 // node without a listener: it is never logged.
 type ContactLinkView struct {
-	// Link is echofog://join?v=2&card=…[&s=…].
+	// Link is the short form echofog://join?v=2&k=…&p=…&h=… (objects.md §10.4), or the long one
+	// echofog://join?v=2&card=…[&s=…] while there is no short one.
 	Link string `json:"link"`
 	// WebLink is the same link as an https page ("" when there is none).
 	WebLink string `json:"webLink"`
 	// ExpiresAt is the unix time the link stops opening; asking again later gives a fresh one.
 	ExpiresAt int64 `json:"expiresAt"`
+	// FullLink and FullWebLink are the long form beside a short Link, for a reader that cannot
+	// fetch it; "" when Link is the long one.
+	FullLink    string `json:"fullLink"`
+	FullWebLink string `json:"fullWebLink"`
+	// ShortPending says that Link is the long one because the short one is not to be had yet.
+	ShortPending bool `json:"shortPending"`
 }
 
 // InviteInfo is what an invitation link says, for the app to show before connecting.
@@ -128,6 +135,17 @@ type BootstrapStatus struct {
 	// Source is where the signed list comes from and how the last update went, v2 only. Nil when
 	// the build and the profile have no release keys: the manager is off, as in an OSS build.
 	Source *ReleaseSource `json:"source,omitempty"`
+	// Remembered are the nodes kept for the days the entry nodes are silent; ViaRemembered says that the
+	// connection stands on one of them now.
+	Remembered    []RememberedNode `json:"remembered,omitempty"`
+	ViaRemembered bool             `json:"viaRemembered,omitempty"`
+}
+
+// RememberedNode is one remembered node as the screen shows it: no address.
+type RememberedNode struct {
+	ID     string `json:"id"`
+	Role   string `json:"role"`   // entry, relay or mailbox
+	LastOK int64  `json:"lastOk"` // Unix seconds
 }
 
 // ReleaseSource is the state of the entry-list update source (SURV-4) for the settings screen: the
@@ -237,10 +255,16 @@ type DeviceStateDTO struct {
 	Primary  bool   `json:"primary"`
 	ReadOnly bool   `json:"readOnly"`
 	Banner   string `json:"banner,omitempty"`
+	// Revoked: this device was removed from the account; Erase: its profile is a linked copy and is to be erased.
+	Revoked bool `json:"revoked,omitempty"`
+	Erase   bool `json:"erase,omitempty"`
+	// CanTakeOver: the old primary device is gone and this one may take the account over.
+	CanTakeOver bool `json:"canTakeOver,omitempty"`
 }
 
 // DeviceDTO is a device of the account in the list of devices.
 type DeviceDTO struct {
+	ID      string `json:"id,omitempty"`
 	Label   string `json:"label,omitempty"`
 	Primary bool   `json:"primary"`
 	This    bool   `json:"this"`

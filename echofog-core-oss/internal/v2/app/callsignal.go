@@ -94,6 +94,9 @@ type RingConfig struct {
 	Chain func(ctx context.Context, to [32]byte)
 	// Answered, when set, is told that a ringing call was answered or refused on this device.
 	Answered func(callID string)
+	// Rang, when set, is told that an invitation of the caller started to ring here: the other devices of the account
+	// may not have got it.
+	Rang func(from [32]byte, callID, coordinator string, stored time.Time)
 }
 
 type ringCall struct {
@@ -365,6 +368,15 @@ const (
 	maxGone = 64
 )
 
+// Forwarded rings for an invitation another device of this account got: the checks are those of one that came here,
+// and it is passed no further.
+func (r *Ring) Forwarded(from [32]byte, id, coordinator string, stored time.Time) {
+	if r.cfg.Blocked != nil && r.cfg.Blocked(from) {
+		return
+	}
+	r.invited(from, id, coordinator, stored)
+}
+
 // Elsewhere is told that another device of this account answered or refused the call: it stops ringing here, and one
 // that is still on its way does not start.
 func (r *Ring) Elsewhere(id string) {
@@ -396,21 +408,30 @@ func (r *Ring) Elsewhere(id string) {
 // Handle takes a call signal of an authenticated sender. stored is when it lay down on the relay it
 // came from (or when it came over a session); zero when that is not known.
 func (r *Ring) Handle(from [32]byte, s *chatpb.CallSignal, stored time.Time) {
+	r.HandleFrom(from, [32]byte{}, s, stored)
+}
+
+// HandleFrom is Handle with the device the signal came from (zero: not known).
+func (r *Ring) HandleFrom(from, device [32]byte, s *chatpb.CallSignal, stored time.Time) {
 	if s == nil || r.cfg.Blocked != nil && r.cfg.Blocked(from) {
 		return
 	}
 	id := s.GetCallId()
 	switch s.GetKind() {
 	case chatpb.CallKind_CALL_KIND_INVITE:
-		r.invited(from, id, hex.EncodeToString(s.GetCoordinator()), stored)
+		coordinator := hex.EncodeToString(s.GetCoordinator())
+		if r.invited(from, id, coordinator, stored) && r.cfg.Rang != nil {
+			r.cfg.Rang(from, id, coordinator, stored)
+		}
 	case chatpb.CallKind_CALL_KIND_CANCEL:
-		r.cancelled(from, id)
+		r.cancelled(from, id, s.GetAnsweredBy())
 	default:
-		r.replied(from, id, s.GetKind())
+		r.replied(from, device, id, s.GetKind())
 	}
 }
 
-func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) {
+// invited takes an invitation and says whether the call started to ring.
+func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) bool {
 	fresh := !stored.IsZero() && r.cfg.Now().Sub(stored) <= ringFresh
 	mutual := r.cfg.Mutual != nil && r.cfg.Mutual(from)
 	r.mu.Lock()
@@ -432,7 +453,7 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 		r.addLocked(id, &ringCall{peer: from, coordinator: coordinator, place: contactCalls, state: CallElsewhere})
 		delete(r.gone, id)
 		r.mu.Unlock()
-		return
+		return false
 	}
 	switch {
 	case c == nil:
@@ -440,20 +461,20 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 		if !mutual {
 			if !r.hearLocked(from, who) {
 				r.mu.Unlock()
-				return
+				return false
 			}
 			c.place = otherCalls
 		}
 		r.addLocked(id, c)
 	case c.out || c.peer != from:
 		r.mu.Unlock()
-		return
+		return false
 	case c.state == CallIncoming:
 		r.mu.Unlock()
-		return // a repeat of the call that rings
+		return false // a repeat of the call that rings
 	case c.state != CallMissed || !c.mayRing() || !rings:
 		r.mu.Unlock()
-		return
+		return false
 	}
 	state := CallMissed
 	if rings {
@@ -483,6 +504,7 @@ func (r *Ring) invited(from [32]byte, id, coordinator string, stored time.Time) 
 		_ = r.send(from, id, chatpb.CallKind_CALL_KIND_RINGING)
 	}
 	r.emit(id, c, state)
+	return rings
 }
 
 // ringForLocked ends the ringing of a call after ringFor.
@@ -514,7 +536,11 @@ func (r *Ring) ringForLocked(id string, c *ringCall) {
 	}()
 }
 
-func (r *Ring) cancelled(from [32]byte, id string) {
+func (r *Ring) cancelled(from [32]byte, id string, answeredBy []byte) {
+	if len(answeredBy) == 32 {
+		r.taken(from, id, [32]byte(answeredBy))
+		return
+	}
 	mutual := r.cfg.Mutual != nil && r.cfg.Mutual(from)
 	r.mu.Lock()
 	c := r.calls[id]
@@ -540,8 +566,34 @@ func (r *Ring) cancelled(from [32]byte, id string) {
 	}
 }
 
+// taken is the caller saying that device by of this account answered or refused the call. By another device it stops
+// ringing here, and a call this device answered too late is over; this device's own is left alone.
+func (r *Ring) taken(from [32]byte, id string, by [32]byte) {
+	if by == r.cfg.Coordinator {
+		return
+	}
+	mutual := r.cfg.Mutual != nil && r.cfg.Mutual(from)
+	r.mu.Lock()
+	c := r.calls[id]
+	switch {
+	case c == nil && mutual: // it got here before the invitation, which finds the call over
+		r.addLocked(id, &ringCall{peer: from, place: contactCalls, state: CallElsewhere})
+		r.mu.Unlock()
+		return
+	case c == nil || c.out || c.peer != from || c.state != CallIncoming && c.state != CallAccepted && !(c.state == CallMissed && c.stale):
+		r.mu.Unlock()
+		return
+	}
+	c.state, c.stale = CallElsewhere, false
+	if c.end != nil {
+		c.end()
+	}
+	r.mu.Unlock()
+	r.emit(id, c, CallElsewhere)
+}
+
 // replied takes what the called side says about a call of ours.
-func (r *Ring) replied(from [32]byte, id string, kind chatpb.CallKind) {
+func (r *Ring) replied(from, device [32]byte, id string, kind chatpb.CallKind) {
 	r.mu.Lock()
 	c := r.calls[id]
 	if c == nil || !c.out || c.peer != from || c.state != "" && c.state != CallRinging {
@@ -570,6 +622,10 @@ func (r *Ring) replied(from [32]byte, id string, kind chatpb.CallKind) {
 		c.end()
 	}
 	r.mu.Unlock()
+	if state != CallRinging && device != ([32]byte{}) {
+		// the other devices of the called account ring on: they are told which one has the call
+		_ = r.cfg.Send(c.peer, &chatpb.CallSignal{CallId: id, Kind: chatpb.CallKind_CALL_KIND_CANCEL, AnsweredBy: device[:]})
+	}
 	r.emit(id, c, state)
 }
 

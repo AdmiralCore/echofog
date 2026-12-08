@@ -173,6 +173,10 @@ func (a *App) VPNStart(ctx context.Context, link string) (VPNStatus, error) {
 }
 
 func (a *App) vpnStart(ctx context.Context, text string) (VPNStatus, error) {
+	text, err := a.expand(ctx, text)
+	if err != nil {
+		return VPNStatus{}, err
+	}
 	_, link, node, device, err := a.open(text)
 	if err != nil {
 		return VPNStatus{}, err

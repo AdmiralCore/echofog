@@ -210,3 +210,28 @@ func TestAForgottenIntroductionGivesNoAddress(t *testing.T) {
 		t.Fatal("introduced again after a restart")
 	}
 }
+
+// Each device of an account numbers its anchors by itself: an introduction with older ones than another device gave
+// still brings the keys of its device and the signed list, and changes no address.
+func TestTheKeysOfADeviceAreTakenThoughItsAnchorsAreOlder(t *testing.T) {
+	e := newKenv(t)
+	a, b := e.w.newPeer(), e.w.newPeer()
+	b2 := e.w.newSibling(b)
+	e.dhtDown, e.direct = true, false
+	d := e.dirFor(a.self.Node)
+	if err := d.Offer(b.self.Node, introOf(t, b, 5)); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.OfferKeys(b.self.Node, introOf(t, b2, 4)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := d.Resolve(WithDevice(context.Background(), b2.self.Device), b.self.Node)
+	// the asked device comes first; the others whose keys are held follow
+	if err != nil || len(res.Prekeys) == 0 || res.Prekeys[0].DeviceID != b2.self.Device {
+		t.Fatalf("the keys of the other device: %v", err)
+	}
+	if got, _ := d.Introduced(b.self.Node); got.Seq != 5 {
+		t.Fatalf("seq %d after an older intro", got.Seq)
+	}
+	d.wait()
+}

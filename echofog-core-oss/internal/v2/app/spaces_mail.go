@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 )
@@ -71,6 +72,14 @@ func (l SpaceLetters) RetryLetters() {
 	if m, ok := l.a.cfg.Convs.(interface{ RetryLetters() }); ok {
 		m.RetryLetters()
 	}
+}
+
+// MemberAddressOf is where a letter reaches a member (chat.MemberAddresser).
+func (l SpaceLetters) MemberAddressOf(pub [32]byte) (chat.MemberAddress, bool) {
+	if m, ok := l.a.cfg.Convs.(chat.MemberAddresser); ok {
+		return m.MemberAddressOf(pub)
+	}
+	return chat.MemberAddress{}, false
 }
 
 // Reach looks for a newer address of an account in the spaces shared with it (chat.Reacher).

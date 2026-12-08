@@ -386,8 +386,8 @@ func (s *Server) hideOwners() error {
 				continue
 			}
 			rec, err := s.queueFrom(e.Value)
-			if err != nil {
-				continue
+			if err != nil || rec.AuthSealed == ([authKeySealedSize]byte{}) && rec.legacyAuthKey == ([32]byte{}) {
+				continue // damaged: no key to seal, and it must not stop the start
 			}
 			if err := s.putQueueLocked(e.Key[len(prefix):], rec, s.now()); err != nil {
 				return fmt.Errorf("mailbox: rewriting a queue: %w", err)
@@ -458,6 +458,8 @@ type queueRecord struct {
 	Count      uint32
 	Bytes      int64
 	Owner      [32]byte
+	// Kept: only Owner deposits and acknowledges (the card of a short link).
+	Kept bool
 	// openOwner: Owner was read from a layout that held the node ID itself.
 	openOwner bool
 
@@ -470,6 +472,9 @@ func (r queueRecord) encode() []byte {
 	b[0] = queueRecordVersion
 	if r.Public {
 		b[1] = 1
+	}
+	if r.Kept {
+		b[1] |= 2
 	}
 	b[2] = byte(r.PowBits)
 	copy(b[3:35], r.AuthKeyID[:])
@@ -489,6 +494,7 @@ func parseQueueRecord(b []byte) (queueRecord, error) {
 	case len(b) == queueRecordSize && (b[0] == queueRecordVersion || b[0] == queueRecordVersionOpen):
 		r.openOwner = b[0] == queueRecordVersionOpen
 		r.Public = b[1]&1 != 0
+		r.Kept = b[1]&2 != 0
 		r.PowBits = uint32(b[2])
 		copy(r.AuthKeyID[:], b[3:35])
 		copy(r.AuthSealed[:], b[35:35+authKeySealedSize])
@@ -840,6 +846,7 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 	now := s.now()
 	rec := queueRecord{
 		Public:  m.Public,
+		Kept:    m.Kept,
 		PowBits: powBits,
 		Created: now.Unix(),
 		Expires: now.Add(ttl).Unix(),
@@ -912,7 +919,7 @@ func (s *Server) deposit(p Peer, m Deposit, w *writtenItem) (uint32, []byte, err
 	// queue, or a sender hidden behind a forwarding relay) must not be able to tell the queue state.
 	owner := s.owner(p.Node)
 	external := !hmac.Equal(owner[:], rec.Owner[:])
-	if s.cfg.Metered {
+	if s.cfg.Metered || rec.Kept && external {
 		s.mu.Unlock()
 		return StatusRefused, nil, nil
 	}
@@ -1219,6 +1226,9 @@ func (s *Server) Ack(p Peer, m Ack) error {
 	rec, err := s.loadQueueLocked(m.Queue, now)
 	if err != nil {
 		return err
+	}
+	if owner := s.owner(p.Node); rec.Kept && !hmac.Equal(owner[:], rec.Owner[:]) {
+		return ErrAuth
 	}
 	var delItems, delBytes int64
 	for _, id := range m.IDs {

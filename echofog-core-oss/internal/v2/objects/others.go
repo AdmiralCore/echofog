@@ -49,6 +49,9 @@ func VerifyPrekeys(b []byte, now time.Time) (*Prekeys, error) {
 	if len(body.GetKem()) != mlkem768KeyLen {
 		return nil, invalid("kem of %d bytes (required, %d)", len(body.GetKem()), mlkem768KeyLen)
 	}
+	if len(body.GetSealKem()) != mlkem768KeyLen {
+		return nil, invalid("seal_kem of %d bytes (required, %d)", len(body.GetSealKem()), mlkem768KeyLen)
+	}
 	for i, k := range body.GetOpks() {
 		if len(k) != x25519Len {
 			return nil, invalid("opk %d of %d bytes", i, len(k))

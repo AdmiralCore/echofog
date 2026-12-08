@@ -87,6 +87,10 @@ type Profile struct {
 	// Protect is the app's VPN bypass callback: every peer socket is passed to it before use
 	// (platforms.md §1.1).
 	Protect func(fd uintptr) error
+	// BindLAN, when set, gets every socket of nearby contacts before it is used: the listener of a marked
+	// network and the dial to a neighbour. Android ties them to the Wi-Fi network there, which is not the
+	// default route while it has no internet (auto-lan.md §8.2).
+	BindLAN func(fd uintptr) error
 	// LocalAddrs reports local addresses and network changes; it replaces net.Interfaces on
 	// mobile (platforms.md §1.1).
 	LocalAddrs func() []netip.Addr

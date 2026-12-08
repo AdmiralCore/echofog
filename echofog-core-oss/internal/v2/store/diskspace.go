@@ -19,10 +19,11 @@ type spaceGuard struct {
 	every   time.Duration
 	reserve uint64
 
-	mu   sync.Mutex
-	off  bool // not armed yet
-	at   time.Time
-	full bool
+	mu     sync.Mutex
+	off    bool // not armed yet
+	asking bool // a writer is asking about the room now
+	at     time.Time
+	full   bool
 }
 
 // Arm ends the grace of Options.ArmLater.
@@ -33,6 +34,9 @@ func (s *Store) Arm() {
 }
 
 // room says whether a write may go ahead. An answer that cannot be had does not stop it.
+//
+// The question can take seconds on a busy disk. It is asked outside the lock and by one writer at a time; the others go
+// by the last answer, so that a stop does not stand behind somebody else's question.
 func (g *spaceGuard) room(dir string) error {
 	if g.free == nil {
 		return nil
@@ -42,9 +46,12 @@ func (g *spaceGuard) room(dir string) error {
 	if g.off {
 		return nil
 	}
-	if g.at.IsZero() || time.Since(g.at) >= g.every {
+	if !g.asking && (g.at.IsZero() || time.Since(g.at) >= g.every) {
+		g.asking = true
+		g.mu.Unlock()
 		n, err := g.free(dir)
-		g.full, g.at = err == nil && n < g.reserve, time.Now()
+		g.mu.Lock()
+		g.full, g.at, g.asking = err == nil && n < g.reserve, time.Now(), false
 	}
 	if g.full {
 		return ErrDiskFull

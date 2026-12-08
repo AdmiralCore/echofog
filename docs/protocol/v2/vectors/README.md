@@ -31,7 +31,7 @@ encapsulation, and signature verification and canonical field order of every sig
 | `varint.json` | QUIC varints, valid and non-minimal (to be rejected) | wire.md §6 |
 | `frames.json` | every session-level frame type, mux frames, service frames (dht/2 and exit/2 with an access generation), datagrams, two whole-connection byte-stream mux sequences (several streams, PADDING, window, FIN, reset) | wire.md §5–§6, services.md §7 |
 | `elligator2.json` | dirty ephemeral keys, representatives, forward map, a key without a representative, RFC 9380 cross-check, ECDH check | wire.md §2.2 |
-| `noise3.json` | masking key, ephemeral, ECDH-keyed selector, key schedule, a 1300-byte Init datagram, data packets with packet-number protection (including recovery after 4998 lost packets) | wire.md §2.3–§2.6 |
+| `noise3.json` | masking key, ephemeral, ECDH-keyed selector, Init keys and data keys (with a responder nonce), a 1300-byte Init datagram, data packets with packet-number protection, the responder's first answer (including recovery after 4998 lost packets) | wire.md §2.3–§2.6 |
 | `reality2.json` | REALITY v2 token for a synthetic ClientHello, bound to the dialed address; C from a hybrid share | wire.md §3.2 |
 | `signed-object.json` | envelope with the RFC 8032 key: a co-signed (2 of n) release manifest and an empty-body object | objects.md §1–§2, §9 |
 | `node-card.json` | account key, device key and the account-signed device list; one server's public, peer and invitation cards signed by the device key (noise3 only outside the public card) | objects.md §3–§4, §10.3 |

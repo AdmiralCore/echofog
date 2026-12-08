@@ -8,7 +8,7 @@ import android.content.Intent;
 public final class RingReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        CallHost.get().ringer().decline(intent.getStringExtra(RingActivity.CALL));
+        CallHost.get().refuse(intent.getStringExtra(RingActivity.CALL));
         RingNotice.cancel(context); // a notification left behind by a process that has ended
     }
 }

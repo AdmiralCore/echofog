@@ -55,6 +55,7 @@ var (
 
 // cardState is what the account card of a node needs between calls.
 type cardState struct {
+	linkMu sync.Mutex // one change of the cards of links at a time
 	mu     sync.Mutex
 	wanted map[[32]byte]bool // anchors of others being asked for
 	// dhtAsked and dhtBusy: the anchors whose card the DHT was asked for, and when; those being asked now (anchorcard.go)

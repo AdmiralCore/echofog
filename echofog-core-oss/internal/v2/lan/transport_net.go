@@ -1,4 +1,4 @@
-//go:build !android && !ios && !plan9 && !js
+//go:build !ios && !plan9 && !js
 
 package lan
 
@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"golang.org/x/net/ipv4"
@@ -20,7 +21,31 @@ import (
 // feature leaves from the beacon socket, which is bound to one concrete interface address, so the
 // source address in the tag is the one the listener observes. TTL and hop limit are 1 and
 // multicast loop is off.
-type NetTransport struct{}
+type NetTransport struct {
+	// List lists the interfaces in place of the system, which Android does not let an application read.
+	List func() ([]IfaceInfo, error)
+	// Control gets every socket before it is bound: on Android it ties the socket to the Wi-Fi network.
+	Control func(fd uintptr) error
+}
+
+// control is the socket hook: first, then the transport's Control.
+func (t NetTransport) control(first func(string, string, syscall.RawConn) error) func(string, string, syscall.RawConn) error {
+	if t.Control == nil {
+		return first
+	}
+	return func(network, address string, c syscall.RawConn) error {
+		if first != nil {
+			if err := first(network, address, c); err != nil {
+				return err
+			}
+		}
+		var cerr error
+		if err := c.Control(func(fd uintptr) { cerr = t.Control(fd) }); err != nil {
+			return err
+		}
+		return cerr
+	}
+}
 
 var virtualNames = []string{"docker", "veth", "br-", "virbr", "vethernet", "wsl", "vmnet", "vboxnet", "virtualbox", "vmware", "hyper-v", "lxc", "cni", "flannel", "podman", "bridge"}
 var tunnelNames = []string{"tun", "tap", "wg", "utun", "ppp", "ipsec", "vpn", "tailscale", "zt", "wintun", "nordlynx"}
@@ -38,7 +63,10 @@ func hasAny(name string, subs []string) bool {
 // Interfaces lists the usable interfaces: one entry per interface and IP family (IPv4 primary
 // address, IPv6 link-local address). The OS network type is not read here: it is NetworkUnknown. The network of the
 // default route carries its identifier, so "auto" mode runs there once the user has marked it (§8).
-func (NetTransport) Interfaces() ([]IfaceInfo, error) {
+func (t NetTransport) Interfaces() ([]IfaceInfo, error) {
+	if t.List != nil {
+		return t.List()
+	}
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return nil, err
@@ -105,6 +133,7 @@ func (NetTransport) Interfaces() ([]IfaceInfo, error) {
 }
 
 type netConn struct {
+	t     NetTransport
 	ifc   IfaceInfo
 	ni    *net.Interface
 	group netip.Addr
@@ -119,12 +148,16 @@ type netConn struct {
 }
 
 // Open binds the listener and the beacon socket for one interface entry.
-func (NetTransport) Open(ifc IfaceInfo) (Conn, error) {
-	ni, err := net.InterfaceByIndex(ifc.link())
-	if err != nil {
-		return nil, err
+func (t NetTransport) Open(ifc IfaceInfo) (Conn, error) {
+	// a listed interface is not asked of the system again: joining a group needs its index only
+	ni := &net.Interface{Index: ifc.link(), Name: ifc.Name}
+	if t.List == nil {
+		var err error
+		if ni, err = net.InterfaceByIndex(ifc.link()); err != nil {
+			return nil, err
+		}
 	}
-	c := &netConn{ifc: ifc, ni: ni}
+	c := &netConn{ifc: ifc, ni: ni, t: t}
 	if ifc.Addr.Is4() {
 		c.group = netip.MustParseAddr(Group4)
 	} else {
@@ -142,7 +175,7 @@ func (NetTransport) Open(ifc IfaceInfo) (Conn, error) {
 }
 
 func (c *netConn) openListener() error {
-	lc := net.ListenConfig{Control: reuseAddr}
+	lc := net.ListenConfig{Control: c.t.control(reuseAddr)}
 	if c.ifc.Addr.Is4() {
 		pc, err := lc.ListenPacket(context.Background(), "udp4", net.JoinHostPort("0.0.0.0", itoa(Port)))
 		if err != nil {
@@ -252,8 +285,9 @@ func (c *netConn) SetHandler(h func(Datagram)) {
 func (c *netConn) Rotate() error {
 	var pc net.PacketConn
 	var err error
+	lc := net.ListenConfig{Control: c.t.control(nil)}
 	if c.ifc.Addr.Is4() {
-		pc, err = net.ListenPacket("udp4", net.JoinHostPort(c.ifc.Addr.String(), "0"))
+		pc, err = lc.ListenPacket(context.Background(), "udp4", net.JoinHostPort(c.ifc.Addr.String(), "0"))
 		if err == nil {
 			p := ipv4.NewPacketConn(pc)
 			_ = p.SetMulticastInterface(c.ni)
@@ -266,7 +300,7 @@ func (c *netConn) Rotate() error {
 			go c.read4(p, pc, true)
 		}
 	} else {
-		pc, err = net.ListenPacket("udp6", net.JoinHostPort(c.ifc.Addr.String()+"%"+c.ni.Name, "0"))
+		pc, err = lc.ListenPacket(context.Background(), "udp6", net.JoinHostPort(c.ifc.Addr.String()+"%"+c.ni.Name, "0"))
 		if err == nil {
 			p := ipv6.NewPacketConn(pc)
 			_ = p.SetMulticastInterface(c.ni)

@@ -15,13 +15,18 @@ import (
 // it is sealed again with the new password, and if that fails it is deleted, so the next start
 // asks the password instead of failing.
 func (n *Node) ChangePassword(oldPassword, newPassword []byte) error {
-	if n.identity == nil || n.Storage == nil {
+	if n.identity == nil {
 		return errors.New("node is not logged in")
 	}
 	if len(newPassword) == 0 {
 		return errors.New("the new password is empty")
 	}
-	// UnlockKey, Save and RememberUnlock wipe what they are given: each gets its own copy
+	done, err := n.useProfile()
+	if err != nil {
+		return err
+	}
+	defer done()
+	// UnlockKey, Save and remember wipe what they are given: each gets its own copy
 	key, err := n.identity.UnlockKey(append([]byte(nil), oldPassword...))
 	if errors.Is(err, identity.ErrInvalidPass) {
 		return ErrWrongPassword
@@ -37,7 +42,7 @@ func (n *Node) ChangePassword(oldPassword, newPassword []byte) error {
 		return fmt.Errorf("could not seal the identity with the new password: %w", err)
 	}
 	if remembered {
-		if err := n.RememberUnlock(append([]byte(nil), newPassword...), askPayments); err != nil {
+		if err := n.remember(rememberProtector, append([]byte(nil), newPassword...), askPayments); err != nil {
 			n.Logger.Warn("The remembered unlock could not follow the new password; it is dropped and the next start asks the password", "err", err)
 			_ = ForgetUnlock(n.Cfg)
 		}

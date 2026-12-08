@@ -254,6 +254,10 @@ export function CreateGroup(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreateGroup'](arg1, arg2, arg3);
 }
 
+export function DeclineCall(arg1) {
+  return window['go']['main']['App']['DeclineCall'](arg1);
+}
+
 export function DeclineFile(arg1) {
   return window['go']['main']['App']['DeclineFile'](arg1);
 }
@@ -810,6 +814,10 @@ export function RememberUnlock(arg1, arg2) {
   return window['go']['main']['App']['RememberUnlock'](arg1, arg2);
 }
 
+export function ForgetRemembered(arg1) {
+  return window['go']['main']['App']['ForgetRemembered'](arg1);
+}
+
 export function RemoveBootstrapNode(arg1) {
   return window['go']['main']['App']['RemoveBootstrapNode'](arg1);
 }
@@ -858,6 +866,14 @@ export function RemoveJoinedPeer(arg1) {
   return window['go']['main']['App']['RemoveJoinedPeer'](arg1);
 }
 
+export function RevokeDevice(arg1) {
+  return window['go']['main']['App']['RevokeDevice'](arg1);
+}
+
+export function WipeRevokedDevice() {
+  return window['go']['main']['App']['WipeRevokedDevice']();
+}
+
 export function ReportCallMember(arg1, arg2) {
   return window['go']['main']['App']['ReportCallMember'](arg1, arg2);
 }
@@ -868,6 +884,10 @@ export function RequestRelayChange(arg1) {
 
 export function GetDeviceState() {
   return window['go']['main']['App']['GetDeviceState']();
+}
+
+export function TakeOverAccount(arg1) {
+  return window['go']['main']['App']['TakeOverAccount'](arg1);
 }
 
 export function MakeDevicePrimary() {

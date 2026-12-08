@@ -169,8 +169,8 @@ the phrase and its optional passphrase. The root the path starts at depends on t
 
 The same phrase therefore gives one account in a client profile and another in a server profile: a
 client restore of a server phrase does not give the server's account. A server profile is restored
-with `echofog-node v2 restore`: the same account on a new device, whose device list is numbered by the
-time of issue in seconds and so replaces the lost server's. This difference is to be unified later,
+with `echofog-node v2 restore`: the same account on a new device, which signs no device list until
+`echofog-node v2 takeover` takes the account over (the lost server is removed). This difference is to be unified later,
 together with a version in `identity.json`. A desktop or CLI node profile stores its root, not the phrase; a
 phone seals the phrase ([platforms.md](platforms.md)) and derives the root at every start.
 

@@ -1,4 +1,4 @@
-//go:build !android && !ios && !plan9 && !js
+//go:build !ios && !plan9 && !js
 
 package lan
 

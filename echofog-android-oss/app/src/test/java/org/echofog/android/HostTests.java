@@ -2684,6 +2684,45 @@ public final class HostTests {
             bridge.onMessage("3\nLinkDeviceConfirm\n[true,\"482 913\",\"\"]", out); // a host that cannot ask refuses
             same(core.calls.size(), 1, "no yes without a host that asks");
         });
+        test("taking the account over reaches the core only after the owner confirmed", () -> {
+            FakeCore core = new FakeCore();
+            Out out = new Out();
+            List<Bridge.Confirmation> asked = new ArrayList<>();
+            Bridge.Host host = new Bridge.Host() {
+                @Override
+                public void request(String name, Bridge.Reply reply) {}
+
+                @Override
+                public void proveTakeOver(Bridge.Confirmation answer) {
+                    asked.add(answer);
+                }
+            };
+            Bridge bridge = new Bridge(core, NOW, url -> {}, host);
+            bridge.onMessage("1\nTakeOverAccount\n[\"\"]", out);
+            same(core.calls, new ArrayList<String>(), "nothing before the answer");
+            asked.get(0).yes();
+            same(core.calls, Arrays.asList("TakeOverAccount [\"\"]"), "confirmed: it goes");
+            Bridge bare = new Bridge(core, NOW, url -> {}, NO_HOST);
+            bare.onMessage("2\nTakeOverAccount\n[\"\"]", out);
+            same(core.calls.size(), 1, "a host that cannot ask refuses");
+        });
+        test("a typed phrase restores an account, a new phrase makes one", () -> {
+            // the screens need Android to run: what they call is read from their source (we run in app/src)
+            String screens;
+            try {
+                screens = new String(java.nio.file.Files.readAllBytes(
+                        java.nio.file.Paths.get("main/java/org/echofog/android/AccountScreens.java")),
+                        java.nio.charset.StandardCharsets.UTF_8);
+            } catch (java.io.IOException e) {
+                throw new AssertionError(e);
+            }
+            check(screens.contains("seal(typed.getText().toString(), true, go, status)"), "the restore screen");
+            check(screens.contains("seal(phrase, false, go, status)"), "the screen of a new phrase");
+            int branch = screens.indexOf("if (typed) {");
+            int restored = screens.indexOf("Mobile.restoreAccount(");
+            int made = screens.indexOf("Mobile.createAccount(");
+            check(branch >= 0 && branch < restored && restored < made, "a typed phrase is restored, a new one made");
+        });
         current = "linkOwner";
         check(LinkOwner.way(false, 35) == LinkOwner.Way.NO_LOCK, "no screen lock: the person is told");
         check(LinkOwner.way(true, 30) == LinkOwner.Way.PROMPT, "Android 11: the system prompt");
@@ -2714,7 +2753,51 @@ public final class HostTests {
         check(LinkSteps.POLL_MS >= 500, "the core is not asked in a tight loop");
     }
 
+    // auto-lan.md section 8: a router named by its hardware keeps its identifier, any other network is told apart
+    // only for the connection
+    private static void lanTests() {
+        current = "lan";
+        byte[] hw = {(byte) 0xfe, (byte) 0x80, 0, 0, 0, 0, 0, 0, 2, 17, 34, (byte) 0xff, (byte) 0xfe, 51, 68, 85};
+        byte[] plain = new byte[16];
+        plain[0] = (byte) 0xfe;
+        plain[1] = (byte) 0x80;
+        plain[15] = 1;
+        java.util.List<String> dns = java.util.Arrays.asList("192.168.1.1", "192.168.1.2");
+        java.util.List<String> turned = java.util.Arrays.asList("192.168.1.2", "192.168.1.1");
+        String home = LanNetwork.id("192.168.1.1", 24, dns, "lan", hw, 1);
+        check(home.startsWith("net:") && home.length() == 36, "a router with a hardware address is remembered: " + home);
+        same(LanNetwork.id("192.168.1.1", 24, turned, "lan", hw, 2), home, "the same router on another day");
+        byte[] other = hw.clone();
+        other[15] = 86;
+        check(!home.equals(LanNetwork.id("192.168.1.1", 24, dns, "lan", other, 1)), "another router with the same addresses");
+        for (byte[] six : new byte[][] {null, plain}) {
+            String once = LanNetwork.id("192.168.1.1", 24, dns, "lan", six, 7);
+            check(once.startsWith("tmp:"), "nothing names the router: " + once);
+            check(!once.equals(LanNetwork.id("192.168.1.1", 24, dns, "lan", six, 8)), "the next connection is another network");
+        }
+    }
+
+    private static void lanHoldTests() {
+        LanHold hold = new LanHold();
+        check(!hold.multicast(true), "no socket, no multicast");
+        hold.listening(true);
+        check(hold.multicast(true), "open sockets on screen");
+        check(!hold.multicast(false), "not in the background");
+        check(hold.multicast(true), "back on screen with the same sockets");
+        hold.listening(false);
+        check(!hold.multicast(true), "the search is off");
+
+        hold.signIn("cafe", true);
+        check(hold.signIn("cafe") && !hold.signIn("home"), "known before the addresses of the network are");
+        hold.signIn("cafe", false);
+        check(!hold.signIn("cafe"), "signed in");
+        hold.signIn("cafe", true);
+        hold.lost("cafe");
+        check(!hold.signIn("cafe"), "a lost network is forgotten");
+    }
+
     public static void main(String[] args) {
+        lanHoldTests();
         linkTests();
         linkStepTests();
         callTests();
@@ -2735,6 +2818,7 @@ public final class HostTests {
         quizTests();
         phraseTests();
         sealingTests();
+        lanTests();
         assetTests();
         blobTests();
         backTests();

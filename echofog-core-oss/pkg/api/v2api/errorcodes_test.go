@@ -11,7 +11,7 @@ import (
 // 1069: the codes are what the windows have their words under, so they do not change.
 func TestTheErrorCodesAreStable(t *testing.T) {
 	want := strings.Fields(`link-invite-expired link-invite-used link-invite-wrong link-not-primary link-confirm-owner
-		wrong-app-password link-wrong-digits unlock-profile link-unavailable not-caught-up lanes-exhausted read-only-device
+		wrong-app-password link-wrong-digits unlock-profile link-unavailable not-caught-up lanes-exhausted linked-copy read-only-device
 		link-broken link-old-version link-expired link-clock link-address link-bad account-copy-wrong
 		account-copy-other account-copy-password camera-only album-size no-such-file phone-settings
 		nothing-to-export slow-mode bad-profile no-permit own-link blocked-list-full contact-blocked
@@ -28,7 +28,7 @@ func TestTheErrorCodesAreStable(t *testing.T) {
 		dice-under-way dice-not-here no-such-die dice-too-often room-switch-off too-often bad-group
 		timed-out removed-from-space no-right transfer-later owner-stays leave-first no-member no-transfer
 		bad-file file-too-large album-count album-kind too-many-transfers failed ef-link-other-version
-		ef-link-clock ef-link-unreachable ef-link-revoked ef-link-not-a-link ef-link-damaged ef-link-expired
+		ef-link-clock ef-link-unreachable ef-link-revoked ef-link-not-a-link ef-link-card-unreachable ef-link-damaged ef-link-expired
 		ef-link-no-public ef-link-no-inviter ef-link-failed exit-unknown exit-no-cover exit-unreachable
 		exit-busy exit-policy exit-rate-limited exit-no-path screen-other-version screen-no-cover
 		screen-quota next-version own-relay-later bad-proxy tor-no-proxy bad-anonymity bad-proxy-form

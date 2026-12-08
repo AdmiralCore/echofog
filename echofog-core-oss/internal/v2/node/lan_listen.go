@@ -5,11 +5,13 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"syscall"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/carrier/noise3"
+	"github.com/echofog/echofog-core/internal/v2/carrier/sockbuf"
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/lan"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -60,6 +62,7 @@ func (r *Runtime) setLANMask(on bool) {
 
 // syncListener makes the card and the listeners follow the switch and the networks. It runs after every tick.
 func (l *LAN) syncListener() {
+	l.noteOwnNetworks()
 	l.lmu.Lock()
 	defer l.lmu.Unlock()
 	if l.stopped || !l.r.running() {
@@ -137,8 +140,14 @@ func (r *Runtime) lanListen(at netip.AddrPort) (carrier.Listener, uint16, error)
 	if err != nil {
 		return nil, 0, err
 	}
-	l, err := noise3.Listen(at.String(), noise3.ListenerConfig{Keys: []noise3.MaskKey{mk}, Profile: profile,
-		KV: r.cfg.Store.Store("v2/carrier/noise3/replay-lan"), LowPower: r.cfg.Profile.LowPower})
+	cfg := noise3.ListenerConfig{Keys: []noise3.MaskKey{mk}, Profile: profile,
+		KV: r.cfg.Store.Store("v2/carrier/noise3/replay-lan"), LowPower: r.cfg.Profile.LowPower}
+	var l *noise3.Listener
+	if control := r.lanControl(); control == nil {
+		l, err = noise3.Listen(at.String(), cfg)
+	} else {
+		l, err = listenBound(r.ctx, at, cfg, control)
+	}
 	if err != nil {
 		return nil, 0, err
 	}
@@ -148,6 +157,43 @@ func (r *Runtime) lanListen(at netip.AddrPort) (carrier.Listener, uint16, error)
 		return nil, 0, fmt.Errorf("node: lan listener address %T", l.Addr())
 	}
 	return l, uint16(ua.Port), nil
+}
+
+// lanControl is Profile.BindLAN as the socket hook of net.Dialer and net.ListenConfig; nil without it.
+func (r *Runtime) lanControl() func(string, string, syscall.RawConn) error {
+	bind := r.cfg.Profile.BindLAN
+	if bind == nil {
+		return nil
+	}
+	return func(_, _ string, c syscall.RawConn) error {
+		var berr error
+		if err := c.Control(func(fd uintptr) { berr = bind(fd) }); err != nil {
+			return err
+		}
+		return berr
+	}
+}
+
+// listenBound is noise3.Listen over a socket that control saw before it was bound.
+func listenBound(ctx context.Context, at netip.AddrPort, cfg noise3.ListenerConfig, control func(string, string, syscall.RawConn) error) (*noise3.Listener, error) {
+	lc := net.ListenConfig{Control: control}
+	pc, err := lc.ListenPacket(ctx, "udp", at.String())
+	if err != nil {
+		return nil, err
+	}
+	conn, ok := pc.(*net.UDPConn)
+	if !ok {
+		_ = pc.Close()
+		return nil, fmt.Errorf("node: lan socket %T", pc)
+	}
+	sockbuf.Tune(conn)
+	cfg.Conn = conn
+	l, err := noise3.NewListener(cfg)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return l, nil
 }
 
 // lanTarget is the card and the address to dial a contact by on the local link: its noise3 address, or, for a node

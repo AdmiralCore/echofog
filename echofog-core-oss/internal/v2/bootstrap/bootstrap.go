@@ -118,6 +118,10 @@ type Entry struct {
 	// Listed is set by a caller of Check for a line of the user's own list (Manager.Listed). Run
 	// does not need it: its entries are the list in force.
 	Listed bool
+	// Remembered is true for a node this node reached before from a source it trusts. It is dialed as
+	// an entry of the official list is: no exemption of the user's own lines, and no question of
+	// consent, which is about a node somebody else named.
+	Remembered bool
 }
 
 // Host is what the service needs from the runtime. *node.Runtime satisfies it.
@@ -438,8 +442,9 @@ func userDial(user bool) node.DialOpt {
 	return node.DialOpt{Explicit: user, EntryNode: user, ListEntry: true}
 }
 
-// own reports a line the user added by hand: neither the official list nor one that came with a link.
-func (e Entry) own() bool { return !e.Builtin && !e.FromLink }
+// own reports a line the user added by hand: neither the official list, nor one that came with a
+// link, nor a remembered one.
+func (e Entry) own() bool { return !e.Builtin && !e.FromLink && !e.Remembered }
 
 // checkDial are the options of a check. The "check" button takes any line, an official or an
 // unsaved one too: only a line of the user's own list names an entry node.

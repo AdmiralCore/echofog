@@ -218,7 +218,7 @@ message SuiteParams {
 - Every address with a v2 suite has a valid `mask` index; every masking key is referenced by at least
   one address (counting all addresses). A card with more than 8 masking keys is invalid: the count
   limit of §2.3 is a validity limit, so the reader rejects it and does not keep the first 8.
-- Size: the encoded envelope is at most 4096 bytes.
+- Size: the encoded envelope is at most 15360 bytes (it carries a device list of up to 10752).
 
 ### 3.3 How a card travels
 
@@ -297,6 +297,7 @@ message Prekeys {
   bytes  kem = 4;                       // raw ML-KEM-768 encapsulation key, 1184 bytes; REQUIRED
   uint64 kem_created = 5;
   repeated bytes opks = 6;              // one-time prekeys, 32 bytes each, ≤ 32; absent in DHT copies
+  bytes  seal_kem = 7;                  // raw ML-KEM-768 key sealed envelopes go to, 1184 bytes; REQUIRED
 }
 ```
 
@@ -307,6 +308,8 @@ message Prekeys {
   KEM prekey likewise.
 - Lifetime ≤ 30 days. Every v2 bundle carries `kem`; a bundle without it is invalid, which removes the
   v1 downgrade window (audit item P1).
+- `seal_kem` is the device's own key for sealed envelopes (services.md §4.2): a new one every 30 days,
+  the one before it accepted for 60 days more. A bundle without it is invalid.
 
 ## 6. Device list (`echofog/devices/2`)
 
@@ -314,6 +317,18 @@ message Prekeys {
 message DeviceList {
   repeated Device devices = 1;          // ≤ 16
   uint32 last_lane = 2;                 // the highest lane number ever given out; never goes down
+  repeated bytes revoked = 3;           // akeys of removed devices, ≤ 64
+  uint64 reset_seq = 4;                 // seq of the last takeover; 0: none
+  bytes by = 5;                         // akey of the device that signed this list
+  bytes by_sig = 6;                     // its signature
+  repeated ChainEntry chain = 7;        // changes of the primary device, oldest first, ≤ 32
+}
+message ChainEntry {
+  uint32 kind = 1;                      // 1: handover, 2: takeover
+  uint64 seq = 2;                       // seq of the list that made the change
+  bytes from = 3;                       // handover: the primary device before
+  bytes to = 4;                         // the primary device after
+  bytes sig = 5;                        // handover: by `from`; takeover: by `to`
 }
 message Device {
   bytes  key = 1;                       // akey of the device identity
@@ -321,14 +336,29 @@ message Device {
   uint32 flags = 3;                     // bit 0: primary
   string label = 4;                     // ≤ 32 bytes
   uint32 lane = 5;                      // 1..63: the device's lane in the conversation logs; 0: none
+  uint64 added_seq = 6;                 // seq of the first list that held the device; carried unchanged
 }
 ```
 
-Signed by the account key; lifetime ≤ 30 days; republished when less than 10 days remain. An empty
+Signed by the account key; lifetime ≤ 30 days; the primary device republishes it when less than 10 days remain. An empty
 list is a valid object, but no card can be valid with it; entries with unknown key tags are skipped.
 Required
-from v2.0: every card embeds the current list, and the list is also stored in the DHT under the
-account's node ID. In v2.0 it lists exactly one device, flagged primary.
+from v2.0: every card embeds a list, and the account's list is also stored in the DHT under the account's node ID.
+The envelope is at most 10752 bytes.
+
+**Two signatures.** Every device of an account holds the account key, so a list also names the device that made it:
+`by` and `by_sig`, the device key's signature over `"echofog/devices/2/by" 0x00 ‖ account ID ‖ seq (u64) ‖
+not_after (u64) ‖ body without by_sig`. The account key then signs the whole, `by_sig` included. A signed list flags
+exactly one device primary. A chain entry is signed over `"echofog/devices/2/chain" 0x00 ‖ account ID ‖ kind (u8) ‖
+seq (u64) ‖ len(from) (u8) ‖ from ‖ len(to) (u8) ‖ to`; entries are in rising `seq`, none above the list's, and
+`reset_seq` is the `seq` of the last takeover. A signer keeps the last 32 entries and, whatever its age, the last
+takeover.
+
+A list **without** `by` has no chain: it is that of an account whose single device never changes (a server), or what a
+device that the account's list does not hold puts into its own cards. It settles nothing: any signed list replaces it,
+and it never replaces a signed one. Such a list holds only while its term does. The term of a **signed** list inside a
+card, an introduction or a member letter is not judged, and a reader goes on using the list it accepted after its term:
+only the primary device can renew it.
 
 **Lane numbers** (services.md §10.1). When a list names more than one device, the primary device
 numbers those that have none: itself first (1 for the device the account began on), then the others,
@@ -337,10 +367,53 @@ is not given out again. Past 63 a linking is refused. Two lists signed apart may
 two devices; the list with the highest `seq` holds, and the device it does not give the number to
 takes the one the primary gives it next.
 
-`seq` is `max(previous seq + 1, issue time in unix seconds)`, the previous one being the last the
-signer knows it issued (none on a new or restored profile). Receivers keep the list with the highest
-`seq` (§3.2), so the time of issue is what places the list of a restored account above the lost
-device's; a counter that starts again does not.
+`seq` is `max(previous seq + 1, issue time in unix seconds)`, the previous one being the highest of any list of the
+account the signer has seen, taken or not (none on a new or restored profile).
+
+**Which list a reader takes.** A reader keeps, without end, the list it accepted (with its chain) and the union of
+`revoked` of all lists it accepted. Lists are ordered by `reset_seq` first and `seq` second: a list after a later
+takeover is newer whatever the numbers say, so a device that never saw the highest `seq` can still take the account
+over, and the lists from before a takeover never come back. A list no device signed counts as `reset_seq` 0. L replaces C
+only if all of this holds:
+
+1. both signatures and the chain hold, L.reset_seq > C.reset_seq, or they are equal and L.seq > C.seq;
+2. a device in both keeps its `added_seq` and `lane` (the device a takeover made primary
+   takes a new lane);
+3. no device of L and not L.by is among the removals the reader remembers, and L.by is not in L.revoked.
+   L.revoked need not contain C.revoked;
+4. the primary device of L follows from the one the reader knows: start at C's primary device, or at `to` of the last
+   takeover with `seq` > C.reset_seq; walk the handovers that come after it with `seq` > C.seq; the walk must end at
+   L's primary device, and L.by is that device, or the `from` of a handover made by L itself. A handover that does not
+   start where the walk stands refuses the list, unless the chain is full (32 entries): then only rule 5's check of who
+   signed applies.
+5. Meeting an account for the first time (no C), L.by is L's primary device and not in L.revoked.
+
+**Who signs.** Only the primary device: it renews, links, removes and hands the role over (and the new primary device
+signs the list again at once). A device that is not primary never signs the account's list, expired or not; neither does
+a profile restored from the recovery phrase.
+
+**Takeover** is for a person whose primary device is lost: any profile that is not a copy made by a link signs a list
+that holds itself alone, as primary, in the next free lane, with a takeover entry and every device it knows of in
+`revoked` (the last 64 if there are more: readers keep what they saw).
+
+A device publishes to the DHT only the accepted list that holds it.
+
+**Removal is explicit.** A device is removed when a list its account's devices accept names its key in `revoked`; or
+when that list lacks it and `reset_seq` is above its `added_seq`. A list that merely lacks a device says nothing about
+it: such a device reads nothing new and waits. A removed key is never listed again.
+
+**Threat model.** Variant A: the account key is on every device. These rules stop honest software, stale lists and
+removed devices (a removed key signs nothing that is taken). Whoever **extracted** the account key can make a new device
+key and sign a takeover with it; readers that see it take it. A reader meeting an account for the first time cannot tell
+which of two holders of the key is the owner. A takeover reaches only those the new device gets in touch with (its
+card and its introduction carry the list): one restored from the phrase knows no contacts, so until then the old
+devices stay in use for the others. This is an accepted limit.
+
+**What a removed device is refused.** A receiver that counts a device of an account as removed (above: a list it
+accepted named the key in `revoked`, or a takeover left the device out) takes nothing from the device: no session
+(it refuses after message 3, ends a live one with `GOAWAY` `device-revoked` and dials none), no letter and no
+ratchet message. A list that merely lacks a device refuses nobody. Queues of the account that the removed device knows are
+not closed by this: whoever holds them still reads what is put there.
 
 ## 6a. Anchors (`echofog/anchors/1`)
 
@@ -388,7 +461,7 @@ message Hint {
 ```
 
 Lifetime ≤ 6 hours. The body is at most 6144 bytes, so it fits up to 4 hints and at most one relay
-card (cards are at most 4096 bytes).
+card (a relay card in a hint is bounded by the size of the body).
 
 ## 8. Name binding (`echofog/name/2`)
 
@@ -496,13 +569,13 @@ card64   = base64url-nopad( method(u8) ‖ data )
            method 0x01: data = raw DEFLATE (RFC 1951) of the signed card envelope
 secret64 = base64url-nopad( S ), S = 16-byte access secret
 gen64    = base64url-nopad( G ), G = 16-byte exit access generation
-intro64  = base64url-nopad( LinkIntro ), at most 8192 bytes after decoding
+intro64  = base64url-nopad( LinkIntro ), at most 16384 bytes after decoding
 ```
 
 ```
 message LinkIntro {
-  bytes devices = 1;      // devices/2 envelope, at most 4096
-  bytes prekeys = 2;      // prekeys/2 envelope, at most 4096
+  bytes devices = 1;      // devices/2 envelope, at most 10752
+  bytes prekeys = 2;      // prekeys/2 envelope, at most 8192
   bytes anchors = 3;      // anchors/1 envelope, at most 640 (§6a)
   QueueRef queue = 4;     // services.md §4.2.1, role link, not_after set
 }
@@ -518,7 +591,7 @@ message LinkIntro {
   list and the anchors are signed by the account of the card, the prekeys are those of the device of
   the card and named by the list, the queue has the role link and lies on one of the anchors, and no
   object or queue has ended. A missing object, another role or a length above its limit refuses the
-  link too. A link without `i` reads as before. The whole link stays at most 16 KiB.
+  link too. A link without `i` reads as before. The whole link stays at most 48 KiB.
 - `e` is the exit access generation of the link (`services.md` §7). It is a **bearer value**, not a
   field of the card: a card is public, so a new generation written there would be readable by the
   holder of an old link. The exit refuses a tunnel that names another generation. A link without
@@ -531,7 +604,7 @@ message LinkIntro {
   equals `pass_id(S)` ([handshake.md](handshake.md) §5); a link without `s` MUST carry a card of scope
   `public`. Any other combination is refused.
 - An encoder SHOULD use the shorter of the two methods (0x00 on a tie). Decoders MUST accept both and
-  MUST stop inflating after 4097 output bytes (a card is at most 4096).
+  MUST stop inflating after 15361 output bytes (a card is at most 15360).
 - The link is complete: the first carrier can be masked and the card verified offline. No DHT lookup
   is needed to connect.
 - Web form, for messengers that do not open custom schemes:
@@ -575,3 +648,48 @@ Lifecycle:
 
 Because unredeemed invitations have their own masking keys, a leaked link stops working at L0 as soon
 as it is revoked.
+
+### 10.4 Short link
+
+A contact link with `i` is longer than one message of some messengers and does not fit a QR code, so
+the link handed out is a pointer to it:
+
+```
+echofog://join?v=2&k=<akey64>&p=<pointer64>&h=<sum64>[&s=<secret64>][&n=<entry64>]
+
+akey64    = base64url-nopad( the 32-byte Ed25519 account key of the owner )
+pointer64 = base64url-nopad( anchor node ID (32) ‖ token (16) )
+sum64     = base64url-nopad( SHA-256(full)[:8] )
+```
+
+`full` is the link of §10.1 without `s` and `n`, as text. `s` and `n` keep their meaning and stay in
+the short link: the anchor is not told the access secret. A link is short when it has `k`; it then
+carries no `card`. A reader of the long form only refuses it.
+
+**Where `full` lies.** In a *kept* queue ([services.md](services.md) §5.2) on a mail anchor of the
+owner that is in the signed anchor list (handshake.md), whose card readers of that list hold; with no
+such anchor the long link is handed out. The owner does not wait for the anchor: while the card is not there
+it hands out the long link and says so. A client that takes a link into its list of entry nodes fetches `full`
+of a short one first. One item per version of the link:
+
+```
+queue = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-queue", L = 16)
+seed  = HKDF-SHA256(ikm = token, salt = empty, info = "echofog/link2/card-auth",  L = 32)
+auth_key = the Ed25519 public key of seed
+```
+
+The queue lives 14 days. The owner takes a new token when the queue is 7 days old, so a link handed
+out opens for at least 7 days, and puts a new version of `full` into the same queue. Revoking the link
+acknowledges every item; an anchor that does not answer then is emptied later, and what the link led
+to (the link queue, the pass) is closed at once without it.
+
+**Reading.** `n` is used first (bootstrap-list.md §5), with its consent rules: it may be the reader's only
+way into the network. The anchor `p` names MUST be one of the signed anchor list; the reader finds its public
+card by its node ID (held, or from the DHT). It reaches the anchor through a relay that is not the anchor,
+never directly, with no address asked or punched, under an identity made for this one fetch (the queue is
+opened by the key of the token, so the anchor needs to know nobody). It fetches the queue and takes the item
+whose sum is `h`. It MUST
+refuse the link unless the sum fits and `full` parses and carries a card of the account `k`;
+everything of §10.1 is then checked as for a link received whole. No item: the link is revoked or has
+ended. An anchor that cannot be reached: the long link is the way, and a client offers it beside the
+short one.

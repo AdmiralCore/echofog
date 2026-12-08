@@ -3,9 +3,11 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
+	"github.com/echofog/echofog-core/internal/v2/relay"
 	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
@@ -27,7 +29,16 @@ const (
 	// FailBorder: D21 left no direct suite because the card has no camouflaged address for a link
 	// across a border; nothing was sent (draft join-policy.md §1, JOIN-POLICY-SPEC-1).
 	FailBorder = "border"
+	// The direct way gave nothing and the relay refused the circuit: its answer is the reason.
+	FailRelayRefused = "relay-refused"
+	FailRelayLimit   = "relay-limit"
 )
+
+// throughRelayToo is the error of a dial that failed directly and then through a relay: both stay in
+// it, for errors.Is and for whoever reads the text.
+func throughRelayToo(direct, viaRelay error) error {
+	return fmt.Errorf("%w; through a relay: %w", direct, viaRelay)
+}
 
 // DialFailureClass maps a dial error to one of the classes the journal names. The checks are
 // ordered: a policy refusal that wraps a timeout is a policy refusal, and a proxy error that
@@ -36,6 +47,14 @@ const (
 func DialFailureClass(err error) string {
 	if err == nil {
 		return ""
+	}
+	// The relay's answer comes last and says more than why the direct way was left.
+	var refused *relay.RefusedError
+	if errors.As(err, &refused) {
+		if refused.Reason == relay.ReasonLimit {
+			return FailRelayLimit
+		}
+		return FailRelayRefused
 	}
 	switch {
 	case errors.Is(err, ErrNoDomesticEntry), errors.Is(err, ErrRouteUnsupported), errors.Is(err, errPolicyBlocked):

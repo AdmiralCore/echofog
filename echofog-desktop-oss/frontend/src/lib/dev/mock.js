@@ -729,6 +729,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     }
     return null;
   },
+  ForgetRemembered: (id) => { bootMock.remembered = id ? (bootMock.remembered || []).filter((n) => n.id !== id) : []; return null; },
   RemoveBootstrapNode: (entry) => { bootMock.custom = bootMock.custom.filter((n) => !entry.toLowerCase().endsWith(n.peerId)); return null; },
   SetBootstrapNodeEnabled: (index, on) => {
     const n = bootMock.builtIn.find((x) => x.index === index);
@@ -804,7 +805,7 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
     return null;
   },
   GetDeviceState: () => ({ devices: 1, primary: true, readOnly: false }),
-  GetDevices: () => [{ label: 'Desktop', primary: true, this: true, added: Date.now() - 86400000 }, { label: 'Phone', primary: false, this: false, added: Date.now() - 3600000 }],
+  GetDevices: () => [{ label: 'Desktop', primary: true, this: true, added: Date.now() - 86400000 }, { id: 'ed01', label: 'Phone', primary: false, this: false, added: Date.now() - 3600000 }],
   LinkDeviceScan: (text) => { if (!String(text).trim().startsWith('echofog://link/1')) throw new Error('not a link from a device'); return '482 913'; },
   LinkDeviceConfirm: (yes, code) => { if (yes && String(code).replace(/\D/g, '') !== '482913') throw new Error('Цифры не совпадают — проверьте код на другом устройстве'); return null; },
   LinkGuestStart: (pass) => { if (String(pass).length < 8) throw new Error('the password is too short'); return 'echofog://link/1?d=demo&k=demo&n=demo&e=9999999999'; },
@@ -812,6 +813,9 @@ created by github.com/echofog/echofog-core/pkg/node.(*Node).Start in goroutine 1
   LinkGuestState: () => ({ code: '482913', done: false }),
   LinkGuestCancel: () => null,
   MakeDevicePrimary: () => null,
+  TakeOverAccount: () => null,
+  RevokeDevice: () => null,
+  WipeRevokedDevice: () => null,
   RotateAccessSecret: () => { accessMock.secret = randomSecret(); return accessLink(); },
   RemoveJoinedPeer: (id) => { accessMock.joined = accessMock.joined.filter((j) => j.peerId !== id); return null; },
   ParseInvite: (link) => {
@@ -2117,7 +2121,7 @@ if (BRIDGE) {
     'ChatList', 'ChatHistory', 'ChatThread', 'ChatPins', 'ChatMessage', 'ChatSend', 'ChatSendVoice', 'ChatVoiceClip', 'ChatEdit', 'ChatDelete', 'ChatReact', 'ChatPin', 'ChatPollSend', 'ChatPollVote', 'ChatPollClose', 'ChatForward', 'ChatMarkRead',
     'ChatChannels', 'ChatChannelSave', 'ChatChannelRemove', 'StartRoomCall', 'KeepRoomCallAlive', 'EndRoomCall',
     // calls: the page's WebRTC loopback talks to the node's own media bridge
-    'InviteToCall', 'CallTag', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
+    'InviteToCall', 'DeclineCall', 'CallTag', 'JoinRoom', 'SubmitCallAnswer', 'LeaveRoom', 'GetCallRoster', 'GetCallSlots', 'GetStreamQualities', 'StartStream',
     'UpdateStreamQuality', 'StopScreenShare', 'WatchStream', 'UnwatchStream', 'SetUploadCapacity', 'SetVADState', 'SetMicMuted', 'SetCallBackdrop'];
   for (const name of BRIDGED) {
     impl[name] = async (...args) => {
