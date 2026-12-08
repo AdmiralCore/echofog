@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/dto"
@@ -29,6 +30,9 @@ type App struct {
 	files          *fileTickets   // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
 	pw             pwThrottle     // wrong passwords slow down (app_devguard.go)
 	linkGuest      linkGuestState // the first-run screen "Sign in from another device" (app_linkguest.go)
+
+	// stopLinks ends the taking of links from later processes; it stands apart from mu, which a slow stop holds
+	stopLinks atomic.Pointer[func()]
 
 	// stand-ins for tests; nil is the real thing (app_quit.go)
 	hideWindow  func(context.Context)
