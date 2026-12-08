@@ -674,3 +674,12 @@ func (r *Runtime) FetchAnchorCardForTest(ctx context.Context, a objects.Anchor) 
 func (r *Runtime) OnAnchorDialForTest(f func(BootstrapTarget)) {
 	r.anchorDialHook = func(t BootstrapTarget) DialOpt { f(t); return DialOpt{} }
 }
+
+// DepositToAdmitForTest hands blob to the queue as the delivery does, after the queue was marked as an
+// admission queue on the anchor of node ID anchor, the way OfferAdmit marks it.
+func (r *Runtime) DepositToAdmitForTest(ctx context.Context, anchor, device [32]byte, queue [16]byte, blob []byte) error {
+	if err := r.cfg.Store.Store(admitNS).Put([]byte(admitToKey+string(queue[:])), anchor[:]); err != nil {
+		return err
+	}
+	return r.mailOut.DepositTo(ctx, chat.MailTarget{Relay: device, Queue: queue, NotAfter: r.clock.Now().Add(time.Hour)}, blob)
+}

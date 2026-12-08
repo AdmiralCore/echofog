@@ -1177,6 +1177,13 @@ func (l *Log) Ingest(c Conv, raw []byte) (EventID, bool, error) {
 	return l.ingest(c, raw, true)
 }
 
+// IngestHistory is Ingest for an event of a catch-up: history rather than news, as one of a sync.
+func (l *Log) IngestHistory(c Conv, raw []byte) (EventID, bool, error) {
+	id, fresh, err := l.ingest(c, raw, false)
+	l.RebuildIfNeeded(c)
+	return id, fresh, err
+}
+
 // ingest applies one event; live is false for one that came by sync, which is history rather than
 // news (it counts as unread only above the reader's point), and whose membership changes are
 // rebuilt once at the end of the sync page instead of after every event.

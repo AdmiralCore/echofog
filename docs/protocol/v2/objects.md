@@ -263,6 +263,9 @@ link. Unicode host names are allowed (clients show them in punycode). A client:
 With feature `card-push`, either side may send a newer card of itself on the control stream. The
 receiver applies the normal rules (higher `seq` wins).
 
+A receiver limits the frames of one session: it takes at most 3 at once and then one per 10 s, and drops the rest
+without checking or storing them. A dropped card arrives again with the next handshake.
+
 ## 4. Exit offer
 
 **Decision D6 (exit offer inside the card).** The exit offer is a sub-message of the card, not a

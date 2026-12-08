@@ -322,12 +322,18 @@ func (r *Runtime) targets(q *chatpb.QueueRef, list []objects.Anchor) []chat.Mail
 	}
 	var out []chat.MailTarget
 	cs := r.cardBook.LatestCards(0)
+	// an admission queue is written to on the anchor of its pointer only (depositUnnamed), whose card is
+	// taken from the signed list: nothing its introduction names is dialed
+	admit := r.admitQueue(q.GetQueue())
 	for _, a := range list {
+		if admit && !bytes.Equal(a.Node[:], q.GetAnchor()) {
+			continue
+		}
 		t := chat.MailTarget{Relay: a.Node, NotAfter: time.Unix(int64(q.GetNotAfter()), 0)}
 		copy(t.Queue[:], q.GetQueue())
 		if c := cardOfListed(cs, SignedAnchor{Node: a.Node, HS: a.HS}); c != nil {
 			t.Relay, t.RelayCard = c.DeviceID, c.Env.Raw
-		} else {
+		} else if !admit {
 			r.wantAnchor(a)
 		}
 		if bytes.Equal(a.Node[:], q.GetAnchor()) {
@@ -514,7 +520,7 @@ func (r *Runtime) linkIntroduced(account [32]byte, envelope []byte) {
 		maps.DeleteFunc(r.card.fetched, func(_ [32]byte, n string) bool { return n == name })
 	}
 	r.card.mu.Unlock()
-	if ok {
+	if ok && !strings.HasPrefix(name, admitPrefix) { // a join request is no word by a contact link
 		r.TellLinkLetter(account, public)
 	}
 }

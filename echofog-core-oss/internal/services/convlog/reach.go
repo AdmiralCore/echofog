@@ -43,6 +43,15 @@ type Reach struct {
 	Anchors []ReachMail `json:"m,omitempty"`
 	Queue   *ReachBox   `json:"q,omitempty"`
 	SealKey []byte      `json:"k,omitempty"`
+	// Admit is where the introduction of the member's admission queue lies.
+	Admit *ReachAdmit `json:"p,omitempty"`
+}
+
+// ReachAdmit is the admission pointer of a member.
+type ReachAdmit struct {
+	Anchor []byte `json:"a"`
+	Token  []byte `json:"t"`
+	Sum    []byte `json:"s"`
 }
 
 // ReachMail is an anchor of a member.
@@ -126,6 +135,9 @@ func (l *Log) applyReach(t *txn, e *Event, author string, own bool, mode applyMo
 			next.Queue = &ReachBox{Anchor: q.Anchor, Queue: q.Queue, NotAfter: q.NotAfter}
 		}
 		next.SealKey = b.SealKey
+		if p := b.Admit; p != nil {
+			next.Admit = &ReachAdmit{Anchor: p.Anchor, Token: p.Token, Sum: p.Sum}
+		}
 	}
 	raw, err := json.Marshal(reachRecord{Pub: e.Author, Reach: next})
 	if err != nil {

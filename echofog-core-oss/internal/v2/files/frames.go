@@ -3,7 +3,9 @@ package files
 import (
 	"fmt"
 	"math"
+	"strings"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
@@ -53,38 +55,9 @@ func appendVarintField(b []byte, num protowire.Number, v uint64) []byte {
 
 // walk calls fn for every field of a protobuf message. Unknown fields are the caller's to skip;
 // groups and truncated values are malformed.
-func walk(p []byte, fn func(num protowire.Number, typ protowire.Type, v uint64, s []byte) error) error {
-	for len(p) > 0 {
-		num, typ, n := protowire.ConsumeTag(p)
-		if n < 0 || num < 1 {
-			return malformed("tag")
-		}
-		p = p[n:]
-		var v uint64
-		var s []byte
-		switch typ {
-		case protowire.VarintType:
-			v, n = protowire.ConsumeVarint(p)
-		case protowire.BytesType:
-			s, n = protowire.ConsumeBytes(p)
-		case protowire.Fixed32Type:
-			var x uint32
-			x, n = protowire.ConsumeFixed32(p)
-			v = uint64(x)
-		case protowire.Fixed64Type:
-			v, n = protowire.ConsumeFixed64(p)
-		default:
-			return malformed("wire type")
-		}
-		if n < 0 {
-			return malformed("value")
-		}
-		p = p[n:]
-		if err := fn(num, typ, v, s); err != nil {
-			return err
-		}
-	}
-	return nil
+func walk(p []byte, fn frame.FieldFunc) error {
+	// the errors of this package never said "protobuf"
+	return frame.WalkFields(p, func(what string) error { return malformed(strings.TrimPrefix(what, "protobuf ")) }, fn)
 }
 
 // fidField reads a 16-byte file ID; a second occurrence or another length is malformed.

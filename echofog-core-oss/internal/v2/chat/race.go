@@ -112,7 +112,7 @@ func (s *Service) boxed(it *item, env []byte, next time.Time) {
 		it.Since = s.cfg.Now().Unix()
 	}
 	it.State, it.Boxed, it.Next = StateMailbox, envMark(env), s.afterWayLocked(it, next.UnixNano())
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	shown := shownLocked(it)
 	s.mu.Unlock()
 	s.emitStatus(it.ID, shown)

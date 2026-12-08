@@ -70,6 +70,11 @@ func (l *LAN) takeOver(ctx context.Context, allowed func() bool) {
 			return
 		case now := <-t.C:
 			for _, try := range l.due(now, allowed) {
+				// blocked or removed since it answered: its address is forgotten and nothing is sent to it
+				if !l.eng.Has(try.ev.Device) {
+					l.note(lan.Event{Kind: lan.EventNearbyOff, Device: try.ev.Device})
+					continue
+				}
 				go func() {
 					if try.est == nil {
 						l.r.lanDial(ctx, try.ev, allowed)

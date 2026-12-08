@@ -899,8 +899,9 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 		return err
 	}
 	// newest says that this is not older than what the device has said before: only that goes to disk
-	newest := addresses && d.noteDevice(account, pk.DeviceID, got)
 	old, ok := d.Introduced(account)
+	// a link names a queue its maker chose: it moves no device of an account that has spoken itself
+	newest := addresses && !(ok && got.Recovery == nil && old.Recovery != nil) && d.noteDevice(account, pk.DeviceID, got)
 	// the signed list counts by its own order, whatever is said of addresses: a removal must not be lost because
 	// another device of the account spoke later
 	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides

@@ -46,7 +46,7 @@ func (s *Service) passed(node, device [32]byte, seq uint64) {
 		}
 		it.Passed = now
 		it.Next = min(it.Next, now+int64(overtakeWait))
-		_ = s.persist(it)
+		s.persistOrLog(it)
 	}
 }
 
@@ -91,7 +91,7 @@ func (s *Service) overtaken(it *item) {
 	it.Resealed++
 	attempt := it.Resealed
 	s.resizeLocked(it)
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	s.mu.Unlock()
 	s.dlOut(it, "resealed", "mailbox", "resealed-after-overtake", "attempt", attempt)
 }

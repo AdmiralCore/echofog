@@ -317,7 +317,7 @@ func (s *Server) violation(st *mux.Stream, why string) {
 // Handle serves one relay/2 stream opened by an authenticated peer.
 func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 	st.SetLimiter(limiter())
-	f, err := s.readWithin(st, s.cfg.ConnectTimeout)
+	f, err := carrier.ReadWithin(s.clk, st, s.cfg.ConnectTimeout)
 	if err != nil {
 		st.Reset(frame.CodeProtocolViolation)
 		return
@@ -360,29 +360,6 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		// Everything else is only valid on a stream R opened itself.
 		s.violation(st, "unexpected frame")
 	}
-}
-
-// readWithin reads the next frame, giving up after d of the server clock. The transport has its
-// own (real) deadlines; the injected clock only decides when to ask for one.
-func (s *Server) readWithin(st *mux.Stream, d time.Duration) (frame.Frame, error) {
-	var mu sync.Mutex
-	finished := false
-	tm := s.clk.AfterFunc(d, func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if !finished {
-			_ = st.SetReadDeadline(time.Now())
-		}
-	})
-	f, err := st.ReadFrame()
-	tm.Stop()
-	mu.Lock()
-	finished = true
-	if err == nil {
-		_ = st.SetReadDeadline(time.Time{})
-	}
-	mu.Unlock()
-	return f, err
 }
 
 func (s *Server) wait(ctx context.Context, d time.Duration) bool {
