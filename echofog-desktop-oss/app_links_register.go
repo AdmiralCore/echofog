@@ -53,19 +53,15 @@ func mayReplaceLinkOwner(current, ours string, exists func(string) bool, tempDir
 	return target == "" || !exists(target) || inAnyDir(target, tempDirs)
 }
 
-// commandProgram is the program a registry command starts: the first token, quotes removed.
+// commandProgram is the program a registry or Run command line starts: the first token, quotes removed.
 func commandProgram(cmd string) string {
 	cmd = strings.TrimSpace(cmd)
-	if strings.HasPrefix(cmd, `"`) {
-		if end := strings.Index(cmd[1:], `"`); end >= 0 {
-			return cmd[1 : end+1]
-		}
-		return ""
+	if rest, ok := strings.CutPrefix(cmd, `"`); ok {
+		prog, _, _ := strings.Cut(rest, `"`)
+		return prog
 	}
-	if i := strings.IndexByte(cmd, ' '); i >= 0 {
-		return cmd[:i]
-	}
-	return cmd
+	prog, _, _ := strings.Cut(cmd, " ")
+	return prog
 }
 
 func inAnyDir(p string, dirs []string) bool {
