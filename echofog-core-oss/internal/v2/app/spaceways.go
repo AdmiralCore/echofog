@@ -722,8 +722,8 @@ func (a *App) dropEndedLinkWays(ctx context.Context) {
 	l := a.cfg.Convs.Log()
 	now := a.cfg.Clock.Now().Unix()
 	// an invitation being made keeps its way before the log knows it: not in between
-	inviteMu.Lock()
-	defer inviteMu.Unlock()
+	a.invites.mu.Lock()
+	defer a.invites.mu.Unlock()
 	for _, e := range ents {
 		group, nonce, ok := strings.Cut(strings.TrimPrefix(string(e.Key), linkCardPrefix), "/")
 		if !ok {

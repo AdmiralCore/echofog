@@ -47,16 +47,16 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 		return GroupInvite{}, err
 	}
 	now := a.cfg.Clock.Now()
-	inviteMu.Lock()
+	a.invites.mu.Lock()
 	full := activeInvites(cv, c, now.Unix()) >= MaxActiveInvites
-	inviteMu.Unlock()
+	a.invites.mu.Unlock()
 	if full {
 		return GroupInvite{}, ErrTooManyInvites // asked before a way is made for nothing
 	}
 	exp := now.Add(s.TTL).Unix()
 	var way *inviteWay
 	if !s.noWay {
-		// it waits for the entry node: not under inviteMu
+		// it waits for the entry node: not under invites.mu
 		if way, err = a.newInviteWay(ctx, s.Uses, exp); err != nil {
 			return GroupInvite{}, err
 		}
@@ -86,8 +86,8 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 // writeInvite puts an invitation into the log and keeps the way of its link, in one step with the
 // count of the active ones. It tells how many invitations were made in the last minute.
 func (a *App) writeInvite(cv Convs, c convlog.Conv, id string, way *inviteWay, def *convlog.InviteDef, now int64) ([]byte, int, error) {
-	inviteMu.Lock()
-	defer inviteMu.Unlock()
+	a.invites.mu.Lock()
+	defer a.invites.mu.Unlock()
 	if activeInvites(cv, c, now) >= MaxActiveInvites {
 		return nil, 0, ErrTooManyInvites
 	}
@@ -104,7 +104,7 @@ func (a *App) writeInvite(cv Convs, c convlog.Conv, id string, way *inviteWay, d
 		}
 		return nil, 0, rightErr(err)
 	}
-	return raw, countInviteLocked(id, now), nil
+	return raw, a.invites.countLocked(id, now), nil
 }
 
 // GroupInvites lists the invitations of a group, the newest first.
@@ -237,13 +237,14 @@ func (a *App) InspectGroupInvite(link string) (InvitePreview, error) {
 	return out, nil
 }
 
-var (
-	// inviteMu makes the count of the active invitations and the event that raises it one step, so
-	// two makers (or a panel stuck in a loop) cannot slip past the ceiling.
-	inviteMu sync.Mutex
-	// inviteTimes remembers when the invitations of a group were made here: the last minute only.
-	inviteTimes = map[string][]int64{}
-)
+// inviteBook is what an App remembers of the invitations it makes.
+type inviteBook struct {
+	// mu makes the count of the active invitations and the event that raises it one step, so two
+	// makers (or a panel stuck in a loop) cannot slip past the ceiling.
+	mu sync.Mutex
+	// times is when the invitations of a group were made here: the last minute only.
+	times map[string][]int64
+}
 
 // activeInvites counts the invitations this node made in the group that still let people in: not
 // revoked, not used up, not over.
@@ -258,10 +259,10 @@ func activeInvites(cv Convs, c convlog.Conv, now int64) int {
 	return n
 }
 
-// countInviteLocked notes an invitation just made and tells how many were made in the last minute.
-// inviteMu is held.
-func countInviteLocked(group string, now int64) int {
-	ts := inviteTimes[group]
+// countLocked notes an invitation just made and tells how many were made in the last minute.
+// mu is held.
+func (b *inviteBook) countLocked(group string, now int64) int {
+	ts := b.times[group]
 	old := 0
 	for old < len(ts) && ts[old] < now-60 {
 		old++
@@ -270,6 +271,9 @@ func countInviteLocked(group string, now int64) int {
 	if len(ts) > 64 { // the warning already fired: the slice must not grow without end
 		ts = ts[len(ts)-64:]
 	}
-	inviteTimes[group] = ts
+	if b.times == nil {
+		b.times = map[string][]int64{}
+	}
+	b.times[group] = ts
 	return len(ts)
 }

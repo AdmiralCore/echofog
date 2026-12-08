@@ -44,8 +44,9 @@ func decodeSnap(w *callWire) (callPayload, bool) {
 	return callPayload{Raw: w.E}, true
 }
 
-func init() {
-	registerEvent(eventType{
+// registerSnap adds the types of snapshots.
+func registerSnap(r *eventRegistry) {
+	r.register(eventType{
 		Kind: "snap", Screen: "callsnap", Size: snapEventMaxBytes, Burst: 1, Window: 10 * time.Second,
 		Who: whoMember, Switch: "snap", NeverJournal: true, OffErr: ErrSnapsOff, FastErr: ErrEventTooFast,
 		Decode: decodeSnap,
@@ -68,7 +69,7 @@ func (a *App) SendRoomSnapNote(ctx context.Context, group, room, callID string, 
 	if err != nil {
 		return ErrBadGroup
 	}
-	return a.sendCallEvent(ctx, callEventTypes["snap"], group, room, callID, callWire{E: raw})
+	return a.sendCallEvent(ctx, a.registry().types["snap"], group, room, callID, callWire{E: raw})
 }
 
 // RoomSnapsAllowed says whether the room allows the photo booth: a switch that was never set is on.

@@ -12,10 +12,10 @@ import (
 // ---- the registry itself (CALL-EVENTS-1) ---------------------------------------------------------------------
 
 func TestTheRegistryHasTheThrowAndEveryTypeIsWellFormed(t *testing.T) {
-	if callEventTypes["throw"] == nil {
+	if builtinEvents.types["throw"] == nil {
 		t.Fatal("the throw of MSG-FUN-7 is not in the registry")
 	}
-	for kind, et := range callEventTypes {
+	for kind, et := range builtinEvents.types {
 		if et.Kind != kind {
 			t.Errorf("%s: filed under %q", et.Kind, kind)
 		}
@@ -28,7 +28,7 @@ func TestTheRegistryHasTheThrowAndEveryTypeIsWellFormed(t *testing.T) {
 		if et.Burst < 1 || et.Window <= 0 {
 			t.Errorf("%s: rate %d per %v", kind, et.Burst, et.Window)
 		}
-		if et.Switch != "" && !knownSwitch(et.Switch) {
+		if et.Switch != "" && !builtinEvents.knownSwitch(et.Switch) {
 			t.Errorf("%s: switch %q is not a room switch", kind, et.Switch)
 		}
 	}
@@ -97,7 +97,7 @@ func FuzzParseCallWire(f *testing.F) {
 		f.Add(callPrefix + seed)
 	}
 	f.Fuzz(func(t *testing.T, md string) {
-		w, et, ok := parseCallWire(md)
+		w, et, ok := parseCallWire(builtinEvents, md)
 		if !ok {
 			return
 		}
@@ -118,9 +118,9 @@ func FuzzParseCallWire(f *testing.F) {
 		}
 		// switches never keep a name the registry does not know, whatever the message says
 		b := &callBook{}
-		applied, _ := b.applySwitches("k", w.S)
+		applied, _ := b.applySwitches(builtinEvents, "k", w.S)
 		for n := range applied {
-			if !knownSwitch(n) {
+			if !builtinEvents.knownSwitch(n) {
 				t.Fatalf("kept the switch %q", n)
 			}
 		}
@@ -147,7 +147,7 @@ var benchWire = callPrefix + `{"v":1,"k":"throw","g":"g","r":"room","c":"call_01
 func BenchmarkCallEventParse(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		w, et, ok := parseCallWire(benchWire)
+		w, et, ok := parseCallWire(builtinEvents, benchWire)
 		if !ok || et == nil {
 			b.Fatal("not parsed")
 		}
@@ -226,7 +226,7 @@ func FuzzNoteWhisper(f *testing.F) {
 	f.Add(callPrefix+`{"v":1,"k":"alive","g":"g","c":"c1","wv":1,"wk":"short"}`, int64(1))
 	f.Add(callPrefix+`{"v":1,"k":"alive","g":"g","c":"c1","wv":2}`, int64(0))
 	f.Fuzz(func(t *testing.T, md string, ts int64) {
-		w, _, ok := parseCallWire(md)
+		w, _, ok := parseCallWire(builtinEvents, md)
 		if !ok {
 			return
 		}

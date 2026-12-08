@@ -262,9 +262,11 @@ func TestAValidKeepAliveWithSwitchesFromAPlainMemberChangesNothing(t *testing.T)
 // S2 of the acceptance: who may send a type is checked by the receiver, and by the sender's own node too. The
 // registry has no such type yet, so the tests register two for their own use.
 func TestWhoMaySendATypeIsJudgedByTheReceiver(t *testing.T) {
-	defer app.RegisterTestEvent("testmod", "moderator")()
-	defer app.RegisterTestEvent("testhost", "host")()
 	w, ns, id := team(t, 3)
+	for _, n := range ns {
+		n.app.RegisterTestEvent("testmod", "moderator")
+		n.app.RegisterTestEvent("testhost", "host")
+	}
 	alice, bob, carol := ns[0], ns[1], ns[2]
 	ctx := context.Background()
 	// bob starts the call: he is its host but does not moderate the room; alice moderates it

@@ -48,8 +48,9 @@ func decodeClip(w *callWire) (callPayload, bool) {
 	return callPayload{Raw: w.E}, true
 }
 
-func init() {
-	registerEvent(eventType{
+// registerClip adds the types of clips.
+func registerClip(r *eventRegistry) {
+	r.register(eventType{
 		Kind: "clip", Screen: "callclip", Size: callEventMaxBytes, Burst: 1, Window: 5 * time.Second,
 		Who: whoMember, Switch: "clip", NeverJournal: true, OffErr: ErrClipsOff, FastErr: ErrEventTooFast,
 		Decode: decodeClip,
@@ -72,7 +73,7 @@ func (a *App) SendRoomClipNote(ctx context.Context, group, room, callID, stream 
 	if err != nil {
 		return ErrBadGroup
 	}
-	return a.sendCallEvent(ctx, callEventTypes["clip"], group, room, callID, callWire{E: raw})
+	return a.sendCallEvent(ctx, a.registry().types["clip"], group, room, callID, callWire{E: raw})
 }
 
 // RoomClipsAllowed says whether the room allows clips: a switch that was never set is on.
