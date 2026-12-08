@@ -87,6 +87,9 @@ type Config struct {
 	After func(d time.Duration, f func())
 	// Letters writes to the members who are away, into their space queues; nil: only Net.
 	Letters Letters
+	// Transports lists the transports that take an event of a conversation beside the members' own (Net, Letters);
+	// nil: none.
+	Transports func(convlog.Conv) []SpaceTransport
 	// Joined lists the groups this node is a member of: the rounds go over them.
 	Joined func() []convlog.Conv
 	// Spawn runs a piece of sending aside; nil: a goroutine.
@@ -257,7 +260,9 @@ func (e *Engine) Publish(ctx context.Context, c convlog.Conv, raw []byte) error 
 	if c.Kind == convlog.KindDM && e.cfg.Own != nil {
 		e.copyOwn(c, raw)
 	}
-	return p2p{e}.Publish(ctx, c, raw)
+	err := p2p{e}.Publish(ctx, c, raw)
+	e.publishBeside(ctx, c, raw)
+	return err
 }
 
 // sendAll sends one message to several accounts; it fails only when it reached none of them.

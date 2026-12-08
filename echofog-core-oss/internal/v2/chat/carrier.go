@@ -98,3 +98,24 @@ func (c mailboxCarrier) Send(ctx context.Context, p *Parcel) (Result, error) {
 	}
 	return Result{Kind: Held}, nil
 }
+
+// heldElsewhere offers a letter the mailbox did not take to the other holds, in their order.
+func (s *Service) heldElsewhere(ctx context.Context, to [32]byte, it *item, env []byte) bool {
+	for _, c := range s.cfg.Holds {
+		hctx, cancel, err := s.inTime(ctx, it)
+		var r Result
+		if err == nil {
+			r, err = c.Send(hctx, &Parcel{ID: it.ID, Account: to, Envelope: env})
+		}
+		cancel()
+		if err != nil || r.Kind != Held {
+			continue
+		}
+		s.mu.Lock()
+		it.Full, it.toldFull, it.Why = false, false, "" // what the mailbox said of it no longer holds
+		s.mu.Unlock()
+		s.dlOut(it, "mailbox", c.Name(), "deposited")
+		return true
+	}
+	return false
+}

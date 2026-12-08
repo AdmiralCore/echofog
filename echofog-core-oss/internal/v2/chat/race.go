@@ -81,6 +81,10 @@ func (s *Service) deposit(ctx context.Context, to [32]byte, it *item, env []byte
 	}
 	_, _, queued := s.queues()
 	if _, err := (mailboxCarrier{s}).Send(ctx, &Parcel{ID: it.ID, Account: to, Envelope: env, it: it}); err != nil {
+		if s.heldElsewhere(ctx, to, it, env) {
+			s.boxed(it, env, s.cfg.Now().Add(next))
+			return true
+		}
 		if !errors.Is(err, errNotStored) {
 			s.why(it, err.Error())
 		}

@@ -5,6 +5,7 @@ package convsync
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -19,6 +20,19 @@ type SpaceTransport interface {
 	FetchSince(ctx context.Context, c convlog.Conv, cursor []byte) (next []byte, err error)
 	// Subscribe calls wake when there is something new to fetch, until cancel is called.
 	Subscribe(ctx context.Context, c convlog.Conv, wake func()) (cancel func())
+}
+
+// publishBeside gives an event to the transports configured for the conversation beside the members' own. One that
+// does not take it changes nothing: the members' comparison brings the event.
+func (e *Engine) publishBeside(ctx context.Context, c convlog.Conv, raw []byte) {
+	if e.cfg.Transports == nil {
+		return
+	}
+	for _, t := range e.cfg.Transports(c) {
+		if err := t.Publish(ctx, c, raw); err != nil {
+			slog.Warn("convsync: a transport did not take an event", "err", err)
+		}
+	}
 }
 
 // p2p carries between the members themselves: over their sessions, into their queues, and by announcing.
