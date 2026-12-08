@@ -1,8 +1,8 @@
 // A part of the chats store (chats.js), which is what the rest of the app imports.
 import { tr } from '../i18n/index.js';
-import { albumLabel } from '../labels.js';
 import { clockText, parseVoice } from '../voice.js';
 import { nextState } from '../delivery.js';
+import { albumLabel } from '../labels.js';
 import { messageThumb } from '../thumb.js';
 import { labelCardLinks } from '../linkcards.js';
 import { hasLookFile, withoutLookFiles } from '../look/grouplook.js';

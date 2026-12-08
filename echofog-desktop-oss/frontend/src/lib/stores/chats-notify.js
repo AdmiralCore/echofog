@@ -2,8 +2,8 @@
 import { get, writable } from 'svelte/store';
 import { App } from '../api.js';
 import { playEvent } from '../sounds.js';
-import { toggleBell, mutedWith, resolveMode, soundFor } from '../notifychoices.js';
 import { activeGroupCalls, chats, channels, inCall } from './chats-state.js';
+import { toggleBell, mutedWith, resolveMode, soundFor } from '../notifychoices.js';
 
 export function setGroupCall(chatId, call) {
   activeGroupCalls.update((m) => {

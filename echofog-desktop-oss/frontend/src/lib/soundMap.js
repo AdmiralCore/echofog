@@ -31,7 +31,7 @@ export const SOUND_MAP = [
   { event: 'call.screen.start', sound: 'screenOn', where: 'soundMap.js' },
   { event: 'call.screen.stop', sound: 'screenOff', where: 'soundMap.js' },
   { event: 'error', sound: 'error', where: 'soundsBind.js' },
-  { event: 'invite.accepted', sound: 'invite', where: 'stores/chats.js' },
+  { event: 'invite.accepted', sound: 'invite', where: 'stores/chats-list.js' },
 ];
 
 /** The sounds of the interface itself: the switch "sounds of clicks" silences them. */
