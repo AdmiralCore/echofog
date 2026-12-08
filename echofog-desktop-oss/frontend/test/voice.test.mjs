@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -233,7 +234,7 @@ test('the window is wired: the button where the field is empty, the bubble, no s
   assert.match(src('features/chat/MessageBubble.svelte'), /<VoiceNote/);
   assert.match(src('features/chat/ThreadPanel.svelte'), /<VoiceNote/);
   assert.match(src('features/chat/ChatInfo.svelte'), /!x\.voiceNote/);
-  assert.match(src('stores/chats.js'), /export async function sendVoice[^]*?App\.ChatSendVoice/);
-  assert.match(src('stores/chats.js'), /export async function voiceClip[^]*?App\.ChatVoiceClip/);
+  assert.match(chatsSource(), /export async function sendVoice[^]*?App\.ChatSendVoice/);
+  assert.match(chatsSource(), /export async function voiceClip[^]*?App\.ChatVoiceClip/);
   for (const k of ['record', 'denied', 'short', 'release', 'play']) assert.equal((src('i18n/ns/chats.js').match(new RegExp(`'chats\\.voice\\.${k}':`, 'g')) || []).length, 2, k);
 });

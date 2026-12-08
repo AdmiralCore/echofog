@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -66,7 +67,7 @@ test('the window is wired to them', () => {
   assert.match(read('features/chat/ContactProfile.svelte'), /presenceView\(/);
   assert.match(read('features/chat/ChatInfo.svelte'), /presenceView\(/);
   assert.match(read('features/chat/MessageList.svelte'), /withMissed\(/);
-  const chats = read('stores/chats.js');
+  const chats = chatsSource();
   assert.match(chats, /addMissed\(/);
   assert.match(chats, /call:missed[\s\S]{0,600}declineIncomingCall\(\)/, 'a call that was taken back stops ringing');
 });
@@ -117,7 +118,7 @@ test('a letter that waits says why, in our words', () => {
 
 test('the window shows the reason of the list and offers the entry node', () => {
   const read = (p) => readFileSync(new URL('../src/lib/' + p, import.meta.url), 'utf8');
-  assert.match(read('stores/chats.js'), /reason: reasons\.get\(m\.id\) \|\| m\.reason \|\| ''/);
+  assert.match(chatsSource(), /reason: reasons\.get\(m\.id\) \|\| m\.reason \|\| ''/);
   const bubble = read('features/chat/MessageBubble.svelte');
   assert.match(bubble, /dlv\.action === 'entry'/);
   assert.match(bubble, /focus\.set\('bootstrap'\)/);

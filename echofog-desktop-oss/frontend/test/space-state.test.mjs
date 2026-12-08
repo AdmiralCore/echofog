@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,7 +7,7 @@ import chats from '../src/lib/i18n/ns/chats.js';
 // A removed or banned member's line says so, and the person may remove it from the list. The
 // store carries the ended state from the core; the conversation shows it and calls the forget.
 const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
-const store = read('../src/lib/stores/chats.js');
+const store = chatsSource();
 const conv = read('../src/lib/views/Conversation.svelte');
 const bindings = read('../wailsjs/go/main/App.js');
 const dts = read('../wailsjs/go/main/App.d.ts');

@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { readFileSync } from 'node:fs';
 // the person gets a short translated line, never the core's technical text ("call: ...",
 // "node: ..."). The one case that keeps its own words is a sentence the core wrote for people.
 
-const SERVICE = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+const SERVICE = callSource();
 const { streamErrorMessage } = await import('../src/lib/call-errors.js');
 
 const tr = (key) => key;

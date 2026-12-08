@@ -1,9 +1,10 @@
+import { chatsSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const src = (rel) => readFileSync(new URL('../' + rel, import.meta.url), 'utf8');
-const store = src('src/lib/stores/chats.js');
+const store = chatsSource();
 const chatsView = src('src/lib/views/Chats.svelte');
 const rail = src('src/lib/features/chat/SpacesRail.svelte');
 const shell = src('src/lib/views/Shell.svelte');

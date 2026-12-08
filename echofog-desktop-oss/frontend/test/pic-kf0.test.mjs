@@ -1,3 +1,4 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -46,7 +47,7 @@ test('the core\'s requests by reason are per-second columns; served for viewers 
 });
 
 test('the window passes the encoder\'s IDR totals on and the tile reads the renamed field', () => {
-  const svc = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+  const svc = callSource();
   assert.match(svc, /keyframes: n\.keyframes, keyBytes: n\.keyBytes/);
   const tile = readFileSync(new URL('../src/lib/components/call/StreamStats.svelte', import.meta.url), 'utf8');
   assert.match(tile, /now\.keyframesServed/);

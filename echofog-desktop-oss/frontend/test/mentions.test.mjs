@@ -1,3 +1,4 @@
+import { chatsSource } from './source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -94,7 +95,7 @@ test('the window carries the mentions from the field to the core and sets them o
   assert.match(composer, /keyAction\(e\.key, /, 'the list takes the keys first');
   assert.match(composer, /role="listbox"/);
   assert.match(composer, /collect\(next\.text, /, 'what is sent names whom the text still names');
-  assert.match(read('stores/chats.js'), /App\.ChatSend\(openRef\(conv\), \{ text, replyTo, thread: threadRoot, metadata, mentions, mentionAll \}\)/);
+  assert.match(chatsSource(), /App\.ChatSend\(openRef\(conv\), \{ text, replyTo, thread: threadRoot, metadata, mentions, mentionAll \}\)/);
   assert.match(read('views/Conversation.svelte'), /send\(outgoing, \{[^}]*mentions, mentionAll[^}]*\}\)/);
   assert.match(read('features/chat/ThreadPanel.svelte'), /send\(outgoing, \{[^}]*mentions, mentionAll[^}]*\}\)/);
   assert.match(read('features/chat/MessageBubble.svelte'), /highlight\(linkify\(shownText\), m, /);

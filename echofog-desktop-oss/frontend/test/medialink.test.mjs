@@ -1,9 +1,10 @@
+import { callSource } from './source.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createLinkKeeper } from '../src/lib/medialink.js';
 
-const service = readFileSync(new URL('../src/lib/services/call.service.js', import.meta.url), 'utf8');
+const service = callSource();
 
 // A fake clock: wait() resolves when the test lets the time pass.
 function clock() {

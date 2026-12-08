@@ -1,4 +1,5 @@
 // 1082: the labels the core writes itself (an unnamed contact, an album without a caption) are said by the window.
+import { chatsSource } from './source.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -34,7 +35,7 @@ test('an album without a caption is said by its code, not by the stored text', (
 });
 
 test('every screen that shows such a name says it by these words', () => {
-  const chatsStore = read('src/lib/stores/chats.js');
+  const chatsStore = chatsSource();
   assert.match(chatsStore, /albumLabel\(m, tr\) \|\|/);
   assert.match(chatsStore, /contactName\(d\.name, tr\)/);
   // a switch of the language says the labels already on the screen again
