@@ -29,6 +29,7 @@ type ordinaryPC struct {
 	dialer         *lanDialer
 	real           bool // real noise3 sockets over loopback
 	marked         atomic.Bool
+	apart          atomic.Bool // the other is not among the contacts to look for yet: the two are not found
 	opened, closed atomic.Int32
 }
 
@@ -80,11 +81,24 @@ func (p *ordinaryPC) startLAN(t *testing.T, seg *segment, other *ordinaryPC, ip 
 			return countedListener{p.queue, &p.closed}, 4101, nil
 		}
 	}
+	// as the app's settings: read under one lock, and the status of the node is asked while they are read. A status
+	// that asked the feature anything would hang it (found by the live run, as soon as a session ran over the network)
+	var settings sync.Mutex
+	read := func() {
+		settings.Lock()
+		defer settings.Unlock()
+		p.rt.Status()
+	}
 	l, err := p.rt.StartLAN(node.LANOptions{
-		Listen:   listen,
-		Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
-		Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
-		Own:      func(string) bool { return p.marked.Load() },
+		Listen: listen,
+		Contacts: func() []node.LANContact {
+			if p.apart.Load() {
+				return nil
+			}
+			return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}}
+		},
+		Settings: func() lan.Settings { read(); return lan.Settings{Mode: lan.ModeAuto} },
+		Own:      func(string) bool { read(); return p.marked.Load() },
 		Marked:   p.marked.Load,
 		Transport: &segTransport{seg: seg, slot: slot, ifc: lan.IfaceInfo{
 			Iface: lan.Iface{Index: 1, Addr: addr, Prefixes: []netip.Prefix{netip.PrefixFrom(addr, 24).Masked()}},
@@ -175,6 +189,35 @@ func TestLANTwoOrdinaryComputersConnectOnAMarkedNetwork(t *testing.T) {
 	waitFor(t, 10*time.Second, "the path is named as one over the own network", func() bool {
 		return strings.Contains(vias(a)+" "+vias(b), node.ViaLAN)
 	})
+	// the status and the settings asked at once, many times, while the LAN session is up
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for _, p := range []*ordinaryPC{a, b} {
+			for range 4 {
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					for range 50 {
+						p.rt.Status()
+					}
+				}()
+				go func() {
+					defer wg.Done()
+					for range 10 {
+						p.rt.SetCallRoute(route.Auto) // pokes the feature: a tick, which reads the settings
+					}
+				}()
+			}
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		panic("deadlock between the status of the node and the settings of the LAN feature")
+	}
 	// leaving the network closes the listener
 	a.marked.Store(false)
 	waitFor(t, 60*time.Second, "the listener closed", func() bool { return a.closed.Load() > 0 })

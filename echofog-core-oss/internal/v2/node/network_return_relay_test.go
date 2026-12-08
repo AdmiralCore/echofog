@@ -160,7 +160,8 @@ func newRelayTrio(t *testing.T, senderOpens bool) *relayTrio {
 	// nothing waits on either side, not even a receipt: the one that returns has no reason of its own
 	// to call the other
 	waitFor(t, 30*time.Second, "both outboxes are empty", func() bool {
-		return s.back.rt.Chat().Stats().Outbox == 0 && s.sender.rt.Chat().Stats().Outbox == 0
+		b, a := s.back.rt.Chat().Stats(), s.sender.rt.Chat().Stats()
+		return b.Outbox+b.Held == 0 && a.Outbox+a.Held == 0
 	})
 	return s
 }

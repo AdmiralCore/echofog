@@ -140,6 +140,13 @@ func (c *relayClient) holds(id [32]byte) bool {
 	return false
 }
 
+// registeredAt says whether the relay of this session took a registration of this node.
+func (c *relayClient) registeredAt(sess *mux.Session) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.held[sess]) > 0
+}
+
 // registeredChanged is closed at the next change of what the relays hold.
 func (c *relayClient) registeredChanged() <-chan struct{} {
 	c.mu.Lock()
@@ -435,28 +442,71 @@ next:
 // node, its keys and its addresses, not its card. The card read at an address is taken only if it is
 // that node's, with that handshake key, and says it relays.
 func (r *Runtime) anchorCard(ctx context.Context, a objects.Anchor) (*objects.Card, error) {
+	card, hs, targets := r.anchorWays(ctx, a)
+	if card != nil {
+		return card, nil
+	}
 	if r.namedAddressBarred() {
 		return nil, ErrRelayRequired
 	}
 	last := relay.ErrNoRelay
-	for _, addr := range a.Addrs {
-		if addr.GetHost() == "" {
-			continue
+	for _, t := range targets {
+		var opt DialOpt
+		if r.anchorDialHook != nil {
+			opt = r.anchorDialHook(t)
 		}
-		res, err := r.DialBootstrap(ctx, BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])}, DialOpt{})
+		res, err := r.DialBootstrap(ctx, t, opt)
 		if err != nil {
 			last = err
 			continue
 		}
 		card := res.Card
-		hs := card.Body.GetHsKey()
-		if card.NodeID != a.Node || len(hs) != 33 || [32]byte(hs[1:]) != a.HS || card.Body.GetFlags()&objects.FlagRelay == 0 {
+		key := card.Body.GetHsKey()
+		if card.NodeID != a.Node || len(key) != 33 || [32]byte(key[1:]) != hs || card.Body.GetFlags()&objects.FlagRelay == 0 {
 			last = errNotTheAnchor
 			continue
 		}
 		return card, nil
 	}
 	return nil, fmt.Errorf("node: anchor: %w", last)
+}
+
+// anchorWays is how the relay an anchor names may be reached: a card already known, or the handshake
+// key to expect and where to ask for it. For a relay of a signed list nothing a link says about it
+// is used: its addresses are the publisher's own and would show it who opens the link
+// (SEC-REVIEW-NAMES 1). Such a relay is reached by its card in the entry list, by a card held, or by
+// one the DHT has under its node ID, of the key the anchor list signs; with none it is not used.
+func (r *Runtime) anchorWays(ctx context.Context, a objects.Anchor) (*objects.Card, [32]byte, []BootstrapTarget) {
+	if r.cfg.ListedRelay != nil {
+		if card := r.cfg.ListedRelay(a.Node); card != nil {
+			return card, [32]byte{}, nil
+		}
+	}
+	for _, s := range r.signedList().Anchors {
+		if s.Node != a.Node {
+			continue
+		}
+		if card := cardOfListed(r.cardBook.LatestCards(0), s); card != nil && card.Body.GetFlags()&objects.FlagRelay != 0 {
+			return card, s.HS, nil
+		}
+		found, err := r.lookupAnchor(ctx, a.Node)
+		if err != nil {
+			r.log.Debug("node: the DHT has no card of the anchor", "err", err)
+		}
+		if card := cardOfListed(found, s); card != nil && card.Body.GetFlags()&objects.FlagRelay != 0 {
+			if _, err := objects.VerifyCard(card.Env.Raw, r.clock.Now()); err == nil {
+				return card, s.HS, nil
+			}
+		}
+		return nil, s.HS, nil
+	}
+	targets := make([]BootstrapTarget, 0, len(a.Addrs))
+	for _, addr := range a.Addrs {
+		if addr.GetHost() != "" {
+			targets = append(targets, BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])})
+		}
+	}
+	return nil, a.HS, targets
 }
 
 // errNotTheAnchor: the node at an address of an anchor is not the one the anchors object names.
@@ -486,10 +536,16 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 			return slices.ContainsFunc(opt.Anchors, func(a objects.Anchor) bool { return a.Node == h.Node })
 		})
 	}
+	if opt.hidden {
+		theirs := func(h relay.Hop) bool { return h.Node == card.NodeID }
+		anchors, hops = slices.DeleteFunc(anchors, theirs), slices.DeleteFunc(hops, theirs)
+	}
 	if opt.oneRelay {
 		anchors = anchors[:min(len(anchors), 1)]
 		hops = hops[:min(len(hops), 1-len(anchors))]
 	}
+	// A pass of this node alone that came a moment ago: the relay may not have its ID yet.
+	fresh := !shared && r.freshPass(card.DeviceID)
 	if len(anchors)+len(hops) == 0 {
 		if keep != nil {
 			return nil, r.noEntry()
@@ -499,9 +555,12 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	// Whether UDP may go to this peer is decided when PEER_ADDR is known (allowed): before that
 	// there is no destination to ask the country policy about. Asking for addresses depends on the
 	// conditions that are this node's own (services.md §6.4).
-	punching := r.punchEnabled()
+	punching := r.punchEnabled() && !opt.hidden
 	co := route.opt
-	co.WantAddr = !opt.space && !opt.sharedSecret && !meet && r.directOwn() && r.mayAskAddress(card, local.AccessSecret, len(opt.AccessSecret) > 0)
+	co.WantAddr = !opt.hidden && !opt.space && !opt.sharedSecret && !meet && r.directOwn() && r.mayAskAddress(card, local.AccessSecret, len(opt.AccessSecret) > 0)
+	if r.onCircuit != nil {
+		r.onCircuit(co.WantAddr)
+	}
 	var circ *relay.Circuit
 	dial := func(ctx context.Context, cr mux.Carrier) (*session.Established, error) {
 		circ, _ = cr.(*relay.Circuit)
@@ -521,7 +580,10 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		errors.As(err, &atAnchor)
 	}
 	if err != nil && len(hops) > 0 {
-		est, hop, err = relay.Establish(ctx, hops, target, dial, co)
+		est, err = askAgain(ctx, fresh, r.repairWait, func() (e *session.Established, err error) {
+			e, hop, err = relay.Establish(ctx, hops, target, dial, co)
+			return e, err
+		})
 	}
 	if err != nil {
 		if atAnchor != nil && atAnchor.Reason != relay.ReasonLimit {
@@ -536,6 +598,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		}
 		return nil, fmt.Errorf("node: relay dial: %w", err)
 	}
+	r.relayFailed.noteRelayFailed(card.NodeID, "", r.clock.Now())
 	c.mu.Lock()
 	c.lastRelay[card.DeviceID] = hop.Device
 	c.mu.Unlock()
@@ -544,6 +607,7 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 	c.offerDatagrams(est, circ, hop, target, route.opt)
 	r.noteRoute(card.DeviceID, dec, dest, keep != nil)
 	switch {
+	case opt.hidden:
 	case !punching:
 		r.noteNoDirect(est.Peer.NodeID, r.directOwnRefusal())
 	case !est.Session.HasFeature(frame.FeaturePathMigration):
@@ -564,6 +628,26 @@ func (r *Runtime) dialViaRelay(ctx context.Context, card *objects.Card, local se
 		c.startPunch(est, punch.Initiator, pa, via, noAsk)
 	}
 	return est, nil
+}
+
+// freshPassFor is how long after a pass came its holder may be ahead of its giver's relay, and
+// freshPassPauses are the waits before such a dial asks again.
+const freshPassFor = 10 * time.Second
+
+var freshPassPauses = [...]time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
+
+// askAgain dials, and again after each of freshPassPauses while the pass is fresh and the relay
+// answers "unavailable".
+func askAgain[T any](ctx context.Context, fresh bool, wait func(context.Context, time.Duration) bool, dial func() (T, error)) (T, error) {
+	got, err := dial()
+	for _, pause := range freshPassPauses {
+		var no *relay.RefusedError
+		if !fresh || !errors.As(err, &no) || no.Reason != relay.ReasonUnavailable || !wait(ctx, pause) {
+			break
+		}
+		got, err = dial()
+	}
+	return got, err
 }
 
 // relayFallback reports whether a failed direct dial may be retried through a relay: the plan had

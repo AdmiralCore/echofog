@@ -82,14 +82,21 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) �
    UDP FET is a monitoring trigger. Flow timing, sizes beyond the profile, connection counts and
    data-centre destinations remain visible; a censor that blocks all unknown UDP is not defeated by
    masking, and the volume freeze of TCP flows is a separate residual risk (§4.22).
+   A replayed Init cannot repeat a data key (the responder nonce of `wire` §2.3); what remains of a replay
+   is a node that answers it, which takes a replay cache lost in a crash and an initiator clock ahead of
+   the responder's.
 5. **noise3 has no L0 forward secrecy** (Decision D11): a stolen `mask_sk` exposes recorded flows' inner
    QUIC packets (still TLS-protected) and makes them recognisable after the fact.
 6. **Signatures are classical.** Ed25519 identities are forgeable by a future real-time quantum
    adversary; algorithm tags allow the move to hybrid signatures, v2 does not make it.
-7. **Sealed sender and the ratchet are classical after the first message.** A future quantum
-   adversary can unseal recorded envelopes (senders) and, after the PQXDH start, ratchet steps; SPQR
-   is later. On relay paths `P1` (with `pass_id`) is protected only by `es` (X25519): a relay that later
-   gains a quantum computer could link `pass_id`s across handshakes.
+7. **Ratchet steps are classical.** Sealed envelopes are hybrid (X25519 and ML-KEM-768, services.md
+   §4.2), and the root of a session comes from PQXDH, so a future quantum adversary reads neither the
+   sender nor the content of a recorded envelope. What is missing is post-quantum recovery after a
+   session state is stolen; SPQR is later. On relay paths `P1` (with `pass_id`) is protected only by
+   `es` (X25519): a relay that later gains a quantum computer could link `pass_id`s across handshakes.
+   `pass_id` stays in `P1`: a hidden node must check the access proof before it answers with a single
+   byte (handshake.md §5, steps 4 and 5), `P3` comes after the answer, and without `pass_id` the node
+   would have to try every pass it ever gave.
 8. **Metadata at relays, exits and guards.** A relay sees both ends of a circuit (rendezvous IDs hide
    only unlisted targets from strangers), sizes and timing; a mailbox relay sees the forwarder; an exit
    sees all destinations and volumes; the TON vault links a client's payments across exits until a
@@ -228,7 +235,7 @@ independent audit of the first draft ([CHANGES-from-v1.md](CHANGES-from-v1.md) �
 | K7 | **partly** | sealed sender, padding, two-hop mailbox, private punch addresses; ratchet header encryption later, `to` visible, relays see both ends |
 | K8 | **fixed** | end-to-end circuits, silent replay drops, refusals naming the target |
 | K9 | **fixed** | one hop, receipts, per-day quotas, PoW for public queues; spam economics remain a tuning question |
-| K10 | **partly** | hybrid handshake, PQXDH mandatory, PQ bulk data; ratchet, sealed sender and signatures classical (§4.6, §4.7) |
+| K10 | **partly** | hybrid handshake, PQXDH mandatory, PQ bulk data; ratchet steps and signatures classical (§4.6, §4.7) |
 | V1 | **partly** | full cover forwarding, mirroring, address-bound tokens, persisted caches; intercept-and-replay remains (§4.2) |
 | V2 | **partly** | profiles, jitter, padding everywhere; first-datagram class, call shape and resumable tunnels remain |
 | V3 | **fixed** | 0-RTT, merged messages, no per-message envelopes |

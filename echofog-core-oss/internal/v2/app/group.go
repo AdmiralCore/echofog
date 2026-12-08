@@ -16,7 +16,6 @@ import (
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/internal/services/groups"
-	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
 	"github.com/echofog/echofog-core/internal/v2/convsync"
 	"github.com/echofog/echofog-core/pkg/api/types"
@@ -152,6 +151,8 @@ type GroupInfo struct {
 	PendingUntil int64
 	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
 	PendingExpired bool
+	// PendingNobody: none of the join messages has reached anybody: no member who may let us in is there.
+	PendingNobody bool
 	// Ended: this node was removed from the group ("removed"), banned from it ("banned") or its entry was
 	// refused by the one who was asked ("refused"); it stays in the list until it is removed from there.
 	Ended  string
@@ -328,6 +329,7 @@ func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
 		}
 	} else {
 		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
+		out.PendingNobody = a.nobodyThere(r)
 	}
 	out.Title, out.Description = groupAbout(cv, c, r)
 	return out
@@ -1050,7 +1052,7 @@ func (a *App) GroupInviteCreate(ctx context.Context, id string, s InviteSpec) (G
 			return GroupInvite{}, err
 		}
 	}
-	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way)
+	link, err := b.signInvite(r.Genesis, nonce, exp, s.Approval, way, a.admitQueues(cv, c, r))
 	if err != nil {
 		a.endWay(ctx, way)
 		return GroupInvite{}, err
@@ -1107,7 +1109,7 @@ func (a *App) GroupInvites(id string) ([]GroupInvite, error) {
 	for _, i := range cv.Log().Invites(c) {
 		gi := inviteInfo(i)
 		if i.Issuer == self && !i.Spent() {
-			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, a.inviteWayOf(id, i.N))
+			gi.Link, _ = b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, a.inviteWayOf(id, i.N), a.admitQueues(cv, c, r))
 			gi.Web = a.webInvite(gi.Link)
 		}
 		out = append(out, gi)
@@ -1136,7 +1138,7 @@ func (a *App) GroupQuickLink(id string) (string, bool, error) {
 		if way == nil && a.reachOnly() {
 			continue // made on a node that could not carry its way: a new one is made
 		}
-		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way)
+		link, err := b.signInvite(r.Genesis, i.N, i.Exp, i.Approval, way, a.admitQueues(cv, c, r))
 		if err != nil {
 			return "", false, err
 		}
@@ -1234,66 +1236,6 @@ type joinMsg struct {
 	Pub   string `json:"p"`
 }
 
-func (a *App) sendJoin(ctx context.Context, to [32]byte, m joinMsg) ([16]byte, error) {
-	if a.cfg.Chat == nil {
-		return [16]byte{}, errors.New("app: no chat service")
-	}
-	raw, err := json.Marshal(m)
-	if err != nil {
-		return [16]byte{}, err
-	}
-	return a.cfg.Chat.Send(ctx, convsync.NodeOf(to), &chatpb.PersonalMessageProto{Metadata: joinPrefix + string(raw)})
-}
-
-// chatOutbox says where a message of ours is (*chat.Service).
-type chatOutbox interface {
-	Status(id [16]byte) (chat.State, bool)
-}
-
-// stillQueued says whether the join message sent last to a key waits in the outbox. chat/2 repeats the
-// delivery of a queued message by itself, for a week: another copy would only fill its bounded queue.
-func (a *App) stillQueued(r groupRec, to string) bool {
-	out, ok := a.cfg.Chat.(chatOutbox)
-	if !ok {
-		return false
-	}
-	raw, err := hex.DecodeString(r.Asks[to])
-	if err != nil || len(raw) != 16 {
-		return false
-	}
-	st, known := out.Status([16]byte(raw))
-	return known && (st == chat.StateWaiting || st == chat.StateMailbox || st == chat.StateStale)
-}
-
-// askToJoin sends the join message to those who may let us in: the maker of the invitation we hold and,
-// for a link with approval, the creator of the group too (one message when they are the same). The
-// nonce of a link without approval lets in whoever holds it, so it goes to the maker alone: the creator
-// may have left or been removed. A key whose last copy is still queued gets no other. It reports whether
-// a message was taken for sending.
-func (a *App) askToJoin(ctx context.Context, r groupRec) bool {
-	self := a.cfg.Groups.cfg.Pub
-	m := joinMsg{V: 1, Group: r.Genesis.GroupID, Nonce: r.Via, Pub: hex.EncodeToString(self[:])}
-	var to [][32]byte
-	if issuer, ok := keyOfHex(r.Issuer); ok && issuer != self {
-		to = append(to, issuer)
-	}
-	if creator := [32]byte(r.Genesis.CreatorPub); r.Approval && creator != self && (len(to) == 0 || to[0] != creator) {
-		to = append(to, creator)
-	}
-	sent := false
-	for _, k := range to {
-		key := hex.EncodeToString(k[:])
-		if !r.waitOver(a.cfg.Clock.Now()) && a.stillQueued(r, key) { // after the term the earlier ask is no reason to keep quiet
-			continue
-		}
-		if id, err := a.sendJoin(ctx, k, m); err == nil {
-			a.cfg.Groups.noteAsk(r.Genesis.GroupID, r.Via, key, hex.EncodeToString(id[:]))
-			sent = true
-		}
-	}
-	return sent
-}
-
 // JoinGroup joins a group by an invitation link. The link is checked here (form, signature, term:
 // ErrInvite, one error for all); the group's members decide the rest and say nothing back when they
 // refuse, so a revoked invitation and one used up look the same to the newcomer: the group is listed
@@ -1319,7 +1261,7 @@ func (a *App) JoinGroup(ctx context.Context, link string) (GroupInfo, error) {
 	if old, ok := b.rec(id); ok && cv.Log().Participant(c, cv.Log().Self()) {
 		return a.info(cv, c, old), nil
 	}
-	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp, Approval: p.Approval}
+	rec := groupRec{Genesis: p.Genesis, Joined: a.cfg.Clock.Now().UnixMilli(), Via: p.Nonce, Issuer: p.Issuer, Until: p.Exp, Approval: p.Approval, Queues: p.Q}
 	if old, ok := b.rec(id); ok && old.Via == p.Nonce {
 		rec.Asks = old.Asks // the same link again: its message may still wait to go
 	}
@@ -1520,8 +1462,8 @@ func (a *App) forgetRefusals(group string, pub [32]byte) {
 	delete(a.refused, group+"/"+hex.EncodeToString(pub[:]))
 }
 
-// onRefusal takes the refusal of an admission. It counts only when it comes from a key the join message
-// of the record went to (the maker of the invitation, or the creator for a link with approval), names the
+// onRefusal takes the refusal of an admission. It counts only when it comes from the maker of the
+// invitation or, for a link with approval, from another the join message went to; it names the
 // invitation we hold and we are not in: then the wait is over.
 func (a *App) onRefusal(from [32]byte, md string) {
 	b, cv, err := a.groupEnv()
@@ -1540,8 +1482,15 @@ func (a *App) onRefusal(from [32]byte, md string) {
 	if issuer, ok := keyOfHex(r.Issuer); ok && convsync.NodeOf(issuer) == from {
 		asked = true
 	}
-	if creator := [32]byte(r.Genesis.CreatorPub); r.Approval && convsync.NodeOf(creator) == from {
-		asked = true
+	if r.Approval {
+		if creator := [32]byte(r.Genesis.CreatorPub); convsync.NodeOf(creator) == from {
+			asked = true
+		}
+		for _, q := range r.Queues {
+			if k, ok := keyOfHex(q.K); ok && convsync.NodeOf(k) == from {
+				asked = true
+			}
+		}
 	}
 	c := convlog.Group(m.Group)
 	if !asked || cv.Log().Open(c) != nil || cv.Log().Participant(c, cv.Log().Self()) {

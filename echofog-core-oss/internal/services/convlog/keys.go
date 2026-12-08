@@ -19,6 +19,7 @@ const (
 	pfxPin     = "cl/p/"   // bc/id           -> id: pinned messages
 	pfxMeta    = "cl/v/"   // bc              -> Meta
 	pfxMember  = "cl/m/"   // bc/lamport/id   -> event bytes: a group's membership history
+	pfxDevice  = "cl/dv/"  // bc/id           -> event bytes: a group's device records (devices.go)
 	pfxChan    = "cl/c/"   // bc/channel      -> Channel
 	pfxChanO   = "cl/q/"   // bc/channel/^lamport/id -> id: a channel's history, newest first
 	pfxProf    = "cl/g/"   // bc              -> Profile: a group's picture
@@ -91,6 +92,9 @@ func pinKey(bc, id string) []byte { return bs(pfxPin + bc + "/" + id) }
 func metaKey(bc string) []byte { return bs(pfxMeta + bc) }
 
 func memberPrefix(bc string) []byte { return bs(pfxMember + bc + "/") }
+
+func devicePrefix(bc string) []byte  { return bs(pfxDevice + bc + "/") }
+func deviceKey(bc, id string) []byte { return bs(pfxDevice + bc + "/" + id) }
 
 func channelPrefix(bc string) []byte { return bs(pfxChan + bc + "/") }
 

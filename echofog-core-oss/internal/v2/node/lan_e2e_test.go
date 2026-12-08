@@ -2,9 +2,11 @@ package node_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,14 +85,42 @@ type lanDialer struct {
 	target *carrierQueue
 	mu     sync.Mutex
 	dials  []dialCall
+	// from, when set, gives the accepting end of a dialed carrier the address it would see on the segment. The dialing
+	// end names none, as the noise3 carrier of a dialer.
+	from  netip.Addr
+	down  bool // the segment carries no more: dials fail
+	pairs []*memcarrier.Pair
+	seen  func(carrier.DialRequest) // told of every dial
+}
+
+// cut takes the segment away: the carriers dialed over it die and no new one opens.
+func (d *lanDialer) cut() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.down = true
+	for _, p := range d.pairs {
+		p.Drop()
+	}
 }
 
 func (d *lanDialer) Dial(_ context.Context, req carrier.DialRequest) (mux.Carrier, error) {
+	if d.seen != nil {
+		d.seen(req)
+	}
 	d.mu.Lock()
 	d.dials = append(d.dials, dialCall{objects.SuiteNoise3, req.Addr.GetHost()})
-	d.mu.Unlock()
+	if d.down {
+		d.mu.Unlock()
+		return nil, errors.New("the segment is gone")
+	}
 	p := memcarrier.NewQUIC()
-	d.target.push(p.Server)
+	d.pairs = append(d.pairs, p)
+	d.mu.Unlock()
+	if !d.from.IsValid() {
+		d.target.push(p.Server)
+		return p.Client, nil
+	}
+	d.target.push(carrierFrom{p.Server, netip.AddrPortFrom(d.from, 40100)})
 	return p.Client, nil
 }
 
@@ -108,6 +138,50 @@ func (d *lanDialer) hosts() []string {
 // ordinary handshake runs over the local address the ack named, and a chat stream opens both ways.
 func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 	t.Parallel()
+	p := newLANPair(t)
+	a, b, da, db, la, lb := p.a, p.b, p.da, p.db, p.la, p.lb
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	defer func() {
+		if t.Failed() {
+			t.Logf("a: %+v %+v / b: %+v %+v / dials a=%v b=%v", la.State(), la.Stats(), lb.State(), lb.Stats(), da.hosts(), db.hosts())
+		}
+	}()
+
+	waitFor(t, 45*time.Second, "a session over the local address", func() bool {
+		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
+	})
+	for _, c := range []struct{ from, to *testNode }{{a, b}, {b, a}} {
+		_, st, err := c.from.rt.Open(ctx, c.to.id.DeviceID, service.Chat, node.DialOpt{})
+		if err != nil {
+			t.Fatalf("chat stream: %v", err)
+		}
+		_ = st.Close()
+	}
+	// R2: the only dials were noise3 to a local address of the segment; nothing else was asked for.
+	for _, d := range []*lanDialer{da, db} {
+		for _, h := range d.hosts() {
+			if !strings.HasPrefix(h, "192.168.7.") {
+				t.Fatalf("dialed %q, not an address of the segment", h)
+			}
+		}
+	}
+	if len(da.hosts())+len(db.hosts()) == 0 {
+		t.Fatal("no dial over the segment: the session came from somewhere else")
+	}
+}
+
+// lanPair is two contacts on one segment with the feature running; unlisted takes each out of the other's contacts.
+type lanPair struct {
+	a, b     *testNode
+	da, db   *lanDialer
+	la, lb   *node.LAN
+	unlisted atomic.Bool
+}
+
+func newLANPair(t *testing.T) *lanPair {
+	t.Helper()
+	pair := &lanPair{}
 	qa, qb := newCarrierQueue(), newCarrierQueue()
 	da, db := &lanDialer{target: qb}, &lanDialer{target: qa}
 	mk := func(q *carrierQueue, d *lanDialer, port uint32) *testNode {
@@ -157,7 +231,12 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 	start := func(n, other *testNode, ip string, slot uint16) *node.LAN {
 		addr := netip.MustParseAddr(ip)
 		l, err := n.rt.StartLAN(node.LANOptions{
-			Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
+			Contacts: func() []node.LANContact {
+				if pair.unlisted.Load() {
+					return nil
+				}
+				return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}}
+			},
 			Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
 			// the way the app runs it: the user has marked this network as their own
 			Own: func(id string) bool { return id == "home" },
@@ -171,35 +250,10 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 		t.Cleanup(l.Stop)
 		return l
 	}
-	la := start(a, b, "192.168.7.10", 1)
-	lb := start(b, a, "192.168.7.20", 2)
-	defer func() {
-		if t.Failed() {
-			t.Logf("a: %+v %+v / b: %+v %+v / dials a=%v b=%v", la.State(), la.Stats(), lb.State(), lb.Stats(), da.hosts(), db.hosts())
-		}
-	}()
-
-	waitFor(t, 45*time.Second, "a session over the local address", func() bool {
-		return node.OpenSessions(a.rt) > 0 && node.OpenSessions(b.rt) > 0
-	})
-	for _, c := range []struct{ from, to *testNode }{{a, b}, {b, a}} {
-		_, st, err := c.from.rt.Open(ctx, c.to.id.DeviceID, service.Chat, node.DialOpt{})
-		if err != nil {
-			t.Fatalf("chat stream: %v", err)
-		}
-		_ = st.Close()
-	}
-	// R2: the only dials were noise3 to a local address of the segment; nothing else was asked for.
-	for _, d := range []*lanDialer{da, db} {
-		for _, h := range d.hosts() {
-			if !strings.HasPrefix(h, "192.168.7.") {
-				t.Fatalf("dialed %q, not an address of the segment", h)
-			}
-		}
-	}
-	if len(da.hosts())+len(db.hosts()) == 0 {
-		t.Fatal("no dial over the segment: the session came from somewhere else")
-	}
+	pair.a, pair.b, pair.da, pair.db = a, b, da, db
+	pair.la = start(a, b, "192.168.7.10", 1)
+	pair.lb = start(b, a, "192.168.7.20", 2)
+	return pair
 }
 
 func mustOwn(t *testing.T, n *testNode) []byte {

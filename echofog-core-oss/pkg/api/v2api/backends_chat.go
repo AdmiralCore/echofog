@@ -308,6 +308,9 @@ func (b *MsgBackend) row(p *peerNames, e app.ConvEntry, info *app.GroupInfo) Con
 		out.Ended = info.Ended
 		if info.Pending {
 			out.Pending, out.PendingUntil, out.PendingExpired = "admission", info.PendingUntil, info.PendingExpired
+			if info.PendingNobody {
+				out.Pending = "nobody" // no member who may let us in is there
+			}
 		} else if r, err := b.app.GroupRights(e.Ref.ID, ""); err == nil {
 			rights, have = r, true
 			if until, err := b.app.GroupTimeoutUntil(e.Ref.ID); err == nil {
@@ -376,7 +379,7 @@ func (b *MsgBackend) convChange(c app.ConvChange) ConvChange {
 		}
 	}
 	return ConvChange{Ref: chatRef(c.Ref), Conversation: b.row(p, c.Conversation, info), Messages: b.fillCan(c.Ref, p.msgs(c.Messages)),
-		Reload: c.Reload, Rev: c.Rev}
+		Reload: c.Reload, Rev: c.Rev, Prefs: c.Prefs}
 }
 
 // ---- the calls of v1 that have no more to say ---------------------------------------------------------------

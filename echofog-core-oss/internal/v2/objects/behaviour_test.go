@@ -287,7 +287,7 @@ func TestCardProcessingLimits(t *testing.T) {
 	}
 	// The size limit is a validity limit.
 	c = f.public(t)
-	for i := 0; i < 200; i++ {
+	for i := 0; i < 800; i++ {
 		c.Addrs = append(c.Addrs, &pb.Addr{Suite: SuiteReality2TCP, Host: "198.51.100.7", Port: uint32(1000 + i), Mask: 1})
 	}
 	b, _ := Marshal(c)
@@ -889,7 +889,7 @@ func TestReleaseNeverLockOut(t *testing.T) {
 func TestPrekeys(t *testing.T) {
 	f := newFixture(t)
 	good := &pb.Prekeys{Ik: keys.New(keys.X25519, f.cv.mask3), Spk: make([]byte, 32), SpkCreated: fixedTime,
-		Kem: make([]byte, 1184), KemCreated: fixedTime, Opks: [][]byte{make([]byte, 32)}}
+		Kem: make([]byte, 1184), KemCreated: fixedTime, SealKem: make([]byte, 1184), Opks: [][]byte{make([]byte, 32)}}
 	seal := func(p *pb.Prekeys, life uint64) []byte {
 		b, err := Seal(LabelPrekeys, f.device, fixedTime, fixedTime+life, mustMarshal(t, p))
 		if err != nil {
@@ -908,6 +908,8 @@ func TestPrekeys(t *testing.T) {
 	for name, mut := range map[string]func(p *pb.Prekeys){
 		"no kem (v1 downgrade)": func(p *pb.Prekeys) { p.Kem = nil },
 		"short kem":             func(p *pb.Prekeys) { p.Kem = make([]byte, 1183) },
+		"no sealing kem":        func(p *pb.Prekeys) { p.SealKem = nil },
+		"short sealing kem":     func(p *pb.Prekeys) { p.SealKem = make([]byte, 1183) },
 		"ik not akey":           func(p *pb.Prekeys) { p.Ik = make([]byte, 32) },
 		"spk length":            func(p *pb.Prekeys) { p.Spk = make([]byte, 33) },
 		"opk length":            func(p *pb.Prekeys) { p.Opks = [][]byte{make([]byte, 31)} },
@@ -1008,14 +1010,14 @@ func TestLinkRules(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	// DEFLATE bomb: stops after 4097 output bytes.
+	// DEFLATE bomb: stops one byte past the card limit.
 	bomb := deflate(t, bytes.Repeat([]byte{0}, 1<<20))
 	if _, err := ParseLink("echofog://join?v=2&card=" + b64.EncodeToString(append([]byte{1}, bomb...))); !errors.Is(err, ErrBadLink) {
 		t.Errorf("deflate bomb: %v", err)
 	}
-	// Raw card of 4097 bytes is too large.
-	if _, err := ParseLink("echofog://join?v=2&card=" + b64.EncodeToString(append([]byte{0}, make([]byte, 4097)...))); !errors.Is(err, ErrBadLink) {
-		t.Errorf("4097-byte raw card: %v", err)
+	// Raw card over the limit is too large.
+	if _, err := ParseLink("echofog://join?v=2&card=" + b64.EncodeToString(append([]byte{0}, make([]byte, MaxCardEnvelope+1)...))); !errors.Is(err, ErrBadLink) {
+		t.Errorf("a raw card over the limit: %v", err)
 	}
 	// Raw method decodes too.
 	pub := hx(t, cv.v, "public", "envelope")
@@ -1040,8 +1042,8 @@ func TestLinkRules(t *testing.T) {
 	if _, err := lp.Verify(vectorNow); !errors.Is(err, ErrInvalid) {
 		t.Errorf("peer card in a contact link: %v", err)
 	}
-	if _, err := EncodeLink(make([]byte, 4097), nil); err == nil {
-		t.Error("encoded a 4097-byte card")
+	if _, err := EncodeLink(make([]byte, MaxCardEnvelope+1), nil); err == nil {
+		t.Error("encoded a card over the limit")
 	}
 	// Tie or raw shorter: method 0.
 	tiny := []byte{1, 2, 3}

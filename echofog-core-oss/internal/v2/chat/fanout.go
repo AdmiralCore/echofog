@@ -27,7 +27,7 @@ func copyID(id [16]byte, device [32]byte) [16]byte {
 // fanOut makes the copies of it for the other devices of its account, once.
 func (s *Service) fanOut(it *item, res *dht.Resolved) {
 	s.mu.Lock()
-	if len(it.Only) == 32 || it.Pin || it.Fanned || it.Recovery || it.Space || it.Call || it.Wire || it.Sync || it.Receipt || len(it.Plain) == 0 || !it.active() {
+	if len(it.Only) == 32 || it.Pin || it.Fanned || it.Recovery || it.Space || it.Wire || it.Sync || it.Receipt || len(it.Plain) == 0 || !it.active() {
 		s.mu.Unlock()
 		return
 	}
@@ -50,7 +50,7 @@ func (s *Service) fanOut(it *item, res *dht.Resolved) {
 			continue
 		}
 		c := &item{ID: id, Msg: it.ID, Pin: true, To: it.To, Plain: it.Plain, Device: dev, State: StateWaiting,
-			Next: now.UnixNano(), Control: it.Control, Created: it.Created, Until: it.Until}
+			Next: now.UnixNano(), Control: it.Control, Call: it.Call, Created: it.Created, Until: it.Until}
 		if !s.admitLocked(c) {
 			complete = false // the outbox is full: the rest are made at the next attempt
 			break
@@ -60,13 +60,13 @@ func (s *Service) fanOut(it *item, res *dht.Resolved) {
 		s.items[id] = c
 		s.hidden.Store(id, true)
 		s.addLocked(c)
-		_ = s.persist(c)
+		s.persistOrLog(c)
 		made = true
 	}
 	if complete {
 		it.Fanned = true
 	}
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	to := it.To
 	s.mu.Unlock()
 	if made {
@@ -96,7 +96,7 @@ func (s *Service) familyConfirmed(msg [16]byte, to [32]byte) {
 		return
 	}
 	it.Fam = true
-	_ = s.persist(it)
+	s.persistOrLog(it)
 	id, was := it.ID, it.State == StateDelivered
 	s.mu.Unlock()
 	if !was {
@@ -118,6 +118,7 @@ func (s *Service) deviceConfirmed(mid [16]byte, node, device [32]byte) {
 	}
 	s.mu.Unlock()
 	if c != nil {
+		s.passed(node, device, c.Seq) // Seq does not change once the item is made
 		s.set(c, StateDelivered, time.Time{})
 	}
 }

@@ -50,6 +50,7 @@ type LinkPackage struct {
 	Root   []byte // the root of the key tree (64 bytes)
 	Copy   []byte // the copy of the account (nil when it did not fit)
 	List   []byte // the signed device list that names this device
+	Card   []byte // the card of the main device (link.md, "cards"); may be empty
 	Device []byte // the secrets of the device key of the invitation (96 bytes, the layout of the host's device record)
 }
 
@@ -151,7 +152,7 @@ func (a *App) GuestReceive() (*LinkPackage, bool, error) {
 	if err != nil || !ok {
 		return nil, false, err
 	}
-	out := &LinkPackage{Root: pk.Root, Copy: pk.Copy, List: pk.List}
+	out := &LinkPackage{Root: pk.Root, Copy: pk.Copy, List: pk.List, Card: pk.Card}
 	err = a.gu.dev.WithSeed(func(b []byte) error { out.Device = append(out.Device, b...); return nil })
 	if err == nil {
 		err = a.gu.dev.Handshake().WithPrivate(func(b []byte) error { out.Device = append(out.Device, b...); return nil })

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/echofog/echofog-core/internal/v2/service"
@@ -107,6 +108,8 @@ type QueueCreate struct {
 	TTL     uint32
 	Public  bool
 	PowBits uint32
+	// Kept: only the creator deposits and acknowledges; whoever has the auth key fetches.
+	Kept bool
 }
 
 func (m QueueCreate) Append(b []byte) []byte {
@@ -115,7 +118,8 @@ func (m QueueCreate) Append(b []byte) []byte {
 	b = pbBytes(b, 3, m.AuthKey)
 	b = pbUint(b, 4, uint64(m.TTL))
 	b = pbUint(b, 5, pbBool(m.Public))
-	return pbUint(b, 6, uint64(m.PowBits))
+	b = pbUint(b, 6, uint64(m.PowBits))
+	return pbUint(b, 7, pbBool(m.Kept))
 }
 
 func ParseQueueCreate(p []byte) (QueueCreate, error) {
@@ -153,6 +157,12 @@ func ParseQueueCreate(p []byte) (QueueCreate, error) {
 				return malformed("queue-create.pow_bits")
 			}
 			m.PowBits = uint32(v)
+		case 7:
+			b, ok := parseBool(typ, v)
+			if !ok {
+				return malformed("queue-create.kept")
+			}
+			m.Kept = b
 		}
 		return nil
 	})
@@ -592,36 +602,4 @@ func parseBool(typ protowire.Type, v uint64) (bool, bool) {
 	return false, false
 }
 
-func pbWalk(p []byte, fn func(num protowire.Number, typ protowire.Type, v uint64, s []byte) error) error {
-	for len(p) > 0 {
-		num, typ, n := protowire.ConsumeTag(p)
-		if n < 0 {
-			return malformed("protobuf tag")
-		}
-		p = p[n:]
-		var v uint64
-		var s []byte
-		switch typ {
-		case protowire.VarintType:
-			v, n = protowire.ConsumeVarint(p)
-		case protowire.BytesType:
-			s, n = protowire.ConsumeBytes(p)
-		case protowire.Fixed32Type:
-			var x uint32
-			x, n = protowire.ConsumeFixed32(p)
-			v = uint64(x)
-		case protowire.Fixed64Type:
-			v, n = protowire.ConsumeFixed64(p)
-		default:
-			return malformed("protobuf wire type")
-		}
-		if n < 0 {
-			return malformed("protobuf value")
-		}
-		p = p[n:]
-		if err := fn(num, typ, v, s); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+func pbWalk(p []byte, fn frame.FieldFunc) error { return frame.WalkFields(p, malformed, fn) }

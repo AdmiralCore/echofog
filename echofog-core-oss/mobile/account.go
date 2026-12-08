@@ -9,6 +9,9 @@ import (
 	"strings"
 
 	"github.com/tyler-smith/go-bip39"
+
+	"github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 // What the host's own screens need to make the account of a clean install: a new phrase
@@ -65,6 +68,19 @@ func CheckPhrase(phrase string) string {
 // an account only where there is none and only while no node runs: an account is never replaced. A
 // phrase with an extra BIP-39 passphrase is not supported; it would give another account.
 func CreateAccount(dataDir, phrase string, ss SecretStore) error {
+	return createAccount(dataDir, phrase, ss, false)
+}
+
+// RestoreAccount is CreateAccount for a phrase of an account that already lives, typed by the person: the profile signs
+// no device list until the account's list reaches it or it takes the account over (objects.md §6).
+func RestoreAccount(dataDir, phrase string, ss SecretStore) error {
+	return createAccount(dataDir, phrase, ss, true)
+}
+
+// restoredFile marks, in the data directory, an account made from a typed phrase.
+const restoredFile = "restored.v2"
+
+func createAccount(dataDir, phrase string, ss SecretStore, restored bool) error {
 	lockIdle()
 	defer mu.Unlock() // no Start comes in between
 	if cur != nil {
@@ -84,7 +100,27 @@ func CreateAccount(dataDir, phrase string, ss SecretStore) error {
 	if has {
 		return errors.New("mobile: there is an account already")
 	}
+	mark := filepath.Join(dataDir, restoredFile)
+	if !restored {
+		if err := os.Remove(mark); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("mobile: account file: %w", err)
+		}
+	} else if err := writeSealedFile(dataDir, restoredFile, []byte{1}); err != nil {
+		return err
+	}
 	return sealPhrase(dataDir, norm, ss)
+}
+
+// applyRestored puts the mark of a restored account into the store of the profile.
+func applyRestored(dataDir string, st *store.Store) error {
+	_, err := os.Stat(filepath.Join(dataDir, restoredFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return st.Store(node.PublishNamespace).Put([]byte(node.RestoredKey), []byte{1})
 }
 
 // ErrPhraseOnMainDevice is the answer to a request for the phrase of a linked profile: it holds the key tree, not the phrase.

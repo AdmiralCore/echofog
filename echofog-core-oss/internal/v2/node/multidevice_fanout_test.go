@@ -36,7 +36,12 @@ func TestASecondDeviceGetsTheLetterOnceItAnnouncesItsQueue(t *testing.T) {
 	device := func(s identity.ThrowawaySeeds, contacts func() [][32]byte) *mailNode {
 		newIdentity = func() (*identity.Throwaway, error) { return identity.ThrowawayFromSeeds(s) }
 		listSeq = 1
-		return entryClientWith(t, w, func(c *node.Config) { c.ChatContacts = contacts })
+		return entryClientWith(t, w, func(c *node.Config) {
+			c.ChatContacts = contacts
+			if s.Device != s1.Device { // restored from the phrase: it signs no list, the first device links it
+				_ = c.Store.Store(node.PublishNamespace).Put([]byte(node.RestoredKey), []byte{1})
+			}
+		})
 	}
 	b1 := device(s1, nil)
 	b2 := device(s2, func() [][32]byte {
@@ -50,15 +55,13 @@ func TestASecondDeviceGetsTheLetterOnceItAnnouncesItsQueue(t *testing.T) {
 	if b1.id.NodeID != b2.id.NodeID || b1.id.DeviceID == b2.id.DeviceID {
 		t.Fatal("the test needs two devices of one account")
 	}
-	// both devices list both
-	for _, hand := range [][2]*mailNode{{b1, b2}, {b2, b1}} {
-		raw, err := node.CurrentDeviceListForTest(hand[0].rt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := hand[1].rt.AddOwnDeviceListForTest(raw); err != nil {
-			t.Fatal(err)
-		}
+	// both devices list both: only the first one signs
+	linked, err := b1.rt.AddLinkedDevice(b2.device.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b2.rt.AddOwnDeviceListForTest(linked); err != nil {
+		t.Fatal(err)
 	}
 	for _, n := range []*mailNode{a, b1, b2} {
 		knows(t, n, w)

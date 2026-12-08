@@ -1180,6 +1180,7 @@ export namespace node {
 	    state: string;
 	    locked?: string;
 	    nearby: string[];
+	    overLan: string[];
 	    outside: number;
 	
 	    static createFrom(source: any = {}) {
@@ -1192,6 +1193,7 @@ export namespace node {
 	        this.state = source["state"];
 	        this.locked = source["locked"];
 	        this.nearby = source["nearby"];
+	        this.overLan = source["overLan"];
 	        this.outside = source["outside"];
 	    }
 	}
@@ -2420,6 +2422,8 @@ export namespace node {
 	    primary: boolean;
 	    readOnly: boolean;
 	    banner?: string;
+	    revoked?: boolean;
+	    erase?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new DeviceStateDTO(source);
@@ -2431,9 +2435,12 @@ export namespace node {
 	        this.primary = source["primary"];
 	        this.readOnly = source["readOnly"];
 	        this.banner = source["banner"];
+	        this.revoked = source["revoked"];
+	        this.erase = source["erase"];
 	    }
 	}
 	export class DeviceDTO {
+	    id?: string;
 	    label?: string;
 	    primary: boolean;
 	    this: boolean;
@@ -2445,6 +2452,7 @@ export namespace node {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
 	        this.label = source["label"];
 	        this.primary = source["primary"];
 	        this.this = source["this"];

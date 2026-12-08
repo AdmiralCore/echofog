@@ -49,7 +49,7 @@ func TestAKeptEntryThatNoLongerReadsStaysOnTheScreen(t *testing.T) {
 	if err := cur.store.Store(mobileNS).Put([]byte(entriesKey), raw); err != nil {
 		t.Fatal(err)
 	}
-	cur.boot = openEntries(cur.store.Store(mobileNS), cur.rt.Clock().Now)
+	cur.boot = openEntries(cur.store.Store(mobileNS), cur.store.Store("v2/bootstrap"), cur.rt.Clock().Now)
 	st := must[bootstrapView](t, "GetBootstrapNodes")
 	if len(st.Custom) != 1 || st.Custom[0].Link != old || st.Custom[0].Connected || st.Custom[0].Kind != "card" {
 		t.Fatalf("the kept entry = %+v", st.Custom)

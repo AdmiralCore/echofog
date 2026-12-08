@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
 	"github.com/echofog/echofog-core/internal/v2/app"
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
 	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/echofog/echofog-core/pkg/events"
+	"github.com/echofog/echofog-core/pkg/logging"
 	"github.com/echofog/echofog-core/pkg/node"
 )
 
@@ -79,6 +81,8 @@ type NodeApi struct {
 	// v2blocked: protocol 2 started no network because of the profile's own route (v2_ownroute.go)
 	v2blocked atomic.Bool
 	v2force   app.Mode // set under v2l by a failed restart: build in this mode (v2_runtime.go)
+	// v2storeClose is how long the last stop took to close the store, which writes out what it holds
+	v2storeClose time.Duration
 
 	Logger *slog.Logger // the log the v2 runtime is built with (v2_runtime.go); node.Logger serves the v1 paths
 }
@@ -127,7 +131,10 @@ func (n *NodeApi) Recover(mnemonic string, mnemonicPassphrase string, newAppPass
 	if err != nil {
 		return err
 	}
-	return n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword))
+	if err := n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword)); err != nil {
+		return err
+	}
+	return n.seedRestored()
 }
 
 // RecoverFromRoot makes the profile of a device that is linked to an account from the root of its key tree (64 bytes, wiped
@@ -174,6 +181,7 @@ func (n *NodeApi) StartNode() error {
 }
 
 func (n *NodeApi) StopNode() {
+	steps := v2node.NewStopSteps()
 	// leaving on purpose: take whole-computer mode down, or the kill switch would hold the
 	// computer's traffic as it does after a crash
 	if n.tun.ctl.Running() {
@@ -183,11 +191,16 @@ func (n *NodeApi) StopNode() {
 	if b := n.v2vpn(); b != nil {
 		b.stopForExit()
 	}
+	steps.Done("vpn")
 	n.stopV2()
+	steps.Done("v2")
 	if n.node != nil {
-		n.node.Stop()
+		n.node.StopKeepingLog()
 	}
+	steps.Done("node")
+	steps.Log(n.Logger, "node: all stopped")
 	n.clearPrivateTemp() // clips and booth pictures nobody sent or exported
+	logging.Close()      // after the last line about the stop
 }
 
 func (n *v1NetBackend) GetPeers() []dto.PeerDTO {
@@ -463,6 +476,9 @@ func (n *v1CallBackend) SubmitCallAnswer(sdpAnswer string) error {
 }
 
 // LeaveCall cleanly exits the call room and releases media resources.
+// DeclineCall: protocol 1 has no signal of a refusal, the window puts the ring down by itself.
+func (n *v1CallBackend) DeclineCall(string) error { return nil }
+
 func (n *v1CallBackend) LeaveCall() error {
 	if n.node == nil || n.node.CallManager == nil {
 		return nil

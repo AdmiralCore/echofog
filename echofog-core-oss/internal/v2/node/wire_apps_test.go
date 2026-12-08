@@ -17,8 +17,8 @@ import (
 // The applications list observed-addr: the node they dial tells them the address it sees them at.
 func TestAppFeaturesGetTheObservedAddress(t *testing.T) {
 	t.Parallel()
-	if got := node.AppFeatures(); !slices.Equal(got, []uint32{uint32(frame.FeatureObservedAddr), uint32(frame.FeatureRelayDatagram)}) {
-		t.Fatalf("application features %v, want observed-addr and relay-datagram", got)
+	if got := node.AppFeatures(); !slices.Equal(got, []uint32{uint32(frame.FeatureObservedAddr), uint32(frame.FeatureCardPush), uint32(frame.FeatureRelayDatagram)}) {
+		t.Fatalf("application features %v, want observed-addr, card-push and relay-datagram", got)
 	}
 	features := func(c *node.Config) { c.Features = node.AppFeatures() }
 	server := netip.MustParseAddrPort("9.9.9.9:4430")

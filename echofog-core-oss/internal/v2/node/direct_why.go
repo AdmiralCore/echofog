@@ -63,14 +63,7 @@ func (r *Runtime) noteNoDirect(peer [32]byte, reason string) {
 	}
 	p, known := l.peers[peer]
 	if !known && len(l.peers) >= maxNoDirect {
-		var oldest [32]byte
-		var at time.Time
-		for k, v := range l.peers {
-			if at.IsZero() || v.at.Before(at) {
-				oldest, at = k, v.at
-			}
-		}
-		delete(l.peers, oldest)
+		l.dropOldest()
 	}
 	say := !known || now.Sub(p.logged) >= noDirectEvery
 	p.reason, p.at = reason, now
@@ -96,9 +89,40 @@ func (r *Runtime) forgetNoDirect(peer [32]byte) {
 	}
 }
 
-func (r *Runtime) directSkipped() []DirectSkip {
-	l := &r.noDirect
-	now := r.clock.Now()
+func (r *Runtime) directSkipped() []DirectSkip { return r.noDirect.counts(r.clock.Now()) }
+
+// noteRelayFailed keeps the last answer of the relays about a peer for the status; "" says a circuit
+// to it was made. The journal line is the caller's.
+func (l *noDirectLog) noteRelayFailed(peer [32]byte, reason string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if reason == "" {
+		delete(l.peers, peer)
+		return
+	}
+	if l.peers == nil {
+		l.peers = map[[32]byte]noDirectPeer{}
+	}
+	if _, known := l.peers[peer]; !known && len(l.peers) >= maxNoDirect {
+		l.dropOldest()
+	}
+	l.peers[peer] = noDirectPeer{reason: reason, at: now}
+}
+
+// dropOldest makes room for one peer; mu is held.
+func (l *noDirectLog) dropOldest() {
+	var oldest [32]byte
+	var at time.Time
+	for k, v := range l.peers {
+		if at.IsZero() || v.at.Before(at) {
+			oldest, at = k, v.at
+		}
+	}
+	delete(l.peers, oldest)
+}
+
+// counts is the reasons of the last minutes, and for how many peers each.
+func (l *noDirectLog) counts(now time.Time) []DirectSkip {
 	count := map[string]int{}
 	l.mu.Lock()
 	for _, p := range l.peers {

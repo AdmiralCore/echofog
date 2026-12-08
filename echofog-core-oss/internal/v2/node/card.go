@@ -55,6 +55,7 @@ var (
 
 // cardState is what the account card of a node needs between calls.
 type cardState struct {
+	linkMu sync.Mutex // one change of the cards of links at a time
 	mu     sync.Mutex
 	wanted map[[32]byte]bool // anchors of others being asked for
 	// dhtAsked and dhtBusy: the anchors whose card the DHT was asked for, and when; those being asked now (anchorcard.go)
@@ -321,12 +322,18 @@ func (r *Runtime) targets(q *chatpb.QueueRef, list []objects.Anchor) []chat.Mail
 	}
 	var out []chat.MailTarget
 	cs := r.cardBook.LatestCards(0)
+	// an admission queue is written to on the anchor of its pointer only (depositUnnamed), whose card is
+	// taken from the signed list: nothing its introduction names is dialed
+	admit := r.admitQueue(q.GetQueue())
 	for _, a := range list {
+		if admit && !bytes.Equal(a.Node[:], q.GetAnchor()) {
+			continue
+		}
 		t := chat.MailTarget{Relay: a.Node, NotAfter: time.Unix(int64(q.GetNotAfter()), 0)}
 		copy(t.Queue[:], q.GetQueue())
 		if c := cardOfListed(cs, SignedAnchor{Node: a.Node, HS: a.HS}); c != nil {
 			t.Relay, t.RelayCard = c.DeviceID, c.Env.Raw
-		} else {
+		} else if !admit {
 			r.wantAnchor(a)
 		}
 		if bytes.Equal(a.Node[:], q.GetAnchor()) {
@@ -373,13 +380,16 @@ func (r *Runtime) doneWanting(node [32]byte) {
 }
 
 func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
+	card, hs, targets := r.anchorWays(ctx, a)
+	if card != nil {
+		return r.IngestPeerCard(card.Env.Raw) == nil
+	}
 	if r.namedAddressBarred() {
 		// the card from the DHT needs no dial of an address somebody named
-		r.wantAnchorDHT(a.Node, a.HS[:])
+		r.wantAnchorDHT(a.Node, hs[:])
 		return false
 	}
-	for _, addr := range a.Addrs {
-		t := BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])}
+	for _, t := range targets {
 		var opt DialOpt
 		if r.anchorDialHook != nil {
 			opt = r.anchorDialHook(t)
@@ -387,7 +397,7 @@ func (r *Runtime) fetchAnchorCard(ctx context.Context, a objects.Anchor) bool {
 		dctx, cancel := context.WithTimeout(ctx, anchorCardTimeout)
 		res, err := r.DialBootstrap(dctx, t, opt)
 		cancel()
-		if err != nil || res.Card == nil || cardOfListed([]*objects.Card{res.Card}, SignedAnchor{Node: a.Node, HS: a.HS}) == nil {
+		if err != nil || res.Card == nil || cardOfListed([]*objects.Card{res.Card}, SignedAnchor{Node: a.Node, HS: hs}) == nil {
 			continue
 		}
 		if r.IngestPeerCard(res.Card.Env.Raw) == nil {
@@ -510,7 +520,7 @@ func (r *Runtime) linkIntroduced(account [32]byte, envelope []byte) {
 		maps.DeleteFunc(r.card.fetched, func(_ [32]byte, n string) bool { return n == name })
 	}
 	r.card.mu.Unlock()
-	if ok {
+	if ok && !strings.HasPrefix(name, admitPrefix) { // a join request is no word by a contact link
 		r.TellLinkLetter(account, public)
 	}
 }

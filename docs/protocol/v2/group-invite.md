@@ -97,6 +97,55 @@ reached, so it is dialed with `CONNECT.expect` through a relay that offers `boun
 the web form the data of a `:3` link follows `#group/` with the mark `v3_` (the data of a `:2` link
 always begins with `eyJ`). Revoking the invitation also revokes the maker's access pass behind `s`.
 
+### 1.4 Admission queues (`q`)
+
+A hidden node, and often a node without a listener, cannot be found by the directory. A link therefore
+names the ways to those who may let a newcomer in, as pointers to introductions (objects.md §10.4).
+
+**Admission queue.** A member who may let in (the creator, and who may manage roles) opens a link queue
+of its own for the group (public: a deposit asks proof of work) and keeps the introduction of that queue
+(the bytes of `i`, objects.md §10.1; no card, so a node without a public card has one too) on a mail
+anchor of the signed list as the full link of a short link is kept (§10.4: kept queue by a token,
+14 days, a new token after 7). The introduction is made again at most every 3 days or when the queue
+changes. It writes the pointer into its reach record of the group's log:
+
+```
+ReachBody.admit = 8   AdmitPointer { bytes anchor = 1 (32); bytes token = 2 (16); bytes sum = 3 (8) }
+```
+
+It writes a new record when the pointer changes, and closes the queue when it loses the right or leaves.
+`admit` is not counted in the 1152-byte bound of a record.
+A reader ignores the pointer of a member that may not let in.
+
+**In the link.** `:3` gets one more field (`a` is taken by approval):
+
+| field | meaning |
+|---|---|
+| `q` | at most 2 entries `{ "k": <account key, hex>, "p": base64url(anchor ‖ token), "h": base64url(sum) }` |
+
+The maker copies the pointers its log holds: the creator's first, then one other member who may let in
+(not the maker itself). When `q` is not empty the signed digest of §1.3 goes on with
+`count (1 byte) || per entry: k (64 characters) || anchor (32) || token (16) || sum (8)`; without `q`
+it is as before. A link longer than 4096 bytes loses the second entry first, then `d`, then the first.
+
+**Newcomer.** For each entry it fetches the introduction (§10.4, "Reading"; it must be of account `k`),
+takes it as that of a link it opens, and sends the join message of §2 to `k` as to the maker.
+An entry that cannot be fetched is tried again with the repeats of §2. A refusal (§2) of a link without approval counts from the maker only; of a link with approval from the
+creator and from `k` too.
+
+**What the anchor sees.** An anchor of `q` never learns the newcomer's node ID. The newcomer reads the
+pointer and deposits the join message under a one-time identity, as a hidden node: it reaches the
+anchor through a relay and takes part in no hole punching. It uses an anchor only when the signed
+anchor list (handshake.md) names it; an entry with another anchor is passed over. Letters into the queue go to its anchor alone: nothing else the introduction names is dialed. The account of the
+newcomer is inside the sealed letter, for the admitter alone: `p` of §2 is checked against it.
+
+**Admitter.** A join message that came through the admission queue is read as any other (§2), from a
+stranger too; the answer and the history go to the sender by the introduction its letter carried.
+
+A pointer opens for at least 7 days after the link was made; later the newcomer has only the maker and
+the directory. Whoever holds the link learns the anchor of those named in `q` and can put join messages
+into their queue, at the price of the proof of work; revoking the invitation does not close the queue.
+
 ## 2. The join message `fogjoin2:` (v1)
 
 A newcomer who holds a link asks to be let in with one chat/2 personal message
@@ -108,10 +157,12 @@ A newcomer who holds a link asks to be let in with one chat/2 personal message
 
 at most 2048 bytes. It is not shown as a chat message.
 
-**To whom.** To the maker of the invitation (`i`). For a link with approval (`a`) also to the creator of
-the group (`genesis.creator_pub`) when that is another account: either may be the one who can decide.
-The nonce of a link without approval lets in whoever holds it, and the creator may have left the group
-or been removed since, so such a message goes to the maker alone.
+**To whom.** To every account the link names: the maker of the invitation (`i`), the creator of the
+group (`genesis.creator_pub`) and the account `k` of every entry of `q` (section 1.4), one copy each. Whichever of them is there answers; the
+invitation is an event of the group's log, so any member can check it. A creator who has left the group
+or was removed since learns the nonce this way; it does not answer, and a ban or the revocation of the
+link keeps it out. A link names nobody else: while all of them are away the newcomer waits, and when no
+copy has arrived after 8 s the node says that nobody who may let it in is there.
 
 **When.** At once when the newcomer joins. The one exception is a node that holds the history and the
 invitation already (it was in the group before) and joins by a link without approval: it writes its join
@@ -152,11 +203,12 @@ which everything above holds except that `p` is banned sends `p` one chat/2 mess
 `"fogjoinno2:" || {"v":1,"g":"<group_id>","n":"<nonce>"}`, at most 2048 bytes, once in 10 minutes for one
 group and key (the table is bounded). It names no ban, no moderator and no reason; the sender is
 authenticated by chat/2 like every message. The newcomer takes it only from the maker of the invitation it
-holds (or the creator, for a link with approval), for the invitation it holds, and while it is not in the
-group; then it stops repeating the join message and shows the wait as refused, until the person removes
+holds and, when the link asks for approval, also from the creator or from `k` of an entry of `q`; for the
+invitation it holds, and while it is not in the group; then it stops repeating the join message and shows the wait as refused, until the person removes
 the line. Any other message of that prefix is dropped without an answer. A request that waits for approval,
 or is dropped for any other reason, still gets no answer (AD20); that a banned key learns of its ban is
 accepted.
 
-A hidden node publishes no records ([dht.md](dht.md) section 7), so a newcomer who does not know it
-cannot reach it with a join message.
+A hidden node publishes no records ([dht.md](dht.md) section 7): a newcomer who does not know it reaches
+it only by what the link carries, the way to the maker (`c`, section 1.3) or an admission queue (`q`,
+section 1.4).

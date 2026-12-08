@@ -71,9 +71,9 @@ func (p *tap) replayTo(t *testing.T, to *net.UDPAddr) bool {
 	return err == nil
 }
 
-// The keys of the answers of a listener come from the first datagram of the dialer and the masking key alone,
-// and their packet numbers start at 0: a second flow made from the same first datagram repeats (key, nonce).
-// So an Init one listener of a node has taken is taken by none of its listeners (wire.md §2.5 step 5).
+// A node answers a first datagram once: a second listener that answered it again would tell whoever replayed
+// it that the node is there. So an Init one listener of a node has taken is taken by none of its listeners
+// (wire.md §2.5 step 5).
 func TestReplayedInitIsRefusedByEveryListenerOfTheNode(t *testing.T) {
 	mk, pub := newMaskKey(t, time.Now())
 	kv := newMapKV()
@@ -182,11 +182,12 @@ func TestAnswerNumbersStartAtARandomPlace(t *testing.T) {
 		t.Fatalf("8 flows start at %d different numbers", len(seen))
 	}
 
-	dg, err := packet.SealData(keys.KR2I, keys.HPR2I, 1<<31-1, []byte("inner"), 0)
+	var data packet.DataKeys
+	dg, err := packet.SealData(data.KR2I, data.HPR2I, 1<<31-1, []byte("inner"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n, _, err := packet.OpenData(keys.KR2I, keys.HPR2I, dg, new(packet.Window).Highest()); err != nil || n != 1<<31-1 {
+	if n, _, err := packet.OpenData(data.KR2I, data.HPR2I, dg, new(packet.Window).Highest()); err != nil || n != 1<<31-1 {
 		t.Fatalf("a first answer numbered 2^31-1 opens as %d, %v", n, err)
 	}
 }

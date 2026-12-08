@@ -131,7 +131,7 @@
     { id: 'country', g: 'network', kw: ['country.title', 'country.hint', 'country.auto', 'country.none'] },
     { id: 'volunteer', g: 'network', lacks: 'volunteer', kw: ['volunteer.title', 'volunteer.hint', 'volunteer.alwaysOn'] },
     { id: 'anon', g: 'network', lacks: 'anon', kw: ['anon.title'] },
-    { id: 'lan', g: 'network', lacks: 'lan', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
+    { id: 'lan', g: 'network', kw: ['lan.title', 'lan.hint', 'lan.switch'] },
     { id: 'guard', g: 'network', kw: ['guard.title'], v1: true },
     { id: 'proxy', g: 'network', lacks: 'proxy', kw: ['netproxy.title'] },
     { id: 'protocol', g: 'network', lacks: 'protocol', kw: ['protocol.title', 'protocol.hint'] },
@@ -176,9 +176,9 @@
     loadHiddenSwitch();
     loadWrappedHidden();
     try { settings = await App.GetSettings(); } catch (err) { error = errText(err); }
-    if ($focus === 'country') {
+    if ($focus === 'country' || $focus === 'devices') {
       await tick();
-      document.getElementById('s-country')?.scrollIntoView({ block: 'center' });
+      document.getElementById('s-' + $focus)?.scrollIntoView({ block: 'center' });
       focus.set('');
     }
   });

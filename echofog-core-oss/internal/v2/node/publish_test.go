@@ -271,12 +271,12 @@ func TestUnlistedProfilesPublishNothing(t *testing.T) {
 				t.Fatalf("an unlisted node offers %d records to the DHT", len(own))
 			}
 
-			devs, err := nd.account.SealSingleDeviceList(nd.device, 5, raw.Now())
-			if err != nil {
-				t.Fatal(err)
+			accepted, err := node.AccountListForTest(nd.rt)
+			if err != nil || accepted == nil {
+				t.Fatal("no list", err)
 			}
 			hint := sealOwnHint(t, nd, 1, raw.Now().Add(time.Hour))
-			for name, rec := range map[string][]byte{"devices": devs, "mailbox-hint": hint} {
+			for name, rec := range map[string][]byte{"devices": accepted.Env.Raw, "mailbox-hint": hint} {
 				err := nd.rt.PublishOwn(rec)
 				if tc.listed && err != nil {
 					t.Fatalf("%s of a listed node: %v", name, err)

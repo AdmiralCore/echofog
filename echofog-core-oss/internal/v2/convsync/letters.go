@@ -83,6 +83,20 @@ func (e *Engine) addresses(c convlog.Conv) map[[32]byte]chat.MemberAddress {
 	return out
 }
 
+// MemberAddressOf is where a letter reaches the member with this key, by the log of any space shared with it
+// (chat.MemberAddresser).
+func (e *Engine) MemberAddressOf(pub [32]byte) (chat.MemberAddress, bool) {
+	if e.cfg.SharedGroups == nil {
+		return chat.MemberAddress{}, false
+	}
+	for _, c := range e.cfg.SharedGroups(pub) {
+		if a, ok := e.addresses(c)[pub]; ok {
+			return a, true
+		}
+	}
+	return chat.MemberAddress{}, false
+}
+
 // spawn runs f aside; with no place free the caller runs it and so waits.
 func (e *Engine) spawn(f func()) {
 	if e.cfg.Spawn != nil {

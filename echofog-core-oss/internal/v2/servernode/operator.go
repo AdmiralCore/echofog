@@ -17,11 +17,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/access"
+	"github.com/echofog/echofog-core/internal/v2/names"
+	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
 // StatusInfo is what GET /v1/status returns.
@@ -186,6 +189,8 @@ func (o *operator) serve(rw http.ResponseWriter, r *http.Request) int {
 		o.method(w, r, http.MethodPost, o.rotate)
 	case strings.HasPrefix(p, "/v1/access/") && strings.HasSuffix(p, "/extend"):
 		o.method(w, r, http.MethodPost, o.extend)
+	case strings.HasPrefix(p, "/v1/names/"):
+		o.method(w, r, http.MethodPost, o.names)
 	default:
 		o.fail(w, http.StatusNotFound, "not found")
 	}
@@ -426,4 +431,38 @@ func NewTokenFile(path string) (string, error) {
 		return "", err
 	}
 	return tok, f.Close()
+}
+
+// namesBackend is a backend that can be a name server.
+type namesBackend interface {
+	NamesCommand(verb, name string) error
+}
+
+// names serves POST /v1/names/{remove,reserve,unreserve}.
+func (o *operator) names(w http.ResponseWriter, r *http.Request) {
+	b, ok := o.b.(namesBackend)
+	verb := strings.TrimPrefix(r.URL.Path, "/v1/names/")
+	if !ok || !slices.Contains(namesVerbs, verb) {
+		o.fail(w, http.StatusNotFound, "not found")
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if code, msg := readJSON(w, r, &req); code != 0 {
+		o.fail(w, code, msg)
+		return
+	}
+	switch err := b.NamesCommand(verb, req.Name); {
+	case errors.Is(err, errNotNameServer):
+		o.fail(w, http.StatusConflict, "this node is not a name server")
+	case errors.Is(err, store.ErrNotFound):
+		o.fail(w, http.StatusNotFound, "no such name")
+	case errors.Is(err, names.ErrBadName):
+		o.fail(w, http.StatusBadRequest, "not a name")
+	case err != nil:
+		o.backendError(w, r, err)
+	default:
+		o.reply(w, http.StatusOK, map[string]string{"name": req.Name})
+	}
 }

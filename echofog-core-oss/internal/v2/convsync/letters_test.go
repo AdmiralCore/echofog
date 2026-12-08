@@ -97,7 +97,7 @@ func (p mailPost) SendMember(_ context.Context, to chat.MemberAddress, m *chatpb
 	if err != nil {
 		return err
 	}
-	env, err := chat.SealMember(p.w.ms[p.from].self, to, content, p.w.clock())
+	env, err := chat.SealMemberWithList(p.w.ms[p.from].self, to, content, p.w.clock())
 	if err != nil {
 		return err
 	}

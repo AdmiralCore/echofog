@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/dto"
@@ -29,6 +30,14 @@ type App struct {
 	files          *fileTickets   // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
 	pw             pwThrottle     // wrong passwords slow down (app_devguard.go)
 	linkGuest      linkGuestState // the first-run screen "Sign in from another device" (app_linkguest.go)
+
+	// stopLinks ends the taking of links from later processes; it stands apart from mu, which a slow stop holds
+	stopLinks atomic.Pointer[func()]
+
+	// stand-ins for tests; nil is the real thing (app_quit.go)
+	hideWindow  func(context.Context)
+	profileHeld func(profile string) bool
+	sayClosing  func(on bool)
 }
 
 // NewApp creates a new App facade instance.
@@ -121,6 +130,10 @@ func (a *App) Register(appPassword string, passphrase string) (string, error) {
 }
 
 func (a *App) Login(appPassword string) error {
+	if a.getAPI() == nil {
+		a.awaitPreviousRun(a.getActiveProfile())
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -640,6 +653,14 @@ func (a *App) SubmitCallAnswer(sdpAnswer string) error {
 }
 
 // LeaveRoom exits the call room and releases media loopback resources.
+func (a *App) DeclineCall(callID string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return nil
+	}
+	return nodeAPI.DeclineCall(callID)
+}
+
 func (a *App) LeaveRoom() error {
 	a.StopNativeScreen()
 	nodeAPI := a.getAPI()

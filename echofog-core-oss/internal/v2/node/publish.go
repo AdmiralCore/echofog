@@ -38,8 +38,9 @@ var ErrNotOwnRecord = errors.New("node: not an own record that a node publishes"
 
 // ownDevices keeps the issued device list in memory and in the store.
 type ownDevices struct {
-	mu  sync.Mutex
-	raw []byte
+	mu          sync.Mutex
+	raw         []byte // the list of the account this device has accepted; it never runs out here
+	provisional []byte // what goes into the card of a device that list does not hold; never published
 }
 
 // PublishOwn registers an own object for storing in the DHT and for republication: the single
@@ -60,7 +61,11 @@ func (r *Runtime) PublishOwn(raw []byte) error {
 			return ErrNotOwnRecord
 		}
 	case objects.LabelDevices:
-		if env.SignerID() != [32]byte(r.identity.NodeID) {
+		held, err := r.publishedList()
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(held, raw) {
 			return ErrNotOwnRecord
 		}
 	default:
@@ -73,24 +78,40 @@ func (r *Runtime) PublishOwn(raw []byte) error {
 	return cl.Publish(raw)
 }
 
-// currentDeviceList returns the account's device list for the DHT and the cards. It is never signed over the devices of
-// others (MULTIDEVICE-1): the newest list this node knows of the account (its kept one, or one the card book learned) is
-// read first, and this device is added to it; a list that holds the device already is used as it is, and signed again
-// with the same devices only when less than 10 days of its life remain. The number goes above that of the list read
-// (identity.IssueDeviceList), so a second device with the same phrase neither replaces the first nor goes unseen.
+// currentDeviceList is the list this device puts into its cards and letters: the accepted list of the account
+// (accountList) while it holds this device, otherwise a list of this device alone that is never published and that
+// those who know the account do not take.
 func (r *Runtime) currentDeviceList(now time.Time) ([]byte, error) {
 	d := &r.devList
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return r.deviceListLocked(now, false)
+	return r.deviceListLocked(now)
 }
 
-func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error) {
-	d := &r.devList
-	var kv KV
-	if r.cfg.Store != nil {
-		kv = r.cfg.Store.Store(PublishNamespace)
+// publishedList is the list this device may put into the DHT: the accepted list of the account while it holds this
+// device; nil otherwise. A removed or not yet listed device would put its own over the account's.
+func (r *Runtime) publishedList() ([]byte, error) {
+	dl, err := r.accountList()
+	if err != nil || dl == nil || r.Revoked() || !dl.Contains(r.cfg.Device.Public()) {
+		return nil, err
 	}
+	return dl.Env.Raw, nil
+}
+
+// accountList is the accepted list of the account; nil: none yet.
+func (r *Runtime) accountList() (*objects.DeviceList, error) {
+	d := &r.devList
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, err := r.deviceListLocked(r.clock.Now()); err != nil {
+		return nil, err
+	}
+	return keptList(d.raw, [32]byte(r.identity.NodeID)), nil
+}
+
+func (r *Runtime) deviceListLocked(now time.Time) ([]byte, error) {
+	d := &r.devList
+	kv := r.publishKV()
 	if d.raw == nil && kv != nil {
 		if b, err := kv.Get([]byte(devicesKey)); err == nil {
 			d.raw = b
@@ -99,80 +120,173 @@ func (r *Runtime) deviceListLocked(now time.Time, takeOver bool) ([]byte, error)
 		}
 	}
 	self := [32]byte(r.identity.NodeID)
-	var known *objects.DeviceList
-	if d.raw != nil {
-		if dl, err := objects.VerifyDeviceList(d.raw, now); err == nil && dl.NodeID == self {
-			known = dl
+	m, err := readMembership(kv)
+	if err != nil {
+		return nil, err
+	}
+	have := keptList(d.raw, self)
+	changed := m.note(have, r.cfg.Device.Public())
+	if r.cardBook != nil {
+		changed = m.saw(r.cardBook.SeenSeq(self)) || changed
+		if bl := r.cardBook.DeviceList(self); bl != nil && (have == nil || bl.Newer(have) || have.By() == nil && bl.By() != nil) {
+			if err := bl.Follows(have, m.gone()); err != nil {
+				r.log.Debug("node: device list of the account", "err", err)
+			} else {
+				have = bl
+				changed = m.note(have, r.cfg.Device.Public()) || changed
+			}
+		}
+	}
+	have, err = m.maintain(have, kv, r.cfg.Account, r.cfg.Device, now)
+	if err != nil {
+		return nil, err
+	}
+	changed = m.note(have, r.cfg.Device.Public()) || changed
+	if have != nil && !bytes.Equal(have.Env.Raw, d.raw) {
+		if err := r.keepDeviceList(have.Env.Raw); err != nil {
+			return nil, err
+		}
+	}
+	if changed {
+		if err := writeMembership(kv, m); err != nil {
+			return nil, err
+		}
+	}
+	if m.holds(have, r.cfg.Device.Public()) {
+		return have.Env.Raw, nil
+	}
+	if p, err := objects.VerifyDeviceList(d.provisional, now); err == nil {
+		return p.Env.Raw, nil
+	}
+	if d.provisional, err = aloneList(r.cfg.Account, r.cfg.Device, now); err != nil {
+		return nil, err
+	}
+	return d.provisional, nil
+}
+
+// keepDeviceList writes raw down as the accepted list and hands it to the card book. r.devList.mu is held.
+func (r *Runtime) keepDeviceList(raw []byte) error {
+	if kv := r.publishKV(); kv != nil {
+		if err := kv.Put([]byte(devicesKey), raw); err != nil {
+			return err
+		}
+	}
+	r.devList.raw = raw
+	// the card of a session is the first thing a peer gets: it carries the accepted list, not the one of the start
+	if r.cfg.Cards != nil {
+		if err := r.cfg.Cards.SetDevices(raw); err != nil {
+			r.log.Debug("node: the device list of the card", "err", err) // a list that does not hold this device
 		}
 	}
 	if r.cardBook != nil {
-		if bl := r.cardBook.DeviceList(self); bl != nil && (known == nil || bl.Env.Seq > known.Env.Seq) {
-			if dl, err := objects.VerifyDeviceList(bl.Env.Raw, now); err == nil {
-				known = dl
+		if dl, err := objects.VerifyKeptDeviceList(raw); err == nil {
+			if err := r.cardBook.AddDeviceList(dl); err != nil {
+				r.log.Debug("node: own device list in the card book", "err", err)
 			}
 		}
 	}
-	raw, err := chooseDeviceList(known, r.cfg.Account, r.cfg.Device, now, takeOver, lastLane(kv))
-	if err != nil {
-		return nil, err
-	}
-	if err := keepLastLane(kv, raw, now); err != nil {
-		return nil, err
-	}
-	if !bytes.Equal(raw, d.raw) {
-		if kv != nil {
-			if err := kv.Put([]byte(devicesKey), raw); err != nil {
-				return nil, err
-			}
-		}
-		d.raw = raw
-		if r.cardBook != nil {
-			if dl, err := objects.VerifyDeviceList(raw, now); err == nil {
-				_ = r.cardBook.AddDeviceList(dl)
-			}
-		}
-	}
-	return raw, nil
+	return nil
 }
 
-// DeviceRole is what this device may do with the account (identity.Role): the primary device writes to the logs, a
-// second one with the same phrase only reads until it is made the primary one.
+// DeviceRole is what this device may do with the account (identity.Role): the primary device writes to the logs, another
+// one only reads until the primary one hands the role over. Without an accepted list that holds it, it may nothing.
 func (r *Runtime) DeviceRole() identity.Role {
-	now := r.clock.Now()
-	raw, err := r.currentDeviceList(now)
-	if err != nil {
-		return identity.Role{Primary: true, Writer: true, Listed: true, Devices: 1}
+	dl, err := r.accountList()
+	if err != nil || dl == nil {
+		return identity.Role{Devices: 1}
 	}
-	dl, err := objects.VerifyDeviceList(raw, now)
-	if err != nil {
-		return identity.Role{Primary: true, Writer: true, Listed: true, Devices: 1}
+	role := identity.DeviceRole(dl, r.cfg.Device.Public())
+	if m, err := readMembership(r.publishKV()); err != nil || m.Gone {
+		role.Listed, role.Primary, role.Writer = false, false, false
 	}
-	return identity.DeviceRole(dl, r.cfg.Device.Public())
+	return role
 }
 
-// MakeDevicePrimary signs the device list anew with this device as the only primary one; the others stay listed.
-//
-// It refuses (ErrNotCaughtUp) while another device holds the primary role and this one cannot show that its copy of the log
-// has reached the head of that device: two devices that wrote under one account key would make two events of one
-// (author, seq). Nothing tells the head of another device before the sync of MULTIDEVICE-SPEC-1 steps 4–5, so until a check is
-// set (SetCaughtUpCheck) the switch is refused whenever the list names another primary device.
+// MakeDevicePrimary has nothing to do on the primary device; another one cannot take the role: the primary device hands
+// it over (HandOverPrimary), and a lost one is replaced by taking the account over (ResetDevices).
 func (r *Runtime) MakeDevicePrimary() error {
-	if role := r.DeviceRole(); role.Devices > 1 && !role.Primary {
-		if f := r.caughtUp.Load(); f == nil || !(*f)() {
-			return ErrNotCaughtUp
-		}
+	if r.Revoked() {
+		return ErrRevoked
 	}
-	d := &r.devList
-	d.mu.Lock()
-	_, err := r.deviceListLocked(r.clock.Now(), true)
-	d.mu.Unlock()
+	if !r.DeviceRole().Primary {
+		return ErrNotCaughtUp
+	}
+	return nil
+}
+
+// HandOverPrimary makes the listed device with the key the primary one. Only the primary device does it.
+func (r *Runtime) HandOverPrimary(key []byte) error {
+	k, err := keys.Parse(key)
 	if err != nil {
 		return err
 	}
+	err = r.changeList(func(have *objects.DeviceList, _ *membership, now time.Time) ([]byte, error) {
+		if !have.Contains(k) {
+			return nil, ErrNoSuchDevice
+		}
+		return r.cfg.Account.IssueDeviceListFor(have, k, now, true)
+	})
+	if err != nil {
+		return err
+	}
+	r.publishList()
+	r.tellDeviceList()
+	return nil
+}
+
+// changeList signs the list make drafts from the accepted one, as the primary device.
+func (r *Runtime) changeList(make func(have *objects.DeviceList, m *membership, now time.Time) ([]byte, error)) error {
+	d := &r.devList
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := r.clock.Now()
+	if _, err := r.deviceListLocked(now); err != nil {
+		return err
+	}
+	kv := r.publishKV()
+	m, err := readMembership(kv)
+	if err != nil {
+		return err
+	}
+	have := keptList(d.raw, [32]byte(r.identity.NodeID))
+	if m.Gone {
+		return ErrRevoked
+	}
+	if have == nil || !bytes.Equal(have.Primary(), r.cfg.Device.Public()) {
+		return ErrNotPrimary
+	}
+	draft, err := make(above(have, m.Seen), &m, now)
+	if err != nil || bytes.Equal(draft, have.Env.Raw) {
+		return err
+	}
+	raw, err := r.cfg.Account.SignDeviceList(draft, have, r.cfg.Device)
+	if err != nil {
+		return err
+	}
+	if err := keepLastLane(kv, raw, now); err != nil {
+		return err
+	}
+	if err := writeMembership(kv, m); err != nil {
+		return err
+	}
+	return r.keepDeviceList(raw)
+}
+
+func (r *Runtime) publishList() {
 	if cl := r.DHT(); cl != nil && r.listed() {
 		cl.PublishNow()
 	}
-	return nil
+}
+
+// sawList remembers the number of a list of the account, taken or not: what is signed here goes above it.
+func (r *Runtime) sawList(seq uint64) {
+	d := &r.devList
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	kv := r.publishKV()
+	if m, err := readMembership(kv); err == nil && m.saw(seq) {
+		_ = writeMembership(kv, m)
+	}
 }
 
 // AdoptOwnDeviceList fetches the account's list from the DHT (another device of the account may have published a newer
@@ -191,13 +305,15 @@ func (r *Runtime) AdoptOwnDeviceList(ctx context.Context) (bool, error) {
 	if err != nil || dl.NodeID != [32]byte(r.identity.NodeID) {
 		return false, errors.New("node: not a list of this account")
 	}
+	r.sawList(dl.Env.Seq)
 	d := &r.devList
 	d.mu.Lock()
 	before := d.raw
 	err = r.cardBook.AddDeviceList(dl)
-	raw, ierr := r.deviceListLocked(now, false)
+	_, ierr := r.deviceListLocked(now)
+	raw := d.raw
 	d.mu.Unlock()
-	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
+	if err != nil && !errors.Is(err, objects.ErrEquivocation) && !errors.Is(err, objects.ErrListRefused) {
 		return false, err
 	}
 	if ierr != nil {
@@ -221,23 +337,6 @@ func (r *Runtime) listed() bool {
 	}
 	_, ok := r.cards.Own(objects.ScopePublic)
 	return ok
-}
-
-// chooseDeviceList is the list a device hands out given the newest list of its account it knows (nil: none): that list
-// itself while it holds the device and has time left, signed again with the same devices when it is about to end, and
-// otherwise (or when the device takes over as the primary one) a list that holds the device beside the others.
-// The primary device also numbers the lanes of the devices that have none (identity.NumberDeviceList); floor is the
-// highest number it has seen given out.
-func chooseDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool, floor uint32) ([]byte, error) {
-	raw, err := signedDeviceList(known, account, device, now, takeOver)
-	if err != nil {
-		return nil, err
-	}
-	dl, err := objects.VerifyDeviceList(raw, now)
-	if err != nil || !identity.DeviceRole(dl, device.Public()).Primary {
-		return raw, nil
-	}
-	return account.NumberDeviceList(dl, device.Public(), floor, now)
 }
 
 // lastLaneKey keeps the highest lane number seen given out: a list that expired, and is signed anew, does not hold it.
@@ -266,97 +365,65 @@ func keepLastLane(kv KV, raw []byte, now time.Time) error {
 	return nil
 }
 
-func signedDeviceList(known *objects.DeviceList, account *identity.Account, device *identity.Device, now time.Time, takeOver bool) ([]byte, error) {
-	if known != nil && known.Contains(device.Public()) && !takeOver {
-		if time.Unix(int64(known.Env.NotAfter), 0).Sub(now) >= deviceListRenewBefore {
-			return known.Env.Raw, nil
-		}
-		return account.RenewDeviceList(known, now)
-	}
-	return account.IssueDeviceList(known, device, now, takeOver)
-}
-
-// StartupDeviceList is the list a profile hands out at its start (it goes into the card before the runtime exists): the one
-// kept in kv, which is the store of PublishNamespace the runtime keeps its own in, read and extended in the same way.
+// StartupDeviceList is the list a profile hands out at its start (it goes into the card before the runtime exists), read
+// from kv, which is the store of PublishNamespace the runtime keeps its own in.
 func StartupDeviceList(kv KV, account *identity.Account, device *identity.Device, now time.Time) ([]byte, error) {
-	var known *objects.DeviceList
 	var kept []byte
 	if b, err := kv.Get([]byte(devicesKey)); err == nil {
 		kept = b
-		if dl, err := objects.VerifyDeviceList(b, now); err == nil && dl.NodeID == [32]byte(account.NodeID()) {
-			known = dl
-		}
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	raw, err := chooseDeviceList(known, account, device, now, false, lastLane(kv))
+	m, err := readMembership(kv)
 	if err != nil {
 		return nil, err
 	}
-	if !bytes.Equal(raw, kept) {
-		if err := kv.Put([]byte(devicesKey), raw); err != nil {
+	have := keptList(kept, [32]byte(account.NodeID()))
+	m.note(have, device.Public())
+	if have, err = m.maintain(have, kv, account, device, now); err != nil {
+		return nil, err
+	}
+	m.note(have, device.Public())
+	if have != nil && !bytes.Equal(have.Env.Raw, kept) {
+		if err := kv.Put([]byte(devicesKey), have.Env.Raw); err != nil {
 			return nil, err
 		}
 	}
-	return raw, nil
+	if err := writeMembership(kv, m); err != nil {
+		return nil, err
+	}
+	if m.holds(have, device.Public()) {
+		return have.Env.Raw, nil
+	}
+	return aloneList(account, device, now)
 }
 
 // AddLinkedDevice puts a device that is being linked (devlink) into the account's device list, as a device that is not the
-// primary one, and publishes the list. It returns the list the new device is to hold. Only the device that is the primary one
-// does this; the list read–modify–write rule of MULTIDEVICE-1 applies (nothing is dropped, the number rises).
+// primary one, and publishes the list. It returns the list the new device is to hold. Only the primary device does this.
 func (r *Runtime) AddLinkedDevice(key []byte) ([]byte, error) {
-	if !r.DeviceRole().Primary {
-		return nil, ErrNotPrimary
-	}
 	k, err := keys.Parse(key)
 	if err != nil {
 		return nil, err
 	}
-	d := &r.devList
-	d.mu.Lock()
-	now := r.clock.Now()
-	cur, err := r.deviceListLocked(now, false)
-	if err != nil {
-		d.mu.Unlock()
-		return nil, err
-	}
-	known, err := objects.VerifyDeviceList(cur, now)
-	if err != nil {
-		d.mu.Unlock()
-		return nil, err
-	}
-	raw, err := r.cfg.Account.IssueDeviceListFor(known, k, now, false)
-	var kv KV
-	if r.cfg.Store != nil {
-		kv = r.cfg.Store.Store(PublishNamespace)
-	}
-	if err == nil {
-		raw, err = r.numberLinked(raw, k, lastLane(kv), now)
-	}
-	if err == nil {
-		err = keepLastLane(kv, raw, now)
-	}
-	if err == nil && !bytes.Equal(raw, cur) {
-		if r.cfg.Store != nil {
-			err = r.cfg.Store.Store(PublishNamespace).Put([]byte(devicesKey), raw)
+	err = r.changeList(func(have *objects.DeviceList, m *membership, now time.Time) ([]byte, error) {
+		if m.revoked(k) {
+			return nil, identity.ErrDeviceRemoved
 		}
-		if err == nil {
-			d.raw = raw
-			if r.cardBook != nil {
-				if dl, verr := objects.VerifyDeviceList(raw, now); verr == nil {
-					_ = r.cardBook.AddDeviceList(dl)
-				}
-			}
+		if have.Contains(k) {
+			return have.Env.Raw, nil
 		}
-	}
-	d.mu.Unlock()
+		raw, err := r.cfg.Account.IssueDeviceListFor(have, k, now, false)
+		if err != nil {
+			return nil, err
+		}
+		return r.numberLinked(raw, k, lastLane(r.publishKV()), now)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if cl := r.DHT(); cl != nil && r.listed() {
-		cl.PublishNow()
-	}
-	return raw, nil
+	r.publishList()
+	r.tellDeviceList() // the devices linked before learn of the new one
+	return r.currentDeviceList(r.clock.Now())
 }
 
 // numberLinked numbers the lanes of the list that adds a linked device with key k; a linking that gets no number is
@@ -382,7 +449,7 @@ func (r *Runtime) numberLinked(raw []byte, k keys.AKey, floor uint32, now time.T
 // ErrNotPrimary refuses to link a device from one that is not the primary device of the account.
 var ErrNotPrimary = errors.New("node: only the primary device links another one")
 
-// ErrNotCaughtUp refuses to make this device the primary one before its log has reached the head of the primary device.
+// ErrNotCaughtUp refuses to make this device the primary one: only the primary device hands the role over.
 var ErrNotCaughtUp = errors.New("node: this device has not caught up with the primary device")
 
 // SetCaughtUpCheck sets the answer to "has this device's log reached the head of the primary device?"; nil removes it.
@@ -403,15 +470,23 @@ type DeviceInfo struct {
 	This    bool
 }
 
-// AccountDevices lists the devices of the account by the newest list this node knows, this one first.
-func (r *Runtime) AccountDevices() []DeviceInfo {
-	now := r.clock.Now()
-	raw, err := r.currentDeviceList(now)
-	if err != nil {
+// PrimaryDeviceList is the accepted list of the account, on its primary device only: what the records of the groups
+// are written from; nil on any other device.
+func (r *Runtime) PrimaryDeviceList() []byte {
+	if !r.DeviceRole().Primary {
 		return nil
 	}
-	dl, err := objects.VerifyDeviceList(raw, now)
-	if err != nil {
+	dl, err := r.accountList()
+	if err != nil || dl == nil {
+		return nil
+	}
+	return dl.Env.Raw
+}
+
+// AccountDevices lists the devices of the account by the newest list this node knows, this one first.
+func (r *Runtime) AccountDevices() []DeviceInfo {
+	dl, err := r.accountList()
+	if err != nil || dl == nil {
 		return nil
 	}
 	me := r.cfg.Device.Public()

@@ -160,6 +160,7 @@ type circuit struct {
 	last    atomic.Int64
 	done    chan struct{}
 	once    sync.Once
+	closing bool // one end has closed, and its place of the pair is free (under Server.mu)
 
 	ab, ba dirMeter     // what the copying of each direction did (metrics.go)
 	hit    atomic.Int32 // the limit that was hit last (hitCircuit, hitDay)
@@ -197,6 +198,7 @@ type Server struct {
 	activeD  int
 	perPair  map[pairKey]int
 	perPairD map[pairKey]int // datagram circuits
+	closing  map[pairKey]int // stream circuits that gave up their place of the pair
 	usedCIDs map[uint64]struct{}
 	cidOrder []cidStamp
 	day      int64
@@ -276,7 +278,7 @@ func NewServer(cfg ServerConfig) *Server {
 	}
 	s := &Server{cfg: cfg, clk: cfg.Clock,
 		circuits: map[uint64]*circuit{}, perSess: map[[16]byte]int{}, perIP: map[netip.Addr]int{}, perSessD: map[[16]byte]int{}, perIPD: map[netip.Addr]int{},
-		perPair: map[pairKey]int{}, perPairD: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, dayAddr: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
+		perPair: map[pairKey]int{}, perPairD: map[pairKey]int{}, closing: map[pairKey]int{}, usedCIDs: map[uint64]struct{}{}, dayBytes: map[[32]byte]uint64{}, dayAddr: map[[32]byte]uint64{}, buckets: map[[32]byte]*bucket{},
 		rdv: map[[32]byte][][32]byte{}, rdvOf: map[[32]byte]map[[32]byte]registration{},
 		rdvDays: map[uint32]map[regKey]struct{}{}}
 	_, _ = crand.Read(s.addrSalt[:]) // never fails
@@ -315,7 +317,7 @@ func (s *Server) violation(st *mux.Stream, why string) {
 // Handle serves one relay/2 stream opened by an authenticated peer.
 func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 	st.SetLimiter(limiter())
-	f, err := s.readWithin(st, s.cfg.ConnectTimeout)
+	f, err := carrier.ReadWithin(s.clk, st, s.cfg.ConnectTimeout)
 	if err != nil {
 		st.Reset(frame.CodeProtocolViolation)
 		return
@@ -358,29 +360,6 @@ func (s *Server) Handle(ctx context.Context, p Peer, st *mux.Stream) {
 		// Everything else is only valid on a stream R opened itself.
 		s.violation(st, "unexpected frame")
 	}
-}
-
-// readWithin reads the next frame, giving up after d of the server clock. The transport has its
-// own (real) deadlines; the injected clock only decides when to ask for one.
-func (s *Server) readWithin(st *mux.Stream, d time.Duration) (frame.Frame, error) {
-	var mu sync.Mutex
-	finished := false
-	tm := s.clk.AfterFunc(d, func() {
-		mu.Lock()
-		defer mu.Unlock()
-		if !finished {
-			_ = st.SetReadDeadline(time.Now())
-		}
-	})
-	f, err := st.ReadFrame()
-	tm.Stop()
-	mu.Lock()
-	finished = true
-	if err == nil {
-		_ = st.SetReadDeadline(time.Time{})
-	}
-	mu.Unlock()
-	return f, err
 }
 
 func (s *Server) wait(ctx context.Context, d time.Duration) bool {
@@ -566,8 +545,11 @@ func (s *Server) release(c *circuit) {
 	dec(c.b.peer.SID)
 	pair := pairKey{c.a.peer.Node, c.b.peer.Node}
 	pairs := s.perPair
-	if c.mode == ModeDatagram {
+	switch {
+	case c.mode == ModeDatagram:
 		pairs = s.perPairD
+	case c.closing:
+		pairs = s.closing
 	}
 	if pairs[pair]--; pairs[pair] <= 0 {
 		delete(pairs, pair)
@@ -577,6 +559,22 @@ func (s *Server) release(c *circuit) {
 	}
 	if perIP[ip]--; perIP[ip] <= 0 {
 		delete(perIP, ip)
+	}
+}
+
+// leavePair frees the place of a circuit one end of which has closed, so that the two ends can
+// open another before the second direction is over. A pair has no more such circuits than its limit.
+func (s *Server) leavePair(c *circuit) {
+	pair := pairKey{c.a.peer.Node, c.b.peer.Node}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.closing || s.closing[pair] >= s.cfg.Limits.PerPair {
+		return
+	}
+	c.closing = true
+	s.closing[pair]++
+	if s.perPair[pair]--; s.perPair[pair] <= 0 {
+		delete(s.perPair, pair)
 	}
 }
 
@@ -995,6 +993,8 @@ func (s *Server) run(ctx context.Context, c *circuit) {
 	ended := func() { // the last direction to end ends the circuit
 		if copying.Add(-1) == 0 {
 			c.once.Do(func() { close(c.done) })
+		} else {
+			s.leavePair(c)
 		}
 		wg.Done()
 	}

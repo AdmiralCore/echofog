@@ -1,12 +1,12 @@
 <script>
   // "This account is already open on another device: here it is read-only." Shows only on a device that the core
-  // refuses to write from (MULTIDEVICE-1). There is no button "make this device the main one" yet: switching before this
-  // device holds the history of the main one would fork the log (the core refuses it too, ErrNotCaughtUp); it comes
-  // with the sync of the other devices (MULTIDEVICE-SPEC-1, steps 4–5).
+  // refuses to write from (MULTIDEVICE-1). A profile restored from the phrase is also led to the devices card, where
+  // it can become the main one after a warning; the banner itself switches nothing.
   import { onMount } from 'svelte';
   import { t } from '../i18n/index.js';
   import { App } from '../api.js';
-  import { showDeviceBanner } from '../devicebanner.js';
+  import { showDeviceBanner, offersTakeOver } from '../devicebanner.js';
+  import { view, focus } from '../stores/nav.js';
 
   let state = null;
 
@@ -16,6 +16,11 @@
     } catch {
       state = null;
     }
+  }
+
+  function openDevices() {
+    focus.set('devices');
+    view.set('settings');
   }
 
   onMount(() => {
@@ -28,6 +33,10 @@
 {#if showDeviceBanner(state)}
   <div class="device" role="status">
     <p class="small grow">{$t('devices.readOnly')}</p>
+    {#if offersTakeOver(state)}
+      <p class="small grow">{$t('devices.restored')}</p>
+      <button class="small" on:click={openDevices}>{$t('devices.restoredGo')}</button>
+    {/if}
   </div>
 {/if}
 

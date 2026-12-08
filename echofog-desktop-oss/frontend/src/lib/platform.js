@@ -9,7 +9,6 @@ export const NOT_ON_PHONE = [
   'deleteSpace', // deleting a space for everybody (leaving one works)
   'inviteFile', // an invitation as a file
   'saveCard', // an achievement or recap card as a picture
-  'lan', // contacts nearby on the local network
   'protocol', // choosing the protocol version: the phone speaks 2 only
   'anon', // the anonymous mode
   'proxy', // a proxy or Tor
@@ -66,8 +65,6 @@ export const NAMES_NOT_ON_PHONE = split({
     'SaveAchievementCard',
   volunteer:
     'GetVolunteer CheckVolunteer SetVolunteer',
-  lan:
-    'GetLANDiscovery SetLANDiscovery SetLANNetwork',
   protocol:
     'SetProtocol',
   anon:

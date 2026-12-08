@@ -30,6 +30,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/names"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/pex"
@@ -101,6 +102,12 @@ type Config struct {
 	// nil means the node has no queue. MailboxVia are the forwarding relays F it hands deposits to
 	// (default: the same). ChatContacts lists the accounts told about a new queue.
 	MailboxRelays func() [][32]byte
+	// ListedRelay is the card of a relay of the signed entry list by node ID, nil for any other. Such a
+	// relay is reached by that card: the addresses a link writes beside its ID are the publisher's own
+	// and would show it who opens the link (SEC-REVIEW-NAMES 1). Nil: no list.
+	ListedRelay func(node [32]byte) *objects.Card
+	// Names makes the node a name server (names.md); nil: it is none.
+	Names *NamesRole
 	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
 	Volunteer *VolunteerRole
 	// NoVolunteerAnchors keeps the node's own mail off volunteers' anchors: the anonymous and the
@@ -280,7 +287,8 @@ type Config struct {
 
 // Runtime is one running v2 node (02-architecture AD5).
 type Runtime struct {
-	lastSkewEvent atomic.Int64 // unix nanoseconds of the last EventClockSkew
+	lastSkewEvent atomic.Int64  // unix nanoseconds of the last EventClockSkew
+	nameServer    *names.Server // set on a name server
 	cfg           Config
 	log           *slog.Logger
 	events        EventSink
@@ -292,6 +300,7 @@ type Runtime struct {
 	services     *service.Registry
 	localInfo    carrier.LocalInfo
 	noDirect     noDirectLog // why no direct path is tried, per peer
+	relayFailed  noDirectLog // what the relays answered when no circuit was made, per peer
 	relayc       *relayClient
 	reach        reachState
 	spaces       atomic.Pointer[SpaceWays]
@@ -454,6 +463,7 @@ type Runtime struct {
 	// mailboxDialHook is the same for the dials of the forwarding relay F.
 	mailboxDialHook func(*objects.Card) DialOpt
 	card            cardState // the account card (card.go)
+	own             ownChannel
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
 	// anchorLookup finds the cards of an account by its node ID (the DHT); a test sets it.
@@ -469,6 +479,8 @@ type Runtime struct {
 	reachSeen       reachMemo
 	reachRemoteHook netip.AddrPort
 	reachDialHook   func(netip.AddrPort) DialOpt
+	onDirectDial    func(*objects.Card) // test seam: every attempt to dial a card itself, whatever comes of it
+	onCircuit       func(wantAddr bool) // test seam: every circuit about to be asked of a relay
 	reachSignHook   func([]byte) ([]byte, error)
 	anchorBook      anchorBook
 	anchorKick      chan struct{} // a new anchor list: its cards are asked for at once
@@ -632,6 +644,7 @@ func New(cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node: card book: %w", err)
 	}
+	r.cardBook.SetOnList(func(account [32]byte) { go r.dropRevoked(account) })
 	r.cardBook.OnNewDevice(func(account [32]byte) {
 		if r.events != nil {
 			r.events.Emit(Event{Kind: EventContactDevice, Message: "a device list gained a device", At: r.clock.Now(), Contact: NodeID(account)})
@@ -680,6 +693,7 @@ func New(cfg Config) (*Runtime, error) {
 		OnPunch:       r.relayc.onPunch,
 		OnDgramAttach: r.relayc.onDgramAttach,
 		OnGrant:       r.onPassGrant,
+		Log:           r.log,
 	})
 	if err := r.openReachStore(); err != nil {
 		return nil, err
@@ -1028,6 +1042,8 @@ func (r *Runtime) Stop(ctx context.Context) error {
 	if !started {
 		return nil
 	}
+	steps := NewStopSteps()
+	defer steps.Log(r.log, "node: stopped")
 	if cancel != nil {
 		cancel()
 	}
@@ -1037,6 +1053,7 @@ func (r *Runtime) Stop(ctx context.Context) error {
 	}
 	// the router forgets the forwarded ports now, not when their lifetime runs out
 	_ = r.pm.Close(ctx)
+	steps.Done("ports")
 	if dhtTable != nil {
 		// Stop saves as well; the explicit save keeps the runtime contract visible and is
 		// idempotent.
@@ -1045,19 +1062,24 @@ func (r *Runtime) Stop(ctx context.Context) error {
 		}
 		dhtTable.Stop()
 	}
+	steps.Done("dht")
 	if table != nil {
 		_ = table.Close()
 	}
+	steps.Done("table")
 	// the GOAWAY above lets a session drain for up to 15 s; a stopping runtime gives it a moment and then ends it
 	r.closeLiveSessions(ctx)
+	steps.Done("sessions")
 	r.stopAccess()
 	r.dgrams.close()
+	steps.Done("access")
 
 	done := make(chan struct{})
 	go func() {
 		r.wg.Wait()
 		close(done)
 	}()
+	defer steps.Done("goroutines") // runs before the Log deferred above
 	select {
 	case <-done:
 		r.destroyExitIdentities()

@@ -140,7 +140,7 @@ func InitLang(dataDir string, cfg Config, lang string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := createProfile(dataDir, cfg, lang, phrase); err != nil {
+	if _, err := createProfile(dataDir, cfg, lang, phrase, false); err != nil {
 		return "", err
 	}
 	return phrase, nil
@@ -152,13 +152,12 @@ func InitLang(dataDir string, cfg Config, lang string) (string, error) {
 // and a wrong phrase leaves the directory as it was.
 func Restore(dataDir string, cfg Config, lang, phrase string) (string, error) {
 	phrase = strings.Join(strings.Fields(strings.ToLower(phrase)), " ")
-	return createProfile(dataDir, cfg, lang, phrase)
+	return createProfile(dataDir, cfg, lang, phrase, true)
 }
 
 // createProfile writes the profile of the account of phrase with a new device and returns the node
-// ID. Its first device list is numbered by the clock: peers may still hold the list of a lost
-// server of this account, and the highest seq wins.
-func createProfile(dataDir string, cfg Config, lang, phrase string) (string, error) {
+// ID. A restored profile is marked: it signs no device list until it takes the account over (Takeover).
+func createProfile(dataDir string, cfg Config, lang, phrase string, restored bool) (string, error) {
 	if err := cfg.Validate(); err != nil {
 		return "", err
 	}
@@ -207,7 +206,10 @@ func createProfile(dataDir string, cfg Config, lang, phrase string) (string, err
 	if err != nil {
 		return "", fmt.Errorf("create the v2 store: %w", err)
 	}
-	if err := st.Close(); err != nil {
+	if restored {
+		err = st.Store(node.PublishNamespace).Put([]byte(node.RestoredKey), []byte{1})
+	}
+	if err := errors.Join(err, st.Close()); err != nil {
 		return "", err
 	}
 	if err := saveIdentity(dataDir, idf); err != nil {
@@ -306,6 +308,12 @@ func sealDeviceList(account *identity.Account, device *identity.Device, idf *ide
 // Server is an open profile with its runtime and operator API.
 type Server struct {
 	sources []node.ListenerSource // as given to the runtime
+	// namesLine is the line of the signed list of a name server.
+	namesLine  string
+	stopRejoin context.CancelFunc
+
+	restored bool   // the profile was made from a recovery phrase
+	devices  []byte // the device list of the cards
 
 	dir     string
 	cfg     *Config
@@ -365,6 +373,9 @@ func serviceOffers(names []string) []*pb.ServiceOffer {
 		}
 		sort.Slice(o.Versions, func(i, j int) bool { return o.Versions[i] < o.Versions[j] })
 		out = append(out, o)
+	}
+	if slices.Contains(names, roleNames) {
+		out = append(out, namesOffer())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Id < out[j].Id })
 	return out
@@ -621,20 +632,34 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 	profile.Roles = rolesOf(cfg.Roles)
 
 	now := time.Now()
-	devices, changed, err := sealDeviceList(account, device, idf, now)
-	if err != nil {
-		return nil, err
-	}
-	if changed {
-		if err := saveIdentity(dataDir, idf); err != nil {
-			return nil, err
-		}
-	}
 	st, err := store.Open(store.Options{Dir: store.Path(dataDir), Key: account.StorageKey(), MemCapMB: profile.MemCapMB, Server: true, Log: log})
 	if err != nil {
 		return nil, fmt.Errorf("open the v2 store: %w", err)
 	}
 	s.store = st
+	// A restored server hands out the account's list as it keeps it (none of its own before a takeover); one set
+	// up here seals the list of its only device.
+	var devices []byte
+	switch _, err = st.Store(node.PublishNamespace).Get([]byte(node.RestoredKey)); {
+	case err == nil:
+		s.restored = true
+		if devices, err = node.StartupDeviceList(st.Store(node.PublishNamespace), account, device, now); err != nil {
+			return nil, err
+		}
+	case errors.Is(err, store.ErrNotFound):
+		var changed bool
+		if devices, changed, err = sealDeviceList(account, device, idf, now); err != nil {
+			return nil, err
+		}
+		if changed {
+			if err := saveIdentity(dataDir, idf); err != nil {
+				return nil, err
+			}
+		}
+	default:
+		return nil, err
+	}
+	s.devices = devices
 	clk, err := clock.New(clock.StartupConfig(nil, 30*time.Second))
 	if err != nil {
 		return nil, err
@@ -857,6 +882,11 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 	if m := cfg.Mail; m != nil {
 		ncfg.MailboxQueueBytes, ncfg.MailboxQuotaBytesPerDay, ncfg.MailboxTotalBytes = int64(m.QuotaPerRecipient), int64(m.QuotaPerSender), int64(m.MaxTotal)
 	}
+	if slices.Contains(cfg.Roles, roleNames) {
+		if ncfg.Names, err = s.openNames(); err != nil {
+			return nil, err
+		}
+	}
 	s.sources = sources
 	rt, err := node.New(ncfg)
 	if err != nil {
@@ -971,9 +1001,22 @@ func (s *Server) dialBootstrap(ctx context.Context) {
 	if len(entries) == 0 {
 		return
 	}
+	join := func(ctx context.Context, entries []bootstrap.Entry) bootstrap.Report {
+		return bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+	}
+	var stop context.Context
+	if slices.Contains(s.cfg.Roles, roleNames) {
+		s.mu.Lock()
+		stop, s.stopRejoin = context.WithCancel(ctx)
+		s.mu.Unlock()
+		ctx = stop
+	}
 	go func() {
-		rep := bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+		rep := join(ctx, entries)
 		s.log.Info("bootstrap finished", "entries", len(entries), "joined", rep.Joined, "failed", rep.Failed)
+		if stop != nil {
+			s.rejoin(stop, entries, join)
+		}
 	}()
 }
 
@@ -1005,6 +1048,9 @@ func (s *Server) Close(ctx context.Context) error {
 	}
 	s.closed = true
 	srv := s.http
+	if s.stopRejoin != nil {
+		s.stopRejoin()
+	}
 	s.mu.Unlock()
 	var errs []error
 	if srv != nil {

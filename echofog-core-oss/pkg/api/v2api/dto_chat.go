@@ -156,6 +156,8 @@ type ConvChange struct {
 	Reload bool `json:"reload,omitempty"`
 	// Rev grows with every change; one older than the last one seen for a chat is stale.
 	Rev uint64 `json:"rev"`
+	// Prefs: another device changed the silence or the rule of this chat; read them again.
+	Prefs bool `json:"prefs,omitempty"`
 }
 
 // ConversationDTO is one entry of the chat list.
@@ -200,7 +202,8 @@ type ConversationDTO struct {
 	Members int    `json:"members,omitempty"`
 	// Can is what I may do in the chat.
 	Can ConvCan `json:"can"`
-	// a group I joined and wait to be let in: "approval", "admission" or "noroute" (group_pending.go)
+	// a group I joined and wait to be let in: "approval", "admission" or "noroute" (group_pending.go),
+	// "nobody" when no member who may let me in is there (protocol 2)
 	Pending string `json:"pending,omitempty"`
 	// PendingUntil: for a group we wait to be let into, the time (unix seconds) up to which the request
 	// is repeated (protocol 2)

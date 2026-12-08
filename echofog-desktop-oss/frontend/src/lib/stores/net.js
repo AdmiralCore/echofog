@@ -10,7 +10,7 @@ const REASONS = ['network', 'policy', 'proxy', 'no-answer', 'timeout', 'bad-entr
 
 /** Classes that are a whole sentence (what happened and what to do): shown as they are, not
  *  inside "Connecting… {why}". */
-const SENTENCES = ['backoff', 'path-limit', 'rejected', 'need-relay', 'no-carrier'];
+const SENTENCES = ['backoff', 'path-limit', 'rejected', 'need-relay', 'no-carrier', 'relay-refused', 'relay-limit'];
 
 /** offline / connecting / connected / no-entry (no entry node and no known card: nothing can be
  *  dialled until the user adds one); a core that only sends the old ONLINE status still works. */

@@ -110,10 +110,15 @@ var ErrWrongPassword = errors.New("wrong password")
 // TonRecoveryPhrase re-checks the app password, then returns the 24-word TON phrase for export
 // into another TON wallet.
 func (n *Node) TonRecoveryPhrase(appPassword []byte) ([]string, error) {
-	if n.identity == nil || n.Storage == nil {
+	if n.identity == nil {
 		return nil, errors.New("log in first")
 	}
-	probe := identity.NewProtectedIdentity(n.Storage)
+	done, err := n.useProfile()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	probe := identity.NewProtectedIdentity(profileStore{n})
 	if err := probe.Load(appPassword); err != nil {
 		return nil, ErrWrongPassword
 	}

@@ -54,6 +54,16 @@ type Callbacks interface {
 	// LocalAddrs returns the device's addresses, one IP literal per line. It replaces
 	// net.Interfaces, which Android 11+ blocks.
 	LocalAddrs() string
+	// NearbyNetwork names the Wi-Fi network nearby contacts may be looked for on, as JSON
+	// {"id","name","index","address","prefix"} (IPv4); "" when there is none or the app is not on screen. The id is
+	// the same each time the phone is on the same network; one that starts with "tmp:" is not remembered.
+	NearbyNetwork() string
+	// BindNearby ties a socket of nearby contacts to that Wi-Fi network (Network.bindSocket). A non-nil error
+	// refuses the socket.
+	BindNearby(fd int) error
+	// NearbyListening says whether the core has a socket of nearby contacts open: only then does the host let
+	// multicast in, which costs battery.
+	NearbyListening(open bool)
 	// OnEvent receives one event as a JSON object (events.go). It is called from one goroutine, in
 	// order; a slow callback loses the oldest events, never blocks the core.
 	OnEvent(eventJSON string)
@@ -102,6 +112,8 @@ type instance struct {
 	cancels []func()
 	// outbox is where the host puts the copies of the files to send (files_outbox.go).
 	outbox string
+	// dataDir is the directory of the profile (revoked.go).
+	dataDir string
 	// files is where the received files are kept; the host may be told of one of them (files_save.go).
 	files string
 	// privacy is the choice of who may write and call (screens_privacy.go).
@@ -120,6 +132,8 @@ type instance struct {
 	boot   *bootstrap.Manager
 	entry  *v2api.Entry
 	keeper *v2api.Keeper
+	// nearby is looking for contacts on the local network (lan.go).
+	nearby lanSide
 	// life is held for reading by every call that touches the instance and for writing by stop, so
 	// the store, the account and the device are never closed under a running command.
 	life   sync.RWMutex
@@ -191,6 +205,7 @@ func (i *instance) start(ctx context.Context) error {
 	}
 	i.startCalls()
 	i.startKeeper()
+	i.startNearby()
 	i.takeLinkCopy() // the copy that came with a device link, once
 	i.store.Arm()
 	return nil
@@ -230,6 +245,7 @@ func (i *instance) stop() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	i.stopCalls()
+	i.stopNearby()
 	err := i.app.Stop(ctx)
 	i.close()
 	return err
@@ -310,6 +326,7 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 	if cb != nil {
 		prof.Protect = func(fd uintptr) error { return cb.Protect(int(fd)) }
 		prof.LocalAddrs = func() []netip.Addr { return parseAddrs(cb.LocalAddrs()) }
+		prof.BindLAN = func(fd uintptr) error { return cb.BindNearby(int(fd)) }
 		local = prof.LocalAddrs()
 	}
 
@@ -338,6 +355,9 @@ func openFull(cfg config, cb Callbacks, ss SecretStore, host hostListeners) (ins
 		return nil, fmt.Errorf("mobile: store: %w", err)
 	}
 	if !cfg.Ephemeral {
+		if err = applyRestored(cfg.DataDir, inst.store); err != nil {
+			return nil, fmt.Errorf("mobile: restore: %w", err)
+		}
 		if err = applyLinkSeed(cfg.DataDir, ss, inst.store); err != nil {
 			return nil, fmt.Errorf("mobile: link: %w", err)
 		}
@@ -459,7 +479,8 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 			// the root goes to a device being linked only on the person's yes (LinkConfirm), never to the page
 			LinkRoot: func() ([]byte, error) { return linkRoot(cfg.DataDir, ss) },
 			// and only after the host proved who holds the phone (LinkApprove)
-			LinkAuth: func(string) error { return linkOwner(time.Now()) },
+			LinkAuth:     func(string) error { return linkOwner(time.Now()) },
+			TakeOverAuth: func(string) error { return takeOverOwner(time.Now()) },
 		},
 		FetchFiles: true,
 		VoiceRooms: true, // who is in a voice room: the calls tell it (PHONE-GROUP-CALL-1)
@@ -472,13 +493,15 @@ func (i *instance) compose(cfg config, prof node.Profile, local []netip.Addr, so
 	ap = a
 	amu.Unlock()
 	i.rt, i.app, i.ids = c.Runtime, a, c.IDs
+	i.dataDir = cfg.DataDir
 	i.outbox = filepath.Join(cfg.DataDir, "outbox")
 	i.files = filepath.Join(cfg.DataDir, "files")
 	kv := i.store.Store(mobileNS)
 	i.privacy = openPrivacy(kv)
 	a.SetMessagePolicy(i.privacy.writers)
-	i.boot = openEntries(kv, c.Runtime.Clock().Now)
+	i.boot = openEntries(kv, i.store.Store("v2/bootstrap"), c.Runtime.Clock().Now)
 	i.entry = v2api.NewEntry(v2api.EntryConfig{Runtime: c.Runtime, Boot: i.boot, Host: phoneHost{kv}})
+	i.openNearby(kv)
 	i.cancels = append(i.cancels,
 		a.Subscribe(func(n app.Notice) { i.ev.emit(noticeEvent(n)) }),
 		a.SubscribeChats(func(c app.ConvChange) {
@@ -508,6 +531,7 @@ func (i *instance) close() {
 		return
 	}
 	i.stopCalls()
+	i.stopNearby()
 	logging.Close()
 	for _, c := range i.cancels {
 		c()

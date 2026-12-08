@@ -13,6 +13,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/devlink"
 	"github.com/echofog/echofog-core/internal/v2/dht"
 	"github.com/echofog/echofog-core/internal/v2/files"
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/links"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/objects"
@@ -62,6 +63,9 @@ func TestWireParsersStayBoundedOnAMiBOfJunk(t *testing.T) {
 		"app.parseInvite":    func(b []byte) { _, _ = (&GroupBook{}).parseInvite(linkPrefix + string(b)) },
 		"devlink.Invitation": func(b []byte) { _, _ = devlink.ParseInvitation(devlink.Scheme + "?d=" + string(b)) },
 		"devlink.Inbox":      func(b []byte) { new(devlink.Inbox).Take("fogl1|pkg|0/1|" + string(b)) },
+		"devlink.DeviceCard": func(b []byte) { _, _ = devlink.OpenDeviceCard(b) },
+		"objects.DeviceList": func(b []byte) { _, _ = objects.VerifyKeptDeviceList(b) },
+		"frame.Reject":       func(b []byte) { _, _ = frame.ParseReject(b) },
 	}
 	for name, parse := range parsers {
 		var worst uint64

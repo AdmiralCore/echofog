@@ -88,6 +88,15 @@ changes how messages are carried.
 The local storage key (L6) is renamed the same way: `echofog/storage2/key` replaces
 `FOG_STORAGE_KEY_V1`. A vector for the PQXDH session key is in [vectors/kdf.json](vectors/kdf.json).
 
+**Reserved: post-quantum step.** `RatchetHeader` has `bytes pq = 4` (at most 4096 bytes) and
+`uint32 pq_version = 5`. A sender leaves both empty: no version is defined. When either is set, the
+header in the AD is followed by `pq_version` (4 bytes, big-endian), the length of `pq` (4 bytes) and
+`pq` as received. A receiver that does not know the version opens the message as if the field were
+absent, and notes it in its journal; it does not refuse the message. A later version that mixes a
+KEM secret into the keys may be sent only to a peer known to support it. An ML-KEM-768 step adds at
+most 2.3 KB (`ek` 1184, `ct` 1088) to an `Inner`, which moves a short letter from the 480 class to
+4320; it is not attached to a letter that would then pass 16608 bytes.
+
 ### 4.1 Frames
 
 | Type | Frame | Body | Max |
@@ -112,10 +121,12 @@ envelope and starts again with a fresh PQXDH init, as the sender code does.
 message SealedEnvelope {
   bytes to = 1;           // recipient node ID (32)
   bytes eph = 2;          // X25519 ephemeral public key (32)
-  bytes box = 3;          // ChaCha20-Poly1305(k, nonce 0^12, aad = to ‖ eph, Inner)
+  bytes box = 3;          // ChaCha20-Poly1305(k, nonce 0^12, aad = to ‖ eph ‖ kem, Inner)
+  bytes kem = 4;          // ML-KEM-768 ciphertext (1088); REQUIRED
 }
-k = HKDF-SHA256(ikm = X25519(eph_sk, IK_recipient), salt = empty,
-                info = "echofog/chat2/seal" ‖ eph(32) ‖ IK_recipient(32), L = 32)
+(kem, ss) = ML-KEM-768.Encaps(SEAL_KEM_recipient)
+k = HKDF-SHA256(ikm = X25519(eph_sk, IK_recipient) ‖ ss, salt = empty,
+                info = "echofog/chat2/seal" ‖ eph(32) ‖ IK_recipient(32) ‖ SHA-256(kem), L = 32)
 
 message Inner {
   bytes  sender = 1;      // akey of the sender's account key (its node ID is SHA-256 of it)
@@ -127,11 +138,18 @@ message Inner {
     bytes ratchet = 5;    // SecureMessage (v1 message)
   }
   Intro intro = 7;        // §4.2.1
+  bytes pad = 15;         // §4.2.3
 }
 ```
 
-`IK_recipient` is `ik` from the recipient's `prekeys/2`. Relays and mailboxes see only `to`, the
-ephemeral key and the size (K7). The receiver checks that `sender` matches the identity bound by the
+`IK_recipient` is `ik` and `SEAL_KEM_recipient` is `seal_kem` from the `prekeys/2` of the device the
+letter goes to. Both secrets are needed: an envelope stays closed unless X25519 and ML-KEM-768 are
+both broken. A receiver refuses an envelope without `kem`; there is no classical form. A device takes
+a new `seal_kem` every 30 days and keeps the one before it for 60 days more, so that a letter sealed
+to prekeys that were still valid and lay in a mailbox still opens; after that the old private key is
+deleted. Relays and mailboxes see only `to`, the ephemeral key, the ciphertext and the size (K7).
+A letter to a member of a space (§4.2.2) has the same four fields and other keys: the receiver tries
+the member keys first and hands what they do not open to this section. The receiver checks that `sender` matches the identity bound by the
 PQXDH init or by the ratchet session; a mismatch drops the message.
 
 #### 4.2.1 Intro
@@ -157,9 +175,26 @@ message QueueRef {
 }
 ```
 
-The parser refuses the whole `Inner` when: `intro` is longer than **4096** bytes as sent; an object is
+The parser refuses the whole `Inner` when: `intro` is longer than **16384** bytes as sent; an object is
 missing, or `anchors` is above 640; a queue is missing, has another role than its field says, an anchor
 or a queue ID of a wrong length, or no end; the meeting secret is not 16 bytes.
+
+Sizes that carry a device list or prekeys, in one place:
+
+| object | at most, bytes |
+|---|---|
+| `devices/2` envelope (a letter to a member carries it whole at most this long) | 10752 |
+| `prekeys/2` envelope | 8192 |
+| `anchors/1` of an introduction | 640 |
+| introduction (`intro`) as sent | 16384 |
+
+The limits of the parts do not add up to the limit of the introduction: both the largest list and the largest
+prekeys do not fit together. The prekeys a device publishes are about 2.6 KiB, and with them the largest list fits.
+
+A frame that carries the device list and prekeys together is at most 16384 bytes, and the receiver refuses a longer one.
+The sender keeps within it by itself: an introduction carries the published prekeys, which have no one-time prekeys; a
+one-time prekey is asked for apart (BUNDLE, §4.1), as when prekeys are missing. The list and the signed prekey are never
+shortened.
 
 **A message with an intro lies in a plaintext bucket of at most 16384** (§4.3): with `intro` set, the
 body must parse and its ciphertext be at most 16384 + 40 bytes, else the `Inner` is refused. A sender
@@ -189,21 +224,55 @@ anchor that holds the envelope learns nothing of the sender from it.
 
 ```
 message MemberLetter {
-  bytes devices = 1;      // devices/2 envelope of the sender's account (objects.md §6)
+  bytes devices = 1;      // devices/2 envelope of the sender's account (objects.md §6); usually absent
   bytes device = 2;       // akey of the sending device key, named by that list
   bytes content = 3;      // what the letter carries; its meaning is defined by the delivery of space mail
   bytes sig = 4;          // Ed25519 by the device key
+  bytes account = 5;      // akey of the sender's account
+  bytes devices_hash = 6; // SHA-256 of the devices/2 envelope the letter is of
+  uint64 devices_seq = 7; // its seq
+  bytes pad = 15;         // §4.2.3; not under the signature
 }
 sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) ‖ to(32) ‖ eph(32)
-         ‖ SHA-256(kem)(32) ‖ content          // account: the signer of `devices`
+         ‖ SHA-256(kem)(32) ‖ content          // account: field 5, the signer of the list
 ```
 
 | Field | Limit | A letter that breaks it |
 |---|---|---|
-| `devices` | a valid, unexpired devices/2 object, ≤ 6144 bytes | is refused whole |
+| `account` | an Ed25519 akey, the signer of the list | is refused whole |
+| `devices_hash` | 32 bytes, SHA-256 of the list | is refused whole |
+| `devices` | absent, or a valid devices/2 object (unexpired unless a device signed it, objects.md §6), ≤ 10752 bytes, with that hash | is refused whole |
 | `device` | an Ed25519 akey that the list names | is refused whole |
 | `content` | 1..49152 bytes | is refused whole |
 | `sig` | verifies over the bytes above | is refused whole |
+
+**The list by its hash.** A sender puts its list into every letter to a member until that member has said
+that it holds the list of that `devices_seq`; afterwards a letter names the list by hash only and stays in a
+small class. A receiver keeps the lists it was sent for 30 days and confirms one that came in a letter with a
+letter of its own, `control.devices { has: <seq> }`, at most once in 10 minutes per seq. A confirmation counts
+for 7 days. A receiver that is named a list it does not hold checks the signature and the membership first (a letter that
+fails them is refused), then leaves the letter unacknowledged with its anchor
+and asks: `control.devices { want: <hash> }`. The sender then forgets the confirmation of that member and
+answers with `control.devices {}`. The request and the answer carry their sender's list whole. Such a letter is never
+acknowledged. The receiver holds some of them to take them as soon as the list comes: at most 2 by one signing
+device key, 8 under one account and 32 in all; one past these is only left with its anchor (`need-devices-list`
+in the journal). Being held proves nothing about the sender: anybody who can deposit may name a member's account
+and sign with a key of their own. Forged letters push real ones out of the held places (which only delays them),
+and lie on the anchor for their lifetime, counting in the queue's limits; what a full queue then refuses, the
+comparisons bring back for the space log, but not for announcements of voice rooms. A list that was held already
+does not start the count of requests anew. Once the receiver has a list of the account, a letter that names by
+hash a list it does not hold, says a `devices_seq` not above that of the newest list held, and is signed by a key
+that list does not name, is acknowledged and dropped (`forged-device` in the journal); one that says a higher
+`devices_seq` may be of a device added since, and stays. With no list ever, such letters lie for their lifetime,
+bounded by the queue's limits. A reader that has more than 64 KiB of what it does not acknowledge reads that
+anchor again no sooner than after 30 s. A sender is
+asked at most 3 times in 24 hours, whatever hashes its letters name: at once, again when a letter of the sender lies down on the anchor after
+the last request (not sooner than 10 minutes), and after 8 hours in any case. A member answers one member at
+most once in 20 s. The letter is held for 2 minutes and then left with the anchor (`need-devices-list` in the
+journal); it is taken when the list has come and the anchor offers it again, and it dies with the item's
+lifetime on the anchor (§5.3), counting in the queue's limits until then. It hides no other letter: a reader
+goes past what it does not acknowledge. Nobody is asked for the list of an account that is not a member of a
+space.
 
 A receiver checks the list, the device, the signature and then the membership, and reads nothing of
 `content` before all four pass. The letter is taken only if the account of the list is a member of the
@@ -214,12 +283,24 @@ that lists the same device. This signature is what authenticates the sender of w
 carries, a room announcement included.
 
 `content` is a `PersonalMessageProto` that, besides `id` and `pad`, has exactly one of: `conv_event`;
-`conv_sync`; `control` with `address_request`; or the announcement of a voice room: `metadata` that is
+`conv_sync`; `control` with `address_request` or `devices`; or the announcement of a voice room: `metadata` that is
 `fogcall2:` and a JSON object of at most 1024 bytes whose `k` is `call`, `alive` or `enter` and whose
 `r` is not empty ([call-events.md](call-events.md) §2), the keys written exactly so, with at most a
 `timestamp` beside it. Anything else is refused whole. An announcement is taken only from a member of a
 space by the receiver's own log, with the checks of call-events.md; the member is the account that signed
 the letter.
+
+#### 4.2.3 Lengths of letters
+
+What an anchor or a relay can see of a letter is its length, so a letter has one of a few lengths. The
+sender fills `pad = 15` with zeros; a receiver ignores what is in it.
+
+- **`Inner`** (a letter inside a ratchet or an init) is serialised to the next of **480, 1248, 4320,
+  16608 or 57568** bytes. An `Inner` above the last class is sent as it is.
+- **`MemberLetter`** is serialised to the next of the same classes from **1248** up: a letter to a member
+  never has the smallest class.
+- The `content` of a letter to a member is padded as a plaintext (§4.3), except that its last step is
+  49152, the limit of `content`; a content that does not fit even that is not padded.
 
 ### 4.3 Plaintext
 
@@ -235,9 +316,10 @@ The ratchet plaintext is v1's `PersonalMessageProto` with two new fields:
 ```
 message Profile { uint64 version = 1; string name = 2; bytes avatar = 3; bool hides_presence = 4; }
 enum CallKind { CALL_KIND_NONE = 0; INVITE = 1; RINGING = 2; ACCEPT = 3; DECLINE = 4; CANCEL = 5; }
-message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; }
+message CallSignal { string call_id = 1; CallKind kind = 2; bytes coordinator = 3; bytes answered_by = 4; }
 message MailboxQueues { repeated QueueRef queues = 1; }   // Control.mailboxes = 6
 message AddressRequest { bytes nonce = 1; }               // Control.address_request = 7
+message DevicesAsk { bytes want = 1; uint64 has = 2; }    // Control.devices = 8, only in a letter to a member
 ```
 
 | Field | Limit |
@@ -252,6 +334,8 @@ message AddressRequest { bytes nonce = 1; }               // Control.address_req
 | `call.coordinator` | the device ID of the media coordinator, 32 bytes; absent only in kinds other than invite |
 | `control.mailboxes` | 1..8 `QueueRef` (§4.2.1), each with a role 1..4 |
 | `control.address_request.nonce` | exactly 8 bytes, random |
+| `control.devices.want` | absent or 32 bytes (§4.2.2) |
+| `control.devices.has` | a devices/2 seq; absent when `want` is set |
 
 At most one of `control`, `profile` and `call` is set. A plaintext that breaks a rule is refused whole.
 `Control.mailbox = 5` (one queue) is still read.
@@ -263,6 +347,12 @@ message that carries `Inner.intro` (§4.2.1); there is no separate reply type.
 **Ringing.** A called device rings for one call of an account at a time (a newer invitation of the same
 account turns the older ringing one into a missed call) and for 60 s at most: after that the call is missed
 and cannot be answered, whether or not a `CANCEL` arrived.
+
+**Several devices.** A call signal goes to every device of the account's device list, each with its own copy, under one
+`call_id`. The caller goes on with the device whose `ACCEPT` or `DECLINE` arrives first (the device that sent the
+envelope), and sends the account a `CANCEL` whose `answered_by` is that device's ID (32 bytes; allowed in a `CANCEL`
+only). The device named ignores it; any other stops ringing, or leaves the call if it answered too late, and does not
+count the call as missed. The devices also tell each other directly (sync.md, `call` and `ring`).
 
 ### 4.4 Rules
 
@@ -287,6 +377,19 @@ and cannot be answered, whether or not a `CANCEL` arrived.
   apply (every circuit comes from the relay); other relayed sessions are refused
   ([drafts/reach-card.md](drafts/reach-card.md) §2.1).
 - Delivery when the recipient is offline: mailbox/2 (§5).
+- **Delivery receipts wait.** A receipt that left the moment a letter came would tie the two accounts
+  together for whoever carries both. The receiver holds the IDs for a random 1–3 s and sends them to an
+  account in one `delivered` control (at once when 256 are held). A receipt lost with the process is made
+  again when the sender repeats its letter.
+- A recipient reached through a mailbox does not say that an envelope did not open, and a ratchet keeps skipped keys
+  of four chains only. A sender therefore MAY seal a message that waits in a mailbox anew, under the same `id`, when
+  the same device has confirmed a message sent after it and 10 minutes have passed without a receipt for this one; or,
+  failing that, when the envelope is a day old and something from that device has opened since it was made. Limits: 8
+  times per message (shared with a refusal on a session), 32 per recipient account per hour. A session start,
+  controls, receipts and call signals are never sealed anew, nor is what goes to the sender's own account. A new
+  envelope does not renew the term of the message: it counts from the first deposit, and past it (7 days) nothing is
+  sealed anew, so that the recipient still remembers what it took. Nothing is added on the wire: the recipient shows a
+  message once by device and `id`.
 - Later: SPQR (`spqr`), encrypted ratchet headers (`sealed-header`), per-device fan-out, MLS groups
   (`mls`). Group logs keep travelling inside chat/2 plaintexts as in v1.
 
@@ -300,7 +403,7 @@ Store-and-forward with two hops: the sender's **forwarding relay** F is not the 
 
 | Type | Frame | Body | Max |
 |---|---|---|---|
-| 0x40 | QUEUE_CREATE | `{ uint64 req = 1; bytes queue = 2; bytes auth_key = 3; uint32 ttl = 4; bool public = 5; uint32 pow_bits = 6; }` | 128 |
+| 0x40 | QUEUE_CREATE | `{ uint64 req = 1; bytes queue = 2; bytes auth_key = 3; uint32 ttl = 4; bool public = 5; uint32 pow_bits = 6; bool kept = 7; }` | 128 |
 | 0x41 | QUEUE_OK | `{ uint64 req = 1; uint64 expires = 2; }` | 32 |
 | 0x42 | DEPOSIT | `{ uint64 req = 1; bytes queue = 2; bytes blob = 3; uint64 pow = 4; }` blob ≤ 65536 | 65664 |
 | 0x43 | DEPOSITED | `{ uint64 req = 1; uint32 status = 2; bytes item = 3; }` 0 stored, 1 unknown-queue, 2 full, 3 too-large, 4 refused, 5 relay-unreachable, 6 pow-required | 48 |
@@ -363,6 +466,11 @@ A relay of an earlier build answers 4 for all of them; a sender of an earlier bu
 - `auth` of FETCH and ACK: Ed25519 signature by the queue's `auth_key` over
   `"echofog/mailbox2/fetch-auth" ‖ sid(16) ‖ u8(op: 1 FETCH, 2 ACK) ‖ queue(16) ‖ u64(req)`. It is
   bound to the session, so it cannot be replayed elsewhere.
+- **Kept queues** (`kept = true`) hold the full form of a short link ([objects.md](objects.md)
+  §10.4). Only the node that created the queue deposits into it (anybody else is answered `refused`)
+  and acknowledges (anybody else is refused as with a bad `auth`); whoever has the `auth_key` fetches.
+  A relay that does not know the field makes an ordinary queue, where a holder of the link could also
+  remove the card.
 - **Public queues** accept a deposit only with proof of work:
   `SHA-256("echofog/mailbox2/pow" ‖ queue(16) ‖ SHA-256(blob) ‖ u64(pow))` with at least `pow_bits`
   leading zero bits (default 20, at most 26; the hint shows it). The sender computes it; M checks it.
@@ -1705,6 +1813,50 @@ writer is held (for an edit, also the deletion of the message). What another lan
 whatever its number, replaces and confirms nothing.
 
 **Older builds** do not know `lane`: the signature of such an event does not verify for them.
+
+### 10.2 Removed devices in a group
+
+**The device signature.** An event written in a lane also carries `device_sig` (field 16): the Ed25519
+signature of the writing device's key over "echofog-ev-dev-v1" followed by the signed bytes without it.
+The signed bytes of the account then end with "dev" and `device_sig`, length-prefixed. An event with
+`device_sig` of another length, or without `lane`, is refused. An account that never had a second device
+writes in lane 0 and carries neither.
+
+**The record** is an event of kind 21 in a group: `DevicesBody` is `list` (1), the account's
+`echofog/devices/2` object, and `seen` (2), the heads of the author's chains over all lanes, at most 64.
+A copy takes it only if the list is signed by the event's author and `device_sig` verifies under the key
+of the list's primary device, listed with the event's lane. Its author must be a member where it stands (one
+of a banned or removed account has no effect); it needs no other right and no timeout stops it. Its list must be
+one that may follow the list of the author's record before it (objects.md §6: the chain of the primary device, no
+removed device listed again). Every takeover is stored, however close to another. A copy keeps
+at most 32 records of one author in a conversation. It computes the conversation again for a record only when
+the record changes what counts of the events held, and for at most 4 such records of one author an hour, takeovers aside (one
+past that is not stored and is asked for again). The primary device writes one into every
+group it is in when its list removes a device or was made by a takeover, and again when the list of a
+group that holds a record changes (a device linked afterwards counts only once a record names it).
+
+**The rule.** From the first record of an account in a group on, an event of that account in it,
+membership events included, counts only if
+- `device_sig` verifies under a key that a record lists for the event's lane and that no record removes; or
+- it is in the causal past (§10) of `seen` of every record that removes its signer (of every record that
+  the account, when the event has no signature that verifies). A device signature is therefore required
+  even when one device is left: a device that has been one of several keeps its lane and goes on signing.
+
+So what a removed device signed before its removal stays, what it signs afterwards has no effect, and the
+order of arrival does not matter: a record that comes late takes the effects back. The start of a group
+that its id names is never taken away. The records themselves are not cut. In direct chats there are no
+records: a removed device is refused by the transport and by the sealing of letters.
+
+**A takeover** (`reset_seq` above zero in the list) is shown by every copy as a system message of the
+group, once for each `reset_seq`, at most one of a member within 24 hours (by the dates of the records) and at
+most 3 of one member in all (the member chooses both), so
+that the others see that the member's devices changed.
+
+**Threat model.** The rule protects against a lost or stolen device that runs the ordinary application.
+A removed device keeps the account key: a modified client can make its own device lists and records, or
+take the account over, and is **not** stopped by this. Against it the other administrators ban the account
+or take its role (the removal then cuts what they had not seen, §10); the owner of a group has no such
+protection.
 
 ## 11. Conversation sync (`conv_sync`)
 

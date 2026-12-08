@@ -1,0 +1,57 @@
+// Frames of names/1 (docs/protocol/v2/names.md §5). Bodies are canonical protobuf.
+syntax = "proto3";
+
+package echofog.v2.names;
+
+option go_package = "github.com/echofog/echofog-core/internal/v2/names/pb;namespb";
+
+message Hello {
+  uint64 req = 1;
+  uint32 purpose = 2; // 1 claim, 2 search, 3 lookup
+}
+
+message Puzzle {
+  uint64 req = 1;
+  bytes challenge = 2;
+  uint32 bits = 3;
+}
+
+message Claim {
+  uint64 req = 1;
+  bytes claim = 2;
+  bytes solution = 3;
+}
+
+message Result {
+  uint64 req = 1;
+  uint32 status = 2;
+  uint64 retry_at = 3;
+  bytes record = 4;
+}
+
+message Lookup {
+  uint64 req = 1;
+  string name = 2;
+  bytes solution = 3;
+}
+
+message Record {
+  uint64 req = 1;
+  bytes record = 2;
+  uint32 status = 3;
+  uint64 retry_at = 4;
+}
+
+message Search {
+  uint64 req = 1;
+  string prefix = 2;
+  bytes solution = 3;
+}
+
+message Found {
+  uint64 req = 1;
+  repeated string names = 2;
+  bool more = 3;
+  uint32 status = 4;
+  uint64 retry_at = 5;
+}

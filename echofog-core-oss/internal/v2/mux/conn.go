@@ -538,9 +538,16 @@ func (c *Conn) writeLoop() {
 		}
 		c.ctrlQ = c.ctrlQ[:0]
 		c.takeDatagramsLocked(&buf)
+		// Where buf turns from letters to the rest and back: in sealed mode each run has records of its own,
+		// so that letters are padded and nothing else is.
+		var turns []int
+		letters := false
 		n := 0
 		for n < len(c.dataQ) && len(buf) < writeBatch {
 			f := c.dataQ[n]
+			if f.s != nil && f.s.letters != letters {
+				turns, letters = append(turns, len(buf)), f.s.letters
+			}
 			buf = append(buf, f.b...)
 			c.queued -= len(f.b)
 			if f.s != nil {
@@ -553,12 +560,22 @@ func (c *Conn) writeLoop() {
 		c.writing = true
 		c.mu.Unlock()
 		var err error
-		if len(buf) > 0 {
-			var w io.Writer = c.rw
-			if rec != nil {
-				w = rec
+		if rec == nil {
+			if len(buf) > 0 {
+				err = writeSteps(c.rw, buf, stall, c.cfg.SlowReader)
 			}
-			err = writeSteps(w, buf, stall, c.cfg.SlowReader)
+		} else {
+			from := 0
+			for i, to := range append(turns, len(buf)) {
+				var w io.Writer = rec
+				if i%2 == 1 { // the runs alternate, and the first one is not of letters
+					w = letterWriter{rec}
+				}
+				if err == nil && to > from {
+					err = writeSteps(w, buf[from:to], stall, c.cfg.SlowReader)
+				}
+				from = to
+			}
 		}
 		c.mu.Lock()
 		c.writing = false
@@ -942,6 +959,7 @@ type connStream struct {
 	id uint64
 
 	// guarded by c.mu
+	letters       bool // its data are letters (carriesLetters)
 	announced     bool
 	credit        uint64 // send credit
 	queued        int    // bytes of this stream in dataQ
@@ -1052,6 +1070,13 @@ func (s *connStream) Write(p []byte) (int, error) {
 		written += int(n)
 	}
 	return written, nil
+}
+
+// carriesLetters marks the data of the stream as letters: in sealed mode they leave in records of a class.
+func (s *connStream) carriesLetters() {
+	s.c.mu.Lock()
+	defer s.c.mu.Unlock()
+	s.letters = true
 }
 
 func (s *connStream) CloseWrite() error {

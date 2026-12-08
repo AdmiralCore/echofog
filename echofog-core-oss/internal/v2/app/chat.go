@@ -117,6 +117,8 @@ type ConvChange struct {
 	// Fresh are the ids of the messages in Messages that are new to the reader: not an edit, a reaction, a
 	// pin or a reply to an older one.
 	Fresh []string
+	// Prefs: another device of the account changed the silence or the rule of this chat; read them again.
+	Prefs bool
 }
 
 // Convs is the part of *convsync.Engine the chat uses.

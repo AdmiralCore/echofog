@@ -2,8 +2,10 @@ package session
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -22,6 +24,7 @@ const (
 	cardRecordType  byte = 'c' // 'c' ‖ device ID(32) ‖ scope(1) ‖ invite_id
 	listRecordType  byte = 'l' // 'l' ‖ node ID(32)
 	badRecordType   byte = 'b' // 'b' ‖ signer ID(32)
+	goneRecordType  byte = 'g' // 'g' ‖ node ID(32): the removed device keys, JSON
 	cardRecordFixed      = 1 + 32 + 1
 )
 
@@ -57,6 +60,8 @@ type CardBook struct {
 	touched  map[string]uint64 // card record key -> when it was added or used last
 	tick     uint64
 	now      func() time.Time
+
+	onList func(account [32]byte) // revoked.go
 }
 
 // OpenCardBook opens the card book over a store namespace and restores cards, device lists and
@@ -88,16 +93,27 @@ func OpenCardBookAt(kv store.KV, now func() time.Time) (*CardBook, error) {
 func (b *CardBook) load() error {
 	now := b.now()
 
+	// what was accepted is kept whatever its term says now
 	lists, err := b.scan(listRecordType)
 	if err != nil {
 		return err
 	}
 	for _, e := range lists {
-		dl, err := objects.VerifyDeviceList(e.Value, now)
-		if err != nil {
+		if dl, err := objects.VerifyKeptDeviceList(e.Value); err == nil {
+			b.book.Restore(dl.NodeID, dl, nil)
+		}
+	}
+	gone, err := b.scan(goneRecordType)
+	if err != nil {
+		return err
+	}
+	for _, e := range gone {
+		var removed [][]byte
+		if len(e.Key) != 1+32 || json.Unmarshal(e.Value, &removed) != nil {
 			continue
 		}
-		_ = b.book.AddDeviceList(dl)
+		id := [32]byte(e.Key[1:])
+		b.book.Restore(id, nil, removed)
 	}
 
 	cards, err := b.scan(cardRecordType)
@@ -151,6 +167,7 @@ func (b *CardBook) Add(c *objects.Card) (objects.AddResult, error) {
 	if b == nil || c == nil || c.Env == nil {
 		return objects.CardIgnored, fmt.Errorf("%w: no card", ErrConfig)
 	}
+	defer b.listTaken(c.NodeID) // after the lock is released
 	tell := func() {}
 	defer func() { tell() }() // after the lock is let go
 	b.mu.Lock()
@@ -159,6 +176,9 @@ func (b *CardBook) Add(c *objects.Card) (objects.AddResult, error) {
 	before := b.book.DeviceList(c.NodeID)
 	res, err := b.book.Add(c)
 	tell = b.gainedLocked(c.NodeID, before)
+	if perr := b.persistListLocked(c.NodeID, before); perr != nil {
+		return res, perr
+	}
 	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
 		return res, err
 	}
@@ -180,6 +200,7 @@ func (b *CardBook) AddDeviceList(dl *objects.DeviceList) error {
 	if b == nil || dl == nil || dl.Env == nil {
 		return fmt.Errorf("%w: no device list", ErrConfig)
 	}
+	defer b.listTaken(dl.NodeID) // after the lock is released
 	tell := func() {}
 	defer func() { tell() }() // after the lock is let go
 	b.mu.Lock()
@@ -191,16 +212,33 @@ func (b *CardBook) AddDeviceList(dl *objects.DeviceList) error {
 	if err != nil && !errors.Is(err, objects.ErrEquivocation) {
 		return err
 	}
-	kept := b.book.DeviceList(dl.NodeID)
-	if kept != nil {
-		if perr := b.kv.Put(listRecord(dl.NodeID), kept.Env.Raw); perr != nil {
-			return perr
-		}
+	if perr := b.persistListLocked(dl.NodeID, before); perr != nil {
+		return perr
 	}
 	if err != nil {
 		b.persistMisbehavingLocked()
 	}
 	return err
+}
+
+// persistListLocked writes the list of the account and its removals down if the list is not the one held before.
+func (b *CardBook) persistListLocked(nodeID [32]byte, before *objects.DeviceList) error {
+	kept := b.book.DeviceList(nodeID)
+	if kept == nil || kept == before {
+		return nil
+	}
+	if err := b.kv.Put(listRecord(nodeID), kept.Env.Raw); err != nil {
+		return err
+	}
+	removed := b.book.Removed(nodeID)
+	if len(removed) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(removed)
+	if err != nil {
+		return err
+	}
+	return b.kv.Put(append([]byte{goneRecordType}, nodeID[:]...), raw)
 }
 
 // OnNewDevice sets who is told that an account's device list gained a device. The first list of an account and a
@@ -279,6 +317,16 @@ func (b *CardBook) DeviceList(nodeID [32]byte) *objects.DeviceList {
 	return b.book.DeviceList(nodeID)
 }
 
+// SeenSeq is the highest number of a list of the account offered to the book, taken or not.
+func (b *CardBook) SeenSeq(nodeID [32]byte) uint64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.book.SeenSeq(nodeID)
+}
+
 // Misbehaving reports whether a signer was seen equivocating.
 func (b *CardBook) Misbehaving(signerID [32]byte) bool {
 	if b == nil {
@@ -311,6 +359,8 @@ type ControlConfig struct {
 	OnGrant func(*mux.Session, frame.Frame)
 	// OnDgramAttach receives DGRAM_ATTACH with the session it arrived on (services.md §6.2). Nil drops it.
 	OnDgramAttach func(*mux.Session, frame.Frame)
+	// Log is told when pushed cards are dropped. Nil is silent.
+	Log *slog.Logger
 }
 
 // observed feeds one OBSERVED_ADDR payload or HsResp.observed value to the Observer.
@@ -328,12 +378,15 @@ func (c *Control) observed(src controlSource, payload []byte) {
 // Control handles session control frames that belong to this layer. One Control may be shared
 // by every session of a node; the authenticated peer is passed with each frame.
 type Control struct {
-	cfg ControlConfig
+	cfg    ControlConfig
+	verify func([]byte, time.Time) (*objects.Card, error)
 }
 
 // NewControl returns a CARD_UPDATE handler. A nil Cards book makes it a no-op (CARD_UPDATE is
 // still accepted on the wire when the feature was negotiated).
-func NewControl(cfg ControlConfig) *Control { return &Control{cfg: cfg} }
+func NewControl(cfg ControlConfig) *Control {
+	return &Control{cfg: cfg, verify: objects.VerifyCard}
+}
 
 // controlSource says who sent a control frame and over what: the authenticated device, the
 // peer's network address and the local socket. Peer address and socket stay empty on a relayed
@@ -345,6 +398,13 @@ type controlSource struct {
 	// sess is the mux session the frame arrived on; it is set right after the session exists, a frame
 	// that beats it is dropped (PUNCH frames are retried by their sender).
 	sess *atomic.Pointer[mux.Session]
+	// cards limits the CARD_UPDATE frames of this session.
+	cards *cardGate
+}
+
+// newControlSource is the state of one session's control frames.
+func newControlSource(peer [32]byte) controlSource {
+	return controlSource{peer: peer, cards: new(cardGate)}
 }
 
 func (c *Control) handle(src controlSource, f frame.Frame) {
@@ -384,7 +444,13 @@ func (c *Control) handle(src controlSource, f frame.Frame) {
 		return
 	}
 	now := clockOr(c.cfg.Clock).Now()
-	card, err := objects.VerifyCard(f.Payload, now)
+	if ok, tell := src.cards.take(now); !ok {
+		if tell && c.cfg.Log != nil {
+			c.cfg.Log.Info("session: card updates over the limit are dropped", "burst", cardUpdateBurst, "every", cardUpdateEvery)
+		}
+		return
+	}
+	card, err := c.verify(f.Payload, now)
 	if err != nil {
 		// A forged or damaged card proves nothing about its sender and is not counted as
 		// abuse; the session stays up (objects.md §3.6 says only that the update is applied

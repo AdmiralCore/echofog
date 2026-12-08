@@ -133,6 +133,19 @@ func (b *CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
 	return CallInvite{CallID: id, Coordinator: b.calls.Self().String()}, nil
 }
 
+// DeclineCall is the user's "decline": the caller is refused and the other devices of the account are told. A call
+// that does not ring any more is left as it is.
+func (b *CallBackend) DeclineCall(callID string) error {
+	r := b.ring()
+	if r == nil {
+		return ErrCallLayerOff
+	}
+	if err := r.Decline(callID); err != nil && !errors.Is(err, app.ErrNoSuchCall) {
+		return Err(err)
+	}
+	return nil
+}
+
 // ring is the keeper of the one-to-one calls, nil until the messenger is given or when it has none.
 func (b *CallBackend) ring() *app.Ring {
 	b.mu.Lock()
