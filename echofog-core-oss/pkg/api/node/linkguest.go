@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/config"
@@ -38,8 +39,12 @@ type LinkGuest struct {
 	dir string
 }
 
-// StartLinkGuest starts the guest and returns it with the invitation text (to show as a QR and to copy).
-func StartLinkGuest(ctx context.Context) (*LinkGuest, string, error) {
+// StartLinkGuest starts the guest and returns it with the invitation text (to show as a QR and to copy). country is the
+// two letters of where the person is: without it the route rules leave the entry nodes of the build unused.
+func StartLinkGuest(ctx context.Context, country string) (*LinkGuest, string, error) {
+	if !isCountryCode(strings.ToLower(country)) {
+		return nil, "", errors.New("guest: say the country first")
+	}
 	var b [6]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return nil, "", err
@@ -56,6 +61,9 @@ func StartLinkGuest(ctx context.Context) (*LinkGuest, string, error) {
 		return fail(err)
 	}
 	if _, err := g.api.Register(hex.EncodeToString(pw[:]), ""); err != nil {
+		return fail(fmt.Errorf("guest: %w", err))
+	}
+	if err := g.api.SetCountry(country); err != nil {
 		return fail(fmt.Errorf("guest: %w", err))
 	}
 	if err := g.api.StartNode(); err != nil {

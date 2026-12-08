@@ -25,7 +25,7 @@
     <string name="link_hint">On the device where you already use EchoFog open Settings → Devices → Link a new device, and paste the text shown here.</string>
     <string name="link_warn">This device will get full access to the account.</string>
     <string name="link_start">Show the invitation</string>
-    <string name="link_country">Your country, two letters (it decides which ways of connecting are used):</string>
+    <string name="link_country">Say which country you are in now, two letters (it decides how to connect):</string>
     <string name="link_entry">Your own entry node, if the built-in ones do not answer (the line from Settings → Network):</string>
     <string name="link_entry_hint">The entry node address is in Settings on the computer</string>
     <string name="link_no_server">No entry node answered in 30 seconds. Check the country, the line and the connection.</string>

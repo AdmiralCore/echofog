@@ -2,4 +2,4 @@
 export const SHORT_RETRY_MS = 10000;
 
 /** After how long to ask for the link again; 0 when the view needs no more asking. */
-export const shortRetry = (view) => 0;
+export const shortRetry = (view) => (view && view.shortPending ? SHORT_RETRY_MS : 0);

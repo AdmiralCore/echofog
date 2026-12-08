@@ -4,14 +4,18 @@
   import { onDestroy } from 'svelte';
   import QRCode from 'qrcode';
   import { App, errText } from '../api.js';
-  import { t } from '../i18n/index.js';
+  import { t, lang } from '../i18n/index.js';
+  import { COUNTRY_CODES } from '../country.js';
+  import Select from './ui/Select.svelte';
   import { enterLinked } from '../stores/session.js';
-  import { POLL_MS, codeText, linkPasswordOk, linkProblem, linkStep } from '../linkguest.js';
+  import { POLL_MS, codeText, linkCountryOk, linkPasswordOk, linkProblem, linkStep } from '../linkguest.js';
   import Button from './ui/Button.svelte';
   import Input from './ui/Input.svelte';
 
   let password = '';
   let confirm = '';
+  // never filled in for the person: a wrong country picks another country's ways of connecting
+  let country = '';
   let invitation = '';
   let qr = '';
   let state = null; // what the core answered last
@@ -20,6 +24,10 @@
   let copied = false;
   let matched = false;
   let timer = null;
+
+  $: names = new Intl.DisplayNames([$lang || 'en'], { type: 'region' });
+  $: countries = [{ value: '', label: $t('linkguest.countryNeeded'), disabled: true },
+    ...COUNTRY_CODES.map((cc) => ({ value: cc, label: cc + ' — ' + (names.of(cc) || cc) }))];
 
   $: step = invitation ? linkStep(state) : 'ask';
 
@@ -46,7 +54,7 @@
     error = '';
     busy = true;
     try {
-      invitation = await App.LinkGuestStart(password);
+      invitation = await App.LinkGuestStart(password, country);
       qr = await QRCode.toDataURL(invitation, { margin: 1, width: 240, errorCorrectionLevel: 'L', color: { dark: '#000000', light: '#ffffff' } });
       state = null;
       stop();
@@ -98,7 +106,8 @@
     <form class="stack" on:submit|preventDefault={start}>
       <Input type="password" label={$t('auth.newPassword')} bind:value={password} />
       <Input type="password" label={$t('auth.repeatPassword')} bind:value={confirm} />
-      <Button variant="primary" size="lg" block type="submit" loading={busy} disabled={!linkPasswordOk(password, confirm)}>{busy ? $t('linkguest.starting') : $t('linkguest.start')}</Button>
+      <Select label={$t('linkguest.country')} bind:value={country} options={countries} />
+      <Button variant="primary" size="lg" block type="submit" loading={busy} disabled={!linkPasswordOk(password, confirm) || !linkCountryOk(country)}>{busy ? $t('linkguest.starting') : $t('linkguest.start')}</Button>
     </form>
   {:else if step === 'wait'}
     <p class="small muted">{$t('linkguest.scan')}</p>

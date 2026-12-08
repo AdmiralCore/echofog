@@ -90,7 +90,14 @@ func LinkGuestAddEntry(line string) error {
 }
 
 // SetCountryHint tells the running node the country the telephony of the phone names.
-func SetCountryHint(cc string) {}
+func SetCountryHint(cc string) {
+	mu.Lock()
+	i := cur
+	mu.Unlock()
+	if i != nil && i.rt != nil {
+		i.rt.SetCountryHint(cc)
+	}
+}
 
 // LinkGuestSetCountry tells the running guest the country of the person, as the first start asks for it: without
 // one the route rules leave the entry nodes of the build unused.

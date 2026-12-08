@@ -19,6 +19,7 @@
   import { t, lang } from '../i18n/index.js';
   import { displayName, currentDisplayName } from '../contact.js';
   import { meLinkOf, linkErrorKey, LINK_RETRY_MS } from '../mecontact.js';
+  import { shortRetry } from '../shortlink.js';
   import Conversation from './Conversation.svelte';
   import Saved from './Saved.svelte';
   import { saved, loadSaved, SAVED_ID } from '../stores/saved.js';
@@ -201,7 +202,10 @@
       v2Link = await App.GetContactLink();
       linkNote = '';
       preparing = false;
+      if (shortRetry(v2Link)) linkTimer = setTimeout(loadMyLink, shortRetry(v2Link));
     } catch (err) {
+      // a link that is shown stays while the short one is asked for again
+      if (shortRetry(v2Link)) { linkTimer = setTimeout(loadMyLink, shortRetry(v2Link)); return; }
       // the link appears once the node has joined an entry node (or once a new one is made): ask again, quietly
       const key = linkErrorKey(errText(err));
       // no link now: the old text and its QR do not stay on the screen

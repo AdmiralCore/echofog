@@ -22,6 +22,7 @@ type LinkGuestDTO struct {
 type linkGuestState struct {
 	g       *api.LinkGuest
 	pass    []byte
+	country string
 	matched bool
 }
 
@@ -36,8 +37,8 @@ func (s *linkGuestState) wipe() {
 var errNoLinkGuest = errors.New("the link is not running: start it again")
 
 // LinkGuestStart starts the guest and returns the text of the invitation (to show as a QR and to copy). appPassword is the
-// password of the new profile; it stays in memory until the link ends.
-func (a *App) LinkGuestStart(appPassword string) (string, error) {
+// password of the new profile; it stays in memory until the link ends. country is where the person says they are.
+func (a *App) LinkGuestStart(appPassword, country string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.activeProfile == "" {
@@ -47,11 +48,11 @@ func (a *App) LinkGuestStart(appPassword string) (string, error) {
 		return "", errors.New("the password is too short")
 	}
 	a.linkGuest.wipe()
-	g, text, err := api.StartLinkGuest(a.ctx)
+	g, text, err := api.StartLinkGuest(a.ctx, country)
 	if err != nil {
 		return "", err
 	}
-	a.linkGuest = linkGuestState{g: g, pass: []byte(appPassword)}
+	a.linkGuest = linkGuestState{g: g, pass: []byte(appPassword), country: country}
 	return text, nil
 }
 
@@ -105,6 +106,9 @@ func (a *App) LinkGuestState() (LinkGuestDTO, error) {
 	err = napi.RecoverFromRoot(pk.Root, string(s.pass)) // wipes the root
 	if err == nil {
 		err = napi.SeedLinked(pk)
+	}
+	if err == nil {
+		err = napi.SetCountry(s.country) // the profile starts where the guest was told it is
 	}
 	for i := range pk.Device {
 		pk.Device[i] = 0

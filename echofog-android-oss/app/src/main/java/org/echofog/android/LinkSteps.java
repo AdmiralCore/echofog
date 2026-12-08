@@ -51,7 +51,8 @@ final class LinkSteps {
 
     /** The country by the telephony: where the network is, else the SIM; "" when neither says. */
     static String telephonyCountry(String network, String sim) {
-        return "";
+        String code = countryCode(network);
+        return code.isEmpty() ? countryCode(sim) : code;
     }
 
     /** The entry lines the person pasted: one per line, blank lines and the spaces around dropped. */
