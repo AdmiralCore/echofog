@@ -24,7 +24,10 @@ const (
 	MaxAnchorCard = 1536
 	// MaxReachBodyWithCards bounds an encoded record with the cards of its anchors; without them it
 	// stays within MaxReachBody.
-	MaxReachBodyWithCards = MaxReachBody + MaxReachAnchors*(MaxAnchorCard+4)
+	MaxReachBodyWithCards = MaxReachBody + MaxReachAnchors*(MaxAnchorCard+4) + maxAdmitLen
+	// maxAdmitLen bounds the encoded admission pointer of a record; it is counted apart from
+	// MaxReachBody.
+	maxAdmitLen = 64
 	// SealKeyLen is the length of the X25519 sealing key of a reach record.
 	SealKeyLen = 32
 
@@ -37,24 +40,27 @@ type ReachExt struct {
 	Anchors []*ReachAnchor
 	Queue   *ReachQueue
 	SealKey []byte
+	Admit   *AdmitPointer
 }
 
 // EncodeReachBodyExt is EncodeReachBody with the mail part.
 func EncodeReachBodyExt(card, secret, relay []byte, notAfter uint64, ext ReachExt) []byte {
 	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(&ReachBody{Card: card, Secret: secret, Relay: relay, NotAfter: notAfter,
-		Anchors: ext.Anchors, SpaceQueue: ext.Queue, SealKey: ext.SealKey})
+		Anchors: ext.Anchors, SpaceQueue: ext.Queue, SealKey: ext.SealKey, Admit: ext.Admit})
 	if err != nil {
 		return nil
 	}
 	return b
 }
 
-// withoutCards is the length of the encoded record without the cards of its anchors.
+// withoutCards is the length of the encoded record without the cards of its anchors and its
+// admission pointer.
 func withoutCards(b *ReachBody) int {
 	bare := proto.Clone(b).(*ReachBody)
 	for _, a := range bare.Anchors {
 		a.Card = nil
 	}
+	bare.Admit = nil
 	return proto.Size(bare)
 }
 
@@ -72,6 +78,9 @@ func ReachBodyFits(body []byte) bool {
 // one of the anchors.
 func validReachMail(b *ReachBody) bool {
 	if len(b.Anchors) > MaxReachAnchors || len(b.SealKey) != 0 && len(b.SealKey) != SealKeyLen {
+		return false
+	}
+	if p := b.Admit; p != nil && (len(p.Anchor) != reachNodeLen || len(p.Token) != 16 || len(p.Sum) != 8) {
 		return false
 	}
 	for i, a := range b.Anchors {

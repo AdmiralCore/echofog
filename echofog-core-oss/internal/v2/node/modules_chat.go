@@ -231,7 +231,7 @@ func (r *Runtime) registerChat() {
 			if via == nil {
 				via = r.cfg.MailboxRelays
 			}
-			r.mailOut = &chat.MailboxMail{Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now,
+			r.mailOut = &chat.MailboxMail{Unnamed: r.depositUnnamed, Sender: sender, Dir: mailDir, Via: via, HS: r.relayHandshakeKey, Named: r.namedRelay, Now: r.clock.Now,
 				Prefer: r.preferForwarders, SingleHop: r.singleHop}
 			cfg.Mail = r.mailOut
 		}

@@ -50,20 +50,34 @@ func (p *invitePayload) digest3() []byte {
 		b = append(b, d...)
 	}
 	if p.C == nil {
-		return append(b, 0)
+		b = append(b, 0)
+	} else {
+		b = append(b, 1)
+		b = binary.BigEndian.AppendUint32(b, uint32(len(p.C.Card)))
+		b = append(b, p.C.Card...)
+		b = append(b, p.C.S...)
 	}
-	b = append(b, 1)
-	b = binary.BigEndian.AppendUint32(b, uint32(len(p.C.Card)))
-	b = append(b, p.C.Card...)
-	return append(b, p.C.S...)
+	if len(p.Q) == 0 {
+		return b
+	}
+	b = append(b, byte(len(p.Q)))
+	for _, q := range p.Q {
+		anchor, token, sum, _ := q.parts() // checked before the signature is
+		b = append(b, q.K...)
+		b = append(b, anchor[:]...)
+		b = append(b, token[:]...)
+		b = append(b, sum[:]...)
+	}
+	return b
 }
 
-// encodeInvite signs and encodes a link. With way or deciders it is a :3 link. When it does not fit
-// d goes first; a link that still does not fit is refused.
+// encodeInvite signs and encodes a link. With a way, deciders or admission queues it is a :3 link.
+// When it does not fit, the second queue goes first, then d, then the other queue; a link that still
+// does not fit is refused.
 func (b *GroupBook) encodeInvite(p *invitePayload) (string, error) {
 	for {
 		prefix, digest := linkPrefix, p.digest()
-		if p.C != nil || len(p.D) > 0 {
+		if p.C != nil || len(p.D) > 0 || len(p.Q) > 0 {
 			prefix, digest = linkPrefix3, p.digest3()
 		}
 		sig, err := b.cfg.Sign(digest)
@@ -79,34 +93,46 @@ func (b *GroupBook) encodeInvite(p *invitePayload) (string, error) {
 		switch {
 		case len(link) <= maxInviteLink:
 			return link, nil
+		case len(p.Q) > 1:
+			p.Q = p.Q[:1]
 		case len(p.D) > 0:
 			p.D = nil
+		case len(p.Q) > 0:
+			p.Q = nil
 		default:
 			return "", ErrInviteTooLong
 		}
 	}
 }
 
-// withoutWay is a link of this node signed again as :2, without c and d.
+// withoutWay is a link of this node signed again as :2, without c, d and q.
 func (b *GroupBook) withoutWay(link string) (string, error) {
 	p, err := b.parseInvite(link)
 	if err != nil {
 		return "", err
 	}
-	if p.C == nil && len(p.D) == 0 {
+	if p.C == nil && len(p.D) == 0 && len(p.Q) == 0 {
 		return link, nil
 	}
 	if p.Issuer != hex.EncodeToString(b.cfg.Pub[:]) {
 		return "", ErrInvite
 	}
-	p.C, p.D = nil, nil
+	p.C, p.D, p.Q = nil, nil, nil
 	return b.encodeInvite(p)
 }
 
-// checkInvite3 checks the d and c of a :3 link; the card's lifetime is for who uses it.
+// checkInvite3 checks the d, c and q of a :3 link; the card's lifetime is for who uses it.
 func checkInvite3(p *invitePayload, issuer [32]byte) bool {
-	if len(p.D) > maxDeciders || (p.C == nil && len(p.D) == 0) {
+	if len(p.D) > maxDeciders || len(p.Q) > maxInviteQueues || (p.C == nil && len(p.D) == 0 && len(p.Q) == 0) {
 		return false
+	}
+	for _, q := range p.Q {
+		if _, ok := keyOfHex(q.K); !ok {
+			return false
+		}
+		if _, _, _, ok := q.parts(); !ok {
+			return false
+		}
 	}
 	for _, d := range p.D {
 		if _, ok := keyOfHex(d); !ok {
@@ -119,7 +145,7 @@ func checkInvite3(p *invitePayload, issuer [32]byte) bool {
 // verifyInvite checks the signature of a link of either form.
 func verifyInvite(prefix string, p *invitePayload, key [32]byte) bool {
 	if prefix == linkPrefix {
-		p.D, p.C = nil, nil // :2 signs neither: they are not taken from it
+		p.D, p.C, p.Q = nil, nil, nil // :2 signs none of them: they are not taken from it
 		return ed25519.Verify(key[:], p.digest(), p.Sig)
 	}
 	return checkInvite3(p, key) && ed25519.Verify(key[:], p.digest3(), p.Sig)

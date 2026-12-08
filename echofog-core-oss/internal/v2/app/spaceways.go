@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -85,6 +86,12 @@ type spaceState struct {
 	rot sync.Mutex
 
 	learned map[string]node.DeviceID // a reach card already in the book: its device
+
+	// admit is the admission pointer of this node by space, once it was looked at; nil: none
+	admit map[string]*convlog.AdmitPointer
+	// admitting: one look at the admission queues at a time; admits waits for the work on them
+	admitting atomic.Bool
+	admits    sync.WaitGroup
 }
 
 // spaceMemory is kept in the store of the app, so that a removal seen before a restart still
@@ -223,6 +230,7 @@ func (a *App) stopSpaces() {
 	}
 	a.spc.stop()
 	<-a.spc.done
+	a.spc.admits.Wait()
 	a.spc.stop, a.spc.done = nil, nil
 }
 
@@ -383,6 +391,7 @@ func (a *App) refreshSpaces(ctx context.Context) bool {
 		return true
 	}
 	self := a.cfg.Groups.cfg.Pub
+	a.refreshAdmit(ctx, spaces, self)
 	if !rt.ReachOnly() { // no way to publish: how letters reach this node is all there is
 		for _, c := range spaces {
 			a.publishMail(ctx, rt, c, self)
@@ -447,6 +456,7 @@ func (a *App) publishReach(ctx context.Context, rt spaceRuntime, c convlog.Conv,
 		return true
 	}
 	ext, kem := spaceMailOf(rt, c.Group)
+	ext.Admit = a.admitFor(c, self)
 	a.recordDevices(ctx, c)
 	a.publishMemberKeys(ctx, c, self, kem)
 	body := reachBody(way, ext)
@@ -478,6 +488,7 @@ func (a *App) publishMail(ctx context.Context, rt spaceRuntime, c convlog.Conv, 
 	}
 	a.recordDevices(ctx, c)
 	a.publishMemberKeys(ctx, c, self, kem)
+	ext.Admit = a.admitFor(c, self)
 	body := convlog.EncodeReachBodyExt(nil, nil, nil, ext.Queue.NotAfter, ext)
 	if cur, ok := l.Reaches(c)[self]; ok && len(cur.Card) == 0 && a.keepRecord(c, cur, body) {
 		return
@@ -611,6 +622,9 @@ func sameWays(cur convlog.Reach, body []byte) bool {
 			return false
 		}
 	}
+	if !sameAdmit(cur.Admit, next.Admit) {
+		return false
+	}
 	q := next.SpaceQueue
 	if q == nil || cur.Queue == nil {
 		return q == nil && cur.Queue == nil
@@ -646,6 +660,13 @@ func (a *App) spaceMemberGone(group string, member [32]byte) {
 		if m, ok := rt.(spaceMailRuntime); ok {
 			_ = m.CloseSpaceQueue(group)
 		}
+		a.spc.admits.Add(1)
+		go func() { // it asks anchors: the pass does not wait
+			defer a.spc.admits.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+			defer cancel()
+			a.closeAdmit(ctx, group)
+		}()
 		return
 	}
 	account := node.NodeID(convsync.NodeOf(member))
