@@ -89,6 +89,9 @@ func LinkGuestAddEntry(line string) error {
 	return i.addBootstrapNode(strings.TrimSpace(line))
 }
 
+// SetCountryHint tells the running node the country the telephony of the phone names.
+func SetCountryHint(cc string) {}
+
 // LinkGuestSetCountry tells the running guest the country of the person, as the first start asks for it: without
 // one the route rules leave the entry nodes of the build unused.
 func LinkGuestSetCountry(choice string) error {

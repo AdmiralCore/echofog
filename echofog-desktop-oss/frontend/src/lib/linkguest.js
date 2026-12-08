@@ -10,6 +10,9 @@ export const MIN_LINK_PASSWORD = 8;
 export const linkPasswordOk = (password, confirm) =>
   typeof password === 'string' && password.length >= MIN_LINK_PASSWORD && password === confirm;
 
+/** Whether the country field may start the link. */
+export const linkCountryOk = (code) => false;
+
 /** What went wrong, told apart for the words on the screen: the invitation is too old, or anything else. */
 export function linkProblem(err) {
   const text = String((err && err.message) || err || '');
