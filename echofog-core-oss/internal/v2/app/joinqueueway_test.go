@@ -20,6 +20,7 @@ type admitMail struct {
 	kept  map[[16]byte][32]byte          // token -> the account that left a card under it
 	knows map[[32]byte]map[[32]byte]bool // reader -> accounts it holds an introduction of
 	hold  chan struct{}                  // not nil: no anchor answers until it is closed
+	made  int                            // the queues the anchors have taken
 }
 
 // admitRuntime is the node of one account as the app needs it for spaces and admission queues.
@@ -49,8 +50,18 @@ func (r admitRuntime) AdmitPointer(ctx context.Context, _ string) (anchor [32]by
 	token, sum = admitCard(r.self)
 	r.m.mu.Lock()
 	r.m.kept[token] = r.self
+	r.m.made++
 	r.m.mu.Unlock()
 	return nid(200), token, sum, nil
+}
+
+// CloseAdmit drops this node's admission queue.
+func (r admitRuntime) CloseAdmit(context.Context, string) error {
+	token, _ := admitCard(r.self)
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	delete(r.m.kept, token)
+	return nil
 }
 
 // OfferAdmit fetches the card a pointer names, and from then on letters to account have a way.
@@ -119,5 +130,41 @@ func TestASilentAnchorDoesNotHoldTheSpacePass(t *testing.T) {
 	ns[0].app.RefreshSpacesForTest(context.Background())
 	if took := time.Since(start); took > 3*time.Second {
 		t.Fatalf("the pass waited %v for the anchor", took)
+	}
+}
+
+// A node that leaves while its anchor is still answering keeps no admission queue: the answer comes to
+// one that has no right to let anybody in any more.
+func TestAQueueAnsweredAfterTheLeaveIsClosed(t *testing.T) {
+	m := &admitMail{kept: map[[16]byte][32]byte{}, knows: map[[32]byte]map[[32]byte]bool{}}
+	groupWorldConfig = func(c *app.Config) {
+		c.Runtime = admitRuntime{spaceFake: &spaceFake{fakeRuntime: c.Runtime.(*fakeRuntime), self: c.Self}, m: m, self: c.Self}
+	}
+	t.Cleanup(func() { groupWorldConfig = nil })
+	w, ns, id := adminTeam(t, 3)
+	bob := ns[1]
+	m.hold = make(chan struct{})
+	bob.app.RefreshSpacesForTest(context.Background())
+	if err := bob.app.LeaveGroup(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	w.drain()
+	close(m.hold)
+
+	token, _ := admitCard(bob.node)
+	kept := func() (int, bool) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		_, ok := m.kept[token]
+		return m.made, ok
+	}
+	for end := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		made, open := kept()
+		if made > 0 && !open {
+			return
+		}
+		if time.Now().After(end) {
+			t.Fatalf("the queue of one who left stays open (the anchor took %d)", made)
+		}
 	}
 }
