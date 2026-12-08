@@ -36,10 +36,10 @@ func namesConfig(t *testing.T) servernode.Config {
 }
 
 // namesKeyOf reads the key of the line the operator puts into the signed list.
-func namesKeyOf(t *testing.T, line string, device [32]byte) keys.AKey {
+func namesKeyOf(t *testing.T, line string, device, nodeID [32]byte) keys.AKey {
 	t.Helper()
 	fields := strings.Fields(line)
-	if len(fields) != 5 || fields[0] != "#names" || fields[1] != "v=1" || fields[4] != "role=primary" {
+	if len(fields) != 6 || fields[0] != "#names" || fields[1] != "v=1" || fields[5] != "role=primary" {
 		t.Fatalf("names line %q", line)
 	}
 	b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(fields[2], "key="))
@@ -52,6 +52,9 @@ func namesKeyOf(t *testing.T, line string, device [32]byte) keys.AKey {
 	}
 	if got := strings.TrimPrefix(fields[3], "device="); got != base64.RawURLEncoding.EncodeToString(device[:]) {
 		t.Fatalf("names line %q: device %q", line, got)
+	}
+	if got := strings.TrimPrefix(fields[4], "node="); got != base64.RawURLEncoding.EncodeToString(nodeID[:]) {
+		t.Fatalf("names line %q: node %q", line, got)
 	}
 	return key
 }
@@ -75,7 +78,7 @@ func TestANameServerTakesAClaimOverASession(t *testing.T) {
 	}) {
 		t.Fatalf("the card does not offer names/1: %v", card.Services())
 	}
-	key := namesKeyOf(t, srv.NamesLine(), card.DeviceID)
+	key := namesKeyOf(t, srv.NamesLine(), card.DeviceID, card.NodeID)
 
 	client := newClient(t)
 	client.Register(names.Spec(), func(_ context.Context, _ node.Peer, st *mux.Stream) { st.Reset(frame.CodeServiceUnsupported) })
