@@ -1414,7 +1414,8 @@ func (s *Server) openAuthKey(queue []byte, rec queueRecord) []byte {
 // error: nothing is known of the queue then, and the recipient must not take it for gone.
 func (s *Server) authKeyOf(queue []byte) ([]byte, error) {
 	raw, err := s.cfg.Store.Get(queueKey(queue))
-	if errors.Is(err, store.ErrNotFound) {
+	// a value that does not open is lost for good, like a record that does not parse
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrValueDamaged) {
 		return nil, nil
 	}
 	if err != nil {
