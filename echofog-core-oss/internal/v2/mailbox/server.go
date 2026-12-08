@@ -1155,12 +1155,18 @@ func (s *Server) Ack(p Peer, m Ack) error {
 	if owner := s.owner(p.Node); rec.Kept && !hmac.Equal(owner[:], rec.Owner[:]) {
 		return ErrAuth
 	}
-	var delItems, delBytes int64
-	for _, id := range m.IDs {
+	gone := &removal{queue: m.Queue, public: rec.Public}
+	err = s.removeAckedLocked(m.IDs, rec, gone)
+	return errors.Join(err, s.countOutLocked(gone, &rec, now))
+}
+
+// removeAckedLocked deletes the letters ids name and notes them in gone.
+func (s *Server) removeAckedLocked(ids [][]byte, rec queueRecord, gone *removal) error {
+	for _, id := range ids {
 		if len(id) != ItemSize {
 			return ErrBadRequest
 		}
-		raw, err := s.cfg.Store.Get(itemKey(m.Queue, id))
+		raw, err := s.cfg.Store.Get(itemKey(gone.queue, id))
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
@@ -1171,23 +1177,16 @@ func (s *Server) Ack(p Peer, m Ack) error {
 		if err != nil {
 			return err
 		}
-		if err := s.cfg.Store.Delete(itemKey(m.Queue, id)); err != nil {
+		if err := s.cfg.Store.Delete(itemKey(gone.queue, id)); err != nil {
 			return err
 		}
-		if err := s.cfg.Store.Delete(expiryKey(m.Queue, id, s.itemExpiry(stored), rec.Public)); err != nil {
-			return err
+		index := expiryKey(gone.queue, id, s.itemExpiry(stored), rec.Public)
+		if err := s.cfg.Store.Delete(index); err != nil {
+			return err // still counted: the entry stands
 		}
-		delItems++
-		delBytes += itemBlobLen(raw)
+		gone.add(index, itemBlobLen(raw))
 	}
-	if delItems == 0 {
-		return nil
-	}
-	s.subRecord(&rec, delItems, delBytes)
-	if err := s.putQueueLocked(m.Queue, rec, now); err != nil {
-		return err
-	}
-	return s.addTotalLocked(rec.Public, -delItems, -delBytes)
+	return nil
 }
 
 // Forward handles the receiving half of a forwarded deposit (services.md §5.3). F addressed this
@@ -1452,19 +1451,29 @@ func (s *Server) loadQueueLocked(q []byte, now time.Time) (queueRecord, error) {
 // normally gone by their 7-day life, but a queue created with a shorter ttl must not leave its
 // blobs counted against the relay until the slower item expiry catches up.
 func (s *Server) expireQueueLocked(q []byte, rec queueRecord, now time.Time) error {
+	gone := &removal{queue: q, public: rec.Public}
+	err := s.removeAllLocked(rec, gone)
+	if err := errors.Join(err, s.countOutLocked(gone, nil, now)); err != nil {
+		return err // the queue stays, and the next pass takes it again
+	}
+	s.drop("record of a removed queue", queueKey(q))
+	s.drop("index of a removed queue", queueExpiryKey(q, rec.Expires*int64(time.Second), rec.Public))
+	s.drop("owner entry of a removed queue", ownerKey(rec.Owner[:], q))
+	return nil
+}
+
+// removeAllLocked deletes every counted letter of the queue gone names and notes them there.
+func (s *Server) removeAllLocked(rec queueRecord, gone *removal) error {
+	q := gone.queue
 	prefix := itemPrefix(q)
-	var (
-		start    []byte
-		delItems int64
-		delBytes int64
-	)
+	var start []byte
 	for {
 		entries, err := s.cfg.Store.ScanFrom(prefix, start, 64)
 		if err != nil {
 			return err
 		}
 		if len(entries) == 0 {
-			break
+			return nil
 		}
 		for _, e := range entries {
 			start = e.Key
@@ -1479,23 +1488,18 @@ func (s *Server) expireQueueLocked(q []byte, rec queueRecord, now time.Time) err
 			if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
 				return err
 			}
-			s.drop("expiry index of a removed item", expiryKey(q, id, s.itemExpiry(stored), rec.Public))
-			delItems++
-			delBytes += int64(len(blob))
+			index := expiryKey(q, id, s.itemExpiry(stored), rec.Public)
+			if err := s.cfg.Store.Delete(index); err != nil {
+				// still counted: the expiry pass takes it out through the entry that stands
+				s.log.Warn("mailbox: delete failed", "left", "expiry index of a removed item", "err", err)
+				continue
+			}
+			gone.add(index, int64(len(blob)))
 		}
 		if len(entries) < 64 {
-			break
+			return nil
 		}
 	}
-	if delItems > 0 {
-		if err := s.addTotalLocked(rec.Public, -delItems, -delBytes); err != nil {
-			return err
-		}
-	}
-	s.drop("record of a removed queue", queueKey(q))
-	s.drop("index of a removed queue", queueExpiryKey(q, rec.Expires*int64(time.Second), rec.Public))
-	s.drop("owner entry of a removed queue", ownerKey(rec.Owner[:], q))
-	return nil
 }
 
 // putQueueLocked writes the queue record. Its logical lifetime is the E/ entry written by
@@ -1517,13 +1521,6 @@ func (s *Server) putQueueLocked(q []byte, rec queueRecord, now time.Time) error 
 		remaining = storeGrace
 	}
 	return s.cfg.Store.PutTTL(queueKey(q), rec.encode(), remaining)
-}
-
-type expiryDelta struct {
-	queue  []byte
-	public bool
-	items  int64
-	bytes  int64
 }
 
 // pruneExpiredLocked walks the expiry index from the oldest entry and releases every item whose
@@ -1549,24 +1546,26 @@ func (s *Server) pruneExpiredLocked(now time.Time) error {
 			return nil
 		}
 		var (
-			deltas []*expiryDelta
-			byKey  = make(map[string]*expiryDelta)
+			deltas []*removal
+			byKey  = make(map[string]*removal)
 			live   bool
 		)
+		// stop ends the pass on an error: what it removed is still counted out
+		stop := func(err error) error { return errors.Join(err, s.applyRemovalsLocked(deltas, now)) }
 		for _, e := range entries {
 			expires, public, isQueue, q, id, err := parseExpiryKey(e.Key)
 			if err != nil {
-				return err
+				return stop(err)
 			}
 			if expires > nowNanos {
 				live = true
 				break
 			}
 			if isQueue {
-				if err := s.applyExpiryDeltasLocked(deltas, now); err != nil {
+				if err := s.applyRemovalsLocked(deltas, now); err != nil {
 					return err
 				}
-				deltas, byKey = nil, make(map[string]*expiryDelta)
+				deltas, byKey = nil, make(map[string]*removal)
 				if err := s.expireQueueEntryLocked(q, expires, e.Key, now); err != nil {
 					return err
 				}
@@ -1581,30 +1580,29 @@ func (s *Server) pruneExpiredLocked(now time.Time) error {
 				continue
 			}
 			if err != nil {
-				return err
+				return stop(err)
 			}
 			size, err := parseExpiryIndexValue(fresh)
 			if err != nil {
-				return err
+				return stop(err)
 			}
 			if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
-				return err
+				return stop(err)
 			}
 			if err := s.cfg.Store.Delete(e.Key); err != nil {
-				return err
+				return stop(err)
 			}
 			key := string(q)
 			d := byKey[key]
 			if d == nil {
-				d = &expiryDelta{queue: append([]byte(nil), q...), public: public}
+				d = &removal{queue: append([]byte(nil), q...), public: public}
 				byKey[key] = d
 				deltas = append(deltas, d)
 			}
-			d.items++
-			d.bytes += size
+			d.add(bytes.Clone(e.Key), size)
 			cursor = append(cursor[:0], e.Key...)
 		}
-		if err := s.applyExpiryDeltasLocked(deltas, now); err != nil {
+		if err := s.applyRemovalsLocked(deltas, now); err != nil {
 			return err
 		}
 		if live || len(entries) < pruneBatch {
@@ -1634,30 +1632,6 @@ func (s *Server) expireQueueEntryLocked(q []byte, expires int64, indexKey []byte
 	return s.expireQueueLocked(q, rec, now)
 }
 
-func (s *Server) applyExpiryDeltasLocked(deltas []*expiryDelta, now time.Time) error {
-	for _, d := range deltas {
-		if err := s.addTotalLocked(d.public, -d.items, -d.bytes); err != nil {
-			return err
-		}
-		raw, err := s.cfg.Store.Get(queueKey(d.queue))
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			continue
-		case err != nil:
-			return err
-		}
-		rec, err := s.queueFrom(raw)
-		if err != nil {
-			return err
-		}
-		s.subRecord(&rec, d.items, d.bytes)
-		if err := s.putQueueLocked(d.queue, rec, now); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // itemsLocked returns one page and reaps expired records left by an older layout. Live expiry is
 // handled by pruneExpiredLocked. The caller holds s.mu.
 func (s *Server) itemsLocked(q []byte, rec queueRecord, after []byte, limit int, now time.Time) ([]Item, bool, error) {
@@ -1677,7 +1651,7 @@ func (s *Server) pageLocked(q []byte, rec queueRecord, after []byte, limit int, 
 	}
 
 	items := make([]Item, 0, min(limit, fetchScanChunk))
-	var expiredItems, expiredBytes int64
+	gone := &removal{queue: q, public: rec.Public}
 	more := false
 	live := 0
 	want := limit + 1
@@ -1710,12 +1684,9 @@ scan:
 			}
 			expires := s.itemExpiry(stored)
 			if now.UnixNano() >= expires {
-				if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
-					return nil, false, err
+				if err := s.reapLocked(gone, id, expires, int64(len(blob))); err != nil {
+					return nil, false, errors.Join(err, s.countOutLocked(gone, &rec, now))
 				}
-				s.drop("expiry index of an expired item", expiryKey(q, id, expires, rec.Public))
-				expiredItems++
-				expiredBytes += int64(len(blob))
 				continue
 			}
 			if live >= limit {
@@ -1740,14 +1711,8 @@ scan:
 			break
 		}
 	}
-	if expiredItems > 0 {
-		s.subRecord(&rec, expiredItems, expiredBytes)
-		if err := s.putQueueLocked(q, rec, now); err != nil {
-			return nil, false, err
-		}
-		if err := s.addTotalLocked(rec.Public, -expiredItems, -expiredBytes); err != nil {
-			return nil, false, err
-		}
+	if err := s.countOutLocked(gone, &rec, now); err != nil {
+		return nil, false, err
 	}
 	var given uint64
 	for _, it := range items {
