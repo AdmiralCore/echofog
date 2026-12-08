@@ -874,9 +874,12 @@ func (s *Server) CreateQueue(p Peer, m QueueCreate) (uint64, error) {
 	}
 	remaining := time.Unix(rec.Expires, 0).Sub(now) + storeGrace
 	if err := s.cfg.Store.PutTTL(ownerKey(owner, m.Queue), []byte{1}, remaining); err != nil {
-		_ = s.cfg.Store.Delete(queueKey(m.Queue))
-		_ = s.cfg.Store.Delete(queueExpiryKey(m.Queue, rec.Expires*int64(time.Second), rec.Public))
-		return 0, err
+		var undo undoLog
+		undo.add("queue record", func() error { return s.cfg.Store.Delete(queueKey(m.Queue)) })
+		undo.add("queue index", func() error {
+			return s.cfg.Store.Delete(queueExpiryKey(m.Queue, rec.Expires*int64(time.Second), rec.Public))
+		})
+		return 0, s.takeBackLocked(undo, err)
 	}
 	return uint64(rec.Expires), nil
 }
@@ -1006,88 +1009,10 @@ func (s *Server) deposit(p Peer, m Deposit, w *writtenItem) (uint32, []byte, err
 		}
 		return s.deposit(p, m, w)
 	}
-	id, expires := w.id, s.itemExpiry(w.stored)
-	indexKey := expiryKey(m.Queue, id, expires, rec.Public)
-	if err := s.cfg.Store.Put(indexKey, expiryIndexValue(int64(len(m.Blob)))); err != nil {
-		_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-		s.mu.Unlock()
-		return 0, nil, err
-	}
-	rec.Count++
-	rec.Bytes += int64(len(m.Blob))
-	if err := s.putQueueLocked(m.Queue, rec, now); err != nil {
-		_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-		_ = s.cfg.Store.Delete(indexKey)
-		s.mu.Unlock()
-		return 0, nil, err
-	}
-	if err := s.addTotalLocked(rec.Public, 1, int64(len(m.Blob))); err != nil {
-		rec.Count--
-		rec.Bytes -= int64(len(m.Blob))
-		_ = s.putQueueLocked(m.Queue, rec, now)
-		_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-		_ = s.cfg.Store.Delete(indexKey)
-		s.mu.Unlock()
-		return 0, nil, err
-	}
-	if dedupeKey != nil {
-		if err := s.makeRoomForDedupeLocked(now); err != nil {
-			_ = s.addTotalLocked(rec.Public, -1, -int64(len(m.Blob)))
-			rec.Count--
-			rec.Bytes -= int64(len(m.Blob))
-			_ = s.putQueueLocked(m.Queue, rec, now)
-			_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-			_ = s.cfg.Store.Delete(indexKey)
-			s.mu.Unlock()
-			return 0, nil, err
-		}
-		if err := s.cfg.Store.PutTTL(dedupeKey, dedupeExpiry(expires), itemStoreTTL); err != nil {
-			_ = s.addTotalLocked(rec.Public, -1, -int64(len(m.Blob)))
-			rec.Count--
-			rec.Bytes -= int64(len(m.Blob))
-			_ = s.putQueueLocked(m.Queue, rec, now)
-			_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-			_ = s.cfg.Store.Delete(indexKey)
-			s.mu.Unlock()
-			return 0, nil, err
-		}
-		dedupeIdx := dedupeIndexKey(expires, dedupeHash)
-		if err := s.cfg.Store.PutTTL(dedupeIdx, nil, itemStoreTTL); err != nil {
-			_ = s.cfg.Store.Delete(dedupeKey)
-			_ = s.addTotalLocked(rec.Public, -1, -int64(len(m.Blob)))
-			rec.Count--
-			rec.Bytes -= int64(len(m.Blob))
-			_ = s.putQueueLocked(m.Queue, rec, now)
-			_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-			_ = s.cfg.Store.Delete(indexKey)
-			s.mu.Unlock()
-			return 0, nil, err
-		}
-		if err := s.addDedupeCountLocked(1); err != nil {
-			_ = s.cfg.Store.Delete(dedupeIdx)
-			_ = s.cfg.Store.Delete(dedupeKey)
-			_ = s.addTotalLocked(rec.Public, -1, -int64(len(m.Blob)))
-			rec.Count--
-			rec.Bytes -= int64(len(m.Blob))
-			_ = s.putQueueLocked(m.Queue, rec, now)
-			_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-			_ = s.cfg.Store.Delete(indexKey)
-			s.mu.Unlock()
-			return 0, nil, err
-		}
-	}
-	if err := s.quotaAddLocked(now, p, 1, uint64(len(m.Blob))); err != nil {
-		if dedupeKey != nil {
-			_ = s.cfg.Store.Delete(dedupeIndexKey(expires, dedupeHash))
-			_ = s.cfg.Store.Delete(dedupeKey)
-			_ = s.addDedupeCountLocked(-1)
-		}
-		_ = s.addTotalLocked(rec.Public, -1, -int64(len(m.Blob)))
-		rec.Count--
-		rec.Bytes -= int64(len(m.Blob))
-		_ = s.putQueueLocked(m.Queue, rec, now)
-		_ = s.cfg.Store.Delete(itemKey(m.Queue, id))
-		_ = s.cfg.Store.Delete(indexKey)
+	id := w.id
+	err = s.countLocked(p, rec, countedDeposit{queue: m.Queue, id: id, size: int64(len(m.Blob)),
+		expires: s.itemExpiry(w.stored), ttl: itemStoreTTL, dedupeHash: dedupeHash, dedupeKey: dedupeKey}, now)
+	if err != nil {
 		s.mu.Unlock()
 		return 0, nil, err
 	}
@@ -1554,7 +1479,7 @@ func (s *Server) expireQueueLocked(q []byte, rec queueRecord, now time.Time) err
 			if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
 				return err
 			}
-			_ = s.cfg.Store.Delete(expiryKey(q, id, s.itemExpiry(stored), rec.Public))
+			s.drop("expiry index of a removed item", expiryKey(q, id, s.itemExpiry(stored), rec.Public))
 			delItems++
 			delBytes += int64(len(blob))
 		}
@@ -1567,9 +1492,9 @@ func (s *Server) expireQueueLocked(q []byte, rec queueRecord, now time.Time) err
 			return err
 		}
 	}
-	_ = s.cfg.Store.Delete(queueKey(q))
-	_ = s.cfg.Store.Delete(queueExpiryKey(q, rec.Expires*int64(time.Second), rec.Public))
-	_ = s.cfg.Store.Delete(ownerKey(rec.Owner[:], q))
+	s.drop("record of a removed queue", queueKey(q))
+	s.drop("index of a removed queue", queueExpiryKey(q, rec.Expires*int64(time.Second), rec.Public))
+	s.drop("owner entry of a removed queue", ownerKey(rec.Owner[:], q))
 	return nil
 }
 
@@ -1788,7 +1713,7 @@ scan:
 				if err := s.cfg.Store.Delete(itemKey(q, id)); err != nil {
 					return nil, false, err
 				}
-				_ = s.cfg.Store.Delete(expiryKey(q, id, expires, rec.Public))
+				s.drop("expiry index of an expired item", expiryKey(q, id, expires, rec.Public))
 				expiredItems++
 				expiredBytes += int64(len(blob))
 				continue

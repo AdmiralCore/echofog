@@ -120,7 +120,7 @@ func (s *Service) boundOwedLocked() {
 		mine[it.To]++
 		if kept >= maxOwed || mine[it.To] > maxOwedPerAccount {
 			it.Owed, it.OwedAt = nil, 0
-			_ = s.persist(it)
+			s.persistOrLog(it)
 			s.dlOut(it, "hint-dropped", "mailbox", "queue-bound")
 			continue
 		}
@@ -157,7 +157,7 @@ func (s *Service) bringOwed(ctx context.Context, qm QueueMail, it *item, targets
 		}
 	}
 	it.OwedAt = next.UnixNano()
-	_ = s.persist(it)
+	s.persistOrLog(it)
 }
 
 // bring deposits in the queue t every letter that owes it, the oldest first, until none is left or the anchor refuses.
@@ -207,7 +207,7 @@ func (s *Service) bring(ctx context.Context, qm QueueMail, t MailTarget, a *hint
 			if gone {
 				it.Gone = append(it.Gone, t.Queue)
 			}
-			_ = s.persist(it)
+			s.persistOrLog(it)
 		}
 		s.mu.Unlock()
 		if !gone {

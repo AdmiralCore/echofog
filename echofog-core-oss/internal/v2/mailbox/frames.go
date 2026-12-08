@@ -14,6 +14,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/frame"
 	"google.golang.org/protobuf/encoding/protowire"
 
 	"github.com/echofog/echofog-core/internal/v2/service"
@@ -601,36 +602,4 @@ func parseBool(typ protowire.Type, v uint64) (bool, bool) {
 	return false, false
 }
 
-func pbWalk(p []byte, fn func(num protowire.Number, typ protowire.Type, v uint64, s []byte) error) error {
-	for len(p) > 0 {
-		num, typ, n := protowire.ConsumeTag(p)
-		if n < 0 {
-			return malformed("protobuf tag")
-		}
-		p = p[n:]
-		var v uint64
-		var s []byte
-		switch typ {
-		case protowire.VarintType:
-			v, n = protowire.ConsumeVarint(p)
-		case protowire.BytesType:
-			s, n = protowire.ConsumeBytes(p)
-		case protowire.Fixed32Type:
-			var x uint32
-			x, n = protowire.ConsumeFixed32(p)
-			v = uint64(x)
-		case protowire.Fixed64Type:
-			v, n = protowire.ConsumeFixed64(p)
-		default:
-			return malformed("protobuf wire type")
-		}
-		if n < 0 {
-			return malformed("protobuf value")
-		}
-		p = p[n:]
-		if err := fn(num, typ, v, s); err != nil {
-			return err
-		}
-	}
-	return nil
-}
+func pbWalk(p []byte, fn frame.FieldFunc) error { return frame.WalkFields(p, malformed, fn) }
