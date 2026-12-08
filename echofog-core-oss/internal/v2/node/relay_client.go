@@ -435,31 +435,71 @@ next:
 // node, its keys and its addresses, not its card. The card read at an address is taken only if it is
 // that node's, with that handshake key, and says it relays.
 func (r *Runtime) anchorCard(ctx context.Context, a objects.Anchor) (*objects.Card, error) {
-	if card := r.listedRelay(a.Node); card != nil {
+	card, hs, targets := r.anchorWays(ctx, a)
+	if card != nil {
 		return card, nil
 	}
 	if r.namedAddressBarred() {
 		return nil, ErrRelayRequired
 	}
 	last := relay.ErrNoRelay
-	for _, addr := range a.Addrs {
-		if addr.GetHost() == "" {
-			continue
+	for _, t := range targets {
+		var opt DialOpt
+		if r.anchorDialHook != nil {
+			opt = r.anchorDialHook(t)
 		}
-		res, err := r.DialBootstrap(ctx, BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])}, DialOpt{})
+		res, err := r.DialBootstrap(ctx, t, opt)
 		if err != nil {
 			last = err
 			continue
 		}
 		card := res.Card
-		hs := card.Body.GetHsKey()
-		if card.NodeID != a.Node || len(hs) != 33 || [32]byte(hs[1:]) != a.HS || card.Body.GetFlags()&objects.FlagRelay == 0 {
+		key := card.Body.GetHsKey()
+		if card.NodeID != a.Node || len(key) != 33 || [32]byte(key[1:]) != hs || card.Body.GetFlags()&objects.FlagRelay == 0 {
 			last = errNotTheAnchor
 			continue
 		}
 		return card, nil
 	}
 	return nil, fmt.Errorf("node: anchor: %w", last)
+}
+
+// anchorWays is how the relay an anchor names may be reached: a card already known, or the handshake
+// key to expect and where to ask for it. For a relay of a signed list nothing a link says about it
+// is used: its addresses are the publisher's own and would show it who opens the link
+// (SEC-REVIEW-NAMES 1). Such a relay is reached by its card in the entry list, by a card held, or by
+// one the DHT has under its node ID, of the key the anchor list signs; with none it is not used.
+func (r *Runtime) anchorWays(ctx context.Context, a objects.Anchor) (*objects.Card, [32]byte, []BootstrapTarget) {
+	if r.cfg.ListedRelay != nil {
+		if card := r.cfg.ListedRelay(a.Node); card != nil {
+			return card, [32]byte{}, nil
+		}
+	}
+	for _, s := range r.signedList().Anchors {
+		if s.Node != a.Node {
+			continue
+		}
+		if card := cardOfListed(r.cardBook.LatestCards(0), s); card != nil && card.Body.GetFlags()&objects.FlagRelay != 0 {
+			return card, s.HS, nil
+		}
+		found, err := r.lookupAnchor(ctx, a.Node)
+		if err != nil {
+			r.log.Debug("node: the DHT has no card of the anchor", "err", err)
+		}
+		if card := cardOfListed(found, s); card != nil && card.Body.GetFlags()&objects.FlagRelay != 0 {
+			if _, err := objects.VerifyCard(card.Env.Raw, r.clock.Now()); err == nil {
+				return card, s.HS, nil
+			}
+		}
+		return nil, s.HS, nil
+	}
+	targets := make([]BootstrapTarget, 0, len(a.Addrs))
+	for _, addr := range a.Addrs {
+		if addr.GetHost() != "" {
+			targets = append(targets, BootstrapTarget{Addr: addr, Mask: keys.New(keys.X25519, a.MaskKey[:])})
+		}
+	}
+	return nil, a.HS, targets
 }
 
 // errNotTheAnchor: the node at an address of an anchor is not the one the anchors object names.
@@ -1195,12 +1235,4 @@ func registerBackoff(fails int) time.Duration {
 		d *= 2
 	}
 	return min(d, registerPoll*10)
-}
-
-// listedRelay is Config.ListedRelay where there is a list.
-func (r *Runtime) listedRelay(node [32]byte) *objects.Card {
-	if r.cfg.ListedRelay == nil {
-		return nil
-	}
-	return r.cfg.ListedRelay(node)
 }
