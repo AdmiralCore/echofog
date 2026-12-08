@@ -146,7 +146,7 @@ func (r *Runtime) lanListen(at netip.AddrPort) (carrier.Listener, uint16, error)
 		return nil, 0, err
 	}
 	cfg := noise3.ListenerConfig{Keys: []noise3.MaskKey{mk}, Profile: profile,
-		KV: r.cfg.Store.Store("v2/carrier/noise3/replay-lan"), LowPower: r.cfg.Profile.LowPower}
+		KV: r.cfg.Store.Store("v2/carrier/noise3/replay-lan"), LowPower: r.savingPower.Load()}
 	var l *noise3.Listener
 	if control := r.lanControl(); control == nil {
 		l, err = noise3.Listen(at.String(), cfg)

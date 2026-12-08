@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,12 +170,13 @@ func TestLANTwoNodesFindEachOtherAndTalkWithoutAnyRoute(t *testing.T) {
 	}
 }
 
-// lanPair is two contacts on one segment with the feature running; unlisted takes each out of the other's contacts.
+// lanPair is two contacts on one segment with the feature running.
 type lanPair struct {
-	a, b     *testNode
-	da, db   *lanDialer
-	la, lb   *node.LAN
-	unlisted atomic.Bool
+	a, b   *testNode
+	da, db *lanDialer
+	la, lb *node.LAN
+	// node makes one more computer of the same kind.
+	node func(*carrierQueue, *lanDialer, uint32) *testNode
 }
 
 func newLANPair(t *testing.T) *lanPair {
@@ -195,6 +195,7 @@ func newLANPair(t *testing.T) *lanPair {
 				c.NetClass = rp.NetUnknown
 			})
 	}
+	pair.node = mk
 	a, b := mk(qa, da, 4101), mk(qb, db, 4102)
 	a.start(t)
 	b.start(t)
@@ -231,12 +232,7 @@ func newLANPair(t *testing.T) *lanPair {
 	start := func(n, other *testNode, ip string, slot uint16) *node.LAN {
 		addr := netip.MustParseAddr(ip)
 		l, err := n.rt.StartLAN(node.LANOptions{
-			Contacts: func() []node.LANContact {
-				if pair.unlisted.Load() {
-					return nil
-				}
-				return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}}
-			},
+			Contacts: func() []node.LANContact { return []node.LANContact{{Device: other.id.DeviceID, Active: time.Now()}} },
 			Settings: func() lan.Settings { return lan.Settings{Mode: lan.ModeAuto} },
 			// the way the app runs it: the user has marked this network as their own
 			Own: func(id string) bool { return id == "home" },

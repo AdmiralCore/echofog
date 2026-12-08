@@ -223,15 +223,15 @@ func (r *Runtime) liveAdmitted() []*session.Established {
 	r.admitMu.Unlock()
 	for _, est := range dead {
 		if est.Session != nil {
-			go closeRevoked(est)
+			go closeAtOnce(est)
 		}
 	}
 	return live
 }
 
-// closeRevoked ends the session of a contact whose pass is gone: a GOAWAY without a reason tells
+// closeAtOnce ends a session that must not go on: a GOAWAY without a reason tells
 // the peer to stop, then the session is closed even if the peer does not drain.
-func closeRevoked(est *session.Established) {
+func closeAtOnce(est *session.Established) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = est.GoAway(ctx, frame.CodeGoingAway, "", 0)

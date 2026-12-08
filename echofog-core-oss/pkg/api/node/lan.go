@@ -93,6 +93,12 @@ func (n *NodeApi) nearby() *v2api.Nearby {
 				}
 				return nil, nil
 			},
+			Heard: func() map[string]bool {
+				if s := n.lan.stack.Load(); s != nil && s.ap != nil {
+					return s.ap.Heard()
+				}
+				return nil
+			},
 			Devices: func(ctx context.Context, id v2rt.NodeID) []v2rt.DeviceID {
 				s := n.lan.stack.Load()
 				if s == nil || s.rt == nil {

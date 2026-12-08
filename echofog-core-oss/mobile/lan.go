@@ -130,6 +130,7 @@ func (i *instance) openNearby(kv store.KV) {
 		},
 		Sessions: func() []node.SessionStatus { return i.rt.Status().Sessions },
 		Contacts: i.app.Contacts,
+		Heard:    i.app.Heard,
 		Devices: func(ctx context.Context, id node.NodeID) []node.DeviceID {
 			ds, _ := i.rt.Devices(ctx, id)
 			return ds

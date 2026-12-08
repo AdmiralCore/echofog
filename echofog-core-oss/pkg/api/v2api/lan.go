@@ -78,8 +78,10 @@ type LANHost struct {
 	// Sessions are the live sessions with the path each one sends on.
 	Sessions func() []v2rt.SessionStatus
 	Contacts func() ([]app.Contact, error)
-	Devices  func(ctx context.Context, node v2rt.NodeID) []v2rt.DeviceID
-	Emit     func(device string, on bool)
+	// Heard names the contacts that have said something to this account; only they are looked for. nil: none.
+	Heard   func() map[string]bool
+	Devices func(ctx context.Context, node v2rt.NodeID) []v2rt.DeviceID
+	Emit    func(device string, on bool)
 }
 
 // Nearby is the application side of the feature.
@@ -345,11 +347,16 @@ func (n *Nearby) outside() int {
 	return out
 }
 
-// Contacts are the devices the feature looks for.
+// Contacts are the devices the feature looks for: those of the mutual contacts (auto-lan.md §2). A contact
+// added from this side alone has said nothing, and is not told that this device is on its network.
 func (n *Nearby) Contacts() []v2rt.LANContact {
 	var out []v2rt.LANContact
+	var heard map[string]bool
+	if n.host.Heard != nil {
+		heard = n.host.Heard()
+	}
 	n.devicesOf(func(c app.Contact, ds []v2rt.DeviceID) {
-		if c.Blocked {
+		if c.Blocked || !heard[c.Node] {
 			return
 		}
 		for _, d := range ds {

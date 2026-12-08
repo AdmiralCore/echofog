@@ -97,11 +97,11 @@ func sameSession(t *testing.T, a, b *ordinaryPC, sid [16]byte, when string) {
 	}
 }
 
-// Two contacts talk through a relay with the internet alive, then are found on one network: the same session gets a path
-// over it and both send on that path; when the network goes, they are back on the relay with the session unbroken.
-func TestLANPathJoinsASessionThroughARelayAndLeavesIt(t *testing.T) {
-	var toA, toB inbox
-	a, b := newPC(t, false, toA.config, asBuilt), newPC(t, false, toB.config, asBuilt) // path-migration, as the app
+// movedToLAN is two contacts that talked through a relay and then moved onto one network, in the same sessions.
+func movedToLAN(t *testing.T) (a, b *ordinaryPC, toA, toB *inbox, sidA, sidB [16]byte) {
+	t.Helper()
+	toA, toB = &inbox{}, &inbox{}
+	a, b = newPC(t, false, toA.config, asBuilt), newPC(t, false, toB.config, asBuilt) // path-migration, as the app
 	a.dialer.target, a.dialer.from = b.queue, netip.MustParseAddr("192.168.7.10")
 	b.dialer.target, b.dialer.from = a.queue, netip.MustParseAddr("192.168.7.20")
 	a.marked.Store(true)
@@ -116,8 +116,8 @@ func TestLANPathJoinsASessionThroughARelayAndLeavesIt(t *testing.T) {
 	talkingOverRelay(t, a, b)
 	letter(t, a, b, "relay")
 	waitFor(t, 20*time.Second, "the letter through the relay", toB.has("relay"))
-	_, sidA := via(a, b)
-	_, sidB := via(b, a)
+	_, sidA = via(a, b)
+	_, sidB = via(b, a)
 
 	if len(a.dialer.hosts())+len(b.dialer.hosts()) != 0 {
 		t.Fatal("dialed before the two were found")
@@ -133,6 +133,28 @@ func TestLANPathJoinsASessionThroughARelayAndLeavesIt(t *testing.T) {
 	waitFor(t, 45*time.Second, "both send over the local network", onLAN)
 	sameSession(t, a, b, sidA, "moving to the network")
 	sameSession(t, b, a, sidB, "moving to the network")
+	return a, b, toA, toB, sidA, sidB
+}
+
+// Choosing "relay only" closes the local path of a live session at once; it goes on through the relay.
+func TestLANPathIsClosedByRelayOnly(t *testing.T) {
+	a, b, _, toB, sidA, sidB := movedToLAN(t)
+	a.rt.SetCallRoute(route.Relay)
+	waitFor(t, 3*time.Second, "both are back on the relay", func() bool {
+		va, _ := via(a, b)
+		vb, _ := via(b, a)
+		return va == node.ViaRelay && vb == node.ViaRelay
+	})
+	sameSession(t, a, b, sidA, "choosing relay only")
+	sameSession(t, b, a, sidB, "choosing relay only")
+	letter(t, a, b, "relay only now")
+	waitFor(t, 20*time.Second, "the letter after the choice", toB.has("relay only now"))
+}
+
+// Two contacts talk through a relay with the internet alive, then are found on one network: the same session gets a path
+// over it and both send on that path; when the network goes, they are back on the relay with the session unbroken.
+func TestLANPathJoinsASessionThroughARelayAndLeavesIt(t *testing.T) {
+	a, b, toA, toB, sidA, sidB := movedToLAN(t)
 	letter(t, a, b, "over the network")
 	letter(t, b, a, "and back")
 	waitFor(t, 10*time.Second, "the letter over the network", toB.has("over the network"))
@@ -283,4 +305,20 @@ func TestLANKnowsAContactItOnlyHeardAProbeOf(t *testing.T) {
 		return node.LANOnOwnNetwork(a.rt, b.id.DeviceID, at)
 	})
 	quietFor(t, a, "nothing but a probe was heard")
+}
+
+// A node that saves power looks for nobody: no socket, no LAN key in its card (auto-lan.md §8).
+func TestLANOpensNothingOnANodeThatSavesPower(t *testing.T) {
+	a, b := newPC(t, false, asBuilt, func(c *node.Config) { c.Profile.LowPower = true }), newPC(t, false, asBuilt)
+	a.marked.Store(true)
+	b.marked.Store(true)
+	talkingOverRelay(t, a, b)
+	seg := &segment{conns: map[netip.AddrPort]*segConn{}}
+	a.startLAN(t, seg, b, "192.168.7.10", 1)
+	time.Sleep(2 * time.Second)
+	seg.mu.Lock()
+	defer seg.mu.Unlock()
+	if len(seg.conns) != 0 || a.lanMask(t) {
+		t.Fatalf("%d sockets, LAN key %v", len(seg.conns), a.lanMask(t))
+	}
 }

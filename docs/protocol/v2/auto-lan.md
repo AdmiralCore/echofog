@@ -30,7 +30,7 @@ on screen (§8.2); Bluetooth or any non-IP link (AUTO-4); marketing claims beyon
 
 | Term | Meaning |
 |---|---|
-| contact | an account that is **mutual**: this node has accepted it and it has accepted this node. Its **devices** (the entries of its `devices/2` list for which a handshake has completed, so that the `hs_key` is **bound**, objects.md §3.2) are what the pair keys and slots are made for (§4.5) |
+| contact | an account that is **mutual**: this node has accepted it and it has accepted this node. This node takes it as accepted by the other side once it has a profile or a message of it; one added from this side alone is not looked for. Its **devices** (the entries of its `devices/2` list for which a handshake has completed, so that the `hs_key` is **bound**, objects.md §3.2) are what the pair keys and slots are made for (§4.5) |
 | `hsA`, `hsB` | the 32-byte X25519 static handshake keys (`hs_key`, akey stripped of its tag) of the two devices |
 | `K_pair` | the pair key of two devices (§3.2); known only to them |
 | epoch `e` | `floor(unix_time / 600)`: 10 minutes; the node's `Clock()` (no outside correction is assumed). The replay window is bounded by the source-IP binding and the nonce cache (§7.2), not by a short epoch |
@@ -213,7 +213,10 @@ Nothing new goes on the wire. The device with the higher ID leaves the dial to t
 from 2 s to 30 s. When the local path fails, the session falls back to another of its paths (wire.md §8.3): the session,
 its call and its stream are not broken; streams opened on the failed path are reset as on any path failure. Streams
 already open on an earlier path stay there. None of this happens where the feature is off (§8), in particular with
-"relay only" and in the anonymous mode, nor for a session without `path-migration`, nor under `low_power`.
+"relay only" and in the anonymous mode, nor for a session without `path-migration`, nor under `low_power`. Choosing
+"relay only" closes at once the local paths of the live sessions that have another path; the sessions go on over it. A
+session that has no path but the local one is closed and dialed anew through a relay: a short break, and no direct way.
+Under `low_power` (§8) paths that already live stay.
 
 ## 6. What an observer sees
 
@@ -305,7 +308,8 @@ Setting `network.lan_discovery` ∈ `auto` (default) | `on` | `off`, stored in t
 | mode "strict" (kill switch / strict mode) | hard off, same |
 | proxy mode (SOCKS5/Tor for own traffic) | off unless the user sets `on` (a datagram that does not go through the proxy would contradict the promise) |
 | **`auto`** (the default) | nothing is sent or read, except on a network the user **marked as their own** (the switch "look for devices on this network"); what the OS calls private is not enough |
-| OS says the network is **public** (Windows `NetworkListManager` category, NetworkManager connectivity zone) | `auto` = off on that interface, marked or not |
+| OS says the network is **public** (Windows `NetworkListManager` category, NetworkManager connectivity zone) | `auto` = off where the OS is asked. The computer does not ask: Windows often calls a home Wi-Fi public, so the user's mark alone decides |
+| `low_power` (a phone saving its battery) | no beacon, no listener, no new local dial; paths that already live stay. It counts from the moment the phone switches power saving on or off |
 | a **full-tunnel VPN / TUN** (`tunmode`) is up | `auto` = off (presence on the LAN while the user chose a tunnel is not wanted); `on` keeps it, bound to the real interface only |
 | the UDP port cannot be bound, the group cannot be joined, or the OS refuses multicast | **silent degradation**: the feature stays off for that interface, the switch shows "unavailable on this network", nothing else is affected |
 | a network is identified by a hash of the **hardware address of its default gateway**, never by its name | where it cannot be read (no default route, macOS, iOS) the network cannot be marked and `auto` is off; the profile keeps the last 32 marks, no name or address in a log |

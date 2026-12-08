@@ -229,7 +229,7 @@ func (r *Runtime) CloseSpaceSessions(space string, account NodeID) {
 		if r.track() {
 			go func(est *session.Established) {
 				defer r.wg.Done()
-				closeRevoked(est)
+				closeAtOnce(est)
 			}(est)
 		}
 	}
@@ -331,7 +331,7 @@ func (r *Runtime) trimSpaceSessions() {
 		if r.track() {
 			go func(est *session.Established) {
 				defer r.wg.Done()
-				closeRevoked(est)
+				closeAtOnce(est)
 			}(est)
 		}
 		return
