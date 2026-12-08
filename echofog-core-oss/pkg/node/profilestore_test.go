@@ -31,18 +31,18 @@ func TestProtocol2StartsAndStopsWithoutTheDatabase(t *testing.T) {
 	require.Nil(t, n.Storage)
 }
 
-// A change of the password opens the database for its own time and closes it: the next opening finds it free.
-func TestAChangeOfPasswordOpensTheDatabaseAndClosesIt(t *testing.T) {
+// A change of the password has no use for the database: the root is in its file.
+func TestAChangeOfPasswordLeavesTheDatabaseClosed(t *testing.T) {
 	n := newModeNode(t, config.ProtocolV2)
 	require.NoError(t, n.Start())
 	t.Cleanup(n.Stop)
 	opened := countOpenings(t)
 	require.NoError(t, n.ChangePassword([]byte("pass123"), []byte("another-pass")))
-	require.EqualValues(t, 1, opened.Load())
+	require.Zero(t, opened.Load())
 	require.Nil(t, n.Storage)
 	require.Nil(t, n.held.Load())
 	require.ErrorIs(t, n.VerifyPassword([]byte("pass123")), ErrWrongPassword)
-	require.NoError(t, VerifyProfilePassword(n.Cfg, []byte("another-pass")), "the database was left open")
+	require.NoError(t, VerifyProfilePassword(n.Cfg, []byte("another-pass")), "checking a closed profile")
 }
 
 // Two operations at once take turns: the database cannot be opened twice, so either would fail otherwise.

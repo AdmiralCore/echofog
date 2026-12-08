@@ -31,21 +31,29 @@ type oldProfile struct {
 
 func newOldProfile(t *testing.T) oldProfile {
 	t.Helper()
+	cfg := rememberProfile(t)
+	record, key := olderBuildSeals(t, cfg, oldPassword)
+	return oldProfile{cfg: cfg, record: record, key: key}
+}
+
+// olderBuildSeals writes a new root, sealed with password, as the record of cfg's database.
+func olderBuildSeals(t *testing.T, cfg *config.AppConfig, password string) (*identity.IdentityKeysInStorage, []byte) {
+	t.Helper()
 	root, salt, nonce := make([]byte, 64), make([]byte, 32), make([]byte, chacha20poly1305.NonceSizeX)
 	for _, b := range [][]byte{root, salt, nonce} {
 		_, err := rand.Read(b)
 		require.NoError(t, err)
 	}
-	key := argon2.IDKey([]byte(oldPassword), salt, 3, 64*1024, 4, 32)
+	key := argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, 32)
 	aead, err := chacha20poly1305.NewX(key)
 	require.NoError(t, err)
-	p := oldProfile{cfg: rememberProfile(t), key: key, record: &identity.IdentityKeysInStorage{
+	record := &identity.IdentityKeysInStorage{
 		EncryptedData: aead.Seal(nil, nonce, root, nil), Salt: salt, Nonce: nonce, Algorithm: "argon2id-t3-chacha20",
-	}}
-	raw, err := proto.Marshal(p.record)
+	}
+	raw, err := proto.Marshal(record)
 	require.NoError(t, err)
-	inDatabase(t, p.cfg, func(txn *badger.Txn) error { return txn.Set([]byte(identity.RootRecordKey), raw) })
-	return p
+	inDatabase(t, cfg, func(txn *badger.Txn) error { return txn.Set([]byte(identity.RootRecordKey), raw) })
+	return record, key
 }
 
 func inDatabase(t *testing.T, cfg *config.AppConfig, do func(*badger.Txn) error) {
