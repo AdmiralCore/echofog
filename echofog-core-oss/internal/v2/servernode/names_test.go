@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/echofog/echofog-core/internal/v2/bootstrap"
 	"github.com/echofog/echofog-core/internal/v2/frame"
 	"github.com/echofog/echofog-core/internal/v2/identity"
 	"github.com/echofog/echofog-core/internal/v2/keys"
@@ -195,6 +196,18 @@ func TestEntryPrintsTheNamesLineOfTheList(t *testing.T) {
 	}
 	if !found || srv.NamesLine() == "" {
 		t.Fatalf("`v2 entry` does not print %q", srv.NamesLine())
+	}
+	// The lines go into a signed list, and one expired line makes the whole list unusable: nothing
+	// printed may carry a term.
+	text := strings.Join(entryOf(t, dir), "\n")
+	entries, err := bootstrap.Parse(text, time.Now().AddDate(20, 0, 0))
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("the lines do not last: %d entries, %v", len(entries), err)
+	}
+	for _, e := range entries {
+		if e.Kind != bootstrap.KindDevice {
+			t.Fatalf("not an address line: %q", e.Line)
+		}
 	}
 }
 
