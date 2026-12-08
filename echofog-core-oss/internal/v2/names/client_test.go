@@ -21,8 +21,10 @@ import (
 )
 
 func listLine(key *keys.Signer, device [32]byte, role string) string {
-	return fmt.Sprintf("#names v=1 key=%s device=%s role=%s", base64.RawURLEncoding.EncodeToString(key.Public()),
-		base64.RawURLEncoding.EncodeToString(device[:]), role)
+	return fmt.Sprintf("#names v=1 key=%s device=%s node=%s role=%s", base64.RawURLEncoding.EncodeToString(key.Public()),
+
+		base64.RawURLEncoding.EncodeToString(device[:]),
+		base64.RawURLEncoding.EncodeToString(append([]byte{9}, device[1:]...)), role)
 }
 
 func TestParseListLines(t *testing.T) {
@@ -79,7 +81,8 @@ type fakeNet struct {
 	claims  [][]byte // the claims as they were sent
 }
 
-func (f *fakeNet) Open(ctx context.Context, device [32]byte) (Stream, func(), error) {
+func (f *fakeNet) Open(ctx context.Context, line ServerLine) (Stream, func(), error) {
+	device := line.Device
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.unknown {

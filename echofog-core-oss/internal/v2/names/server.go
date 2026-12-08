@@ -379,6 +379,19 @@ func (t *tx) removed(name string, now time.Time) bool {
 	return e != nil && e.Removed && now.Before(e.freeAt())
 }
 
+// waitingName is the name the claim at that place of the queue asks for, "" when there is none.
+func (t *tx) waitingName(seq uint64) string {
+	var w waiting
+	if !t.read(queueKey(seq), &w) {
+		return ""
+	}
+	c, err := OpenClaim(w.Claim)
+	if err != nil {
+		return ""
+	}
+	return c.Body.GetName()
+}
+
 // waitedFor reports a name another account waits for.
 func (t *tx) waitedFor(name string, by keys.AKey) bool {
 	var h held
@@ -529,11 +542,15 @@ func (s *Server) claim(t *tx, c *Claim, raw []byte, now time.Time) Answer {
 		a.Highest, a.Last, a.FromQueue = issued, hash[:], false
 	}
 	if c.Body.GetRelease() {
-		if cur == nil || cur.Name != name || c.Body.GetFindable() {
+		// the name released is the one held or the one waited for; both go
+		waits := a.Waiting != 0 && t.waitingName(a.Waiting) == name
+		if c.Body.GetFindable() || !waits && (cur == nil || cur.Name != name) {
 			return Answer{Status: StatusInvalid}
 		}
 		accept()
-		t.release(cur, now)
+		if cur != nil {
+			t.release(cur, now)
+		}
 		t.write(accountKey(c.Account), a)
 		return Answer{Status: StatusOK}
 	}

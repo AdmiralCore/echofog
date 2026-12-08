@@ -117,3 +117,69 @@ func TestKeeperRelease(t *testing.T) {
 	assert.Empty(t, k.State().Name)
 	assert.Equal(t, 1, inv.revoked)
 }
+
+// A name that waits in the queue is withdrawn at the server, not only forgotten here.
+func TestKeeperReleaseOfAWaitingNameReachesTheServer(t *testing.T) {
+	w, _, _, k := newKeeperWorld(t)
+	ctx := context.Background()
+	w.srv.cfg.QueueAfter = 1
+	require.Equal(t, StatusOK, w.claim("first", "first").Status)
+	got, err := k.Claim(ctx, "alice", true)
+	require.NoError(t, err)
+	require.Equal(t, "queued", got.Status)
+	w.pass(time.Second)
+	got, err = k.Release(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "ok", got.Status)
+	w.pass(2 * time.Hour)
+	_, err = k.cfg.Client.Lookup(ctx, "alice")
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.Nil(t, k.State().Pending)
+}
+
+// Search is turned off for the name held at once, though a rename waits.
+func TestKeeperTurnsTheHeldNameOffWhileARenameWaits(t *testing.T) {
+	w, _, inv, k := newKeeperWorld(t)
+	ctx := context.Background()
+	got, err := k.Claim(ctx, "alice", true)
+	require.NoError(t, err)
+	require.Equal(t, "ok", got.Status)
+	w.pass(renameGap + time.Hour)
+	// the first link has run out by then
+	account, err := identity.FromMnemonic(mnemonicA, "")
+	require.NoError(t, err)
+	inv.link = reachLink(t, account, w.now)
+	w.srv.cfg.QueueAfter = 1
+	require.Equal(t, StatusOK, w.claim("first", "first").Status)
+	got, err = k.Claim(ctx, "alicia", true)
+	require.NoError(t, err)
+	require.Equal(t, "queued", got.Status)
+	w.pass(time.Second)
+
+	_, err = k.SetFindable(ctx, false)
+	require.NoError(t, err)
+	_, err = k.cfg.Client.Lookup(ctx, "alice")
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.False(t, k.State().Findable)
+}
+
+// A later wish does not drop the turning off the server has not heard of yet.
+func TestKeeperKeepsTurningOffThroughAnotherWish(t *testing.T) {
+	w, net, _, k := newKeeperWorld(t)
+	ctx := context.Background()
+	_, err := k.Claim(ctx, "alice", true)
+	require.NoError(t, err)
+	w.pass(renameGap + time.Hour)
+	net.down[w.device] = true
+	_, err = k.SetFindable(ctx, false)
+	require.NoError(t, err)
+	_, err = k.Claim(ctx, "alicia", false)
+	require.NoError(t, err)
+	net.down[w.device] = false
+	w.srv.cfg.QueueAfter = 1
+	require.Equal(t, StatusOK, w.claim("first", "first").Status)
+	require.NoError(t, k.Tick(ctx))
+	_, err = k.cfg.Client.Lookup(ctx, "alice")
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.False(t, k.State().Findable)
+}

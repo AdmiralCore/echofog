@@ -12,9 +12,11 @@ Status: specification, no code. The service number 9 `names` ([registries.md](re
 - **Name server.** A role of an official node. It keeps the records, enforces the rules and signs what it answers with the
   **names key**, an Ed25519 key of its own (not the list key, not a release key, not the node's identity).
 - **How a client knows it.** The signed list of entry nodes ([bootstrap-list.md](bootstrap-list.md) §2) carries lines
-  `#names v=1 key=<base64url akey> device=<base64url device ID> role=primary|copy`. They are comments, so builds that do not know
+  `#names v=1 key=<base64url akey> device=<base64url device ID> node=<base64url node ID> role=primary|copy`. They are comments, so builds that do not know
   them skip them. They count only inside a list that passes §2 there (embedded or fetched). At most 4 lines. A build without such
   a line has no names features and shows none.
+  The list carries **no card** of the server (a card lives days, and one that ran out would spoil the whole list): the client
+  takes a card it holds or finds in the DHT under `node`, and uses it only if it is in its term and of `device`.
 - **One writer.** Names are unique, so one server (`role=primary`) accepts claims. A `copy` serves lookups and search from
   records the primary signed and never signs a record itself. While the primary does not answer, registering and every other
   change **wait** (the app keeps the wish and tries again, and says so), and lookups and search go to the copy. A record lives 7
@@ -65,6 +67,7 @@ Rules:
 - **Renaming** is accepted at most once per 30 days. The old name is then released.
 - **Term.** A name is held until `issued + 180 days` of its newest claim. The app renews by itself: at start and once a day, if
   its newest claim is older than 30 days, or `reach` needs refreshing (below).
+- **A release** names the name held or the one the account waits for in the queue (§7); it takes both away.
 - **Release and expiry.** After a release or the end of the term the name is not given to **another** account for 90 days (its
   skeleton too); the former holder can take it back.
 - **Who can be findable.** For now only a node without a listener (hidden mode): whoever comes in by the link of any

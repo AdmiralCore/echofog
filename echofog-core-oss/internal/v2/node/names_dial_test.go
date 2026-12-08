@@ -2,6 +2,7 @@ package node_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"sync/atomic"
 	"testing"
@@ -129,5 +130,46 @@ func TestNameServerIsNotItsOwnRelay(t *testing.T) {
 	}
 	if n := circuits.Load(); n != 0 {
 		t.Fatalf("%d circuits were tried through the server itself", n)
+	}
+}
+
+// The signed list carries no card of the name server: it is looked for by node ID and has to be of
+// the device the list names.
+func TestNameServerCardIsFoundByTheLine(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes real seconds")
+	}
+	var dials atomic.Int32
+	relay := newReachRelay(t, nil)
+	server := &reachClient{testNode: newTestNodeFull(t, cards.Visible, false, nil, nil, nil, nil)}
+	server.start(t)
+	server.rt.Register(names.Spec(), func(context.Context, node.Peer, *mux.Stream) {})
+	server.join(t, relay)
+	card := server.peerCard(t)
+	guest := closedClient(t, &dials, func(string) {})
+	guest.join(t, relay)
+	var found []*objects.Card
+	node.SetAnchorLookup(guest.rt, func(context.Context, [32]byte) ([]*objects.Card, error) { return found, nil })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	line := names.ServerLine{Node: card.NodeID, Device: card.DeviceID, Primary: true}
+	open := func(line names.ServerLine) error {
+		_, done, err := guest.rt.NamesNet().Open(ctx, line)
+		if err == nil {
+			done()
+		}
+		return err
+	}
+	if err := open(line); !errors.Is(err, names.ErrServerUnknown) {
+		t.Fatalf("no card anywhere: %v", err)
+	}
+	found = []*objects.Card{card}
+	other := line
+	other.Device = [32]byte{1}
+	if err := open(other); !errors.Is(err, names.ErrServerUnknown) {
+		t.Fatalf("a card of another device: %v", err)
+	}
+	if err := open(line); err != nil {
+		t.Fatalf("the card of the line: %v", err)
 	}
 }
