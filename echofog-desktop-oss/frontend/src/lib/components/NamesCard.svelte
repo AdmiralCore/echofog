@@ -54,8 +54,9 @@
   }
 
   async function flip(e) {
-    const want = e.currentTarget.checked;
-    await act(() => App.NamesSetFindable(want));
+    const box = e.currentTarget;
+    await act(() => App.NamesSetFindable(box.checked));
+    box.checked = !!$names.findable; // a refused change is not left ticked
   }
 
   async function weekly(e) {
