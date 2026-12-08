@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"sync"
@@ -91,8 +92,19 @@ type Mark struct {
 	Server    keys.AKey
 	Checked   time.Time
 	Confirmed bool
-	// Asked is when this node last checked the name; Checked is the server's time.
-	Asked time.Time
+	// Moved: a check found the name leading to another account.
+	Moved bool
+	// Due is when the weekly check of this name comes.
+	Due time.Time
+}
+
+// Shown is what the contact card says: the date of the record that last named the same account,
+// zero when there is no mark, and whether the name now leads to another key.
+func (m Mark) Shown() (checked time.Time, moved bool) {
+	if m.Confirmed {
+		checked = m.Checked
+	}
+	return checked, m.Moved
 }
 
 // CheckResult is what a check of a contact's name found.
@@ -470,7 +482,8 @@ func (c *Client) Pin(node [32]byte, f Person) error {
 	if err := c.cfg.KV.Put(pinnedKey(f.Name), node[:]); err != nil {
 		return fmt.Errorf("names: pin the name: %w", err)
 	}
-	return c.putMark(node, Mark{Name: f.Name, Account: f.Account, Server: f.Server, Checked: f.Checked, Confirmed: true})
+	return c.putMark(node, Mark{Name: f.Name, Account: f.Account, Server: f.Server, Checked: f.Checked, Confirmed: true,
+		Due: c.cfg.Now().Add(time.Hour + rand.N(checkEvery))})
 }
 
 func (c *Client) putMark(node [32]byte, m Mark) error {
@@ -495,14 +508,33 @@ func (c *Client) PinnedAs(name string) ([32]byte, Mark, bool) {
 	return node, m, ok
 }
 
-// checkEvery is how often a contact's name is looked up again when the user turned that on
-// (names.md §4).
-const checkEvery = 7 * 24 * time.Hour
+const (
+	// checkEvery is how often a contact's name is looked up again when the user turned that on
+	// (names.md §8).
+	checkEvery = 7 * 24 * time.Hour
+	// checkJitter moves each next check, so that contacts do not stay in step.
+	checkJitter = 24 * time.Hour
+	// A check later than overdueAfter (the app was off, or the switch was) is not made at once with
+	// all the others: it gets a time of its own within overdueSpread.
+	overdueAfter  = time.Hour
+	overdueSpread = 2 * time.Hour
+)
 
-// CheckDue says that the weekly check of that contact's name is due.
+// CheckDue says that the weekly check of that contact's name is due. A check long overdue is
+// given a new random time instead.
 func (c *Client) CheckDue(node [32]byte) bool {
 	m, ok := c.Mark(node)
-	return ok && c.cfg.Now().Sub(m.Asked) >= checkEvery
+	now := c.cfg.Now()
+	if !ok || now.Before(m.Due) {
+		return false
+	}
+	if now.Sub(m.Due) <= overdueAfter+overdueSpread && !m.Due.IsZero() {
+		return true
+	}
+	m.Due = now.Add(time.Minute + rand.N(overdueSpread-time.Minute))
+	// not kept: it stays overdue and is looked at again
+	_ = c.putMark(node, m)
+	return false
 }
 
 // Mark is what is kept about the name of a contact.
@@ -530,11 +562,11 @@ func (c *Client) Check(ctx context.Context, node [32]byte) (CheckResult, error) 
 	case err != nil:
 		return CheckSkipped, err
 	case !found.Account.Equal(m.Account):
-		res, m.Confirmed = CheckMoved, false
+		res, m.Confirmed, m.Moved = CheckMoved, false, true
 	default:
-		m.Confirmed, m.Server, m.Checked = true, found.Server, found.Checked
+		m.Confirmed, m.Moved, m.Server, m.Checked = true, false, found.Server, found.Checked
 	}
-	m.Asked = c.cfg.Now()
+	m.Due = c.cfg.Now().Add(checkEvery - checkJitter + rand.N(2*checkJitter))
 	return res, c.putMark(node, m)
 }
 

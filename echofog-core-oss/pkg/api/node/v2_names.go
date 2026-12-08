@@ -121,6 +121,7 @@ func (s *v2Stack) tickNames(ctx context.Context, nm *v2Names) {
 		if ok && !c.Blocked && ctx.Err() == nil && nm.client.CheckDue(node) {
 			// a check that could not be made changes nothing and is due again at the next tick
 			_, _ = nm.client.Check(ctx, node)
+			return // one a tick: two asked together would be seen as of one person
 		}
 	}
 }
@@ -248,7 +249,8 @@ func contactName(c *names.Client, node [32]byte) NamesContactDTO {
 	if !ok {
 		return NamesContactDTO{Status: "ok"}
 	}
-	return NamesContactDTO{Status: "ok", Name: m.Name, Checked: unix(m.Checked), Moved: !m.Confirmed}
+	checked, moved := m.Shown()
+	return NamesContactDTO{Status: "ok", Name: m.Name, Checked: unix(checked), Moved: moved}
 }
 
 // NamesOfContact is the name kept beside a contact. Nothing is asked of the server.
