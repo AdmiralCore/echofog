@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"time"
 
@@ -237,16 +238,25 @@ func closeRevoked(est *session.Established) {
 	_ = est.Session.Close()
 }
 
-// pushPeerCard sends the peer card to the sessions that hold an active pass. Other sessions of
-// the same local identity (outgoing ones, sessions that never booked a pass) never get it: the
-// card carries the contacts key and the hidden listener address.
-func (r *Runtime) pushPeerCard(card []byte) {
+// pushPeerCard sends the peer card to the sessions that hold an active pass, and to the session
+// with each of the named contacts, whoever opened it. Other sessions of the same local identity
+// never get it: the card carries the contacts key and the hidden listener address.
+func (r *Runtime) pushPeerCard(card []byte, contacts ...DeviceID) {
 	if len(card) == 0 {
 		return
 	}
-	for _, est := range r.liveAdmitted() {
-		if err := est.PushCard(card); err != nil && !errors.Is(err, mux.ErrFeatureNotSelected) {
-			// The peer card also travels in P2 on later sessions; a push failure is not fatal.
+	to := r.liveAdmitted()
+	for _, d := range contacts {
+		if est := r.liveMainSession(d); est != nil && !slices.Contains(to, est) {
+			to = append(to, est)
+		}
+	}
+	for _, est := range to {
+		// The peer card also travels in the handshake of later sessions; a push failure is not fatal.
+		switch err := est.PushCard(card); {
+		case errors.Is(err, mux.ErrFeatureNotSelected):
+			r.log.Info("node: a peer takes no card updates (no card-push): it gets the new card with the next connection")
+		case err != nil:
 			r.log.Debug("node: access peer card push failed", "err", err)
 		}
 	}

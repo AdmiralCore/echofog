@@ -132,7 +132,7 @@ negotiated set is the intersection ([handshake.md](handshake.md) §7).
 | 0x0003 | `idle-padding` | the peer sends PADDING frames when idle, following its shape profile |
 | 0x0004 | `observed-addr` | the responder reports the initiator's observed address (OBSERVED_ADDR, HsResp.observed). The client builds and the server node offer it |
 | 0x0005 | `early-data` | the responder processes 0-RTT data in HsInit.early |
-| 0x0006 | `card-push` | either side may push a newer card with CARD_UPDATE |
+| 0x0006 | `card-push` | either side may push a newer card with CARD_UPDATE. The client builds and the server node offer it |
 | 0x0007 | `stream-resume` | reserved: streams that survive a path change by offset (successor of v1 TCP rotation) |
 | 0x0008 | `birthday-punch` | hole punching through symmetric NATs with many ports; PUNCH_OFFER fields 3–7 (services.md §6.4.1) |
 | 0x0009 | `wake-push` | reserved: a mailbox relay wakes a suspended mobile node through a push path (later, platforms.md §2) |

@@ -194,7 +194,9 @@ a dial flight (T11).
 A node whose cards name no listener (an ordinary client) can still be reached on a network its user marked:
 
 - while the user has at least one marked network, its **peer** card (never the public or an invitation card, so never
-  the DHT) carries `lan_mask`: the masking key of the LAN listener, with **no address and no port**;
+  the DHT) carries `lan_mask`: the masking key of the LAN listener, with **no address and no port**. When the key
+  appears or goes, the node SHOULD send the new card with CARD_UPDATE (feature `card-push`, objects.md §3.6) on its
+  live sessions with contacts; a peer without the feature learns it with the next handshake;
 - the listener is a `noise3` listener bound to the node's address **on a marked network only**; it opens when the node is
   on that network and closes when it leaves. Its port is chosen anew and travels only in the ack (§4.3);
 - the address comes from discovery alone: the dialer takes the source of a valid ack, on its own link (§5.2), and the
