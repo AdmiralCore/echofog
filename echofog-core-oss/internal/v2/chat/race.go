@@ -79,21 +79,16 @@ func (s *Service) deposit(ctx context.Context, to [32]byte, it *item, env []byte
 	if s.cfg.Mail == nil || len(env) == 0 {
 		return false
 	}
-	if qm, book, ok := s.queues(); ok {
-		if !s.post(ctx, qm, book, it, to, env) {
-			return false
+	_, _, queued := s.queues()
+	if _, err := (mailboxCarrier{s}).Send(ctx, &Parcel{ID: it.ID, Account: to, Envelope: env, it: it}); err != nil {
+		if !errors.Is(err, errNotStored) {
+			s.why(it, err.Error())
 		}
+		return false
+	}
+	if queued {
 		s.boxed(it, env, s.nextDue(it, next))
 		return true
-	}
-	ctx, cancel, err := s.inTime(ctx, it)
-	defer cancel()
-	if err == nil {
-		err = s.dlDeposit(it, s.cfg.Mail.Deposit(ctx, to, env))
-	}
-	if err != nil {
-		s.why(it, err.Error())
-		return false
 	}
 	s.boxed(it, env, s.cfg.Now().Add(next))
 	s.dlOut(it, "mailbox", "mailbox", "deposited")
@@ -203,13 +198,8 @@ func (s *Service) race(ctx context.Context, open OpenLink, it *item, to, device 
 	s.tails.Add(1)
 	go func() {
 		defer s.tails.Done()
-		ctx, cancel, err := s.inTime(ctx, it)
-		defer cancel()
-		var st uint32
-		if err == nil {
-			st, err = open.DeliverOpen(ctx, device, env)
-		}
-		direct <- answer{st, err}
+		r, err := (openCarrier{s, open}).Send(ctx, &Parcel{ID: it.ID, Account: to, Device: device, Envelope: env, it: it})
+		direct <- answer{r.Status, err}
 	}()
 	hedge := time.NewTimer(s.hedge)
 	defer hedge.Stop()
