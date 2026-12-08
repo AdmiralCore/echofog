@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"sync"
 	"sync/atomic"
@@ -358,6 +359,8 @@ type ControlConfig struct {
 	OnGrant func(*mux.Session, frame.Frame)
 	// OnDgramAttach receives DGRAM_ATTACH with the session it arrived on (services.md §6.2). Nil drops it.
 	OnDgramAttach func(*mux.Session, frame.Frame)
+	// Log is told when pushed cards are dropped. Nil is silent.
+	Log *slog.Logger
 }
 
 // observed feeds one OBSERVED_ADDR payload or HsResp.observed value to the Observer.
@@ -375,12 +378,15 @@ func (c *Control) observed(src controlSource, payload []byte) {
 // Control handles session control frames that belong to this layer. One Control may be shared
 // by every session of a node; the authenticated peer is passed with each frame.
 type Control struct {
-	cfg ControlConfig
+	cfg    ControlConfig
+	verify func([]byte, time.Time) (*objects.Card, error)
 }
 
 // NewControl returns a CARD_UPDATE handler. A nil Cards book makes it a no-op (CARD_UPDATE is
 // still accepted on the wire when the feature was negotiated).
-func NewControl(cfg ControlConfig) *Control { return &Control{cfg: cfg} }
+func NewControl(cfg ControlConfig) *Control {
+	return &Control{cfg: cfg, verify: objects.VerifyCard}
+}
 
 // controlSource says who sent a control frame and over what: the authenticated device, the
 // peer's network address and the local socket. Peer address and socket stay empty on a relayed
@@ -393,6 +399,9 @@ type controlSource struct {
 	// that beats it is dropped (PUNCH frames are retried by their sender).
 	sess *atomic.Pointer[mux.Session]
 }
+
+// newControlSource is the state of one session's control frames.
+func newControlSource(peer [32]byte) controlSource { return controlSource{peer: peer} }
 
 func (c *Control) handle(src controlSource, f frame.Frame) {
 	if c == nil {
@@ -431,7 +440,7 @@ func (c *Control) handle(src controlSource, f frame.Frame) {
 		return
 	}
 	now := clockOr(c.cfg.Clock).Now()
-	card, err := objects.VerifyCard(f.Payload, now)
+	card, err := c.verify(f.Payload, now)
 	if err != nil {
 		// A forged or damaged card proves nothing about its sender and is not counted as
 		// abuse; the session stays up (objects.md §3.6 says only that the update is applied
