@@ -35,6 +35,19 @@ func rootFilePath(cfg *config.AppConfig) string {
 	return db + "." + rootFileName
 }
 
+// RemoveIdentityFiles deletes the root file of cfg's profile, the copies set aside beside it and
+// the remembered unlock: what whoever replaces the profile's identity has to take away along with
+// the database, or the old identity goes on being the one that opens.
+func RemoveIdentityFiles(cfg *config.AppConfig) error {
+	path := rootFilePath(cfg)
+	for _, p := range []string{path, path + rootBadExt, path + ".tmp"} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("removing the identity file: %w", err)
+		}
+	}
+	return ForgetUnlock(cfg)
+}
+
 // readRoot gives the identity its sealed root: the file, or the record of the database where there
 // is no file yet or the file is damaged. db is nil while the database is closed.
 func (n *Node) readRoot(db storage.Storage) ([]byte, error) {
