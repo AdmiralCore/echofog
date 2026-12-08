@@ -34,6 +34,10 @@ export function AddRelay(arg1) {
   return window['go']['main']['App']['AddRelay'](arg1);
 }
 
+export function AllowLinkEntry(arg1) {
+  return window['go']['main']['App']['AllowLinkEntry'](arg1);
+}
+
 export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
@@ -50,8 +54,16 @@ export function BlockPeer(arg1) {
   return window['go']['main']['App']['BlockPeer'](arg1);
 }
 
+export function CallCatchUpView(arg1) {
+  return window['go']['main']['App']['CallCatchUpView'](arg1);
+}
+
 export function CallStreamStats(arg1) {
   return window['go']['main']['App']['CallStreamStats'](arg1);
+}
+
+export function CallTag(arg1) {
+  return window['go']['main']['App']['CallTag'](arg1);
 }
 
 export function CancelFile(arg1) {
@@ -90,12 +102,32 @@ export function ChatChannels(arg1) {
   return window['go']['main']['App']['ChatChannels'](arg1);
 }
 
+export function ChatVoiceRoster(arg1, arg2) {
+  return window['go']['main']['App']['ChatVoiceRoster'](arg1, arg2);
+}
+
 export function ChatDelete(arg1, arg2) {
   return window['go']['main']['App']['ChatDelete'](arg1, arg2);
 }
 
+export function ChatDraftPut(arg1) {
+  return window['go']['main']['App']['ChatDraftPut'](arg1);
+}
+
+export function ChatDrafts() {
+  return window['go']['main']['App']['ChatDrafts']();
+}
+
 export function ChatEdit(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChatEdit'](arg1, arg2, arg3);
+}
+
+export function ChatSearch(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ChatSearch'](arg1, arg2, arg3, arg4);
+}
+
+export function ChatForward(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ChatForward'](arg1, arg2, arg3);
 }
 
 export function ChatGroupPhoto(arg1, arg2) {
@@ -126,6 +158,18 @@ export function ChatMessage(arg1, arg2) {
   return window['go']['main']['App']['ChatMessage'](arg1, arg2);
 }
 
+export function ChatPollClose(arg1, arg2) {
+  return window['go']['main']['App']['ChatPollClose'](arg1, arg2);
+}
+
+export function ChatPollSend(arg1, arg2) {
+  return window['go']['main']['App']['ChatPollSend'](arg1, arg2);
+}
+
+export function ChatPollVote(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ChatPollVote'](arg1, arg2, arg3);
+}
+
 export function ChatPin(arg1, arg2, arg3) {
   return window['go']['main']['App']['ChatPin'](arg1, arg2, arg3);
 }
@@ -138,8 +182,16 @@ export function ChatReact(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ChatReact'](arg1, arg2, arg3, arg4);
 }
 
+export function ChatSendVoice(arg1, arg2) {
+  return window['go']['main']['App']['ChatSendVoice'](arg1, arg2);
+}
+
 export function ChatSend(arg1, arg2) {
   return window['go']['main']['App']['ChatSend'](arg1, arg2);
+}
+
+export function ChatVoiceClip(arg1, arg2) {
+  return window['go']['main']['App']['ChatVoiceClip'](arg1, arg2);
 }
 
 export function ChatThread(arg1, arg2, arg3, arg4) {
@@ -152,6 +204,10 @@ export function ChatThreadTitle(arg1, arg2, arg3) {
 
 export function ChatThreads(arg1) {
   return window['go']['main']['App']['ChatThreads'](arg1);
+}
+
+export function CheckBootstrapNode(arg1) {
+  return window['go']['main']['App']['CheckBootstrapNode'](arg1);
 }
 
 export function CheckForUpdate() {
@@ -170,6 +226,10 @@ export function CheckSites(arg1, arg2) {
   return window['go']['main']['App']['CheckSites'](arg1, arg2);
 }
 
+export function CheckVolunteer(arg1) {
+  return window['go']['main']['App']['CheckVolunteer'](arg1);
+}
+
 export function ClearVPNHistory() {
   return window['go']['main']['App']['ClearVPNHistory']();
 }
@@ -186,8 +246,16 @@ export function ConnectionReport() {
   return window['go']['main']['App']['ConnectionReport']();
 }
 
+export function ContactSafety(arg1) {
+  return window['go']['main']['App']['ContactSafety'](arg1);
+}
+
 export function CreateGroup(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreateGroup'](arg1, arg2, arg3);
+}
+
+export function DeclineCall(arg1) {
+  return window['go']['main']['App']['DeclineCall'](arg1);
 }
 
 export function DeclineFile(arg1) {
@@ -198,12 +266,20 @@ export function DeleteContact(arg1) {
   return window['go']['main']['App']['DeleteContact'](arg1);
 }
 
+export function DeleteDamagedProfile(arg1, arg2) {
+  return window['go']['main']['App']['DeleteDamagedProfile'](arg1, arg2);
+}
+
 export function DeleteGroup(arg1, arg2) {
   return window['go']['main']['App']['DeleteGroup'](arg1, arg2);
 }
 
 export function DeleteProfile(arg1, arg2) {
   return window['go']['main']['App']['DeleteProfile'](arg1, arg2);
+}
+
+export function DismissAllMessageRequests() {
+  return window['go']['main']['App']['DismissAllMessageRequests']();
 }
 
 export function DismissMessageRequest(arg1) {
@@ -240,6 +316,74 @@ export function ForgetUnlock() {
 
 export function GetAccessStatus() {
   return window['go']['main']['App']['GetAccessStatus']();
+}
+
+export function GetLANDiscovery() {
+  return window['go']['main']['App']['GetLANDiscovery']();
+}
+
+export function GetHidePresence() {
+  return window['go']['main']['App']['GetHidePresence']();
+}
+
+export function GetReadReceipts() {
+  return window['go']['main']['App']['GetReadReceipts']();
+}
+
+export function GetVolunteer() {
+  return window['go']['main']['App']['GetVolunteer']();
+}
+
+export function OfferDroppedFiles(arg1, arg2, arg3) {
+  return window['go']['main']['App']['OfferDroppedFiles'](arg1, arg2, arg3);
+}
+
+export function PickFiles(arg1, arg2) {
+  return window['go']['main']['App']['PickFiles'](arg1, arg2);
+}
+
+export function ProfileKeyDamaged(arg1) {
+  return window['go']['main']['App']['ProfileKeyDamaged'](arg1);
+}
+
+export function SaveSpaceMeta(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SaveSpaceMeta'](arg1, arg2, arg3);
+}
+
+export function SendPickedAlbum(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['SendPickedAlbum'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function SetGroupLook(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetGroupLook'](arg1, arg2, arg3);
+}
+
+export function GroupLook(arg1) {
+  return window['go']['main']['App']['GroupLook'](arg1);
+}
+
+export function PutGroupLookFile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PutGroupLookFile'](arg1, arg2, arg3);
+}
+
+export function GetGroupLookFile(arg1, arg2) {
+  return window['go']['main']['App']['GetGroupLookFile'](arg1, arg2);
+}
+
+export function SendPickedFile(arg1, arg2) {
+  return window['go']['main']['App']['SendPickedFile'](arg1, arg2);
+}
+
+export function SendPickedGroupFile(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SendPickedGroupFile'](arg1, arg2, arg3, arg4);
+}
+
+export function SetLANDiscovery(arg1) {
+  return window['go']['main']['App']['SetLANDiscovery'](arg1);
+}
+
+export function SetLANNetwork(arg1) {
+  return window['go']['main']['App']['SetLANNetwork'](arg1);
 }
 
 export function GetAnonymity() {
@@ -282,8 +426,16 @@ export function GetContacts() {
   return window['go']['main']['App']['GetContacts']();
 }
 
+export function GetCountry() {
+  return window['go']['main']['App']['GetCountry']();
+}
+
 export function GetDownloadDir() {
   return window['go']['main']['App']['GetDownloadDir']();
+}
+
+export function GetFeatures() {
+  return window['go']['main']['App']['GetFeatures']();
 }
 
 export function GetExitPayment() {
@@ -344,6 +496,10 @@ export function GetProbeDomains() {
 
 export function GetProfiles() {
   return window['go']['main']['App']['GetProfiles']();
+}
+
+export function GetProtocol() {
+  return window['go']['main']['App']['GetProtocol']();
 }
 
 export function GetProxySettings() {
@@ -546,6 +702,34 @@ export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
 }
 
+export function PhoneGame(arg1, arg2) {
+  return window['go']['main']['App']['PhoneGame'](arg1, arg2);
+}
+
+export function PixelClear(arg1, arg2) {
+  return window['go']['main']['App']['PixelClear'](arg1, arg2);
+}
+
+export function PixelExport(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PixelExport'](arg1, arg2, arg3);
+}
+
+export function PixelHistory(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PixelHistory'](arg1, arg2, arg3);
+}
+
+export function PixelPlace(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['PixelPlace'](arg1, arg2, arg3, arg4);
+}
+
+export function PixelSetup(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['PixelSetup'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function PixelWall(arg1) {
+  return window['go']['main']['App']['PixelWall'](arg1);
+}
+
 export function ListSavedMessages() {
   return window['go']['main']['App']['ListSavedMessages']();
 }
@@ -638,6 +822,10 @@ export function RememberUnlock(arg1, arg2) {
   return window['go']['main']['App']['RememberUnlock'](arg1, arg2);
 }
 
+export function ForgetRemembered(arg1) {
+  return window['go']['main']['App']['ForgetRemembered'](arg1);
+}
+
 export function RemoveBootstrapNode(arg1) {
   return window['go']['main']['App']['RemoveBootstrapNode'](arg1);
 }
@@ -646,8 +834,52 @@ export function RemoveGroupMember(arg1, arg2, arg3) {
   return window['go']['main']['App']['RemoveGroupMember'](arg1, arg2, arg3);
 }
 
+export function RevokePublicLink() {
+  return window['go']['main']['App']['RevokePublicLink']();
+}
+
+export function SetHidePresence(arg1) {
+  return window['go']['main']['App']['SetHidePresence'](arg1);
+}
+
+export function SetReadReceipts(arg1) {
+  return window['go']['main']['App']['SetReadReceipts'](arg1);
+}
+
+export function SetVolunteer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetVolunteer'](arg1, arg2, arg3);
+}
+
+export function TransferPicture(arg1) {
+  return window['go']['main']['App']['TransferPicture'](arg1);
+}
+
+export function UnbanGroupMember(arg1, arg2) {
+  return window['go']['main']['App']['UnbanGroupMember'](arg1, arg2);
+}
+
+export function GroupBans(arg1) {
+  return window['go']['main']['App']['GroupBans'](arg1);
+}
+
+export function ForgetGroup(arg1) {
+  return window['go']['main']['App']['ForgetGroup'](arg1);
+}
+
+export function RetryPendingJoins() {
+  return window['go']['main']['App']['RetryPendingJoins']();
+}
+
 export function RemoveJoinedPeer(arg1) {
   return window['go']['main']['App']['RemoveJoinedPeer'](arg1);
+}
+
+export function RevokeDevice(arg1) {
+  return window['go']['main']['App']['RevokeDevice'](arg1);
+}
+
+export function WipeRevokedDevice() {
+  return window['go']['main']['App']['WipeRevokedDevice']();
 }
 
 export function ReportCallMember(arg1, arg2) {
@@ -658,8 +890,40 @@ export function RequestRelayChange(arg1) {
   return window['go']['main']['App']['RequestRelayChange'](arg1);
 }
 
+export function GetDeviceState() {
+  return window['go']['main']['App']['GetDeviceState']();
+}
+
+export function TakeOverAccount(arg1) {
+  return window['go']['main']['App']['TakeOverAccount'](arg1);
+}
+
+export function MakeDevicePrimary() {
+  return window['go']['main']['App']['MakeDevicePrimary']();
+}
+
 export function RotateAccessSecret() {
   return window['go']['main']['App']['RotateAccessSecret']();
+}
+
+export function RollDice(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['RollDice'](arg1, arg2, arg3, arg4);
+}
+
+export function RestartCallBridge() {
+  return window['go']['main']['App']['RestartCallBridge']();
+}
+
+export function BuildDevReport() {
+  return window['go']['main']['App']['BuildDevReport']();
+}
+
+export function OpenLogFolder() {
+  return window['go']['main']['App']['OpenLogFolder']();
+}
+
+export function ShowDevReport() {
+  return window['go']['main']['App']['ShowDevReport']();
 }
 
 export function SaveConnectionReport(arg1) {
@@ -684,14 +948,6 @@ export function SaveTextFile(arg1, arg2) {
 
 export function SelectProfile(arg1) {
   return window['go']['main']['App']['SelectProfile'](arg1);
-}
-
-export function SendFile(arg1, arg2) {
-  return window['go']['main']['App']['SendFile'](arg1, arg2);
-}
-
-export function SendGroupFile(arg1, arg2, arg3, arg4) {
-  return window['go']['main']['App']['SendGroupFile'](arg1, arg2, arg3, arg4);
 }
 
 export function SendGroupMessage(arg1, arg2) {
@@ -726,6 +982,10 @@ export function SetAutostart(arg1) {
   return window['go']['main']['App']['SetAutostart'](arg1);
 }
 
+export function SetBootstrapNodeEnabled(arg1, arg2) {
+  return window['go']['main']['App']['SetBootstrapNodeEnabled'](arg1, arg2);
+}
+
 export function SetCallBackdrop(arg1) {
   return window['go']['main']['App']['SetCallBackdrop'](arg1);
 }
@@ -734,8 +994,20 @@ export function SetContactProfile(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetContactProfile'](arg1, arg2, arg3);
 }
 
+export function SetContactVerified(arg1, arg2) {
+  return window['go']['main']['App']['SetContactVerified'](arg1, arg2);
+}
+
+export function SetCountry(arg1) {
+  return window['go']['main']['App']['SetCountry'](arg1);
+}
+
 export function SetCustomSites(arg1) {
   return window['go']['main']['App']['SetCustomSites'](arg1);
+}
+
+export function SetDiceParticipation(arg1) {
+  return window['go']['main']['App']['SetDiceParticipation'](arg1);
 }
 
 export function SetExitFavorite(arg1, arg2) {
@@ -748,6 +1020,10 @@ export function SetExitFreePeers(arg1) {
 
 export function SetExitName(arg1, arg2) {
   return window['go']['main']['App']['SetExitName'](arg1, arg2);
+}
+
+export function SetFeatures(arg1) {
+  return window['go']['main']['App']['SetFeatures'](arg1);
 }
 
 export function SetGroupRole(arg1, arg2, arg3) {
@@ -778,6 +1054,10 @@ export function SetProfileService(arg1) {
   return window['go']['main']['App']['SetProfileService'](arg1);
 }
 
+export function SetProtocol(arg1) {
+  return window['go']['main']['App']['SetProtocol'](arg1);
+}
+
 export function SetProxySettings(arg1, arg2) {
   return window['go']['main']['App']['SetProxySettings'](arg1, arg2);
 }
@@ -798,6 +1078,10 @@ export function SetUploadCapacity(arg1) {
   return window['go']['main']['App']['SetUploadCapacity'](arg1);
 }
 
+export function SetMicMuted(arg1) {
+  return window['go']['main']['App']['SetMicMuted'](arg1);
+}
+
 export function SetVADState(arg1, arg2) {
   return window['go']['main']['App']['SetVADState'](arg1, arg2);
 }
@@ -806,12 +1090,60 @@ export function SetVPNAutoSwitch(arg1) {
   return window['go']['main']['App']['SetVPNAutoSwitch'](arg1);
 }
 
+export function SetVoiceAutoDownload(arg1) {
+  return window['go']['main']['App']['SetVoiceAutoDownload'](arg1);
+}
+
 export function SetWholeComputer(arg1) {
   return window['go']['main']['App']['SetWholeComputer'](arg1);
 }
 
+export function SetWindowOpen(arg1) {
+  return window['go']['main']['App']['SetWindowOpen'](arg1);
+}
+
+export function SharingApprove(arg1, arg2) {
+  return window['go']['main']['App']['SharingApprove'](arg1, arg2);
+}
+
+export function SharingCloseOpen() {
+  return window['go']['main']['App']['SharingCloseOpen']();
+}
+
+export function SharingOpenFor(arg1) {
+  return window['go']['main']['App']['SharingOpenFor'](arg1);
+}
+
+export function SharingReject(arg1) {
+  return window['go']['main']['App']['SharingReject'](arg1);
+}
+
+export function SharingRevoke(arg1) {
+  return window['go']['main']['App']['SharingRevoke'](arg1);
+}
+
 export function ShowTransferFile(arg1) {
   return window['go']['main']['App']['ShowTransferFile'](arg1);
+}
+
+export function StageGive(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageGive'](arg1, arg2, arg3, arg4);
+}
+
+export function StageHand(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageHand'](arg1, arg2, arg3, arg4);
+}
+
+export function StageInfo(arg1, arg2) {
+  return window['go']['main']['App']['StageInfo'](arg1, arg2);
+}
+
+export function StageSetMode(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageSetMode'](arg1, arg2, arg3, arg4);
+}
+
+export function StageTake(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['StageTake'](arg1, arg2, arg3, arg4);
 }
 
 export function StartGroupCall(arg1) {
@@ -948,4 +1280,108 @@ export function VaultRequestWithdraw() {
 
 export function WatchStream(arg1) {
   return window['go']['main']['App']['WatchStream'](arg1);
+}
+
+export function SendRoomScrawl(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SendRoomScrawl'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SendRoomDanmaku(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SendRoomDanmaku'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SetRoomSwitch(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SetRoomSwitch'](arg1, arg2, arg3, arg4);
+}
+
+export function GroupAvatarPose(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GroupAvatarPose'](arg1, arg2, arg3);
+}
+
+export function GroupAvatars(arg1) {
+  return window['go']['main']['App']['GroupAvatars'](arg1);
+}
+
+export function ClearMediaCache() {
+  return window['go']['main']['App']['ClearMediaCache']();
+}
+
+export function GetStorageUsage() {
+  return window['go']['main']['App']['GetStorageUsage']();
+}
+
+export function PinFile(arg1, arg2) {
+  return window['go']['main']['App']['PinFile'](arg1, arg2);
+}
+
+export function SetAutoDownload(arg1) {
+  return window['go']['main']['App']['SetAutoDownload'](arg1);
+}
+
+export function SetMediaLimit(arg1) {
+  return window['go']['main']['App']['SetMediaLimit'](arg1);
+}
+
+export function SetOwnProfile(arg1, arg2) {
+  return window['go']['main']['App']['SetOwnProfile'](arg1, arg2);
+}
+
+export function AllowContactFromSpaces() {
+  return window['go']['main']['App']['AllowContactFromSpaces']();
+}
+
+export function SetAllowContactFromSpaces(arg1) {
+  return window['go']['main']['App']['SetAllowContactFromSpaces'](arg1);
+}
+
+export function AccountInvites() {
+  return window['go']['main']['App']['AccountInvites']();
+}
+
+export function AccountInvitesRevoke() {
+  return window['go']['main']['App']['AccountInvitesRevoke']();
+}
+
+export function AccountCopyOpen(arg1, arg2) {
+  return window['go']['main']['App']['AccountCopyOpen'](arg1, arg2);
+}
+
+export function AccountCopyPick() {
+  return window['go']['main']['App']['AccountCopyPick']();
+}
+
+export function AccountCopySave(arg1) {
+  return window['go']['main']['App']['AccountCopySave'](arg1);
+}
+
+export function AddContactFromSpace(arg1, arg2) {
+  return window['go']['main']['App']['AddContactFromSpace'](arg1, arg2);
+}
+
+export function GetDevices() {
+  return window['go']['main']['App']['GetDevices']();
+}
+
+export function LinkDeviceScan(arg1) {
+  return window['go']['main']['App']['LinkDeviceScan'](arg1);
+}
+
+export function LinkDeviceConfirm(arg1, arg2, arg3) {
+  return window['go']['main']['App']['LinkDeviceConfirm'](arg1, arg2, arg3);
+}
+
+export function LinkGuestStart(arg1, arg2) {
+  return window['go']['main']['App']['LinkGuestStart'](arg1, arg2);
+}
+
+export function LinkGuestMatched(arg1) {
+  return window['go']['main']['App']['LinkGuestMatched'](arg1);
+}
+
+export function LinkGuestState() {
+  return window['go']['main']['App']['LinkGuestState']();
+}
+
+export function LinkGuestCancel() {
+  return window['go']['main']['App']['LinkGuestCancel']();
 }

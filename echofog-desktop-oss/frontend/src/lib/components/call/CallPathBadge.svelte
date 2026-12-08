@@ -13,16 +13,17 @@
     import CallPathPanel from './CallPathPanel.svelte';
     import { t } from '../../i18n/index.js';
 
-    // each look also pings the relayed links once, which the next look reports
+    // each look also pings the relayed links once, which the next look reports (the core does it)
     const EVERY_MS = 3000;
 
     let path = null;
     let open = false;
     let anchor;
     let timer;
+    let ready = false;
 
     async function load() {
-        if (!inCall) {
+        if (!ready || !inCall) {
             path = null;
             return;
         }
@@ -35,11 +36,12 @@
 
     // the call state changes with every voice level; only joining and leaving matter here
     $: inCall = $callState.inCall;
-    $: inCall, load();
+    $: inCall, ready, load();
     $: badge = badgeOf(path);
     $: if (!badge) open = false;
 
-    onMount(() => {
+    onMount(async () => {
+        ready = true;
         timer = setInterval(load, EVERY_MS);
     });
     onDestroy(() => clearInterval(timer));
@@ -50,13 +52,14 @@
         bind:this={anchor}
         class="path-badge shrink-0"
         class:warn={badge.warn}
+        class:direct={badge.direct}
         class:open
         title={$t(badge.direct ? 'callpath.badgeDirectTitle' : 'callpath.badgeTitle')}
         aria-haspopup="dialog"
         aria-expanded={open}
         on:click={() => (open = !open)}
     >
-        <Icon name={badge.direct ? 'check' : 'relay'} size={13} />
+        <Icon name={badge.direct ? 'check' : 'relay'} size={12} />
         <span>{$t(badge.key, badge.params)}</span>
     </button>
 {/if}
@@ -69,26 +72,12 @@
 
 <style>
     .path-badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 5px;
-        height: 22px;
-        padding: 0 9px;
-        border: none;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.07);
-        color: #b5bac1;
-        font-size: 12px;
-        font-variant-numeric: tabular-nums;
-        white-space: nowrap;
+        display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border: none;
+        border-radius: var(--r-sm); background: var(--badge-bg); color: var(--badge-text); font-size: var(--fs-2xs);
+        font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; white-space: nowrap;
     }
-    .path-badge:hover:not(:disabled),
-    .path-badge.open {
-        background: rgba(255, 255, 255, 0.13);
-        border: none;
-        color: #fff;
-    }
-    .path-badge.warn { background: rgba(240, 178, 50, 0.14); color: #f0b232; }
-    .path-badge.warn:hover:not(:disabled),
-    .path-badge.warn.open { background: rgba(240, 178, 50, 0.24); color: #ffc94d; }
+    .path-badge.direct { background: var(--ok-soft); color: var(--ok-fg); }
+    .path-badge:hover:not(:disabled), .path-badge.open { background: var(--ok-soft); border: none; filter: brightness(1.15); }
+    .path-badge.warn { background: var(--warn-soft); color: var(--warn-fg); }
+    .path-badge:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
 </style>

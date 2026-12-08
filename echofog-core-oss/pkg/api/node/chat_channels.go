@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 	"time"
 
@@ -16,50 +17,11 @@ import (
 // convlog/channels.go). A text channel is a ChatRef with Channel set; a voice room is joined as the
 // group's call in that room, which never rings the members (they see it going on instead).
 
-// ChannelDTO is one channel of a group, a category, or (ChatMainChannel) the main channel.
-type ChannelDTO struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Voice    bool   `json:"voice"`
-	Topic    string `json:"topic,omitempty"`
-	ReadOnly bool   `json:"readOnly"` // only managers post (an announcements channel)
-	Position int32  `json:"position"`
-	Parent   string `json:"parent,omitempty"`   // the category it is in
-	Category bool   `json:"category,omitempty"` // a category: a heading for the channels in it
-	SlowSecs uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
-	Open     string `json:"open,omitempty"`     // the main channel: the channel the group opens on
-	// Overrides are what roles may do in it otherwise than in the group (role "*": everyone)
-	Overrides []convlog.Override `json:"overrides,omitempty"`
-	Unread    int                `json:"unread"`
-	LastTS    int64              `json:"lastTs"` // ms
-	// CanSend: I may post in it; CanJoin: I may join its call (a voice room)
-	CanSend bool `json:"canSend"`
-	CanJoin bool `json:"canJoin"`
-	// Call: a voice room's call going on now, with who is in it
-	Call *GroupCall `json:"call,omitempty"`
-}
+type ChannelDTO = v2api.ChannelDTO
 
-// ChannelSpec is a channel or a category as the app wants it (ChatChannelSave), or the main
-// channel's settings (ChatMainChannelSave: ID, Voice, Category and Parent are not used).
-type ChannelSpec struct {
-	ID       string `json:"id"` // "" creates a new channel
-	Name     string `json:"name"`
-	Voice    bool   `json:"voice"`
-	Topic    string `json:"topic"`
-	ReadOnly bool   `json:"readOnly"`
-	Position int32  `json:"position"`
-	Parent   string `json:"parent"`
-	Category bool   `json:"category"`
-	SlowSecs uint32 `json:"slowSecs"`
-	Open     string `json:"open"`
-	// Overrides: per role, the channel's permissions granted (allow) or taken (deny) in it
-	Overrides []convlog.Override `json:"overrides"`
-}
+type ChannelSpec = v2api.ChannelSpec
 
-func channelDTO(ch convlog.Channel) ChannelDTO {
-	return ChannelDTO{ID: ch.ID, Name: ch.Name, Voice: ch.Voice, Topic: ch.Topic, ReadOnly: ch.ReadOnly, Position: ch.Position,
-		Parent: ch.Parent, Category: ch.Category, SlowSecs: ch.SlowSecs, Open: ch.Open, Overrides: ch.Overrides}
-}
+func channelDTO(ch convlog.Channel) ChannelDTO { return v2api.ChannelFrom(ch) }
 
 func specOf(ch convlog.Channel) convlog.ChannelSpec {
 	return convlog.ChannelSpec{ID: ch.ID, Name: ch.Name, Topic: ch.Topic, Voice: ch.Voice, ReadOnly: ch.ReadOnly,
@@ -81,7 +43,7 @@ func kindOf(ch convlog.Channel) int {
 var errNotGroup = errors.New("only a group has channels")
 
 // ChatChannels lists a group's channels and voice rooms in their order.
-func (n *NodeApi) ChatChannels(ref ChatRef) ([]ChannelDTO, error) {
+func (n *v1GroupBackend) ChatChannels(ref ChatRef) ([]ChannelDTO, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return nil, err
@@ -116,7 +78,7 @@ func (n *NodeApi) ChatChannels(ref ChatRef) ([]ChannelDTO, error) {
 }
 
 // ChatChannelSave creates a channel (spec.ID "") or changes one: name, topic, read-only, order.
-func (n *NodeApi) ChatChannelSave(ref ChatRef, spec ChannelSpec) (ChannelDTO, error) {
+func (n *v1GroupBackend) ChatChannelSave(ref ChatRef, spec ChannelSpec) (ChannelDTO, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return ChannelDTO{}, err
@@ -131,13 +93,13 @@ func (n *NodeApi) ChatChannelSave(ref ChatRef, spec ChannelSpec) (ChannelDTO, er
 		b := make([]byte, 6)
 		_, _ = rand.Read(b)
 		spec.ID = hex.EncodeToString(b)
-		n := 0
+		next := int32(0) // one past the highest live position of its kind: after removals too
 		for _, ch := range f.log.Channels(c) {
-			if kindOf(ch) == kindOf(convlog.Channel{Voice: spec.Voice, Category: spec.Category}) {
-				n++
+			if ch.ID != "" && !ch.Removed && kindOf(ch) == kindOf(convlog.Channel{Voice: spec.Voice, Category: spec.Category}) && ch.Position+1 > next {
+				next = ch.Position + 1
 			}
 		}
-		spec.Position = int32(n) // a new one goes to the end of its kind
+		spec.Position = next // a new one goes to the end of its kind
 	} else if cur, ok := f.log.ChannelOf(c, spec.ID); ok {
 		// a text channel stays text, a room a room, a category a category
 		spec.Voice, spec.Category = cur.Voice, cur.Category
@@ -160,7 +122,7 @@ func (n *NodeApi) ChatChannelSave(ref ChatRef, spec ChannelSpec) (ChannelDTO, er
 
 // ChatMainChannel is the settings of a group's main channel: its name ("" the app's own), topic,
 // read-only, slow mode, and the channel the group opens on ("" the main one).
-func (n *NodeApi) ChatMainChannel(ref ChatRef) (ChannelDTO, error) {
+func (n *v1GroupBackend) ChatMainChannel(ref ChatRef) (ChannelDTO, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return ChannelDTO{}, err
@@ -183,7 +145,7 @@ func (n *NodeApi) ChatMainChannel(ref ChatRef) (ChannelDTO, error) {
 }
 
 // ChatMainChannelSave changes the settings of a group's main channel.
-func (n *NodeApi) ChatMainChannelSave(ref ChatRef, spec ChannelSpec) error {
+func (n *v1GroupBackend) ChatMainChannelSave(ref ChatRef, spec ChannelSpec) error {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return err
@@ -241,7 +203,7 @@ func (f *convsFacade) slowWait(c convlog.Conv, channel string) error {
 }
 
 // ChatChannelMove puts a channel at index among the channels of its kind (text or voice).
-func (n *NodeApi) ChatChannelMove(ref ChatRef, id string, index int) error {
+func (n *v1GroupBackend) ChatChannelMove(ref ChatRef, id string, index int) error {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return err
@@ -285,7 +247,7 @@ func (n *NodeApi) ChatChannelMove(ref ChatRef, id string, index int) error {
 }
 
 // ChatChannelRemove removes a channel (its messages stay in the log, out of sight).
-func (n *NodeApi) ChatChannelRemove(ref ChatRef, id string) error {
+func (n *v1GroupBackend) ChatChannelRemove(ref ChatRef, id string) error {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return err
@@ -320,7 +282,7 @@ func (n *NodeApi) ChatChannelRemove(ref ChatRef, id string) error {
 
 // ChatThreads are the messages of a chat's channel (ref.Channel) that have comments, the most
 // recently active first.
-func (n *NodeApi) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
+func (n *v1GroupBackend) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return nil, err
@@ -329,15 +291,37 @@ func (n *NodeApi) ChatThreads(ref ChatRef) ([]ChatMessage, error) {
 }
 
 // ChatThreadTitle names the thread under a message ("" clears it): its author or a moderator.
-func (n *NodeApi) ChatThreadTitle(ref ChatRef, root, title string) error {
+func (n *v1GroupBackend) ChatThreadTitle(ref ChatRef, root, title string) error {
 	return n.chatOp(ref, root, convlog.KindThread, func(l *convlog.Log, c convlog.Conv, id convlog.EventID) ([]byte, convlog.EventID, error) {
 		return l.AppendThreadTitle(c, id, strings.TrimSpace(title))
 	})
 }
 
+var errNoSpaceMeta = errors.New("the name of a space cannot be changed on protocol 1")
+
+// SaveSpaceMeta: the log of protocol 1 has no record of a new name.
+func (n *v1GroupBackend) SaveSpaceMeta(groupID, title, description string) error {
+	return errNoSpaceMeta
+}
+
+// SetGroupLook and GroupLook: the log of protocol 1 has no record of a look.
+func (n *v1GroupBackend) SetGroupLook(groupID, preset, fid string) error { return errNoSpaceMeta }
+
+func (n *v1GroupBackend) GroupLook(groupID string) (GroupLookDTO, error) {
+	return GroupLookDTO{}, nil
+}
+
+func (n *v1GroupBackend) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	return "", errNoSpaceMeta
+}
+
+func (n *v1GroupBackend) GetGroupLookFile(groupID, fid string) (string, error) {
+	return "", errNoSpaceMeta
+}
+
 // ChatGroupPhoto sets a group's picture for every member (photoBase64 "": takes it away): a small
 // JPEG, PNG or WebP (convlog.MaxPhotoBytes), from who manages the group's channels.
-func (n *NodeApi) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {
+func (n *v1GroupBackend) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return err
@@ -365,7 +349,7 @@ func (n *NodeApi) ChatGroupPhoto(ref ChatRef, photoBase64 string) error {
 
 // StartRoomCall joins a group's voice room: the call going on in it, or a new one (which does not
 // ring anybody).
-func (n *NodeApi) StartRoomCall(groupID, room string) (GroupCall, error) {
+func (n *v1CallBackend) StartRoomCall(groupID, room string) (GroupCall, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return GroupCall{}, err
@@ -385,7 +369,7 @@ func (n *NodeApi) StartRoomCall(groupID, room string) (GroupCall, error) {
 }
 
 // KeepRoomCallAlive tells the members that the call in a voice room is still going.
-func (n *NodeApi) KeepRoomCallAlive(groupID, room, callID, coordinator string) error {
+func (n *v1CallBackend) KeepRoomCallAlive(groupID, room, callID, coordinator string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -394,7 +378,7 @@ func (n *NodeApi) KeepRoomCallAlive(groupID, room, callID, coordinator string) e
 }
 
 // LeaveRoomCall says we left a voice room whose call others stay in.
-func (n *NodeApi) LeaveRoomCall(groupID, room, callID string) error {
+func (n *v1CallBackend) LeaveRoomCall(groupID, room, callID string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -404,7 +388,7 @@ func (n *NodeApi) LeaveRoomCall(groupID, room, callID string) error {
 }
 
 // EndRoomCall ends the call in a voice room (the last one out does).
-func (n *NodeApi) EndRoomCall(groupID, room, callID string) error {
+func (n *v1CallBackend) EndRoomCall(groupID, room, callID string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -414,7 +398,7 @@ func (n *NodeApi) EndRoomCall(groupID, room, callID string) error {
 
 // ChatChannelPlace puts a channel, a voice room or the main channel (id "") in a category
 // (parent "": in none).
-func (n *NodeApi) ChatChannelPlace(ref ChatRef, id, parent string) error {
+func (n *v1GroupBackend) ChatChannelPlace(ref ChatRef, id, parent string) error {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return err
@@ -458,7 +442,7 @@ func (f *convsFacade) placeChannel(c convlog.Conv, id, parent string) error {
 // the main one among them, and its voice rooms) into categories of those names, so they can be
 // renamed, removed and hold channels of either kind. It returns their ids, text then voice; a
 // space that has categories already is left as it is.
-func (n *NodeApi) ChatCategoriesSetup(ref ChatRef, textName, voiceName string) ([]string, error) {
+func (n *v1GroupBackend) ChatCategoriesSetup(ref ChatRef, textName, voiceName string) ([]string, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return nil, err

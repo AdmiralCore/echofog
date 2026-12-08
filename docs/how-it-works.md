@@ -2,6 +2,9 @@
 
 # How EchoFog works
 
+> **This page still describes protocol v1 (0.2.x).** It is being rewritten for 0.3.0, the first release on
+> protocol v2; some commands, settings and limits here no longer apply. Current overview: [README](../README.md).
+
 A plain-language tour for curious users and people who want to contribute. Each section is short
 and links to a deeper document where one exists.
 
@@ -139,10 +142,24 @@ relay circuit knows both of its ends.
 In plain words, the scheme (the same family as Signal's) is:
 
 - **X3DH** — the first time you write to someone, your app and theirs agree on a shared secret
-  using each other's public keys, even if the other person is offline at that moment.
+  using each other's public keys, even if the other person is offline at that moment. This first
+  step is **post-quantum hybrid** (PQXDH, the scheme Signal uses): next to its classic X25519 keys,
+  each app publishes an ML-KEM-768 key signed with its identity key, and the shared secret is made
+  from both. A relay or mailbox can keep a message for up to 7 days, so anyone could record it and
+  wait for a quantum computer. To read it they would have to break X25519 *and* ML-KEM. With an app
+  of version 0.2.0, which has no ML-KEM key, the first step stays classic X3DH, so the two can
+  still talk.
 - **Double Ratchet** — after that, every message is locked with a fresh key, and old keys are thrown
   away. If one key ever leaks, it does not unlock past messages, and the conversation heals itself
-  for future ones.
+  for future ones. The ratchet steps still use X25519 only. They build on the post-quantum first
+  secret, so recorded traffic stays protected. But if a device's keys leak, the conversation heals
+  only against an ordinary attacker, not a quantum one. A post-quantum ratchet (like Signal's
+  SPQR) is the next step.
+
+Removing the ML-KEM key from someone's key bundle on the way does not force a classic session. DHT
+records and messages are signed as a whole. An app refuses a classic first message that names one
+of its own post-quantum bundles. And once your app has seen a contact's ML-KEM key, it refuses that
+contact's older or stripped bundles and waits for a fresh one.
 
 **Offline delivery.** Your app keeps each message until the recipient's app sends back an encrypted
 receipt, and resends it with growing pauses (for up to 7 days). If the recipient is offline, a relay
@@ -217,9 +234,35 @@ Calls are free and end-to-end encrypted: audio and video are encrypted with a ke
 The call key is derived from the call's invitation, a random secret that travels only inside
 end-to-end encrypted messages (for a group call, to every member of the group). Anyone who holds
 the invitation can join: the coordinator only checks that the newcomer proves it knows the key and
-is not on the call's ban list (members can vote a spammer out). The key stays the same for the
-whole call. It is not replaced when somebody leaves or is removed, so that person could still
-decrypt the call's media if it reached them.
+is not on the call's ban list (members can vote a spammer out). The invitation's key is only where
+a call starts: whenever somebody joins, leaves or is removed, the coordinator makes a new random
+media key and hands it to each member still in the call, sealed to a key that member sent with its
+join (X25519, then AES-GCM). Two seconds later everybody speaks under it. Whoever left never gets
+it, so what is said from then on is closed to them although they still hold the invitation. A
+member on a version from before this (0.2.0 and earlier) cannot take a new key; while one is in
+the call everybody stays on the invitation's key, as before.
+
+A shared key alone would let any participant make up sound or a picture in another's name. So
+each participant also makes a signing key (Ed25519) for the call and sends it with its join; the
+coordinator hands the participants' signing keys out with every new media key, and each packet
+under that key ends with its sender's signature. Sound is checked on every hop, video by those
+who watch it, and video is taken only from the participant the stream's tree feeds you from, so
+nobody else can slip a packet in ahead of the real one. Under the invitation's key (while a
+participant on 0.2.0 or earlier is in the call) packets go unsigned, as before.
+
+Each participant that passes a packet on first checks that it opens under one of the call's keys,
+and only then counts its number as seen. A packet that does not open is dropped right there and
+shadows nothing: sending another participant's next packet numbers first no longer mutes them for
+everyone further down the tree. A participant resends lost video only to its own children in the
+stream's tree, at most 96 KB for one request and about 1 MB a second for one child, so a small
+request cannot turn it into a firehose aimed at someone else.
+
+The call's own messages (who is in it, the shape of the trees, who is speaking, the streams and
+their rates) are signed by their sender. Between two participants on this version they are also
+sealed end to end, under a key from X25519 between the two participants' keys for the call, so a
+relay they cross on the way reads none of it. A participant on 0.2.0 or earlier gets them plain, as
+before, and the very first join request goes plain too, as the newcomer does not know the
+coordinator's key yet.
 
 There is no central media server. Instead, the people in the call carry each other's streams in a
 **relay tree**. The person sharing their screen sends it to a few participants; each of them
@@ -238,6 +281,36 @@ overflows), and gets back up only once the path has stayed clear for a couple of
 near the rate the trouble began at. Viewers hold frames for a tenth of a second before showing
 them, so frames that cross relays unevenly still play evenly.
 
+The broadcaster's queue only shows its own link. So every quarter second each viewer also tells its
+parent in the stream's tree how much of the stream it had to ask for again, how far the packets
+queue up on the way (each one carries the time it left, and the lowest delay of the last seconds
+stands for the empty path), and how much arrives; a relay passes up the worst of its subtree. The
+broadcaster's rate control takes the worst of the viewers as it takes its own queue: a little loss
+or queueing stops the climb, more of it cuts the rate, down to what actually reaches that viewer.
+A viewer whose path is in trouble again and again while
+another viewer's is clean is weak: its trouble is its own. The coordinator hangs it at the bottom
+of the tree, where it feeds nobody, the rate follows the other viewers, and its keyframe requests
+go on once in five seconds; it gets what its link lets through. Sound has no time for a resend,
+so every piece of it goes twice on each hop, the second time with the next piece, 20 ms later.
+
+A screen from the app's own capture (below) goes out in temporal layers when the graphics card's
+encoder can make them; the NVIDIA one can, and elsewhere the stream stays one layer, as before. At
+48 fps and more a quarter of the frames form the base, another quarter a middle layer coded from the
+base only, and every other frame sits on top, where no other frame refers to it. Each packet says
+which layer its frame is in. So the tree no longer sends everyone the same stream: every
+participant that passes a stream on keeps, for each child in the tree, the layers the path to it
+carries, from that child's own reports. When they are heavy again and again while the sender's own
+path is not, the child loses the top layer, then the middle one, down to the base at a quarter of
+the frame rate; after four seconds clean it gets a layer back, and a layer lost again soon after it
+came back makes the next try wait twice as long, up to half a minute. Frames are left out whole,
+base frames and keyframes always go, and a change waits for the next base frame, so what arrives
+always decodes. The child tells a frame left out from a lost one by counts each packet carries,
+asks again only for what was really lost, and its webview gets the packets numbered without holes.
+Forward error correction is kept per layer, so the repair packets a child gets cover only what it
+gets. Only a participant on this version whose own children in the tree are on it too is ever cut:
+one on 0.2.0 or earlier gets the whole stream as before, and a stream from 0.2.0 or from the
+browser has no layers and goes whole.
+
 On Windows the app captures the screen itself rather than through the built-in browser, which
 copies every frame through system memory and holds itself to half a processor core: screens shared
 that way stayed at 30-50 fps. EchoFog takes the frames from Windows.Graphics.Capture, scales and
@@ -247,6 +320,18 @@ time its picture was drawn, so viewers play frames at the pace the monitor showe
 the same H.264 as from the browser, so older versions watch too. The sound that goes with the
 screen is everything the computer plays except EchoFog itself, which keeps the call out of it.
 Where this cannot run, the browser captures the screen as before.
+
+The rate control only lowers the bitrate, and a picture kept at 1440p144 on the 12 Mbit/s a link
+carries gets fewer bits per pixel than a 720p30 stream does, and looks worse. So when the bitrate
+falls well short of what the chosen preset needs, the app's own capture steps down the presets
+under it to the heaviest one the bitrate covers (1080p144 goes to 1080p60 on such a link), with a
+new encoder and a keyframe, and steps back up once the bitrate has covered a heavier preset for ten
+seconds; a step up that runs straight back into trouble doubles the wait for the next one. The
+frame rate follows the screens too: each viewer's subscription carries the refresh rate of the
+screen it watches on, and the broadcaster picks the rate most of them, and its own monitor, show
+evenly (144 fps on a 60 Hz screen moves in steps of two and three frames), not above the fastest
+of them. A hardware encoder's speed-for-quality setting and a larger rate buffer bought nothing
+measurable, so the encoder stays on the fast side, which leaves room for 144 fps.
 
 A relay circuit carries the call to a participant nobody can reach directly (both sides behind
 strict NATs, say), to a user across the border when guard mode is on, and to everyone in anonymous
@@ -278,7 +363,10 @@ You go online through another person's computer: an **exit**. There are two ways
 sees: your IP address (unless you reach it through Tor), every address and site name you connect
 to, the DNS names you look up, and how much you send and when. It also knows your peer ID, and
 when you pay from a vault, your vault and wallet addresses. HTTPS hides the content of pages from
-it, not the names of the sites. Choose an exit the way you would choose a VPN provider.
+it, not the names of the sites. Choose an exit the way you would choose a VPN provider. The exit
+looks up the names you connect to over DNS-over-HTTPS (Cloudflare, then Quad9, unless its operator
+chose others), so its hosting provider does not see them in the clear; if those servers do not
+answer, it asks its own system resolver, unless the operator turned that off.
 
 **Exits are on an open market.** Anyone can share their connection, set a price per GB (or 0 for
 free) and some free test traffic, and publish the offer in the DHT. Running an exit means other

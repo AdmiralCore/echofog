@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"regexp"
 	"runtime"
 	"sort"
@@ -20,13 +21,7 @@ import (
 // and no IP address, no peer ID, no link, no contact, no site visited. Nothing is sent anywhere:
 // the user reads it, then copies it or saves it, and posts it themselves.
 
-// ConnectionReport is the report as text, and the fields an issue form takes on its own.
-type ConnectionReport struct {
-	Text     string `json:"text"`
-	Country  string `json:"country"`  // ISO code, "" not known
-	Provider string `json:"provider"` // the ISP, "" not known
-	Version  string `json:"version"`
-}
+type ConnectionReport = v2api.ConnectionReport
 
 // reportProblems is how many of the latest warnings and errors the report carries.
 const reportProblems = 15
@@ -35,6 +30,11 @@ const reportProblems = 15
 func (n *NodeApi) ConnectionReport(appVersion string) (ConnectionReport, error) {
 	if n.node == nil || n.node.Cfg == nil {
 		return ConnectionReport{}, fmt.Errorf("node is not running")
+	}
+	if b, ok := n.backends.net.(interface {
+		ConnectionReport(appVersion string) ConnectionReport
+	}); ok {
+		return b.ConnectionReport(appVersion), nil
 	}
 	cfg := n.node.Cfg
 	r := ConnectionReport{Version: appVersion}
@@ -57,6 +57,12 @@ func (n *NodeApi) ConnectionReport(appVersion string) (ConnectionReport, error) 
 			}
 		}
 		line("nat: %s  port mapped: %s  reachable from outside: %s", orUnknown(reach.NAT), yesNo(reach.Mapped), reachable)
+
+		if hp := n.node.HolePunch; hp != nil {
+			if tried, ok := hp.BirthdayStats(); tried > 0 {
+				line("birthday punch (symmetric NAT): tried %d, direct link made %d", tried, ok)
+			}
+		}
 
 		udp := "yes"
 		if n.node.Swarm.PrefersTCPHere() {
@@ -130,7 +136,8 @@ func (n *NodeApi) ConnectionReport(appVersion string) (ConnectionReport, error) 
 			line("  %s", p)
 		}
 	}
-	r.Text = b.String()
+	r.Full = b.String()
+	r.Text = publicReportText(r.Full, r.Provider)
 	return r, nil
 }
 
@@ -141,7 +148,7 @@ func (n *NodeApi) ownCountryAndProvider() (country, provider string) {
 	if n.node.NAT == nil {
 		return "", ""
 	}
-	ip := geoIP(n.node.NAT.GetPublicAddr())
+	ip := geoIP(n.node.NAT.PublicIP())
 	if ip == "" {
 		return n.homeCountry(), ""
 	}
@@ -235,4 +242,10 @@ func yesNo(b bool) string {
 		return "yes"
 	}
 	return "no"
+}
+
+// publicReportText is the report for publication made of the full one.
+func publicReportText(full, provider string) string {
+	full = strings.Replace(full, "  provider: "+orUnknown(provider), "", 1)
+	return v2api.PublicReport(full, nil)
 }

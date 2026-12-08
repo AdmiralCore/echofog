@@ -6,8 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
+	"github.com/echofog/echofog-core/internal/v2/app"
+	v2node "github.com/echofog/echofog-core/internal/v2/node"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/network"
@@ -20,11 +24,16 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/echofog/echofog-core/pkg/events"
+	"github.com/echofog/echofog-core/pkg/logging"
 	"github.com/echofog/echofog-core/pkg/node"
 )
 
 type NodeApi struct {
 	node *node.Node
+
+	// the photo booth (MSG-BOOTH-1): its grant and its folder, made on first use
+	booth     *booth
+	boothOnce sync.Once
 
 	uploadKbps int    // declared upstream bandwidth used to size call streams
 	backdrop   string // the animated background the others see on our call tile
@@ -57,7 +66,25 @@ type NodeApi struct {
 	nextAnon         *string  // anonymous mode saved for the next start, nil: not changed (guarded by settingsMu)
 	nextAnonWallet   *bool    // the wallet allowed out in anonymous mode, saved (guarded by settingsMu)
 
-	Logger *slog.Logger
+	// backends are the domain implementations chosen at start-up: the facade itself at protocol 1,
+	// the not-built v2 backends at protocol 2 (T11.1b-e replace the bodies with delegation).
+	backends backends
+
+	lan    lanState                     // nearby contacts (lan.go)
+	window atomic.Pointer[windowTarget] // protocol 2: whom to tell that the window is shown
+	v2n    v2Notices                    // the protocol 2 notices for the UI (v2_notices.go)
+	v2v    v2VPNHolder                  // the attached protocol 2 VPN (backends_v2_vpn.go)
+	v2m    v2Subs                       // what the UI subscribed to before AttachV2Messenger (backends_v2_msg.go)
+	v2s    *v2Stack                     // the running protocol 2 runtime (v2_runtime.go)
+	v2h    v2Hooks                      // test hooks for the edges of the v2 stack
+	v2l    sync.Mutex                   // serializes start, stop and restart of the v2 stack
+	// v2blocked: protocol 2 started no network because of the profile's own route (v2_ownroute.go)
+	v2blocked atomic.Bool
+	v2force   app.Mode // set under v2l by a failed restart: build in this mode (v2_runtime.go)
+	// v2storeClose is how long the last stop took to close the store, which writes out what it holds
+	v2storeClose time.Duration
+
+	Logger *slog.Logger // the log the v2 runtime is built with (v2_runtime.go); node.Logger serves the v1 paths
 }
 
 func NewNodeApi(node *node.Node) *NodeApi {
@@ -67,10 +94,13 @@ func NewNodeApi(node *node.Node) *NodeApi {
 		_ = node.SetPrivacy(*saved.Privacy) // an invalid hand edit keeps the defaults
 	}
 	node.SetBootstrapNodes(bootstrapList(builtIn, saved.BootstrapNodes))
+	// The v2 runtime is built from Logger, not from node.Logger, so a caller that swaps the log
+	// after this point must set this field too.
 	api := &NodeApi{node: node, Logger: node.Logger, relayChosen: chosen, startPort: relaySettingsFromConfig(node.Cfg).ListenPort,
 		exitFreePeers: saved.ExitFreePeers, noAutoSwitch: saved.VPNNoAutoSwitch, bootstrapBuiltIn: builtIn, bootstrapCustom: saved.BootstrapNodes,
 		nextAccessMode: saved.AccessMode}
 	api.tun.killSwitch.Store(saved.KillSwitch == nil || *saved.KillSwitch)
+	api.backends = chooseBackends(node.Cfg.ProtocolOrDefault(), api)
 	tonwallet.SetHTTPClient(api.OwnHTTPClient) // the wallet's lookups go where the app's own do
 	// the conversation logs take chat traffic from the very first message on
 	node.OnMessengerReady(func() { _, _ = api.convsFacade() })
@@ -101,17 +131,41 @@ func (n *NodeApi) Recover(mnemonic string, mnemonicPassphrase string, newAppPass
 	if err != nil {
 		return err
 	}
-	return n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword))
+	if err := n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword)); err != nil {
+		return err
+	}
+	return n.seedRestored()
+}
+
+// RecoverFromRoot makes the profile of a device that is linked to an account from the root of its key tree (64 bytes, wiped
+// after the profile is written); the person sets the password of the profile here.
+func (n *NodeApi) RecoverFromRoot(root []byte, newAppPassword string) error {
+	return n.node.RecoverFromRoot(root, []byte(newAppPassword))
 }
 
 func (n *NodeApi) StartNode() error {
 	// a kill switch from an earlier run holds the traffic: the node's own goes around it
 	pinned := n.pinHeldNode()
+	// what a crash left of clips and booth pictures goes before anything new is made (SEC-REST-1)
+	n.clearPrivateTemp()
+	purgeLegacyTemp()
 	if err := n.node.Start(); err != nil {
 		return err
 	}
+	if n.node.NetworkOff() {
+		// protocol 2: storage, wallet, profile and settings are up; there is no v1 network to tune.
+		// The v2 runtime comes up on top of them (T11.7); when it cannot, the node stops as a whole.
+		if err := n.startV2(); err != nil {
+			n.node.Stop()
+			return err
+		}
+		return nil
+	}
 	if pinned != 0 && n.node.Transport != nil {
 		_ = n.node.Transport.BindToInterface(pinned)
+	}
+	if cm := n.node.CallManager; cm != nil {
+		cm.SetClipDir(n.privateTemp("clips"))
 	}
 	// domestic connections use the cheaper noise obfs; cross-border keeps REALITY
 	n.applyRegionObfs()
@@ -127,17 +181,29 @@ func (n *NodeApi) StartNode() error {
 }
 
 func (n *NodeApi) StopNode() {
+	steps := v2node.NewStopSteps()
 	// leaving on purpose: take whole-computer mode down, or the kill switch would hold the
 	// computer's traffic as it does after a crash
 	if n.tun.ctl.Running() {
 		_ = n.StopVPN()
 	}
-	if n.node != nil {
-		n.node.Stop()
+	// protocol 2: the protection goes first, then the VPN, then the node
+	if b := n.v2vpn(); b != nil {
+		b.stopForExit()
 	}
+	steps.Done("vpn")
+	n.stopV2()
+	steps.Done("v2")
+	if n.node != nil {
+		n.node.StopKeepingLog()
+	}
+	steps.Done("node")
+	steps.Log(n.Logger, "node: all stopped")
+	n.clearPrivateTemp() // clips and booth pictures nobody sent or exported
+	logging.Close()      // after the last line about the stop
 }
 
-func (n *NodeApi) GetPeers() []dto.PeerDTO {
+func (n *v1NetBackend) GetPeers() []dto.PeerDTO {
 	internalPeers := n.node.Swarm.GetAllPeers()
 
 	result := make([]dto.PeerDTO, 0, len(internalPeers))
@@ -160,9 +226,13 @@ func (n *NodeApi) GetPeers() []dto.PeerDTO {
 
 }
 
+// GetMyID is the ID others know this account by: the peer ID on protocol 1, the node ID on protocol 2.
 func (n *NodeApi) GetMyID() string {
 	if n.node.ID == (types.PeerID{}) {
 		return ""
+	}
+	if n.node.Cfg != nil && n.node.Cfg.IsV2() && n.node.PubKey != (types.PeerPublicKey{}) {
+		return myNodeID(n.node.PubKey)
 	}
 	return hex.EncodeToString(n.node.ID[:])
 }
@@ -177,7 +247,7 @@ func (n *NodeApi) GetMyPubKey() string {
 // ConnectToPeer dials "host:port/<peer id>". The peer ID is needed because the packets to a node
 // are obfuscated with a key derived from it; without it only a node running without obfuscation
 // can be reached.
-func (n *NodeApi) ConnectToPeer(addr string) error {
+func (n *v1NetBackend) ConnectToPeer(addr string) error {
 	ctx, cancel := context.WithTimeout(n.node.Ctx, 15*time.Second)
 	defer cancel()
 	info := network.ParseAddrInfo(addr)
@@ -198,7 +268,7 @@ func (n *NodeApi) ConnectToPeer(addr string) error {
 	return n.node.Net.DialEarly(ctx, host)
 }
 
-func (n *NodeApi) SendMessage(pubKeyHex string, text string) error {
+func (n *v1ChatBackend) SendMessage(pubKeyHex string, text string) error {
 	pubKeyBytes, err := hex.DecodeString(pubKeyHex)
 	if err != nil {
 		return err
@@ -220,16 +290,10 @@ func (n *NodeApi) SendMessage(pubKeyHex string, text string) error {
 // errNoChat: a server-role node runs no messenger or contacts.
 var errNoChat = errors.New("chat is off on a server-role node")
 
-// MessageStateDTO: a message of ours was handed on ("sent"), confirmed by the recipient
-// ("delivered") or given up ("expired").
-type MessageStateDTO struct {
-	PeerID string `json:"peer_id"`
-	ID     string `json:"id"`
-	State  string `json:"state"`
-}
+type MessageStateDTO = v2api.MessageStateDTO
 
 // OnMessageState calls cb whenever the state of a message of ours changes.
-func (n *NodeApi) OnMessageState(cb func(MessageStateDTO)) {
+func (n *v1ChatBackend) OnMessageState(cb func(MessageStateDTO)) {
 	if n.node == nil || n.node.Messenger == nil {
 		return
 	}
@@ -238,7 +302,7 @@ func (n *NodeApi) OnMessageState(cb func(MessageStateDTO)) {
 	})
 }
 
-func (n *NodeApi) MessageHandler() <-chan *dto.MessageDTO {
+func (n *v1ChatBackend) MessageHandler() <-chan *dto.MessageDTO {
 	readCh := make(chan *dto.MessageDTO, 100)
 	if n.node.Messenger == nil {
 		return readCh // nothing ever arrives
@@ -254,7 +318,7 @@ func (n *NodeApi) MessageHandler() <-chan *dto.MessageDTO {
 	return readCh
 }
 
-func (n *NodeApi) GetContacts() ([]dto.ContactDTO, error) {
+func (n *v1ContactBackend) GetContacts() ([]dto.ContactDTO, error) {
 	if n.node.Contact == nil {
 		return nil, errNoChat
 	}
@@ -277,15 +341,11 @@ func (n *NodeApi) peerOnline(peerID string) bool {
 	return err == nil && n.node.Swarm.GetPeer(id) != nil
 }
 
-// PeerStateDTO says that the connection to a peer came up or went away.
-type PeerStateDTO struct {
-	PeerID string `json:"peer_id"`
-	Online bool   `json:"online"`
-}
+type PeerStateDTO = v2api.PeerStateDTO
 
 // OnPeerState calls cb whenever a connection to a peer comes up or goes away, so a contact's
 // online mark follows it without reloading the contacts.
-func (n *NodeApi) OnPeerState(cb func(PeerStateDTO)) func() {
+func (n *v1NetBackend) OnPeerState(cb func(PeerStateDTO)) func() {
 	if n.node == nil || n.node.EventBus == nil {
 		return func() {}
 	}
@@ -304,14 +364,14 @@ func (n *NodeApi) OnPeerState(cb func(PeerStateDTO)) func() {
 	})
 }
 
-func (n *NodeApi) NewContact(contact dto.ContactDTO) error {
+func (n *v1ContactBackend) NewContact(contact dto.ContactDTO) error {
 	if n.node.Contact == nil {
 		return errNoChat
 	}
 	return n.node.Contact.NewContact(contact)
 }
 
-func (n *NodeApi) DeleteContact(peerID string) error {
+func (n *v1ContactBackend) DeleteContact(peerID string) error {
 	if n.node.Contact == nil {
 		return errNoChat
 	}
@@ -319,11 +379,11 @@ func (n *NodeApi) DeleteContact(peerID string) error {
 }
 
 // BanContact blocks a peer (see BlockPeer); it stays in the contacts, so unblocking restores it.
-func (n *NodeApi) BanContact(peerID string) error {
+func (n *v1ContactBackend) BanContact(peerID string) error {
 	return n.BlockPeer(peerID)
 }
 
-func (n *NodeApi) GetMessages(contactID string, limit int, beforeTimestamp uint64) ([]dto.MessageDTO, error) {
+func (n *v1ChatBackend) GetMessages(contactID string, limit int, beforeTimestamp uint64) ([]dto.MessageDTO, error) {
 	if n.node.Messenger == nil {
 		return nil, errNoChat
 	}
@@ -363,7 +423,7 @@ func (n *NodeApi) GetMessages(contactID string, limit int, beforeTimestamp uint6
 	return msgs, nil
 }
 
-func (n *NodeApi) GetCallManager() *call.CallManager {
+func (n *v1CallBackend) GetCallManager() *call.CallManager {
 	if n.node == nil {
 		return nil
 	}
@@ -371,7 +431,7 @@ func (n *NodeApi) GetCallManager() *call.CallManager {
 }
 
 // JoinCall connects to a call room, sets up local loopback bridge, and returns the SDP Offer.
-func (n *NodeApi) JoinCall(callID string, coordPeerID string) (string, error) {
+func (n *v1CallBackend) JoinCall(callID string, coordPeerID string) (string, error) {
 	if n.node == nil || n.node.CallManager == nil {
 		return "", errors.New("call manager not initialized")
 	}
@@ -408,7 +468,7 @@ func (n *NodeApi) JoinCall(callID string, coordPeerID string) (string, error) {
 }
 
 // SubmitCallAnswer delivers the frontend WebRTC SDP Answer to the Go loopback bridge.
-func (n *NodeApi) SubmitCallAnswer(sdpAnswer string) error {
+func (n *v1CallBackend) SubmitCallAnswer(sdpAnswer string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errors.New("call manager not initialized")
 	}
@@ -416,7 +476,10 @@ func (n *NodeApi) SubmitCallAnswer(sdpAnswer string) error {
 }
 
 // LeaveCall cleanly exits the call room and releases media resources.
-func (n *NodeApi) LeaveCall() error {
+// DeclineCall: protocol 1 has no signal of a refusal, the window puts the ring down by itself.
+func (n *v1CallBackend) DeclineCall(string) error { return nil }
+
+func (n *v1CallBackend) LeaveCall() error {
 	if n.node == nil || n.node.CallManager == nil {
 		return nil
 	}
@@ -424,7 +487,7 @@ func (n *NodeApi) LeaveCall() error {
 }
 
 // StartScreenShare registers and announces a screen share stream in the P2P network.
-func (n *NodeApi) StartScreenShare(streamID string, bitrate int) error {
+func (n *v1CallBackend) StartScreenShare(streamID string, bitrate int) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errors.New("call manager not initialized")
 	}
@@ -432,15 +495,24 @@ func (n *NodeApi) StartScreenShare(streamID string, bitrate int) error {
 }
 
 // StopScreenShare closes the screen broadcast.
-func (n *NodeApi) StopScreenShare(streamID string) error {
+func (n *v1CallBackend) StopScreenShare(streamID string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errors.New("call manager not initialized")
 	}
 	return n.node.CallManager.StopScreenShare(streamID)
 }
 
+// SetDisplayRate notes the refresh rate of the screen streams are watched on (0: not known), for
+// the broadcasters of the streams watched to pick a frame rate it shows evenly.
+func (n *v1CallBackend) SetDisplayRate(hz int) {
+	if n.node == nil || n.node.CallManager == nil {
+		return
+	}
+	n.node.CallManager.SetDisplayRate(hz)
+}
+
 // WatchStream subscribes to another peer's stream.
-func (n *NodeApi) WatchStream(streamID string) error {
+func (n *v1CallBackend) WatchStream(streamID string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errors.New("call manager not initialized")
 	}
@@ -464,10 +536,17 @@ type StreamStatsDTO struct {
 	KeyframesServed uint64 `json:"keyframesServed"` // keyframe requests served as a broadcaster
 	NetDroppedOut   uint64 `json:"netDroppedOut"`   // media the transport could not send (full queue)
 	NetDroppedIn    uint64 `json:"netDroppedIn"`    // media the transport received but had no room for
+
+	StreamMetrics
+}
+
+// CallCatchUpView asks the window to catch up with the live picture on one playback slot.
+func (n *v1CallBackend) CallCatchUpView(slot string) bool {
+	return n.node != nil && n.node.CallManager != nil && n.node.CallManager.CatchUpView(slot)
 }
 
 // CallStreamStats returns the counters of one stream of the active call.
-func (n *NodeApi) CallStreamStats(streamID string) (StreamStatsDTO, error) {
+func (n *v1CallBackend) CallStreamStats(streamID string) (StreamStatsDTO, error) {
 	if n.node == nil || n.node.CallManager == nil {
 		return StreamStatsDTO{}, errors.New("call manager not initialized")
 	}
@@ -482,15 +561,22 @@ func (n *NodeApi) CallStreamStats(streamID string) (StreamStatsDTO, error) {
 }
 
 // UnwatchStream cancels subscription to another peer's stream.
-func (n *NodeApi) UnwatchStream(streamID string) error {
+func (n *v1CallBackend) UnwatchStream(streamID string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errors.New("call manager not initialized")
 	}
 	return n.node.CallManager.UnwatchStream(streamID)
 }
 
+// SetMicMuted says whether the window closed its microphone.
+func (n *v1CallBackend) SetMicMuted(muted bool) {
+	if n.node != nil && n.node.CallManager != nil {
+		n.node.CallManager.SetMicMuted(muted)
+	}
+}
+
 // SetVADState broadcasts voice activity detection status to the call room.
-func (n *NodeApi) SetVADState(speaking bool, audioDb float64) {
+func (n *v1CallBackend) SetVADState(speaking bool, audioDb float64) {
 	if n.node == nil || n.node.CallManager == nil {
 		return
 	}
@@ -498,7 +584,7 @@ func (n *NodeApi) SetVADState(speaking bool, audioDb float64) {
 }
 
 // SetupCallCallbacks wires up CallManager events to external listeners.
-func (n *NodeApi) SetupCallCallbacks(
+func (n *v1CallBackend) SetupCallCallbacks(
 	onActiveSpeaker func(speaker string, speaking bool, db float32),
 	onStreamAnnounced func(streamID string, broadcaster string, mediaType string, bitrate int),
 	onStreamClosed func(streamID string),
@@ -535,7 +621,7 @@ func (n *NodeApi) SetupCallCallbacks(
 	}
 }
 
-const defaultUploadKbps = 10000
+const defaultUploadKbps = v2api.DefaultUploadKbps
 
 func (n *NodeApi) callUploadKbps() int {
 	if n.uploadKbps > 0 {
@@ -545,7 +631,7 @@ func (n *NodeApi) callUploadKbps() int {
 }
 
 // SetUploadCapacity declares the local upstream bandwidth (kbps) used to validate stream quality.
-func (n *NodeApi) SetUploadCapacity(kbps int) error {
+func (n *v1CallBackend) SetUploadCapacity(kbps int) error {
 	if kbps <= 0 {
 		return errors.New("upload capacity must be positive")
 	}
@@ -557,7 +643,7 @@ func (n *NodeApi) SetUploadCapacity(kbps int) error {
 }
 
 // ListStreamQualities returns every broadcast preset and whether the current upload capacity sustains it.
-func (n *NodeApi) ListStreamQualities() []dto.StreamQualityDTO {
+func (n *v1CallBackend) ListStreamQualities() []dto.StreamQualityDTO {
 	upload := n.callUploadKbps()
 	out := make([]dto.StreamQualityDTO, 0, len(tree.QualityPresets))
 	for _, q := range tree.QualityPresets {
@@ -570,7 +656,7 @@ func (n *NodeApi) ListStreamQualities() []dto.StreamQualityDTO {
 }
 
 // StartStream announces a broadcast at a named quality preset (e.g. "2160p60").
-func (n *NodeApi) StartStream(streamID, mediaType, qualityID string) error {
+func (n *v1CallBackend) StartStream(streamID, mediaType, qualityID string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errors.New("call manager not initialized")
 	}
@@ -596,7 +682,7 @@ func (n *NodeApi) allowQuality(q tree.StreamQuality) {
 }
 
 // UpdateStreamQuality switches a running broadcast to another preset.
-func (n *NodeApi) UpdateStreamQuality(streamID, qualityID string) error {
+func (n *v1CallBackend) UpdateStreamQuality(streamID, qualityID string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errors.New("call manager not initialized")
 	}
@@ -609,7 +695,7 @@ func (n *NodeApi) UpdateStreamQuality(streamID, qualityID string) error {
 }
 
 // SetupStreamInfoCallback delivers announced streams together with their quality metadata.
-func (n *NodeApi) SetupStreamInfoCallback(fn func(info dto.StreamInfoDTO)) {
+func (n *v1CallBackend) SetupStreamInfoCallback(fn func(info dto.StreamInfoDTO)) {
 	if fn == nil || n.node == nil || n.node.CallManager == nil {
 		return
 	}
@@ -631,7 +717,7 @@ func (n *NodeApi) TriggerPanicButton() error {
 
 // ResetEncryptionSession forgets the end-to-end session with a contact. Use it when messages with
 // them stop arriving although both are online; the next message starts a fresh session.
-func (n *NodeApi) ResetEncryptionSession(peerID string) error {
+func (n *v1ChatBackend) ResetEncryptionSession(peerID string) error {
 	raw, err := hex.DecodeString(peerID)
 	if err != nil || len(raw) != len(types.PeerID{}) {
 		return errors.New("bad peer id")
@@ -651,4 +737,10 @@ func CheckRecoveryPhrase(phrase string) string {
 		return err.Error()
 	}
 	return ""
+}
+
+// KeysInMemory reports whether the long-term keys of the logged-in identity are held in memory: false after
+// TriggerPanicButton and before a login (SEC-REST-1b).
+func (n *NodeApi) KeysInMemory() bool {
+	return n != nil && n.node != nil && n.node.KeysInMemory()
 }

@@ -1,7 +1,8 @@
 <script>
-  import { acceptRequest, dismissRequest, blockPeer, unblockPeer } from '../../stores/chats.js';
+  import { acceptRequest, dismissRequest, blockRequest, unblockPeer } from '../../stores/chats.js';
   import { errText } from '../../api.js';
   import { t } from '../../i18n/index.js';
+  import { isV2 } from '../../stores/protocol.js';
   import { ask } from '../../stores/dialog.js';
   import Icon from '../../components/ui/Icon.svelte';
 
@@ -18,7 +19,7 @@
   }
   async function block() {
     if (!(await ask({ message: $t('chats.confirm.block', { name: conv.name }), confirm: $t('chats.block'), danger: true }))) return;
-    await run(() => blockPeer(conv));
+    await run(() => blockRequest(conv));
   }
 </script>
 
@@ -27,13 +28,13 @@
     <p class="small"><Icon name="lock" size={14} /> {$t('chats.blockedNote')}</p>
     <div class="row wrap"><button class="small" on:click={() => run(() => unblockPeer(conv))} disabled={busy}>{$t('chats.unblock')}</button></div>
   </div>
-{:else if conv.request}
+{:else if conv.request && (!$isV2 || conv.asks)}
   <div class="reqbar">
-    <p class="small"><b>{$t('chats.requestHead')}</b> {$t('chats.requestNote')}</p>
+    <p class="small"><b>{$t(conv.byLink ? 'chats.byLinkHead' : 'chats.requestHead')}</b> {$t(conv.byLink ? 'chats.byLinkNote' : $isV2 ? 'chats.requestNoteV2' : 'chats.requestNote')}</p>
     <div class="row wrap">
       <input class="grow" bind:value={name} placeholder={$t('chats.requestName')} maxlength="64" />
-      <button class="primary small" on:click={() => run(() => acceptRequest(conv, name))} disabled={busy}>{$t('chats.acceptRequest')}</button>
-      <button class="small" on:click={() => run(() => dismissRequest(conv))} disabled={busy}>{$t('chats.dismissRequest')}</button>
+      <button class="primary small" on:click={() => run(() => acceptRequest(conv, name))} disabled={busy}>{$t(conv.byLink ? 'chats.byLinkAdd' : 'chats.acceptRequest')}</button>
+      <button class="small" on:click={() => run(() => dismissRequest(conv))} disabled={busy}>{$t(conv.byLink ? 'chats.byLinkReject' : 'chats.dismissRequest')}</button>
       <button class="danger small" on:click={block} disabled={busy}>{$t('chats.block')}</button>
     </div>
     {#if error}<p class="small error">{error}</p>{/if}

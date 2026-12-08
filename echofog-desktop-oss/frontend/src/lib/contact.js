@@ -31,17 +31,29 @@ export function parseContactInput(text) {
   return null;
 }
 
-const NAME_KEY = 'echofog.displayName';
+// the name is kept per profile: one account never shows or publishes the name typed in another. The single
+// key of earlier builds is not read: whose name it was is not known.
+const nameKey = (profile) => 'echofog.displayName.' + profile;
 
-function loadName() {
-  try { return localStorage.getItem(NAME_KEY) || ''; } catch (_) { return ''; }
+/** The name the person saved in this profile ('' when they took it back); null when none was saved there. */
+export function savedName(profile) {
+  try { return localStorage.getItem(nameKey(profile)); } catch (_) { return null; }
 }
 
-/** The name shown to contacts who add this person; empty means the profile name is used. */
-export const displayName = writable(loadName());
+/** The name shown to contacts who add this person, of the open profile; empty means the profile name is used. */
+export const displayName = writable('');
+let owner = '';
 displayName.subscribe((v) => {
-  try { localStorage.setItem(NAME_KEY, v || ''); } catch (_) { /* private mode */ }
+  if (!owner) return;
+  try { localStorage.setItem(nameKey(owner), v || ''); } catch (_) { /* private mode */ }
 });
+
+/** Switches displayName to the profile that is open now ('' for none); loading writes nothing. */
+export function useDisplayName(profile) {
+  owner = '';
+  displayName.set((profile && savedName(profile)) || '');
+  owner = profile || '';
+}
 
 export const currentDisplayName = (profileName) => (get(displayName) || '').trim() || profileName || 'me';
 

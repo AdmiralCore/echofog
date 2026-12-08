@@ -1,0 +1,116 @@
+package node
+
+import (
+	"context"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
+
+	"github.com/echofog/echofog-core/internal/v2/app"
+)
+
+// Scrawls over a stream, running comments and the room's switches of call events (MSG-FUN-4, MSG-DANMAKU-1,
+// docs/protocol/v2/call-events.md). Like the throws they are kept apart from v2GroupCalls, so that a call
+// backend without them still answers the rest of the call API.
+
+type ScrawlPointDTO = v2api.ScrawlPointDTO
+
+type ScrawlDTO = v2api.ScrawlDTO
+
+type DanmakuDTO = v2api.DanmakuDTO
+
+type DiceDTO = v2api.DiceDTO
+
+type v2GroupOverlay interface {
+	SendRoomScrawl(ctx context.Context, group, room, callID string, width int, points []app.ScrawlPoint) error
+	SendRoomDanmaku(ctx context.Context, group, room, callID, text, tone string) error
+	SetRoomSwitch(ctx context.Context, group, room, name string, allowed bool) error
+	RollDice(ctx context.Context, group, room, callID string, sides int) error
+	SetDiceParticipation(on bool)
+}
+
+var _ v2GroupOverlay = (*app.App)(nil)
+
+func (b *v2CallBackend) overlayLayer() (v2GroupOverlay, error) {
+	g, err := b.groupCalls()
+	if err != nil {
+		return nil, err
+	}
+	o, ok := g.(v2GroupOverlay)
+	if !ok {
+		return nil, errCallLayerOff
+	}
+	return o, nil
+}
+
+func (n *NodeApi) v2Overlay() (v2GroupOverlay, error) {
+	b, ok := n.backends.call.(*v2CallBackend)
+	if !ok {
+		return nil, errCallLayerOff
+	}
+	return b.overlayLayer()
+}
+
+// SendRoomScrawl sends one segment of a scrawl over the stream of a voice room's call.
+func (n *NodeApi) SendRoomScrawl(groupID, room, callID string, width int, points []ScrawlPointDTO) error {
+	o, err := n.v2Overlay()
+	if err != nil {
+		return err
+	}
+	pts := make([]app.ScrawlPoint, len(points))
+	for i, p := range points {
+		pts[i] = app.ScrawlPoint{T: p.T, X: p.X, Y: p.Y}
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(o.SendRoomScrawl(ctx, groupID, room, callID, width, pts))
+}
+
+// SendRoomDanmaku sends a running comment over the stream of a voice room's call.
+func (n *NodeApi) SendRoomDanmaku(groupID, room, callID, text, tone string) error {
+	o, err := n.v2Overlay()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(o.SendRoomDanmaku(ctx, groupID, room, callID, text, tone))
+}
+
+// RollDice opens a fair roll of a die (4, 6, 8, 10, 12, 20 sides) or a coin (2) among the people in a voice room's call.
+// The result comes as a "calldice" group event on every node of the call.
+func (n *NodeApi) RollDice(groupID, room, callID string, sides int) error {
+	o, err := n.v2Overlay()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(o.RollDice(ctx, groupID, room, callID, sides))
+}
+
+// SetDiceParticipation says whether this node takes part in the rolls of others: off, the person only watches.
+func (n *NodeApi) SetDiceParticipation(on bool) error {
+	o, err := n.v2Overlay()
+	if err != nil {
+		return err
+	}
+	o.SetDiceParticipation(on)
+	return nil
+}
+
+// SetRoomSwitch turns a kind of call events ("throw", "scrawl", "danmaku", "dice") on or off in a voice room: the
+// room's moderator only.
+func (n *NodeApi) SetRoomSwitch(groupID, room, name string, allowed bool) error {
+	o, err := n.v2Overlay()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := v2Ctx()
+	defer cancel()
+	return v2Err(o.SetRoomSwitch(ctx, groupID, room, name, allowed))
+}
+
+func scrawlDTO(s *app.ScrawlSeg) *ScrawlDTO { return v2api.ScrawlFrom(s) }
+
+func diceDTO(d *app.DiceView) *DiceDTO { return v2api.DiceFrom(d) }
+
+func danmakuDTO(d *app.DanmakuMsg) *DanmakuDTO { return v2api.DanmakuFrom(d) }

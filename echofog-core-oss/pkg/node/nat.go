@@ -41,9 +41,14 @@ func (n *Node) startNAT() {
 	} // else: STUN from another socket would report another port's mapping
 	n.NAT = routing.NewNATManager(conn, n.Logger)
 	n.NAT.SetSTUNServers(n.Cfg.Network.STUNServers)
+	// our own peers tell us our address first; public STUN servers are only the fallback, and in
+	// guard mode not even that (a STUN exchange with Google from the port the node talks on is a
+	// marker for the censor next to us)
 	n.NAT.SetObserver(func(ctx context.Context) []natcheck.Observation {
-		return n.Swarm.ObserveFromPeers(ctx, 4)
+		return n.Swarm.ObserveFromPeersOn(ctx, 4, n.Transport.UDPPort())
 	})
+	n.NAT.SetSTUNAllowed(func() bool { return !n.Swarm.GuardModeActive() })
+	n.NAT.SetMappingKeepers(func() int { return n.Swarm.NATKeepers(n.Transport.UDPPort()) })
 
 	if n.loopbackOnly() {
 		return // simulations and tests: there is no NAT to look at
@@ -106,7 +111,7 @@ func (n *Node) maintainMapping(pm *portmap.NAT) {
 		ext, ok := pm.GetMapping("udp", udpPort)
 		// a router sitting behind another NAT (carrier-grade, double NAT) reports a private
 		// address: the forward then leads nowhere from the Internet, so it must not count
-		carrier := ok && !publicIP(ext.Addr())
+		carrier := ok && !natcheck.PublicAddr(ext.Addr())
 		if carrier {
 			// the router answered, but its own WAN address is private or 100.64: double/carrier NAT
 			ok = false
@@ -134,20 +139,6 @@ func (n *Node) maintainMapping(pm *portmap.NAT) {
 	}
 }
 
-func publicIP(a netip.Addr) bool {
-	a = a.Unmap()
-	if !a.IsValid() || a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || a.IsUnspecified() || a.IsMulticast() {
-		return false
-	}
-	if a.Is4() {
-		b := a.As4()
-		if b[0] == 100 && b[1]&0xC0 == 64 { // 100.64.0.0/10: carrier-grade NAT
-			return false
-		}
-	}
-	return true
-}
-
 // startHolePunch wires the direct-connection service: it listens for coordination messages (from
 // relays and from direct peers) and is used by connectToPeer when a plain dial fails.
 func (n *Node) startHolePunch() {
@@ -159,6 +150,9 @@ func (n *Node) startHolePunch() {
 		Connected:  func(p types.PeerID) bool { return n.Swarm.GetPeer(p) != nil },
 		Ticket:     func(p types.PeerID) []byte { return n.Invites.Ticket(p, n.ID) },
 		Admit:      n.admitPunch,
+		Refuse:     n.Swarm.NoiseDialRefused,
+		OwnNAT:     n.ownNATInfo,
+		OwnID:      n.ID,
 	})
 	n.HolePunch = svc
 	n.Swarm.RegisterFastFrameHandler(net_types.TypeHolePunch, func(payload []byte, from types.PeerID) error {
@@ -177,6 +171,9 @@ func (n *Node) startHolePunch() {
 func (n *Node) connectToPeer(ctx context.Context, peer types.PeerID, addr string) error {
 	if n.Swarm.GetPeer(peer) != nil {
 		return nil
+	}
+	if n.HolePunch != nil {
+		n.HolePunch.Want(peer) // its hole punch toward us, if it tries one, is now answered
 	}
 	if !network.DirectRequested(ctx) && n.Swarm.UserLinkViaRelay(peer, addr) {
 		// guard mode: a user's node across the border is not dialed or punched to, which is noise
@@ -298,6 +295,28 @@ func (n *Node) CallRelayCapacity() int {
 		return CallFanoutCone
 	default:
 		return 0
+	}
+}
+
+// ownNATInfo tells the hole-punch service our NAT, so it can choose a birthday punch when we sit
+// behind a symmetric NAT with no forwarded port. A forwarded port (CanBeRouter) means we are
+// reachable the ordinary way, so it is never reported as symmetric.
+func (n *Node) ownNATInfo() holepunch.NATInfo {
+	if n.NAT == nil {
+		return holepunch.NATInfo{Unknown: true}
+	}
+	lo, hi, ports := n.NAT.PortRange()
+	_, t := n.NAT.GetNATProfile()
+	switch {
+	case t == routing.NATUnknown:
+		// No classification yet (start-up, STUN blocked, a guard-mode node): say so. Claiming cone
+		// would make a symmetric peer believe a birthday spray can reach us.
+		return holepunch.NATInfo{Unknown: true}
+	case t == routing.NATSymmetric && !n.NAT.CanBeRouter():
+		return holepunch.NATInfo{Sym: true, Lo: lo, Hi: hi, Ports: ports}
+	default:
+		// A forwarded port makes us reachable the ordinary way, whatever the mapping does.
+		return holepunch.NATInfo{}
 	}
 }
 

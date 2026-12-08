@@ -81,3 +81,43 @@ func TestStatsAfterKeepsTotalsGrowing(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// CAPTURE-FIX-2 (P2): a frame sent only because the picture stood still for minFrameGap is a
+// repeat; one sent for a new picture is not.
+func TestFrameClockMarksRepeatsOfAStillPicture(t *testing.T) {
+	t0 := time.Unix(0, 0)
+	c := newFrameClock(30, t0)
+	now := t0.Add(minFrameGap + time.Millisecond)
+	if !c.beat(now) || !c.repeat {
+		t.Fatalf("a beat after minFrameGap with nothing new: sent %v, repeat %v, want both", true, c.repeat)
+	}
+	c.sent(now)
+	c.captured()
+	now = now.Add(c.interval)
+	if !c.beat(now) || c.repeat {
+		t.Fatalf("a beat with a new picture is a repeat: %v", c.repeat)
+	}
+}
+
+func TestStatsAfterAddsRepeats(t *testing.T) {
+	got := Stats{Repeats: 4}.After(Stats{Repeats: 6})
+	if got.Repeats != 10 {
+		t.Fatalf("repeats %d, want 10", got.Repeats)
+	}
+}
+
+// PIC-KF-0: the IDR frames the encoder made are counted with their size, and a restart adds them up.
+func TestStatsCountKeyframeBytesAndKeepTheLargest(t *testing.T) {
+	var s Stats
+	s.noteKeyframe(100_000)
+	s.noteKeyframe(147_000)
+	s.noteKeyframe(90_000)
+	if s.KeyBytes != 337_000 || s.KeyMaxBytes != 147_000 {
+		t.Fatalf("key bytes %d max %d, want 337000 and 147000", s.KeyBytes, s.KeyMaxBytes)
+	}
+	later := Stats{KeyBytes: 50_000, KeyMaxBytes: 50_000, Keyframes: 1}
+	got := later.After(s)
+	if got.KeyBytes != 387_000 || got.KeyMaxBytes != 147_000 {
+		t.Fatalf("after a restart: key bytes %d max %d, want 387000 and 147000 (the max is not a sum)", got.KeyBytes, got.KeyMaxBytes)
+	}
+}

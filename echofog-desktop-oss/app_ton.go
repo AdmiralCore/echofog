@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
@@ -30,6 +32,9 @@ func (a *App) GetTonWallet() (dto.TonWalletDTO, error) {
 
 // GetTonBalance reads the confirmed balance from TON liteservers.
 func (a *App) GetTonBalance() (dto.TonBalanceDTO, error) {
+	if !a.GetFeatures().Wallet {
+		return dto.TonBalanceDTO{}, errFeatureOff // C6: a hidden wallet makes no request to the TON network
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return dto.TonBalanceDTO{}, errNodeNotStarted
@@ -41,6 +46,9 @@ func (a *App) GetTonBalance() (dto.TonBalanceDTO, error) {
 
 // GetTonHistory returns recent wallet transactions, newest first.
 func (a *App) GetTonHistory(limit int) ([]dto.TonTxDTO, error) {
+	if !a.GetFeatures().Wallet {
+		return nil, errFeatureOff // C6: a hidden wallet makes no request to the TON network
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return nil, errNodeNotStarted
@@ -52,11 +60,15 @@ func (a *App) GetTonHistory(limit int) ([]dto.TonTxDTO, error) {
 
 // SendTon sends a decimal TON amount ("0.5") with an optional comment; returns the message hash.
 func (a *App) SendTon(to string, amountTON string, comment string) (string, error) {
+	// SEC-WV-1: a hidden wallet pays nothing and asks nothing
+	if err := a.walletOn(); err != nil {
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errNodeNotStarted
 	}
-	if err := a.confirmSendAboveThreshold("TON", amountTON, to); err != nil {
+	if err := a.confirmPayment("TON", amountTON, to); err != nil {
 		return "", err
 	}
 	ctx, cancel := a.tonContext(45 * time.Second)
@@ -75,11 +87,15 @@ func (a *App) GetTonTopUpLink(amountTON string) (string, error) {
 
 // SendUsdt sends USDT on TON (needs a little TON for the fee); returns the message hash.
 func (a *App) SendUsdt(to string, amountUSDT string, comment string) (string, error) {
+	// SEC-WV-1: a hidden wallet pays nothing and asks nothing
+	if err := a.walletOn(); err != nil {
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errNodeNotStarted
 	}
-	if err := a.confirmSendAboveThreshold("USDT", amountUSDT, to); err != nil {
+	if err := a.confirmPayment("USDT", amountUSDT, to); err != nil {
 		return "", err
 	}
 	ctx, cancel := a.tonContext(45 * time.Second)
@@ -93,7 +109,19 @@ func (a *App) ExportTonRecoveryPhrase(appPassword string) ([]string, error) {
 	if nodeAPI == nil {
 		return nil, errNodeNotStarted
 	}
-	return nodeAPI.ExportTonRecoveryPhrase(appPassword)
+	// the same count of wrong passwords as the login (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return nil, err
+	}
+	words, err := nodeAPI.ExportTonRecoveryPhrase(appPassword)
+	if errors.Is(err, api.ErrWrongPassword) {
+		a.pw.failed()
+		return nil, err
+	}
+	if err == nil {
+		a.pw.ok()
+	}
+	return words, err
 }
 
 // GetSupport returns the voluntary project share of traffic payments (Available=false: hidden).
@@ -125,11 +153,15 @@ func (a *App) GetOnRampURL() string {
 
 // PayForTraffic pays a proxy node in TON or USDT; the project share is added on top if enabled.
 func (a *App) PayForTraffic(asset, to, amount, memo string) (string, error) {
+	// SEC-WV-1: a hidden wallet pays nothing and asks nothing
+	if err := a.walletOn(); err != nil {
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errNodeNotStarted
 	}
-	if err := a.confirmSendAboveThreshold(asset, amount, to); err != nil {
+	if err := a.confirmPayment(asset, amount, to); err != nil {
 		return "", err
 	}
 	ctx, cancel := a.tonContext(90 * time.Second)
@@ -141,6 +173,9 @@ func (a *App) PayForTraffic(asset, to, amount, memo string) (string, error) {
 
 // GetVault describes the user's vault: address, deposit, and any pending withdrawal.
 func (a *App) GetVault() (dto.VaultDTO, error) {
+	if !a.GetFeatures().Wallet {
+		return dto.VaultDTO{}, errFeatureOff // C6: a hidden wallet makes no request to the TON network
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return dto.VaultDTO{}, errNodeNotStarted
@@ -152,11 +187,15 @@ func (a *App) GetVault() (dto.VaultDTO, error) {
 
 // VaultDeposit moves a decimal TON amount from the wallet into the vault; returns the message hash.
 func (a *App) VaultDeposit(amountTON string) (string, error) {
+	// SEC-WV-1: a hidden wallet pays nothing and asks nothing
+	if err := a.walletOn(); err != nil {
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errNodeNotStarted
 	}
-	if err := a.confirmSendAboveThreshold("TON", amountTON, "your vault"); err != nil {
+	if err := a.confirmPayment("TON", amountTON, "your vault"); err != nil {
 		return "", err
 	}
 	ctx, cancel := a.tonContext(45 * time.Second)
@@ -166,6 +205,10 @@ func (a *App) VaultDeposit(amountTON string) (string, error) {
 
 // VaultRequestWithdraw starts the 24-hour countdown to taking the deposit back.
 func (a *App) VaultRequestWithdraw() (string, error) {
+	// SEC-WV-1: a hidden wallet pays nothing and asks nothing
+	if err := a.walletOn(); err != nil {
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errNodeNotStarted
@@ -177,6 +220,10 @@ func (a *App) VaultRequestWithdraw() (string, error) {
 
 // VaultCancelWithdraw stops a pending withdrawal.
 func (a *App) VaultCancelWithdraw() (string, error) {
+	// SEC-WV-1: a hidden wallet pays nothing and asks nothing
+	if err := a.walletOn(); err != nil {
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errNodeNotStarted
@@ -188,6 +235,10 @@ func (a *App) VaultCancelWithdraw() (string, error) {
 
 // VaultExecuteWithdraw returns the remaining deposit to the wallet once the 24 hours are over.
 func (a *App) VaultExecuteWithdraw() (string, error) {
+	// SEC-WV-1: a hidden wallet pays nothing and asks nothing
+	if err := a.walletOn(); err != nil {
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errNodeNotStarted

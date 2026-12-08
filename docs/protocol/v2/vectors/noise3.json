@@ -1,0 +1,99 @@
+{
+  "description": "noise3 Init datagram and data packets for fixed keys. The selector is keyed on the ECDH secret. Data packets use QUIC-style packet-number protection (ChaCha20 mask from a 16-byte ciphertext sample). The inner datagram is a synthetic byte pattern standing in for a QUIC Initial.",
+  "spec": "wire.md §2.3–§2.6",
+  "seeds": {
+    "noise3/mask_sk": "8d254eb84cf5f92a7348090f949b98ce75ee599dfa5f510910e1b828c2985d46",
+    "noise3/ephemeral": "05d59d969345d8b71d824f89fdd63090af6c269101a2f15beead1daa9b8bb192",
+    "noise3/tweak": "141674d4230c1a00f0416e068d36d6b4aea8a2989779e45a012cb9b927ac4db9",
+    "noise3/responder_nonce": "60b88f00f22f1f5aa37bacb2ea3472dbe67dc6048551e4d1cd6a8a1092f4db39"
+  },
+  "mask_sk": "8d254eb84cf5f92a7348090f949b98ce75ee599dfa5f510910e1b828c2985d46",
+  "mask_pub": "e622340e528b284f88cfc0b97eab362419ca743da7cab3ab71b530279143a846",
+  "ephemeral": {
+    "seed_base": "05d59d969345d8b71d824f89fdd63090af6c269101a2f15beead1daa9b8bb192",
+    "attempt": 3,
+    "sk": "3d6fef80344834479d82f9bb8277be15f1989b23cda59812e896a07b4a5e4386",
+    "tweak": "14",
+    "dirty_pub": "c562329959b9d0203a561f5167f60a365d4f8024f8d2a174840b7b356accc262",
+    "repr": "3082815ca206a450551cf8efd7ead42ee2e20d1027a93c503514370d80c5792d"
+  },
+  "z": "7da9196e7df110b4b033f1d4135d8b1c18deefc07140b54e1431f6565fdbd82f",
+  "hkdf_info": "6563686f666f672f6e6f697365332f6b657973e622340e528b284f88cfc0b97eab362419ca743da7cab3ab71b530279143a846c562329959b9d0203a561f5167f60a365d4f8024f8d2a174840b7b356accc262",
+  "okm": {
+    "k_sel": "966b735b7135edc75ac52c64cfcced024a3520c6e485c04d13b645291322b920",
+    "k_init": "81b9f0a2c1fff338837f0733fb98740c9f44604437e84f7d1f43c6db23c82cad"
+  },
+  "data_keys": {
+    "responder_nonce": "60b88f00f22f1f5aa37bacb2ea3472db",
+    "hkdf_info": "6563686f666f672f6e6f697365332f64617461e622340e528b284f88cfc0b97eab362419ca743da7cab3ab71b530279143a846c562329959b9d0203a561f5167f60a365d4f8024f8d2a174840b7b356accc262",
+    "k_i2r": "482fd6d39d5441183d52dffa992ae76524ab318d0cdc63675bb332152c7eca76",
+    "k_r2i": "cac6acb4e3093c866ea15d96ee513ed221de9a8bbc219dd03fd8e5cabf9f3732",
+    "hp_i2r": "4afb0908798820fedff85ecc647034085df16393358a83e870ea6d119fff64f4",
+    "hp_r2i": "11f0fe5895946c54b761cfdc49f50d63ca5e860612cf902917b63e4f78a090ba"
+  },
+  "sel": "cf8535a248e3dd03dc588e590bc36058",
+  "init": {
+    "ts": 1793664000,
+    "inner": "00 01 02 … (700 bytes, byte i = i mod 256)",
+    "inner_len": 700,
+    "pad_len": 229,
+    "total_len": 1000,
+    "init_plain_sha256": "16a0c7a71508a313aa2e5eca8a3430bd6c69bcbf462d95d8027c0c702caf5907",
+    "datagram": "3082815ca206a450551cf8efd7ead42ee2e20d1027a93c503514370d80c5792dcf8535a248e3dd03dc588e590bc36058f37501f6bfb99f09c859f4d1cc156ed5e0b863d53e35be24371b165b0d3821f8c5c0da06a32add8f76f341f8a9abaf7779e2079a2de6f13bc8c5e1510a62867487caa08aa58727e3bcf17d3558a67253157d258932db6e8f0f339c96c38fb8cb0b8c77bf797ff04addffb9cf0622a5920deb05fabd7592595b4ffaa1a153f326a23f0c66ca79c270dfa1710de48cbeb48927f1926181f614db641b2bf9453d101d3fb3629f7cb4206f297dd2ec5d9eecb04e46ca6010dc37415980d0d222d87b11756099197024af897afbb4c8ceb6f0c1e44cc41cf197bc5e4e512c630295b0394401814c5636a25c886297e921d4706067bb19745bf7d3a1d7894704cb145b77eccb551de1b0ec43e9a920cf91fc8686153d4cfb604f62d192ebede9cdb31587e62475404fc4b05e6b33cfaca799088934935402847416806ed7988e4dddd07ce1e81a9e5e8cb0971d7be4de40ed5f563a0e50dda4acea9faaa547e69fc7b3bf7b053e06c479f3beb35227065bde77b7eedf00fb0f17e58e0c8e48054e437ede82c734656518e0fc8e4a57911508c00a941a52c7f6d077a59d285bc83884cf952088928d92daece71ba492ba5fb926c8ae9b45dec3d4a946b9a5531e9806e9f4dfea749a46c1a47e158c3a43d9298626ab23f55d496f9fad920bec2035423edc31c940ac66c9253d35f83316668f974b666a49536f491a1830548c33beb87e659313b5b7502f1cd4cb0d3f2d2fcea679b4747ab7f32f3e1a628085ec69fb4c9b43f6f1f023b7aa788c39ba27dfed2cf2eafaaca77d3706b55e9447a70de0e6c537c1b2c3bafb0012279eba3cf678a4335bf5540c4c34d604e2f026425bd496cc36a97eb3cde07b58f112ea37dc71a1611781b425bf352e2e99169f7253f80e700a42db10d0d2e839cc56ec09f40a2a51ae9fc2913b00857d5d51e0dde4d085e1eb289c2ef312781d6378fb28dfdd9a34b45319886d986db4c0954e090767524f34cd6100bfe16077b300655569db79bf1d0c020359f40089d14d67abbd1f78f6d3493eb76416ca060062fca51c302d7e2a905b12aecde4d9e8e85e34e3880e59a53761c8edc5783296d2f9a659b0c0f1110ed815d018cdff0af1d68436638fcbdacf13e910321622bb605f0ebdf92be3849d10d1bef461ceabb1abb77dd4db0adaf1963bced42c84d1f6e23da4e520a4451f8b51b077aa0df95b5087c0b74e03ea0e8b9cbfcc8bee59aa74ac1675f39de946ba2ac97b13443c5f7cecbc389ebdfa1f1edf2328fca25709450a1706d0c655353ad634bf367f5ef3d1ee025aac89662fd5f9824eaf4be4952e7a1bf29a90693a03817d2805"
+  },
+  "data": [
+    {
+      "dir": "i2r",
+      "n": 0,
+      "inner": "101112131415161718191a1b1c1d1e1f",
+      "pad_len": 5,
+      "pn_plain": "00000000",
+      "nonce": "000000000000000000000000",
+      "plaintext": "0010101112131415161718191a1b1c1d1e1f0000000000",
+      "sample": "b83b8b0cdf85bd5749a7180e9fdcdd93",
+      "mask": "87dd7f57",
+      "datagram": "87dd7f57b83b8b0cdf85bd5749a7180e9fdcdd93e53dd4fbe3fb342d081305baa4caf1a50a94ef17e389bb"
+    },
+    {
+      "dir": "r2i",
+      "n": 0,
+      "inner": "303132333435363738393a3b3c3d3e3f4041424344454647",
+      "pad_len": 0,
+      "pn_plain": "00000000",
+      "nonce": "000000000000000000000000",
+      "plaintext": "0018303132333435363738393a3b3c3d3e3f4041424344454647",
+      "sample": "f905a9f2c2cfc2aff6974d2972907163",
+      "mask": "90404d92",
+      "datagram": "90404d92f905a9f2c2cfc2aff6974d297290716388f28476e82182a86a5f66c0d35b5bd13546c894242c3e8192bb"
+    },
+    {
+      "dir": "i2r",
+      "n": 1,
+      "inner": "",
+      "pad_len": 12,
+      "pn_plain": "00000001",
+      "nonce": "000000000100000000000000",
+      "plaintext": "0000000000000000000000000000",
+      "sample": "25e8a0c652a252291a6089fb8eebb67a",
+      "mask": "ec853957",
+      "datagram": "ec85395625e8a0c652a252291a6089fb8eebb67ab3e9548b5c1a33f02f43c5a6d878"
+    },
+    {
+      "dir": "i2r",
+      "n": 5000,
+      "inner": "5051525354555657",
+      "pad_len": 0,
+      "pn_plain": "00001388",
+      "nonce": "000000008813000000000000",
+      "plaintext": "00085051525354555657",
+      "sample": "1e8a69730796e09321211ecee0dc3b83",
+      "mask": "cceee2ae",
+      "datagram": "cceef1261e8a69730796e09321211ecee0dc3b833cf3343abc0192e41b0a"
+    }
+  ],
+  "first_answer": {
+    "description": "the responder's packet before it has heard from the initiator: responder_nonce, then data[1]",
+    "datagram": "60b88f00f22f1f5aa37bacb2ea3472db90404d92f905a9f2c2cfc2aff6974d297290716388f28476e82182a86a5f66c0d35b5bd13546c894242c3e8192bb"
+  },
+  "pn_decoding": "RFC 9000 Appendix A.3 with 32-bit truncation: the last entry decodes correctly at a receiver whose highest received number is 1 (4998 packets lost)"
+}

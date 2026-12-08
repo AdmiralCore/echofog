@@ -21,13 +21,72 @@ message Event {
   bytes  ext       = 11;
   bytes  body_hash = 12; // set instead of body once the body was stripped (a deleted message);
                          // the signature covers SHA-256(body), so a stripped event still verifies
+  bytes  prev      = 13; // signed, outside the body: the author's event before this one in this
+                         // conversation (32 bytes, the full hash); empty for the first
+  bytes  lane      = 14; // signed: the device of the author that wrote it (8 bytes); empty: lane 0.
+                         // seq, prev and the version vector are per (author, lane)
   bytes  sig       = 15;
+  // signed (the account signature covers it): the signature of the device that wrote the event, over the event
+  // without it; set together with lane
+  bytes  device_sig = 16;
+}
+// DevicesBody is a record of the devices of its author (kind 21).
+message DevicesBody {
+  bytes          list = 1;  // the echofog/devices/2 object of the account
+  repeated bytes seen = 2;  // the heads of the author's chains when it was written (32 bytes each, <= 64)
 }
 
 message MsgBody {
   string text     = 1;
   uint32 type     = 2;  // as messenger.PersonalMessageTypeProto; 100 = system line
   string metadata = 3;  // JSON, as messenger.MessageMetadata (files)
+  // Added later; older readers skip both. The people the message names (32-byte peer ids, at most
+  // MaxMentions), and whether it names everybody (needs PermMentionAll).
+  repeated bytes mentions = 4;
+  bool all = 5;
+  // Added later (T11.3e): one file the message carries; older readers keep the field as unknown.
+  Attachment att = 6;
+  // A service message (docs/protocol/v2/group-look.md §5): the file it carries is the media of a group's look. It
+  // counts nowhere (no unread, no last message, no notice). Honoured only on a message with an attachment whose
+  // author may publish the group's look; from anybody else it is ignored and the message is an ordinary one.
+  bool silent = 7;
+  // A poll (docs/protocol/v2/polls.md): the message asks a question with 2..MaxPollOptions answers; its text is the question.
+  PollDef poll = 8;
+}
+
+// PollDef is the poll a message carries.
+message PollDef {
+  string          question  = 1; // at most MaxPollQuestion runes
+  repeated string options   = 2; // MinPollOptions..MaxPollOptions, each at most MaxPollOption runes
+  bool            multi     = 3; // a vote may name several options
+  int64           closes_at = 4; // unix ms, 0 = open until the author closes it
+}
+
+// PollVoteBody is a member's vote (kind poll.vote, target = the poll message): the option indices chosen, ascending
+// and without repeats. The latest vote of a member replaces the one before; an empty list withdraws the vote.
+message PollVoteBody {
+  repeated uint32 choices = 1;
+}
+
+// Attachment is a file in a MSG event: its bytes come over files/2 from the author and from holders.
+message Attachment {
+  bytes  fid         = 1; // 16-byte file id
+  uint64 size        = 2;
+  bytes  merkle_root = 3; // 32 bytes
+  string name        = 4; // at most 255 bytes, UTF-8
+  string mime        = 5; // at most 127 bytes, ASCII
+}
+
+// CloseBody closes a group (kind group.close): the last seq per author the owner had seen. Entries are
+// sorted by author ascending, one per author.
+message CloseBody {
+  repeated SeqEntry last = 1;
+}
+
+message SeqEntry {
+  bytes  author = 1; // 32-byte identity public key
+  uint64 seq    = 2;
+  bytes  lane   = 3; // the lane seq counts in; empty: lane 0
 }
 
 message EditBody {
@@ -51,17 +110,20 @@ message MemberBody {
   bytes  member = 2;            // the member's 32-byte identity public key (not for a roster)
   string role   = 3;            // role: the new role; join: the role given (empty: the default)
   repeated RosterEntry roster = 4;
-  // remove, ban, timeout: the member's last sequence number the author had seen. Everyone refuses their
-  // events numbered after it unless they are let in again later: an author picks the Lamport of
-  // their events, so without this a removed member could write "before" the removal. 0: not said.
+  // timeout: the member's last sequence number the author had seen; the timeout holds for their
+  // events numbered after it. A removal and a ban say what they saw in seen.
   uint64 upto_seq = 5;
   RoleDef def = 6;              // define: the role as it is to be
   InviteDef invite = 7;         // invite: an invitation made or revoked
   // join: the invitation (InviteDef.n) the member came in with; it counts as one of its uses
   string via = 8;
   // timeout: until when the member may not write or react, unix seconds (now or earlier lifts it);
-  // upto_seq says their last event before it, as for a removal
+  // upto_seq says their last event before it
   int64 until = 9;
+  // remove, ban, role: the heads of the target's chains the author holds (Event.prev), at most 16.
+  repeated bytes seen = 10;
+  // timeout: upto_seq is lane 0's; the last number seen in each other lane of the member (author empty)
+  repeated SeqEntry upto_lanes = 11;
 }
 
 // InviteDef is an invitation to a group: who may invite makes one (with how long it lets people
@@ -113,6 +175,9 @@ message ChannelBody {
   // member's own role; only the channel's permissions (writing, files, links, comments, reactions,
   // pins, voice, streams, deleting others' messages) can be changed here
   repeated RoleOverride overrides = 12;
+  // a broadcast channel (docs/protocol/v2/broadcast-channel.md): read-only with a feed look; a text channel only. Older readers
+  // skip the field and still keep it read-only (their read_only is set with it).
+  bool broadcast = 13;
 }
 
 message RoleOverride {
@@ -124,6 +189,34 @@ message RoleOverride {
 // ThreadBody names the thread under a message (kind THREAD; last writer wins per root).
 message ThreadBody {
   string title = 1;
+}
+
+// GroupMetaBody is the whole name and description of a group (kind 15, docs/protocol/v2/group-meta.md).
+message GroupMetaBody {
+  string name        = 1;
+  string description = 2;
+}
+
+// GroupLookBody is the look of a group (kind 17, docs/protocol/v2/group-look.md): the bytes of a preset the
+// core does not read, and the file of the group that holds its picture or video (16 bytes, or none).
+message GroupLookBody {
+  bytes preset = 1;
+  bytes fid    = 2;
+}
+
+// MemberProfileBody is a member's own name, avatar and contact permit (kind MEMBER PROFILE, 16; last
+// writer wins; see docs/protocol/v2/member-profile.md). The record replaces all three.
+message MemberProfileBody {
+  string name = 1;
+  bytes avatar = 2;
+  ContactPermit permit = 3;
+}
+
+// ContactPermit lets the members of one space add the author as a contact without asking, until until.
+message ContactPermit {
+  bytes key = 1;
+  string group = 2;
+  int64 until = 3;
 }
 
 // ProfileBody is a group's picture (kind PROFILE; last writer wins): a small JPEG, PNG or WebP,
@@ -144,7 +237,25 @@ message Sync {
     Want       want   = 2;
     Events     events = 3;
     IHave      ihave  = 4;
+    CardAsk    card_ask    = 5;
+    CardAnswer card_answer = 6;
   }
+}
+
+// CardAsk asks a member of the space conv for the signed card of an anchor that a member of that space names in its
+// record (docs/protocol/v2/services.md §11.3). Sent only over a session, to at most 3 members at a time.
+message CardAsk {
+  bytes conv = 1; // the space, 16 bytes
+  bytes node = 2; // node ID of the anchor, 32 bytes
+  bytes hs   = 3; // its handshake key, 32 bytes
+}
+
+// CardAnswer is the card as its owner signed it, unchanged: the one who asked checks the signature. No answer is silence.
+message CardAnswer {
+  bytes conv = 1;
+  bytes node = 2; // the anchor it is the card of
+  bytes hs   = 3;
+  bytes card = 4; // the card envelope, at most MaxCardLen bytes
 }
 
 // IHave announces, in a big group, the newest events a member holds of some authors: those an
@@ -154,6 +265,9 @@ message Sync {
 message IHave {
   bytes         conv = 1;
   repeated Have have = 2; // author and the highest seq held of them
+  // announcement of one event (services.md §11.1)
+  bytes          event = 3;  // the full hash of the event, 32 bytes
+  repeated bytes heads = 4;  // the heads of its author as the announcer holds them, at most 8
 }
 
 message Hello {
@@ -162,21 +276,110 @@ message Hello {
 
 message HelloItem {
   bytes conv   = 1;
-  bytes digest = 2;  // 8 bytes of SHA-256 over the sorted version vector
+  bytes digest = 2;  // 16 bytes over each author's highest contiguous number and state (services.md §10)
+  // of a log too large to be named in one Want: 64 digests of 16 bytes, one per bucket of authors (services.md §11.4)
+  bytes buckets = 3;
+  bool  reply   = 4;  // the sender asks for the other side's Hello in return
 }
 
 message Want {
   bytes           conv = 1;
   repeated Have   have = 2;
+  // the authors this Want is about: from <= author < to, by bytes; empty is no bound. Authors outside are not asked.
+  bytes from = 3;
+  bytes to   = 4;
 }
 
 message Have {
   bytes  author = 1;
   uint64 seq    = 2;  // the highest seq held with no gap below it
+  // Want: the state of the author's tips (16 bytes), and the events named as prev that are not held
+  bytes          state   = 3;
+  repeated bytes missing = 4;  // full hashes, at most 32
+  bytes          lane    = 5;  // the author's lane the numbers are of; empty: lane 0
 }
 
 message Events {
   bytes          conv   = 1;
   repeated bytes events = 2;  // encoded Event messages
+  // the range of the Want this answers (Want.from, Want.to), so that the rest is asked for in it
+  bytes from = 4;
+  bytes to   = 5;
   bool           more   = 3;
+}
+
+// PixelBody is a record of a group's pixel wall (kind pixel, docs/protocol/v2/pixelwall.md): a pixel or
+// the wall's settings. It is not a message: it never enters the feed, search or the unread counters.
+message PixelBody {
+  oneof op {
+    PixelSet set = 1;
+    PixelCfg cfg = 2;
+    PixelClear clear = 3; // take back every pixel of one author (a moderator)
+  }
+}
+
+message PixelSet {
+  uint32 x     = 1;
+  uint32 y     = 2;
+  uint32 color = 3; // 0..15, the fixed palette
+}
+
+message PixelClear {
+  bytes author = 1; // the author's 32-byte identity public key
+}
+
+message PixelCfg {
+  bool   enabled       = 1;
+  uint32 width         = 2; // 8..256
+  uint32 height        = 3; // 8..256
+  uint32 interval_secs = 4; // 10..86400: the least time between two pixels of one member
+}
+
+// SoundBody sets or takes away the sound of one reaction emoji of a group (kind SOUND,
+// docs/protocol/v2/soundreact.md): an Ogg Opus file of at most 2 s and 48 KiB; empty audio takes it away.
+// It is not a message: it never enters the feed, search or the unread counters.
+message SoundBody {
+  string emoji = 1;
+  bytes  audio = 2;
+}
+
+// ReachBody (kind 14) says how a member without a listener is reached through its entry node
+// (docs/protocol/v2/drafts/reach-card.md §6 W4, §7). It travels only inside the group's end-to-end
+// encrypted log: a group file export leaves it out. An empty body withdraws the author's record.
+message ReachBody {
+  bytes  card      = 1; // an invitation card of the author's device: no addresses, at most 1024 bytes
+  bytes  secret    = 2; // S_g, the 16-byte secret of the author's group pass
+  bytes  relay     = 3; // node ID (32 bytes) of the entry node the author registered at
+  uint64 not_after = 4; // unix seconds
+  repeated ReachAnchor anchors = 5; // <= 2: the mailbox relays of the author
+  ReachQueue space_queue = 6;       // the author's queue for this group, on one of the anchors
+  bytes seal_key = 7;               // X25519 key (32 bytes) letters to the author are sealed to
+  AdmitPointer admit = 8;           // the admission queue of an author who may let in (group-invite.md 1.4)
+}
+
+// AdmitPointer names where the introduction of an admission queue lies (objects.md 10.4).
+message AdmitPointer {
+  bytes anchor = 1; // node ID (32 bytes) of the mail anchor
+  bytes token = 2;  // 16 bytes
+  bytes sum = 3;    // the first 8 bytes of SHA-256 of what lies there
+}
+
+// ReachAnchor is one anchor of a member, compactly: enough to forward a deposit to it.
+message ReachAnchor {
+  bytes node = 1; // node ID (32 bytes)
+  bytes hs = 2;   // Noise static key (32 bytes)
+  bytes card = 3; // optional: the signed public card (envelope) of the anchor, at most 1536 bytes
+}
+
+// ReachQueue is the queue of a member for one group.
+message ReachQueue {
+  bytes anchor = 1; // node ID (32 bytes)
+  bytes queue = 2;  // 16 bytes
+  uint64 not_after = 3;
+}
+
+// MemberKeysBody (kind 18) carries the ML-KEM-768 key of a member, which does not fit a reach record.
+// Letters to a member are sealed to this key together with ReachBody.seal_key. An empty body withdraws it.
+message MemberKeysBody {
+  bytes kem = 1; // ML-KEM-768 encapsulation key, 1184 bytes
 }

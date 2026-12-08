@@ -6,8 +6,9 @@
 <script>
   // A window over the app for a panel of its own (a group's settings, a confirmation that asks for
   // more than yes or no). Escape or a click outside closes it.
+  import { backLayer } from '../../back.js';
   import { createEventDispatcher, onDestroy } from 'svelte';
-  import { fade, scale } from 'svelte/transition';
+  import { veil, popOrigin, anchorNow } from '../../motion.js';
 
   export let label = '';
   export let width = 480; // px at most; narrower windows get all of their width
@@ -25,14 +26,18 @@
   function onKey(e) {
     if (e.key === 'Escape' && open[open.length - 1] === me) { e.preventDefault(); close(); }
   }
+
+  const back = backLayer(close);
+  $: back.set(on);
+  onDestroy(back.destroy);
 </script>
 
 <svelte:window on:keydown={(e) => on && onKey(e)} />
 
 {#if on}
   <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
-  <div class="backdrop" class:wide in:fade={{ duration: 140 }} on:click|self={close}>
-    <div class="win" role="dialog" aria-modal="true" aria-label={label} style="--w:{width}px" in:scale={{ start: 0.96, duration: 180 }}>
+  <div class="backdrop" class:wide in:veil on:click|self={close}>
+    <div class="win" role="dialog" aria-modal="true" aria-label={label} style="--w:{width}px" in:popOrigin={{ anchor: anchorNow() }}>
       <slot />
     </div>
   </div>
@@ -42,13 +47,13 @@
 
 <style>
   .backdrop {
-    position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px;
-    background: rgba(8, 10, 18, 0.45); backdrop-filter: blur(4px);
+    position: fixed; inset: 0; z-index: var(--z-modal); display: grid; place-items: center; padding: 16px;
+    background: var(--scrim);
   }
   .win {
     width: min(var(--w), 100%); max-height: calc(100vh - 32px); overflow: auto;
-    border-radius: var(--radius-xl, 22px); background: var(--panel, var(--bg));
-    border: 1px solid var(--line-soft); box-shadow: var(--shadow-lg);
+    border-radius: var(--r-xl); background: var(--surface-1);
+    border: 1px solid var(--border-strong); box-shadow: var(--shadow-xl);
     display: flex; flex-direction: column;
   }
   @media (max-width: 640px) {

@@ -112,6 +112,9 @@
     kindGroup: 'Приглашение в группу или пространство: откройте его в приложении, чтобы вступить.',
     titleContact: 'Контакт в EchoFog',
     kindContact: 'Контакт человека: откройте в приложении, чтобы добавить его и написать.',
+    titleV2: 'Ссылка EchoFog',
+    kindV2: 'Откройте ссылку в приложении: оно покажет, чья она (человека или узла), и предложит, что с ней сделать.',
+    secretV2: 'В этой ссылке есть ключ доступа: по ней можно подключиться. Отправляйте её только туда, где это не навредит.',
     secretGroup: 'По этому приглашению в группу пустят любого, у кого оно есть, пока оно действует. Не публикуйте его там, где его увидят чужие.',
     open: 'Открыть в EchoFog',
     download: 'Скачать EchoFog',
@@ -136,6 +139,9 @@
     kindGroup: 'An invitation to a group or a space: open it in the app to join.',
     titleContact: 'An EchoFog contact',
     kindContact: 'Someone’s contact: open it in the app to add them and write.',
+    titleV2: 'An EchoFog link',
+    kindV2: 'Open it in the app: it shows whose link this is (a person’s or a node’s) and what can be done with it.',
+    secretV2: 'This link carries an access key: whoever has it can connect by it. Send it only where that does no harm.',
     secretGroup: 'Anyone who has this invitation gets into the group while it lasts. Do not post it where strangers see it.',
     open: 'Open in EchoFog',
     download: 'Download EchoFog',
@@ -176,9 +182,11 @@
     return;
   }
   var link = 'echofog://' + frag;
+  // a protocol 2 link may be a person's contact or a node's: the page cannot tell, the app can
+  var isV2 = isJoin && /(^join\?|&)v=2(&|$)/.test(frag);
   var hidden = isJoin && /(^|[?&])s=/.test(frag);
-  $('title').textContent = isGroup ? T.titleGroup : isContact ? T.titleContact : isJoin ? T.titleJoin : T.titleNode;
-  $('kind').textContent = isGroup ? T.kindGroup : isContact ? T.kindContact : isNode ? T.kindNode : hidden ? T.kindHidden : T.kindPublic;
+  $('title').textContent = isGroup ? T.titleGroup : isContact ? T.titleContact : isV2 ? T.titleV2 : isJoin ? T.titleJoin : T.titleNode;
+  $('kind').textContent = isGroup ? T.kindGroup : isContact ? T.kindContact : isNode ? T.kindNode : isV2 ? T.kindV2 : hidden ? T.kindHidden : T.kindPublic;
   $('open').textContent = T.open;
   $('open').setAttribute('href', link);
   // Windows can hand the app echofog://join/?… (with a "/"), which 0.2.0 does not read: the link
@@ -211,7 +219,7 @@
     });
     show('more');
   } else code.classList.remove('fold');
-  if (hidden) { $('secret').textContent = T.secret; show('secret'); }
+  if (hidden) { $('secret').textContent = isV2 ? T.secretV2 : T.secret; show('secret'); }
   if (isGroup) { $('secret').textContent = T.secretGroup; show('secret'); }
 })();
 </script>

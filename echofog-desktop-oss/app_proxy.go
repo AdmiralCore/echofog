@@ -51,3 +51,31 @@ func (a *App) CheckProxy(addr string) error {
 	}
 	return nodeAPI.CheckProxy(addr)
 }
+
+// SetLANNetwork marks the network this computer is on as one's own, where nearby contacts may be looked for.
+func (a *App) SetLANNetwork(own bool) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	return nodeAPI.SetLANNetwork(own)
+}
+
+// GetLANDiscovery reports the "find friends on this network" switch and who is nearby (protocol 2).
+func (a *App) GetLANDiscovery() (api.LANStatus, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return api.LANStatus{}, errNodeNotStarted
+	}
+	return nodeAPI.GetLANDiscovery()
+}
+
+// SetLANDiscovery saves the switch: "auto", "on" or "off". It applies at once and never overrides the
+// anonymous mode.
+func (a *App) SetLANDiscovery(mode string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errNodeNotStarted
+	}
+	return nodeAPI.SetLANDiscovery(mode)
+}

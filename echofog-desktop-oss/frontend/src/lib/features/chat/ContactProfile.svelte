@@ -1,17 +1,25 @@
 <script>
+  import { offers } from '../../platform.js';
   import { squarePicture } from '../../picture.js';
   import { createEventDispatcher, onMount, tick } from 'svelte';
-  import { fly } from 'svelte/transition';
+  import { slideXOpen, slideXClose } from '../../motion.js';
   import { App, errText, copy, openURL } from '../../api.js';
-  import { loadChats, deleteContact, blockPeer, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
+  import { loadChats, deleteContact, blockPeer, blockRequest, unblockPeer, muted, toggleMuted } from '../../stores/chats.js';
+  import { storedName } from '../../labels.js';
   import { isCallActive } from '../../stores/call.store.js';
   import { bytes, short, when } from '../../format.js';
   import { linkHost } from '../../linkify.js';
+  import { messageThumb } from '../../thumb.js';
   import { t, lang } from '../../i18n/index.js';
+  import { isV2 } from '../../stores/protocol.js';
   import { ask } from '../../stores/dialog.js';
   import Avatar from '../../components/ui/Avatar.svelte';
   import Icon from '../../components/ui/Icon.svelte';
+  import { presenceView } from '../../delivery.js';
+  import { minute } from '../../stores/minute.js';
   import { useChat } from './context.js';
+  import NotifyChoice from './NotifyChoice.svelte';
+  import ContactName from '../../components/ContactName.svelte';
 
   /** A contact's profile: the name and picture I gave them (seen on this device only), quick
    *  actions, what our chat holds (media, files, links), and the rarer things under "More". */
@@ -57,11 +65,34 @@
     e.target.value = '';
     if (!file) return;
     try {
-      await saveProfile(conv.name, await squarePicture(file));
+      await saveProfile(storedName(conv), await squarePicture(file));
     } catch (_) {
       error = $t('chats.err.picture');
     }
   }
+
+  // ---- the safety code ---------------------------------------------------------------------------
+  // the code of the two accounts, to compare with the contact, and the mark that this was done
+  let safety = null;
+  let safetyOf = '';
+  let showSafety = false;
+  async function loadSafety(peer) {
+    if (peer === safetyOf) return;
+    safetyOf = peer;
+    safety = null;
+    if (!peer) return;
+    try {
+      const got = await App.ContactSafety(peer);
+      if (safetyOf === peer && got?.code) safety = got;
+    } catch (_) { /* no contact, or an older core */ }
+  }
+  $: loadSafety($isV2 && !conv.request ? conv.peerId : '');
+  const mark = (on) => run(async () => {
+    const peer = safetyOf;
+    await App.SetContactVerified(peer, on);
+    // the card may show another contact by now
+    if (safetyOf === peer && safety) safety = { ...safety, verified: on };
+  });
 
   // ---- what the chat holds -----------------------------------------------------------------------
   let tab = 'media';
@@ -74,6 +105,8 @@
     loaded = true;
   }
   onMount(loadAttachments);
+  // the thumbnails are somebody else's bytes: the same rule as in the chat
+  $: media = att.media.map((m) => ({ ...m, thumb: messageThumb(m.metadata || '', m.file).thumb }));
 
   function goTo(m) {
     dispatch('close');
@@ -96,15 +129,18 @@
   }
   async function block() {
     if (!(await ask({ message: $t('chats.confirm.block', { name: conv.name }), confirm: $t('chats.block'), danger: true }))) return;
-    run(() => blockPeer(conv));
+    // on protocol 2 whoever one cannot write to is no contact: such a chat leaves the list
+    run(() => ($isV2 && !conv.can.send ? blockRequest(conv) : blockPeer(conv)));
   }
   async function removeContact() {
     if (!(await ask({ message: $t('chats.confirm.deleteContact', { name: conv.name }), confirm: $t('common.delete'), danger: true }))) return;
     run(() => deleteContact(conv));
   }
+
+  $: around = presenceView(conv, $minute);
 </script>
 
-<aside class="info contact" transition:fly={{ x: 40, duration: 280, opacity: 0 }}>
+<aside class="info contact" in:slideXOpen={{ x: 40 }} out:slideXClose={{ x: 40 }}>
   <div class="info-head">
     <span class="grow"></span>
     <button class="icon" aria-label={$t('chats.closeInfo')} on:click={() => dispatch('close')}><Icon name="close" size={17} /></button>
@@ -125,16 +161,37 @@
         <h2>{conv.name}</h2>{#if !conv.request}<Icon name="edit" size={15} />{/if}
       </button>
     {/if}
-    <p class="small muted">{short(conv.peerId, 4)} · {conv.online ? $t('common.online') : $t('common.offline')}</p>
-    {#if conv.avatar && !conv.request}<button class="link-btn small" on:click={() => saveProfile(conv.name, '')}>{$t('chats.removePicture')}</button>{/if}
+    <p class="small muted">{short(conv.peerId, 4)}{#if around}{' · '}{$t(around.key, around.params)}{/if}</p>
+    {#if safety?.verified}<p class="small verified"><Icon name="check" size={13} /> {$t('chats.safetyVerified')}</p>{/if}
+    {#if conv.avatar && !conv.request}<button class="link-btn small" on:click={() => saveProfile(storedName(conv), '')}>{$t('chats.removePicture')}</button>{/if}
   </div>
 
   <div class="quick">
     <button class="q" title={$t('chats.openChat')} aria-label={$t('chats.openChat')} on:click={() => dispatch('close')}><Icon name="message" size={18} /></button>
     <button class="q" title={$t('chats.call')} aria-label={$t('chats.call')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', false)}><Icon name="phone" size={18} /></button>
+    {#if offers('videoCall')}
     <button class="q" title={$t('chats.videoCall')} aria-label={$t('chats.videoCall')} disabled={$isCallActive || !conv.can.call} on:click={() => dispatch('call', true)}><Icon name="video" size={18} /></button>
-    <button class="q" class:on={$muted.has(conv.id)} title={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} aria-label={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} on:click={() => toggleMuted(conv.id)}><Icon name="bellOff" size={18} /></button>
+    {/if}
+    <button class="q" class:on={$muted.has(conv.id)} title={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} aria-label={$muted.has(conv.id) ? $t('chats.unmute') : $t('chats.mute')} on:click={() => run(() => toggleMuted(conv.id, conv.ref))}><Icon name="bellOff" size={18} /></button>
   </div>
+
+  {#if offers('notify')}
+    <NotifyChoice {conv} />
+  {/if}
+
+  <ContactName peerId={$isV2 && !conv.request ? conv.peerId : ''} />
+
+  {#if safety}
+    <div class="safety">
+      <button class="more-head" aria-expanded={showSafety} on:click={() => (showSafety = !showSafety)}><span class="eyebrow grow">{$t('chats.safety')}</span><Icon name={showSafety ? 'chevronUp' : 'chevronDown'} size={15} /></button>
+      {#if showSafety}
+        <div class="code mono">{#each safety.code.split(' ') as group, i (i)}<span>{group}</span>{/each}</div>
+        <p class="small faint">{$t('chats.safetyHint')}</p>
+        <button class="wide" on:click={() => mark(!safety.verified)} disabled={busy}>{$t(safety.verified ? 'chats.safetyUnmark' : 'chats.safetyMark')}</button>
+        <p class="small faint">{$t('chats.safetyLocal')}</p>
+      {/if}
+    </div>
+  {/if}
 
   <div class="tabs" role="tablist">
     <button role="tab" class:on={tab === 'media'} aria-selected={tab === 'media'} on:click={() => (tab = 'media')}>{$t('chats.tabMedia')}</button>
@@ -144,11 +201,11 @@
 
   <div class="tab-body">
     {#if tab === 'media'}
-      {#if att.media.length}
+      {#if media.length}
         <div class="grid">
-          {#each att.media as m (m.id)}
-            <button class="tile" class:has={!!m.file.thumb} title={m.file.name} on:click={() => goTo(m)}>
-              {#if m.file.thumb}<img src={'data:image/jpeg;base64,' + m.file.thumb} alt={m.file.name} />
+          {#each media as m (m.id)}
+            <button class="tile" class:has={!!m.thumb} title={m.file.name} on:click={() => goTo(m)}>
+              {#if m.thumb}<img src={m.thumb} alt={m.file.name} />
               {:else}<Icon name="image" size={20} /><span class="tname">{m.file.name}</span>{/if}
             </button>
           {/each}
@@ -186,7 +243,7 @@
           <span class="mono grow">{conv.pubKey || $t('chats.keyUnknown')}</span>
           <button class="icon" title={$t('common.copy')} on:click={copyKey} disabled={!conv.pubKey}><Icon name={copied ? 'check' : 'copy'} size={16} /></button>
         </div>
-        <p class="small faint">{$t('chats.e2eContact')}</p>
+        {#if !safety}<p class="small faint">{$t('chats.e2eContact')}</p>{/if}
       </div>
       {#if conv.blocked}
         <button class="with-icon wide" on:click={() => run(() => unblockPeer(conv))} disabled={busy}><Icon name="lockOpen" size={16} /> {$t('chats.unblock')}</button>
@@ -215,8 +272,11 @@
   .name-form input { text-align: center; font-size: 16px; padding: 6px 10px; }
   .link-btn { border: none; background: transparent; color: var(--faint); padding: 0; text-decoration: underline; }
   .link-btn:hover:not(:disabled) { background: transparent; border: none; color: var(--text); }
+  .verified { display: flex; align-items: center; gap: 4px; color: var(--accent); margin: 0; }
+  .safety { display: flex; flex-direction: column; gap: 8px; }
+  .code { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; padding: 10px; border-radius: 10px; background: var(--raised); user-select: text; }
   .quick { display: flex; justify-content: center; gap: 10px; }
-  .q { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; padding: 0; background: var(--raised); border: none; color: var(--muted); }
+  .q { width: 44px; height: 44px; border-radius: var(--r-lg); display: grid; place-items: center; padding: 0; background: var(--surface-2); border: none; color: var(--muted); }
   .q:hover:not(:disabled) { background: var(--hover); border: none; color: var(--text); }
   .q.on { color: var(--accent); background: var(--accent-soft); }
   .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--raised); }

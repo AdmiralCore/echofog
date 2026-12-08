@@ -8,6 +8,7 @@ import (
 
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/network/exit_gateway"
+	"github.com/echofog/echofog-core/internal/p2p/swarm"
 	"github.com/echofog/echofog-core/internal/p2p/vpnmarket"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	coreNode "github.com/echofog/echofog-core/pkg/node"
@@ -38,6 +39,42 @@ type SharingStatus struct {
 	PaymentsReady bool   `json:"paymentsReady"`
 	PayAddress    string `json:"payAddress"`
 	EarnedUSDT    string `json:"earnedUsdt"` // credited from clients so far
+	// Access is who the exit serves (protocol 2, T10.9); nil at protocol 1.
+	Access *SharingAccess `json:"access,omitempty"`
+}
+
+// SharingAccess is the part of the sharing status that is about people: the link, who is connected,
+// who waits for the owner and who is confirmed.
+type SharingAccess struct {
+	Link      string          `json:"link"`
+	Web       string          `json:"web"`
+	AnyUntil  int64           `json:"anyUntil"` // the end of the open access, 0 when closed
+	Clients   []ExitClientDTO `json:"clients"`
+	Waiting   []ExitWaitDTO   `json:"waiting"`
+	Confirmed []ExitKnownDTO  `json:"confirmed"`
+}
+
+// ExitClientDTO is a client connected now.
+type ExitClientDTO struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	ByLink  bool   `json:"byLink"`
+	Streams int    `json:"streams"`
+}
+
+// ExitWaitDTO is a client that was turned away and waits for the owner.
+type ExitWaitDTO struct {
+	ID    string `json:"id"`
+	Since int64  `json:"since"`
+	Last  int64  `json:"last"`
+	Tries int    `json:"tries"`
+}
+
+// ExitKnownDTO is a confirmed client.
+type ExitKnownDTO struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Since int64  `json:"since"`
 }
 
 // ExitNode is one exit found in the network, joined with this client's own measurements
@@ -79,6 +116,13 @@ func (n *NodeApi) market() (*vpnmarket.Service, error) {
 // StartSharing turns this node into an exit: it applies the offer and accepts tunnels. A public
 // node also keeps an advert in the DHT; a hidden or isolated one serves only the people it invited.
 func (n *NodeApi) StartSharing(cfg SharingConfig) error {
+	if b := n.v2vpn(); b != nil {
+		return b.sharingStart(cfg)
+	}
+	if err := n.v2Unavailable(); err != nil {
+		return ErrV2NotBuilt
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return err
@@ -128,6 +172,10 @@ func (n *NodeApi) StartSharing(cfg SharingConfig) error {
 // SetExitFreePeers saves the peers the exit serves for free and applies the list at once, also
 // while sharing.
 func (n *NodeApi) SetExitFreePeers(ids []string) error {
+	if err := n.v2Unavailable(); err != nil {
+		return ErrV2NotBuilt
+	}
+
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node is not running")
 	}
@@ -150,6 +198,10 @@ func (n *NodeApi) SetExitFreePeers(ids []string) error {
 
 // GetExitFreePeers returns the peers the exit serves for free.
 func (n *NodeApi) GetExitFreePeers() []string {
+	if n.v2Unavailable() != nil {
+		return nil
+	}
+
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
 	return append([]string{}, n.exitFreePeers...)
@@ -170,6 +222,13 @@ func (n *NodeApi) applyExitFreePeers() {
 
 // StopSharing withdraws the advert and stops serving other peers
 func (n *NodeApi) StopSharing() error {
+	if b := n.v2vpn(); b != nil {
+		return b.sharingStop()
+	}
+	if err := n.v2Unavailable(); err != nil {
+		return ErrV2NotBuilt
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return err
@@ -180,6 +239,13 @@ func (n *NodeApi) StopSharing() error {
 }
 
 func (n *NodeApi) GetSharingStatus() SharingStatus {
+	if b := n.v2vpn(); b != nil {
+		return b.sharingStatus()
+	}
+	if n.v2Unavailable() != nil {
+		return SharingStatus{}
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return SharingStatus{}
@@ -202,6 +268,13 @@ func (n *NodeApi) GetSharingStatus() SharingStatus {
 
 // ListExitNodes returns the verified exits found in the DHT, best rated first
 func (n *NodeApi) ListExitNodes() []ExitNode {
+	if b := n.v2vpn(); b != nil {
+		return b.ListExitNodes()
+	}
+	if n.v2Unavailable() != nil {
+		return nil
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return []ExitNode{}
@@ -223,6 +296,10 @@ func (n *NodeApi) ListExitNodes() []ExitNode {
 
 // RefreshExitNodes rescans the DHT and returns how many live exits were found
 func (n *NodeApi) RefreshExitNodes() (int, error) {
+	if err := n.v2Unavailable(); err != nil {
+		return 0, ErrV2NotBuilt
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return 0, err
@@ -237,6 +314,10 @@ func (n *NodeApi) RefreshExitNodes() (int, error) {
 
 // ProbeExitNode checks one exit now: domain availability through the tunnel and real download speed
 func (n *NodeApi) ProbeExitNode(peerID string) (ProbeReport, error) {
+	if err := n.v2Unavailable(); err != nil {
+		return ProbeReport{}, ErrV2NotBuilt
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return ProbeReport{}, err
@@ -259,6 +340,10 @@ func (n *NodeApi) ProbeExitNode(peerID string) (ProbeReport, error) {
 }
 
 func (n *NodeApi) GetProbeDomains() []string {
+	if n.v2Unavailable() != nil {
+		return nil
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return vpnmarket.DefaultProbeDomains
@@ -276,6 +361,10 @@ type SiteLists struct {
 
 // GetSiteLists returns the Check sites lists, kept by the node so they survive restarts.
 func (n *NodeApi) GetSiteLists() (SiteLists, error) {
+	if err := n.v2Unavailable(); err != nil {
+		return SiteLists{}, ErrV2NotBuilt
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return SiteLists{}, err
@@ -292,6 +381,10 @@ func (n *NodeApi) GetSiteLists() (SiteLists, error) {
 
 // SetCustomSites saves the sites the user added to the Check sites dialog.
 func (n *NodeApi) SetCustomSites(sites []string) error {
+	if err := n.v2Unavailable(); err != nil {
+		return ErrV2NotBuilt
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return err
@@ -300,6 +393,10 @@ func (n *NodeApi) SetCustomSites(sites []string) error {
 }
 
 func (n *NodeApi) SetProbeDomains(domains []string) error {
+	if err := n.v2Unavailable(); err != nil {
+		return ErrV2NotBuilt
+	}
+
 	m, err := n.market()
 	if err != nil {
 		return err
@@ -321,6 +418,10 @@ func (n *NodeApi) bestExit() (string, error) {
 	return "", errors.New("no exit nodes discovered yet")
 }
 
+// ErrExitNoCover: the exit is a server across the border with no cover site yet, so the only way
+// to it is noise, which a censor flags; the app does not dial it (the operator sets one up).
+var ErrExitNoCover = errors.New("this exit has no cover site yet: a connection to it would stand out to DPI, so none is made")
+
 // ensureConnected dials a peer found through the DHT if there is no live connection yet
 func (n *NodeApi) ensureConnected(id types.PeerID) error {
 	if n.node.Swarm.GetPeer(id) != nil {
@@ -333,6 +434,9 @@ func (n *NodeApi) ensureConnected(id types.PeerID) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := n.node.EnsureConnected(ctx, id); err != nil {
+		if errors.Is(err, swarm.ErrNoiseDialRefused) {
+			return ErrExitNoCover
+		}
 		return errors.New("exit relay is not connected")
 	}
 	return nil
@@ -340,6 +444,10 @@ func (n *NodeApi) ensureConnected(id types.PeerID) error {
 
 // StartVPNAt is StartVPN with an explicit loopback listen address
 func (n *NodeApi) StartVPNAt(relayPeerID, listen string) error {
+	if err := n.v2Unavailable(); err != nil {
+		return ErrV2NotBuilt
+	}
+
 	return n.startVPN(relayPeerID, listen)
 }
 
@@ -347,6 +455,10 @@ func (n *NodeApi) StartVPNAt(relayPeerID, listen string) error {
 // handshake per site. exitPeerID is a peer, "auto" (the exit in use, else the best ranked one) or
 // "" (only the direct check).
 func (n *NodeApi) CheckSites(exitPeerID string, sites []string) ([]coreNode.SiteCheck, error) {
+	if err := n.v2Unavailable(); err != nil {
+		return nil, ErrV2NotBuilt
+	}
+
 	if n == nil || n.node == nil || n.node.Swarm == nil {
 		return nil, errors.New("node is not running")
 	}

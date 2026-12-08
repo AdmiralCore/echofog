@@ -1,9 +1,15 @@
+// The v1 REALITY QUIC dial predicts its key share from tls.Config.Rand. Since Go 1.24
+// crypto/ecdh ignores that reader unless custom randomness is enabled, so the v1 client needs
+// this build-time default. The v2 client (T12.6) no longer depends on it.
+//
+//go:debug cryptocustomrand=1
 package main
 
 import (
 	"embed"
 	"mime"
 	"os"
+	goruntime "runtime"
 
 	api "github.com/echofog/echofog-core/pkg/api/node"
 
@@ -22,6 +28,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == api.TunHelperFlag {
 		// started elevated by the node for whole-computer mode: no window, no node
 		os.Exit(api.RunTunHelper(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == api.KillSwitchHelperFlag {
+		// started elevated by the kill switch of protocol 2: no window, no node
+		os.Exit(api.RunKillSwitchHelper(os.Args[2:]))
 	}
 	mime.AddExtensionType(".webm", "video/webm")
 	window := len(os.Args) > 1 && os.Args[1] == appChildFlag // started by the watcher
@@ -47,11 +57,18 @@ func main() {
 		os.Args = args
 		startState = options.Minimised
 	}
+	applyProtocolFlag() // --protocol 2: the mode of this run (T11.7)
 	keepCrashes()
 	crashTest(os.Getenv("ECHOFOG_CRASH_TEST"))
 	registerLinkScheme()
 
 	app := NewApp()
+	// the web view keeps its data in one known folder of the app (SEC-REST-1); the page's storage moves over once
+	webviewDir := ""
+	if goruntime.GOOS == "windows" {
+		webviewDir = webviewDataDir()
+		moveWebviewStorage(legacyWebviewDir(), webviewDir)
+	}
 
 	err := wails.Run(&options.App{
 		Title:     "EchoFog",
@@ -65,8 +82,11 @@ func main() {
 			Assets: assets,
 		},
 		BackgroundColour: &options.RGBA{R: 11, G: 12, B: 16, A: 255},
-		// files dropped on a chat are sent; the web view itself never opens a dropped file
-		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
+		// a failure goes to the window with its code, which has the words in the window's language
+		ErrorFormatter: func(err error) any { return api.CodedMessage(err.Error()) },
+		// files dropped on a chat are sent. The page must receive the drag events (with the web view's own drop switched
+		// off Wails never reports a file); it refuses every drop outside a zone itself (lib/filedrop.js)
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 		Frameless:   false,
 		Mac: &mac.Options{
 			TitleBar:             mac.TitleBarHidden(),
@@ -84,11 +104,16 @@ func main() {
 			BackdropType:         windows.None,
 			DisableWindowIcon:    false,
 			WebviewGpuIsDisabled: false,
+			WebviewUserDataPath:  webviewDir,
 		},
 		Linux: &linux.Options{
 			WindowIsTranslucent: false,
 		},
 		OnStartup: app.startup,
+		// after every navigation: a window that left the app's own origin is sent back (app_navguard.go)
+		OnDomReady: app.domReady,
+		// the window goes at once: the stop that follows may take seconds (app_quit.go)
+		OnBeforeClose: app.beforeClose,
 		// close the database properly: a process killed while it writes leaves a broken table
 		OnShutdown: app.shutdown,
 		Bind: []interface{}{

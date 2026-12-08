@@ -97,6 +97,12 @@ type ContactDTO struct {
 	LastSeen int64  `json:"last_seen"`
 }
 
+// SafetyDTO is the safety code of the account and a contact, and the user's mark that it was compared.
+type SafetyDTO struct {
+	Code     string `json:"code"`
+	Verified bool   `json:"verified"`
+}
+
 func (c *ContactDTO) ToBytes() ([]byte, error) {
 	var buf bytes.Buffer
 
@@ -227,6 +233,20 @@ type CallRosterDTO struct {
 	Streams     []string `json:"streams"`
 	// Backdrops: member -> the animated tile background it chose (absent: the plain one)
 	Backdrops map[string]string `json:"backdrops,omitempty"`
+	// People says whose account a member is, where the call names members by device (protocol 2).
+	People []CallMemberDTO `json:"people,omitempty"`
+	// Unknown: the members whose account nobody can tell (protocol 2); the call itself names them nothing.
+	Unknown []string `json:"unknown,omitempty"`
+}
+
+// CallMemberDTO is a call member as the call names it and the account behind it.
+type CallMemberDTO struct {
+	Peer string `json:"peer"` // the member ID of the call (protocol 2: a device)
+	Node string `json:"node"` // the node ID of its account
+	// Name and Avatar: how this device names the account (the alias of the contact, else the profile
+	// published in a shared space); the avatar is a data URL. Empty: the window shows a short ID.
+	Name   string `json:"name,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
 }
 
 // TonWalletDTO describes the built-in TON wallet.
@@ -314,6 +334,21 @@ type FileTransferDTO struct {
 	Fetching  int   `json:"fetching,omitempty"`
 	Created   int64 `json:"created"` // unix milliseconds
 	Updated   int64 `json:"updated"`
+	// Pinned: the user keeps this received file, the media cache never removes it. Cleared: the received file was
+	// removed from this computer by the cache limit or by clearing the cache.
+	Pinned  bool `json:"pinned,omitempty"`
+	Cleared bool `json:"cleared,omitempty"`
+	// VoiceNote: the clip of a voice message; the window shows the message, not the file
+	VoiceNote bool `json:"voiceNote,omitempty"`
+}
+
+// DraftDTO is what is written in one field and not sent, with the message it answers.
+type DraftDTO struct {
+	Key         string `json:"key"` // "d:<peer>" or "g:<group>", then "/<channel>" or "#<thread root>"
+	Text        string `json:"text"`
+	ReplyID     string `json:"replyId,omitempty"`
+	ReplySender string `json:"replySender,omitempty"`
+	ReplyMine   bool   `json:"replyMine,omitempty"`
 }
 
 // SavedMessageDTO is a message the user bookmarked: a copy, so it stays even when the chat goes.
@@ -333,4 +368,34 @@ type SavedMessageDTO struct {
 	FileSize int64  `json:"fileSize,omitempty"`
 	Ts       int64  `json:"ts"`      // when the message was written, unix milliseconds
 	SavedAt  int64  `json:"savedAt"` // unix milliseconds
+}
+
+// StorageChatDTO is what one chat takes on this computer (the Storage screen).
+type StorageChatDTO struct {
+	ChatID string `json:"chatId"` // "d:<peer>" or "g:<group>", as the UI names chats
+	Bytes  int64  `json:"bytes"`
+	Files  int    `json:"files"`
+}
+
+// StorageUsageDTO is what the app keeps on this computer, in bytes, and the two settings of the media cache.
+type StorageUsageDTO struct {
+	History         int64            `json:"history"`
+	Media           int64            `json:"media"`
+	Voice           int64            `json:"voice"`
+	Logs            int64            `json:"logs"`
+	DB              int64            `json:"db"`
+	Total           int64            `json:"total"`
+	MediaFiles      int              `json:"mediaFiles"`
+	Chats           []StorageChatDTO `json:"chats"` // the ten with the most media, biggest first
+	DownloadDir     string           `json:"downloadDir"`
+	MediaLimit      int64            `json:"mediaLimit"`      // bytes; the oldest received files go beyond it
+	AutoDownloadMax int64            `json:"autoDownloadMax"` // bytes; 0: pictures and video are not fetched without asking
+	// VoiceAutoDownload: the clips of voice messages are fetched without asking; on unless turned off.
+	VoiceAutoDownload bool `json:"voiceAutoDownload"`
+}
+
+// CacheClearedDTO is what clearing the media cache removed.
+type CacheClearedDTO struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
 }

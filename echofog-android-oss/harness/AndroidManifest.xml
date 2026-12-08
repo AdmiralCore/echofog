@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Test tooling, never shipped: see java/org/echofog/harness/Harness.java. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.echofog.harness"
+    android:versionCode="1"
+    android:versionName="test">
+
+    <application android:label="EchoFog test harness" android:allowBackup="false" />
+
+    <instrumentation
+        android:name=".Harness"
+        android:targetPackage="org.echofog.android" />
+</manifest>

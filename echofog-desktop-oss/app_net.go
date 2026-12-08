@@ -61,6 +61,11 @@ func (a *App) GetExitPayment() api.ExitPaymentStatus {
 
 // SetAutoPay switches automatic top-ups on or off (amounts in USDT).
 func (a *App) SetAutoPay(enabled bool, chunkUSDT, dailyCapUSDT string) error {
+	if enabled {
+		if err := a.walletOn(); err != nil { // SEC-WV-1: a hidden wallet cannot be set to pay
+			return err
+		}
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return errors.New("node not started")
@@ -87,12 +92,15 @@ func (a *App) SetPayAsset(asset string) error {
 
 // PayExit pays the connected exit for traffic now.
 func (a *App) PayExit(amountUSDT string) (string, error) {
+	if err := a.walletOn(); err != nil { // SEC-WV-1: a hidden wallet pays nothing and asks nothing
+		return "", err
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return "", errors.New("node not started")
 	}
-	// a payment the page asks for, like any other send: confirmed natively above the threshold
-	if err := a.confirmSendAboveThreshold("USDT", amountUSDT, "the exit you are connected to"); err != nil {
+	// a payment the page asks for, like any other send: refused while the wallet is hidden, else confirmed natively
+	if err := a.confirmPayment("USDT", amountUSDT, "the exit you are connected to"); err != nil {
 		return "", err
 	}
 	ctx, cancel := a.tonContext(90 * time.Second)
@@ -175,6 +183,9 @@ func (a *App) StopVPNForSwitch() error {
 
 // SetKillSwitch turns the kill switch of whole-computer mode on or off.
 func (a *App) SetKillSwitch(on bool) error {
+	if on && !a.GetFeatures().VPN {
+		return errFeatureOff // UI-HIDE-1: the VPN is hidden, its kill switch cannot be turned on
+	}
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return errors.New("node not started")

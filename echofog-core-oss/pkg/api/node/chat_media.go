@@ -3,7 +3,7 @@ package node
 import (
 	"encoding/base64"
 	"errors"
-	"regexp"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/services/convlog"
@@ -13,41 +13,18 @@ import (
 // What a chat holds besides its text: photos and videos, other files, and the links its messages
 // carry, newest first. And the profile I keep of a contact: the name and picture I gave it.
 
-// ChatLink is a link a message carries.
-type ChatLink struct {
-	URL       string `json:"url"`
-	MessageID string `json:"messageId"`
-	Author    string `json:"author"`
-	Mine      bool   `json:"mine"`
-	TS        int64  `json:"ts"` // ms
-}
+type ChatLink = v2api.ChatLink
 
-// ChatAttachments is what ChatAttachments returns.
-type ChatAttachments struct {
-	Media []ChatMessage `json:"media"` // photos and videos
-	Files []ChatMessage `json:"files"` // every other file
-	Links []ChatLink    `json:"links"`
-}
+type ChatAttachments = v2api.ChatAttachments
 
-const attachmentScan = 3000
+const attachmentScan = v2api.AttachmentScan
 
-var linkRe = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'` + "`" + `]+`)
+var linkRe = v2api.LinkRe
 
-func isMedia(mime, name string) bool {
-	if strings.HasPrefix(mime, "image/") || strings.HasPrefix(mime, "video/") {
-		return true
-	}
-	n := strings.ToLower(name)
-	for _, ext := range []string{".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic", ".mp4", ".mov", ".webm", ".mkv"} {
-		if strings.HasSuffix(n, ext) {
-			return true
-		}
-	}
-	return false
-}
+func isMedia(mime, name string) bool { return v2api.IsMedia(mime, name) }
 
 // ChatAttachments lists a chat's media, files and links (every channel of a group), newest first.
-func (n *NodeApi) ChatAttachments(ref ChatRef) (ChatAttachments, error) {
+func (n *v1ChatBackend) ChatAttachments(ref ChatRef) (ChatAttachments, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return ChatAttachments{}, err
@@ -99,7 +76,7 @@ const maxAvatarBytes = 512 << 10
 
 // SetContactProfile renames a contact and sets the picture I see for it ("" removes it). Both are
 // mine alone: the contact is not told.
-func (n *NodeApi) SetContactProfile(peerID, alias, avatarBase64 string) error {
+func (n *v1ContactBackend) SetContactProfile(peerID, alias, avatarBase64 string) error {
 	cs, err := n.contactsReady()
 	if err != nil {
 		return err

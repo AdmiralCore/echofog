@@ -10,8 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/echofog/echofog-core/internal/network"
-	"github.com/echofog/echofog-core/internal/network/net_types"
+	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/stretchr/testify/assert"
@@ -20,7 +19,7 @@ import (
 
 type sentFrame struct {
 	peer     types.PeerID
-	kind     net_types.MessageType
+	kind     transport.Kind
 	data     []byte
 	reliable bool
 }
@@ -33,7 +32,7 @@ type mockSender struct {
 	failFor map[types.PeerID]bool
 }
 
-func (m *mockSender) record(peer types.PeerID, kind net_types.MessageType, data []byte, reliable bool) error {
+func (m *mockSender) record(peer types.PeerID, kind transport.Kind, data []byte, reliable bool) error {
 	m.mu.Lock()
 	gate := m.block[peer]
 	fail := m.failFor[peer]
@@ -50,13 +49,13 @@ func (m *mockSender) record(peer types.PeerID, kind net_types.MessageType, data 
 	return nil
 }
 
-func (m *mockSender) SendRawFrame(peerID types.PeerID, msgType net_types.MessageType, payload []byte) error {
+func (m *mockSender) SendRawFrame(peerID types.PeerID, msgType transport.Kind, payload []byte) error {
 	return m.record(peerID, msgType, payload, true)
 }
 
-func (m *mockSender) SendUnreliableFrame(peerID types.PeerID, msgType net_types.MessageType, payload []byte) error {
+func (m *mockSender) SendUnreliableFrame(peerID types.PeerID, msgType transport.Kind, payload []byte) error {
 	if m.tooBig {
-		return network.ErrDatagramTooLarge
+		return transport.ErrDatagramTooLarge
 	}
 	return m.record(peerID, msgType, payload, false)
 }
@@ -181,11 +180,11 @@ func TestMediaPacket_UnitThatFitsTravelsAsOneDatagram(t *testing.T) {
 }
 
 // A capture that sizes its RTP packets by VideoUnitBudget sends each as one datagram, room for
-// FEC included.
+// FEC and the sender's signature included.
 func TestMediaPacket_VideoUnitBudget(t *testing.T) {
 	key := newKey(t)
 	for _, id := range []string{"s", "screen_1730000000000", string(bytes.Repeat([]byte{'x'}, MaxStreamIDLen))} {
-		fits := VideoUnitBudget(len(id))
+		fits := VideoUnitBudget(len(id)) + UnitSigLen // the sender's signature rides in the unit
 		one, err := sealUnit(&MediaPacket{Kind: FrameVideo, StreamID: id, Payload: make([]byte, fits)}, key, fecReserve)
 		require.NoError(t, err)
 		assert.Len(t, one, 1, id)
@@ -193,7 +192,26 @@ func TestMediaPacket_VideoUnitBudget(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, two, 2, id)
 	}
-	assert.GreaterOrEqual(t, VideoUnitBudget(len("screen_1730000000000")), 1100)
+	assert.GreaterOrEqual(t, VideoUnitBudget(len("screen_1730000000000")), 1050)
+}
+
+// The v2 session carries 1232 bytes, not the 1243 of the v1 QUIC budget. A capture unit of
+// VideoUnitBudgetFor travels as one datagram there; the v1 budget would make it two.
+func TestVideoUnitBudgetForTheV2Floor(t *testing.T) {
+	key := newKey(t)
+	const floor = 1232
+	for _, id := range []string{"s1", "screen_1730000000000", string(bytes.Repeat([]byte{'x'}, MaxStreamIDLen))} {
+		reserve := fecReserve + (DatagramBudget - floor)
+		budget := VideoUnitBudgetFor(len(id), floor)
+		one, err := sealUnit(&MediaPacket{Kind: FrameVideo, StreamID: id, Payload: make([]byte, budget+UnitSigLen)}, key, reserve)
+		require.NoError(t, err)
+		assert.Len(t, one, 1, "%s: a unit of the v2 budget travels as one datagram", id)
+		two, err := sealUnit(&MediaPacket{Kind: FrameVideo, StreamID: id, Payload: make([]byte, VideoUnitBudget(len(id))+UnitSigLen)}, key, reserve)
+		require.NoError(t, err)
+		assert.Len(t, two, 2, "%s: the v1 budget is too large for a v2 datagram and is split", id)
+	}
+	assert.Equal(t, VideoUnitBudget(8), VideoUnitBudgetFor(8, DatagramBudget), "the v1 floor keeps the v1 budget")
+	assert.Equal(t, VideoUnitBudget(8), VideoUnitBudgetFor(8, 0))
 }
 
 func TestMediaPacket_DecodeRejectsMalformed(t *testing.T) {
@@ -226,45 +244,45 @@ func TestMediaPacket_DecodeRejectsMalformed(t *testing.T) {
 func TestReplayWindow(t *testing.T) {
 	var w replayWindow
 	now := time.Now()
-	assert.True(t, w.check(100, 0, now))
-	w.commit(100) // the unit decrypted
-	assert.False(t, w.check(100, 0, now), "duplicate")
-	assert.True(t, w.check(100, 1, now), "other fragment of same unit")
-	assert.True(t, w.check(99, 0, now), "late but inside window")
-	assert.True(t, w.check(2000, 0, now))
-	w.commit(2000)
-	assert.False(t, w.check(2000-replayWindowSize, 0, now), "too old")
-	assert.True(t, w.check(2000-replayWindowSize+1, 0, now))
+	assert.False(t, w.seen(100))
+	assert.True(t, w.mark(100, now)) // the unit authenticated
+	assert.True(t, w.seen(100), "duplicate")
+	assert.False(t, w.mark(100, now), "a copy that came second")
+	assert.False(t, w.seen(99), "late but inside window")
+	assert.True(t, w.mark(99, now))
+	assert.True(t, w.mark(2000, now))
+	assert.True(t, w.seen(2000-replayWindowSize), "too old")
+	assert.False(t, w.mark(2000-replayWindowSize, now))
+	assert.True(t, w.mark(2000-replayWindowSize+1, now))
 
 	// uint32 wrap-around
 	var wrap replayWindow
 	for _, s := range []uint32{^uint32(0) - 1, ^uint32(0), 0, 1} {
-		assert.True(t, wrap.check(s, 0, now))
-		wrap.commit(s)
+		assert.True(t, wrap.mark(s, now))
 	}
-	assert.False(t, wrap.check(^uint32(0), 0, now))
+	assert.True(t, wrap.seen(^uint32(0)))
+
+	// parity, which cannot be authenticated alone, is told apart by its number in the block
+	var fec replayWindow
+	assert.True(t, fec.checkFragment(7, 0, now))
+	assert.False(t, fec.checkFragment(7, 0, now))
+	assert.True(t, fec.checkFragment(7, 1, now))
 }
 
-// A forged fragment with a far-ahead sequence number (never authenticated, so never committed)
-// does not move the window: the real stream right behind it still gets through. It used to jump
-// the window past the source and mute it for everyone downstream.
-func TestReplayWindowIgnoresUnauthenticatedJumps(t *testing.T) {
+// Nothing that did not authenticate is remembered: neither a far-ahead number (which used to jump
+// the window past the source) nor the very next one (which used to shadow the real unit).
+func TestReplayWindowIgnoresUnauthenticatedUnits(t *testing.T) {
 	now := time.Now()
-	var first replayWindow
-	assert.True(t, first.check(1<<31, 0, now), "the forged first fragment")
-	assert.True(t, first.check(5, 0, now), "a forged first packet does not set the window")
-
 	var w replayWindow
 	for s := uint32(10); s < 20; s++ {
-		require.True(t, w.check(s, 0, now))
-		w.commit(s)
+		require.True(t, w.mark(s, now))
 	}
-	assert.True(t, w.check(20+1<<31-1, 0, now), "the forged fragment far ahead")
+	assert.False(t, w.seen(20+1<<31-1), "a forgery far ahead is merely looked at")
+	assert.False(t, w.seen(20), "and so is one right ahead")
 	for s := uint32(20); s < 30; s++ {
-		assert.True(t, w.check(s, 0, now), "the real stream after the forgery: %d", s)
-		w.commit(s)
+		assert.True(t, w.mark(s, now), "the real stream after the forgery: %d", s)
 	}
-	assert.False(t, w.check(15, 0, now), "still a duplicate")
+	assert.True(t, w.seen(15), "still a duplicate")
 }
 
 func TestReassembler_OutOfOrderAndExpiry(t *testing.T) {
@@ -278,18 +296,19 @@ func TestReassembler_OutOfOrderAndExpiry(t *testing.T) {
 	now := time.Now()
 	for _, i := range []int{2, 0} {
 		p, _ := Decode(frags[i])
-		_, done := r.add(p, now)
+		_, _, done := r.add(p, frags[i], now, false)
 		assert.False(t, done)
 	}
 	p, _ := Decode(frags[1])
-	ct, done := r.add(p, now)
+	ct, raws, done := r.add(p, frags[1], now, false)
 	require.True(t, done)
+	assert.Equal(t, frags, raws, "the wire fragments, in order, to relay")
 	plain, err := OpenUnit(p, ct, key)
 	require.NoError(t, err)
 	assert.Equal(t, payload, plain)
 
 	p, _ = Decode(frags[0])
-	_, done = r.add(p, now)
+	_, _, done = r.add(p, frags[0], now, false)
 	assert.False(t, done)
 	assert.Equal(t, 0, r.expire(now.Add(reassemblyTimeout/2)))
 	assert.Equal(t, 1, r.expire(now.Add(reassemblyTimeout)))
@@ -499,9 +518,9 @@ func TestMediaDispatcher_NackRecoversLostFragment(t *testing.T) {
 func TestFragRing_EvictsOldFragments(t *testing.T) {
 	r := newFragRing()
 	now := time.Now()
-	r.put("s", 1, 0, 2, []byte("a"), now)
-	r.put("s", 1, 1, 2, []byte("b"), now)
-	r.put("s", 2, 0, 1, []byte("c"), now.Add(retransmitWindow/2))
+	r.put("s", 1, 0, 2, []byte("a"), ringLayer{}, now)
+	r.put("s", 1, 1, 2, []byte("b"), ringLayer{}, now)
+	r.put("s", 2, 0, 1, []byte("c"), ringLayer{}, now.Add(retransmitWindow/2))
 
 	send, held, complete := r.lookup("s", 1, 0b01, now)
 	assert.Equal(t, [][]byte{[]byte("b")}, send)
@@ -524,10 +543,10 @@ func TestOutbox_SlowPeerDoesNotBlockOthersAndFallsBack(t *testing.T) {
 	defer ob.Close()
 
 	for i := 0; i < videoQueueLen+500; i++ {
-		ob.Send(slow, ClassVideo, net_types.TypeCallMediaVideo, []byte{1})
+		ob.Send(slow, ClassVideo, transport.MediaVideo, []byte{1})
 	}
 	for i := 0; i < 50; i++ {
-		ob.Send(fast, ClassVideo, net_types.TypeCallMediaVideo, []byte{2})
+		ob.Send(fast, ClassVideo, transport.MediaVideo, []byte{2})
 	}
 	assert.Eventually(t, func() bool { return len(sender.to(fast)) == 50 }, time.Second, 5*time.Millisecond)
 	assert.Greater(t, ob.Stats().Dropped[ClassVideo], uint64(400), "slow peer sheds load instead of buffering forever")
@@ -536,7 +555,7 @@ func TestOutbox_SlowPeerDoesNotBlockOthersAndFallsBack(t *testing.T) {
 	big := &mockSender{tooBig: true}
 	ob2 := NewOutbox(big)
 	defer ob2.Close()
-	ob2.Send(fast, ClassAudio, net_types.TypeCallMediaAudio, []byte{3})
+	ob2.Send(fast, ClassAudio, transport.MediaAudio, []byte{3})
 	assert.Eventually(t, func() bool { f := big.to(fast); return len(f) == 1 && f[0].reliable }, time.Second, 5*time.Millisecond)
 }
 
@@ -547,13 +566,13 @@ func TestOutbox_ControlBeforeMedia(t *testing.T) {
 	ob := NewOutbox(sender)
 	defer ob.Close()
 
-	ob.Send(p, ClassVideo, net_types.TypeCallMediaVideo, []byte("v0")) // occupies the worker
+	ob.Send(p, ClassVideo, transport.MediaVideo, []byte("v0")) // occupies the worker
 	time.Sleep(20 * time.Millisecond)
 	for i := 0; i < 5; i++ {
-		ob.Send(p, ClassVideo, net_types.TypeCallMediaVideo, []byte("v"))
+		ob.Send(p, ClassVideo, transport.MediaVideo, []byte("v"))
 	}
-	ob.Send(p, ClassAudio, net_types.TypeCallMediaAudio, []byte("a"))
-	ob.Send(p, ClassControl, net_types.TypeCallSignaling, []byte("c"))
+	ob.Send(p, ClassAudio, transport.MediaAudio, []byte("a"))
+	ob.Send(p, ClassControl, transport.Signal, []byte("c"))
 	close(gate)
 
 	assert.Eventually(t, func() bool { return sender.count() == 8 }, time.Second, 5*time.Millisecond)
@@ -652,7 +671,7 @@ func TestMediaDispatcher_BroadcastLocalStreamAudio(t *testing.T) {
 	require.NoError(t, d.BroadcastLocalStreamAudio("s1", []byte("opus")))
 	require.Eventually(t, func() bool { return len(sender.to(child)) == 1 }, time.Second, 5*time.Millisecond)
 	f := sender.to(child)[0]
-	assert.Equal(t, net_types.TypeCallMediaVideo, f.kind, "it travels the stream path")
+	assert.Equal(t, transport.MediaVideo, f.kind, "it travels the stream path")
 	p, err := Decode(f.data)
 	require.NoError(t, err)
 	assert.Equal(t, FrameStreamAudio, p.Kind)

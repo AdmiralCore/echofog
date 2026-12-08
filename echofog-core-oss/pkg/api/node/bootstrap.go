@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/network"
@@ -10,22 +11,11 @@ import (
 // maxBootstrapNodes caps the user's own bootstrap list.
 const maxBootstrapNodes = 32
 
-// BootstrapNode is one node the app joins the network through.
-type BootstrapNode struct {
-	Addr      string `json:"addr"`   // host:port as given (a name stays a name)
-	PeerID    string `json:"peerId"` // 64 hex
-	Link      string `json:"link"`   // echofog://relay/… form, for sharing
-	Connected bool   `json:"connected"`
-}
+type BootstrapNode = v2api.BootstrapNode
 
-// BootstrapStatus lists the nodes built into this release and the ones the user added. When the
-// built-in ones are blocked (or a release ships none), a node address from a friend or from the
-// project's channel gets the app into the network.
-type BootstrapStatus struct {
-	BuiltIn []BootstrapNode `json:"builtIn"`
-	Custom  []BootstrapNode `json:"custom"`
-	Peers   int             `json:"peers"` // peers connected right now
-}
+type BootstrapStatus = v2api.BootstrapStatus
+
+type ReleaseSource = v2api.ReleaseSource
 
 // normalizeBootstrap parses each entry (a relay link or host:port/<peer id>) into its canonical
 // "host:port/<peer id>" form, dropping duplicates.
@@ -53,7 +43,8 @@ func normalizeBootstrap(in []string) ([]string, error) {
 	return out, nil
 }
 
-// bootstrapList is the built-in nodes plus the user's, once each. The node's maintainer dials it,
+// bootstrapList is the preset nodes (empty unless a build or the operator supplied some) plus the
+// user's, once each. The node's maintainer dials it,
 // so a node added later is retried when the app goes offline.
 func bootstrapList(builtIn, custom []string) []string {
 	have := map[string]bool{}
@@ -75,11 +66,12 @@ func (n *NodeApi) bootstrapNode(entry string) BootstrapNode {
 	return BootstrapNode{
 		Addr: a, PeerID: id.String(), Link: MakeRelayLink(entry),
 		Connected: n.node.Swarm != nil && n.node.Swarm.GetPeer(id) != nil,
+		Enabled:   true,
 	}
 }
 
 // GetBootstrapNodes returns the built-in and the user's bootstrap nodes and which are connected.
-func (n *NodeApi) GetBootstrapNodes() (BootstrapStatus, error) {
+func (n *v1NetBackend) GetBootstrapNodes() (BootstrapStatus, error) {
 	if n.node == nil || n.node.Cfg == nil {
 		return BootstrapStatus{}, errors.New("node not started")
 	}
@@ -88,7 +80,7 @@ func (n *NodeApi) GetBootstrapNodes() (BootstrapStatus, error) {
 	builtIn := append([]string(nil), n.bootstrapBuiltIn...)
 	settingsMu.Unlock()
 
-	st := BootstrapStatus{BuiltIn: []BootstrapNode{}, Custom: []BootstrapNode{}}
+	st := BootstrapStatus{BuiltIn: []BootstrapNode{}, Custom: []BootstrapNode{}, Protocol: 1}
 	for _, b := range custom {
 		st.Custom = append(st.Custom, n.bootstrapNode(b))
 	}
@@ -104,7 +96,7 @@ func (n *NodeApi) GetBootstrapNodes() (BootstrapStatus, error) {
 // AddBootstrapNode saves a node to join the network through (a relay link or host:port/<peer id>)
 // and dials it at once. The peer ID is required: every node's traffic is obfuscated with a key
 // derived from its ID, so an address alone cannot be dialed.
-func (n *NodeApi) AddBootstrapNode(entry string) error {
+func (n *v1NetBackend) AddBootstrapNode(entry string) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node not started")
 	}
@@ -144,7 +136,7 @@ func (n *NodeApi) AddBootstrapNode(entry string) error {
 }
 
 // RemoveBootstrapNode forgets one of the user's bootstrap nodes (by any accepted form of it).
-func (n *NodeApi) RemoveBootstrapNode(entry string) error {
+func (n *v1NetBackend) RemoveBootstrapNode(entry string) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node not started")
 	}

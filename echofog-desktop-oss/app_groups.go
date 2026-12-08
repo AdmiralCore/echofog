@@ -100,6 +100,24 @@ func (a *App) RemoveGroupMember(groupID, memberID string, ban bool) error {
 	return n.RemoveGroupMember(groupID, memberID, ban)
 }
 
+// UnbanGroupMember lifts a ban on an account of a group.
+func (a *App) UnbanGroupMember(groupID, memberID string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.UnbanGroupMember(groupID, memberID)
+}
+
+// GroupBans lists the banned accounts of a group, to those who may ban.
+func (a *App) GroupBans(groupID string) ([]string, error) {
+	n := a.getAPI()
+	if n == nil {
+		return nil, errNodeNotStarted
+	}
+	return n.GroupBans(groupID)
+}
+
 // LeaveGroup leaves the group and forgets it on this computer.
 func (a *App) LeaveGroup(groupID string) error {
 	n := a.getAPI()
@@ -173,10 +191,20 @@ func (a *App) DeleteGroup(groupID, appPassword string) error {
 	if n == nil {
 		return errNodeNotStarted
 	}
-	if appPassword == "" || api.VerifyProfilePassword(a.getActiveProfile(), appPassword) != nil {
+	if appPassword == "" {
+		return errors.New("wrong app password")
+	}
+	// the same count of wrong passwords as the login (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
+	// against the live node: the open profile's database is locked, a second open of it always failed (SEC-REST-1b)
+	if err := n.VerifyPassword(appPassword); err != nil {
+		a.pw.failed()
 		slog.Warn("Group deletion refused: wrong app password")
 		return errors.New("wrong app password")
 	}
+	a.pw.ok()
 	return n.DeleteGroup(groupID)
 }
 
@@ -267,6 +295,24 @@ func (a *App) emitIncomingCall(ctx context.Context, msg *dto.MessageDTO) {
 	})
 }
 
+// callEventOf is the event the frontend gets for a call invitation of the v2 layer (OnIncomingCall):
+// the same name and fields as emitIncomingCall gives at protocol 1.
+func callEventOf(c api.IncomingCall) (string, map[string]interface{}) {
+	event := "call:incoming"
+	if c.Missed {
+		event = "call:missed"
+	}
+	if c.Elsewhere {
+		event = "call:elsewhere"
+	}
+	return event, map[string]interface{}{
+		"callId":      c.CallID,
+		"coordinator": c.Coordinator,
+		"from":        c.From,
+		"timestamp":   c.Timestamp,
+	}
+}
+
 // ringWindow is how old a call invitation may be and still ring (generous for clocks that differ).
 const ringWindow = 2 * time.Minute
 
@@ -292,14 +338,7 @@ func (a *App) PickAndSendGroupFile(groupID, channel, thread string) (*api.GroupM
 	return &m, nil
 }
 
-// SendGroupFile posts a file (dropped on the window) in the group, like PickAndSendGroupFile.
-func (a *App) SendGroupFile(groupID, channel, thread, path string) (api.GroupMessageDTO, error) {
-	n := a.getAPI()
-	if n == nil {
-		return api.GroupMessageDTO{}, errNodeNotStarted
-	}
-	return n.SendGroupFile(groupID, channel, thread, path)
-}
+// A file dropped on the window goes by ticket: OfferDroppedFiles, SendPickedGroupFile (app_filetickets.go).
 
 // GroupInvites lists a private group's invitations, the newest first.
 func (a *App) GroupInvites(groupID string) ([]api.GroupInviteDTO, error) {
@@ -420,4 +459,72 @@ func safeFileName(s string) string {
 		return "group"
 	}
 	return s
+}
+
+// SaveSpaceMeta changes the name and the description of a space for everybody in it (manage group).
+func (a *App) SaveSpaceMeta(groupID, title, description string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SaveSpaceMeta(groupID, title, description)
+}
+
+// SetGroupLook publishes the look of a space for everybody in it (the right to change the description): a preset
+// the screen made, and the file of the space that holds its picture or video ("" none). An empty preset takes the
+// look away. The core reads none of the preset.
+func (a *App) SetGroupLook(groupID, preset, fid string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetGroupLook(groupID, preset, fid)
+}
+
+// GroupLook is the look the space has; an empty Preset when it has none. The group event "look" says it changed.
+func (a *App) GroupLook(groupID string) (api.GroupLookDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.GroupLookDTO{}, errNodeNotStarted
+	}
+	return n.GroupLook(groupID)
+}
+
+// PutGroupLookFile puts the picture or the video of a look (base64, at most 25 MB, a picture or a video by its
+// signature) in the files of the space and gives its file id, which SetGroupLook names. It takes the right to
+// publish the look.
+func (a *App) PutGroupLookFile(groupID, name, dataBase64 string) (string, error) {
+	n := a.getAPI()
+	if n == nil {
+		return "", errNodeNotStarted
+	}
+	return n.PutGroupLookFile(groupID, name, dataBase64)
+}
+
+// GetGroupLookFile gives the media (base64) of the look the space has now, only when fid is its file. "" and no
+// error: it has not arrived yet (it is asked for), show the look without it. Any other file: an error.
+func (a *App) GetGroupLookFile(groupID, fid string) (string, error) {
+	n := a.getAPI()
+	if n == nil {
+		return "", errNodeNotStarted
+	}
+	return n.GetGroupLookFile(groupID, fid)
+}
+
+// ForgetGroup removes a space this node is not in from the list (an ended line, a request given up).
+func (a *App) ForgetGroup(groupID string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.ForgetGroup(groupID)
+}
+
+// RetryPendingJoins asks again, from here, to be let into the spaces whose request is still waiting.
+func (a *App) RetryPendingJoins() (int, error) {
+	n := a.getAPI()
+	if n == nil {
+		return 0, errNodeNotStarted
+	}
+	return n.RetryPendingJoins()
 }

@@ -60,11 +60,16 @@ func keepCrashes() {
 	dir := crashDir()
 	_ = os.MkdirAll(dir, 0o700)
 	path := crashLogPath()
-	if text := newCrashText(path, filepath.Join(dir, "crash.seen")); text != "" {
-		r := crashReport(text)
+	seen := filepath.Join(dir, "crash.seen")
+	if text := newCrashText(path, seen); text != "" {
+		r := crashReport(text) // scrubbed
 		lastCrashMu.Lock()
 		lastCrash = &r
 		lastCrashMu.Unlock()
+	}
+	// SEC-REST-1: no address or full ID stays in the file; what was read is still all read
+	if scrubCrashLog(path) {
+		_ = os.WriteFile(seen, []byte(strconv.FormatInt(fileSize(path), 10)), 0o600)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -130,7 +135,7 @@ func trimCrashLog(path string, size int64) int64 {
 
 // crashReport makes a report of a crash trace.
 func crashReport(text string) CrashReport {
-	text = trimTracePaths(text)
+	text = trimTracePaths(scrubCrash(text))
 	reason, where := parseCrash(text)
 	return CrashReport{
 		Reason:  reason,

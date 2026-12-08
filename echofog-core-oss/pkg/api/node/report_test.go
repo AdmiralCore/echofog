@@ -48,5 +48,7 @@ func TestConnectionReportLeavesNothingIdentifying(t *testing.T) {
 	for _, leak := range []string{"34.32.224.253", "98466572", "5f0909b6648e", "relay.example.org", "Peer authenticated"} {
 		assert.NotContains(t, r.Text, leak, "an info line or an identifying value got in")
 	}
-	assert.True(t, strings.Contains(r.Text, "why=timed out dialing [ip]:443"), "the reason stays, the address goes")
+	assert.True(t, strings.Contains(r.Text, "why=timed out dialing [ip]"), "the reason stays, the address goes")
+	assert.NotContains(t, r.Text, ":443", "the report for publication has no port")
+	assert.Contains(t, r.Full, "why=timed out dialing [ip]:443", "the full one says which transport")
 }

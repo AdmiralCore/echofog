@@ -53,6 +53,7 @@ type AccountManager struct {
 	AccountKey *memguard.Enclave
 	AccountCC  *memguard.Enclave
 	storage    storage.Storage
+	options    Options
 
 	mu         sync.Mutex
 	storageKey *memguard.Enclave
@@ -61,12 +62,27 @@ type AccountManager struct {
 	opkMu      sync.Mutex // the count of one-time prekeys handed out on request
 	jitCount   int
 	jitCounted bool
+	// jitSweptAt is when a request last swept the table; jitExhaustedAt when the exhaustion was last written to the journal.
+	jitSweptAt, jitExhaustedAt time.Time
+
+	kemMu sync.Mutex // replacing the KEM prekey
+
+	bundleMu   sync.Mutex // the keys our bundles are made of, see currentBundleKeys
+	bundleKeys *bundleKeys
 }
 
 func NewKeyManagerWithMnemonic(mnemonic []byte, passphrase []byte, storage storage.Storage) (*KeyManager, error) {
 	defer memguard.WipeBytes(mnemonic)
 	defer memguard.WipeBytes(passphrase)
 
+	return KeyManagerFromPhrase(mnemonic, passphrase, storage)
+}
+
+// KeyManagerFromPhrase is the one way from a recovery phrase to the key tree of a profile, at
+// registration and at restore: the root is the 64-byte BIP-39 seed itself, its first half as the key
+// and its second as the chain code, with no SLIP-0010 master step (docs/protocol/v2/README.md §5.1).
+// Every account made by registration depends on it. The caller's slices are left as they are.
+func KeyManagerFromPhrase(mnemonic []byte, passphrase []byte, storage storage.Storage) (*KeyManager, error) {
 	seedEnclave, err := SeedFromMnemonic(mnemonic, passphrase)
 	if err != nil {
 		return nil, fmt.Errorf("seed generation error: %w", err)
@@ -78,19 +94,18 @@ func NewKeyManagerWithMnemonic(mnemonic []byte, passphrase []byte, storage stora
 	}
 	defer lockedSeed.Destroy()
 
-	hmacRoot := hmac.New(sha512.New, []byte("ed25519 seed"))
-	hmacRoot.Write(lockedSeed.Bytes())
-	rootI := hmacRoot.Sum(nil)
-	defer memguard.WipeBytes(rootI)
-
-	return &KeyManager{
-		masterKey: memguard.NewEnclave(rootI[:32]),
-		masterCC:  memguard.NewEnclave(rootI[32:]),
-		storage:   storage,
-	}, nil
+	return NewKeyManager(lockedSeed.Bytes(), storage), nil
 }
 
+// GetAccount returns the v1 account: secrets are sealed with the v1 label and the X3DH identity DH
+// key is derived at index 1'.
 func (km *KeyManager) GetAccount(accountIndex uint32) (*AccountManager, error) {
+	return km.GetAccountWithOptions(accountIndex, Options{})
+}
+
+// GetAccountWithOptions returns an account tuned by opts (T7.0). An empty Options gives exactly
+// GetAccount.
+func (km *KeyManager) GetAccountWithOptions(accountIndex uint32, opts Options) (*AccountManager, error) {
 	k44, c44, err := deriveSecureSLIP0010(km.masterKey, km.masterCC, HardenedIndexStandard+BipStandard)
 	if err != nil {
 		return nil, err
@@ -111,6 +126,7 @@ func (km *KeyManager) GetAccount(accountIndex uint32) (*AccountManager, error) {
 		AccountKey: accKey,
 		AccountCC:  accCC,
 		storage:    km.storage,
+		options:    opts,
 	}, nil
 }
 
@@ -145,6 +161,9 @@ func (am *AccountManager) GetIdentityKey() (*memguard.Enclave, ed25519.PublicKey
 }
 
 func (am *AccountManager) GetEncryptionKey() (*memguard.Enclave, []byte, error) {
+	if am.options.IdentityKeySource != nil {
+		return am.options.IdentityKeySource.GetEncryptionKey()
+	}
 	encryptEnc, _, err := deriveSecureSLIP0010(am.AccountKey, am.AccountCC, HardenedIndexStandard+EncryptionKeyIndex)
 	if err != nil {
 		return nil, nil, err
@@ -189,21 +208,27 @@ func (am *AccountManager) GetTemporaryKey() (*memguard.Enclave, []byte, error) {
 func (am *AccountManager) GetSignedPreKey() (*memguard.Enclave, []byte, error) {
 	am.purgeOld()
 	name := []byte(spkCurrentKey)
-	if data, err := am.storage.Get(name); err == nil {
+	data, err := am.storage.Get(name)
+	if err != nil && am.storage.Exists(name) {
+		return nil, nil, damagedKey(name, err)
+	}
+	if err == nil {
 		plain, err := am.open(name, data, 40)
-		if err == nil && len(plain) == 40 {
-			created := time.Unix(int64(binary.BigEndian.Uint64(plain[:8])), 0)
-			if time.Since(created) < SignedPreKeyTTL {
-				priv, pub := x25519Pair(plain[8:])
-				memguard.WipeBytes(plain)
-				return priv, pub, nil
-			}
-			// retire it: still needed for sessions started from bundles that name it
-			_, pub := x25519Pair(plain[8:])
-			oldName := append([]byte(spkOldPrefix), pub...)
-			if sealed, err := am.seal(oldName, timedSecret(time.Now(), plain[8:])); err == nil {
-				_ = am.storage.Set(oldName, sealed)
-			}
+		if err != nil || len(plain) != 40 {
+			memguard.WipeBytes(plain)
+			return nil, nil, damagedKey(name, err)
+		}
+		created := time.Unix(int64(binary.BigEndian.Uint64(plain[:8])), 0)
+		if time.Since(created) < SignedPreKeyTTL {
+			priv, pub := x25519Pair(plain[8:])
+			memguard.WipeBytes(plain)
+			return priv, pub, nil
+		}
+		// retire it: still needed for sessions started from bundles that name it
+		_, pub := x25519Pair(plain[8:])
+		oldName := append([]byte(spkOldPrefix), pub...)
+		if sealed, err := am.seal(oldName, timedSecret(time.Now(), plain[8:])); err == nil {
+			_ = am.storage.Set(oldName, sealed)
 		}
 		memguard.WipeBytes(plain)
 	}

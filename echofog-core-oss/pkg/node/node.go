@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -18,16 +19,17 @@ import (
 
 	"github.com/echofog/echofog-core/internal/network/bwprobe"
 	"github.com/echofog/echofog-core/internal/network/exit_gateway"
+	"github.com/echofog/echofog-core/internal/network/jitter"
 	"github.com/echofog/echofog-core/internal/p2p/vpnmarket"
 
 	"github.com/awnumar/memguard"
 	"github.com/dgraph-io/badger/v4"
 	"github.com/echofog/echofog-core/internal/config"
+	"github.com/echofog/echofog-core/internal/congestion"
 	"github.com/echofog/echofog-core/internal/crypto"
 	"github.com/echofog/echofog-core/internal/dispatcher"
 	"github.com/echofog/echofog-core/internal/network"
 	"github.com/echofog/echofog-core/internal/network/access"
-	"github.com/echofog/echofog-core/internal/network/congestion"
 	"github.com/echofog/echofog-core/internal/network/mimicry"
 	"github.com/echofog/echofog-core/internal/network/net_types"
 	"github.com/echofog/echofog-core/internal/p2p/dht"
@@ -60,6 +62,13 @@ type Node struct {
 	messengerHooks []func() // run once the messenger exists, before it receives anything
 
 	IsReady bool
+
+	// profileMu takes the operations on a closed database in turn; held is the one open for the operation under way
+	// (profilestore.go)
+	profileMu sync.Mutex
+	held      atomic.Pointer[heldStore]
+	// profileWait is how long a stop waits for such an operation; zero is profileStopWait.
+	profileWait time.Duration
 
 	userKey *memguard.Enclave
 
@@ -148,11 +157,12 @@ func NewNode(parentCtx context.Context, cfg *config.AppConfig, nodeName string) 
 	if logFile == "off" {
 		logFile = ""
 	}
+	// The profile's name is not put on every line (SEC-REST-1): it is often a person's name, and the log stays on
+	// the computer.
 	compositeLogger := logging.Setup(logging.Options{
-		Level:     logLevel(),
-		FilePath:  logFile,
-		Extra:     []slog.Handler{busLogHandler},
-		BaseAttrs: []slog.Attr{slog.String("name", nodeName)},
+		Level:    logLevel(),
+		FilePath: logFile,
+		Extra:    []slog.Handler{busLogHandler},
 	})
 
 	parentCtx, cancel := context.WithCancel(parentCtx)
@@ -189,22 +199,43 @@ func (n *Node) tcpCamouflageCert() *tls.Certificate {
 	return &cert
 }
 
-func (n *Node) initDB() error {
-	if n.Storage != nil {
-		return nil
-	}
-	opts := badger.DefaultOptions(n.Cfg.Storage.DatabasePath)
+// nodeBadgerOptions are the options of the node's database.
+func nodeBadgerOptions(path string) badger.Options {
+	opts := badger.DefaultOptions(path)
 	opts.Logger = nil
 	opts.ValueLogFileSize = 16 * 1024 * 1024
 	opts.ValueThreshold = 64 * 1024
 	opts.BaseTableSize = 8 * 1024 * 1024
 	opts.MemTableSize = 8 * 1024 * 1024
+	opts.BlockCacheSize = storage.DesktopBlockCacheSize // not badger's 256 MiB (INV-6b)
+	return opts
+}
+
+func (n *Node) initDB() error {
+	if n.Storage != nil {
+		return nil
+	}
+	db, err := n.openDB()
+	if err != nil {
+		return err
+	}
+	n.Storage = db
+	return nil
+}
+
+// opening is called at each opening of the node's database; a test counts them.
+var opening = func() {}
+
+// openDB opens the node's database, repairing it first when a killed process left it damaged.
+func (n *Node) openDB() (storage.Storage, error) {
+	opening()
+	opts := nodeBadgerOptions(n.Cfg.Storage.DatabasePath)
 
 	_ = os.MkdirAll(n.Cfg.Storage.DatabasePath, 0755)
 
 	// a table left unwritten by a killed process would make badger panic on open
 	if ids, backup, err := storage.RepairUnwrittenTables(n.Cfg.Storage.DatabasePath); err != nil {
-		return fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
+		return nil, fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
 	} else if len(ids) > 0 {
 		n.Logger.Warn("Database: removed tables that were never written (the app was closed while saving); the last moments may be missing",
 			"tables", ids, "copy_before_repair", backup)
@@ -214,7 +245,7 @@ func (n *Node) initDB() error {
 	if ids, backup, err := storage.RepairBrokenTables(n.Cfg.Storage.DatabasePath, storage.SalvageOptions{
 		BaseTableSize: opts.BaseTableSize, BlockSize: opts.BlockSize, Compression: opts.Compression,
 		BloomFalsePos: opts.BloomFalsePositive}); err != nil {
-		return fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
+		return nil, fmt.Errorf("the database is damaged and could not be repaired (%w); a copy is in %s", err, backup)
 	} else if len(ids) > 0 {
 		n.Logger.Warn("Database: rebuilt tables whose end never reached the disk (the app or the computer went down while saving); the blocks the damage reached are missing",
 			"tables", ids, "copy_before_repair", backup)
@@ -222,16 +253,17 @@ func (n *Node) initDB() error {
 
 	db, err := badger.Open(opts)
 	if err != nil {
-		return fmt.Errorf("failed to open badger db: %w", err)
+		return nil, fmt.Errorf("failed to open badger db: %w", err)
 	}
-	n.Storage = storage.NewBadgerStorage(db)
-	return nil
+	return storage.NewBadgerStorage(db), nil
 }
 
 func (n *Node) IsRegistered() bool {
-	manifestPath := filepath.Join(n.Cfg.Storage.DatabasePath, "MANIFEST")
-	if _, err := os.Stat(manifestPath); !os.IsNotExist(err) {
-		return true
+	// either is enough: nothing may register over a root file whose database is gone
+	for _, path := range []string{filepath.Join(n.Cfg.Storage.DatabasePath, "MANIFEST"), rootFilePath(n.Cfg)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			return true
+		}
 	}
 	return false
 }
@@ -241,11 +273,11 @@ func (n *Node) Register(appPassword []byte, mnemonicPassphrase []byte) (string, 
 		return "", errors.New("node is already registered, please login")
 	}
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForNewProfile(); err != nil {
 		return "", err
 	}
 
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 
 	mnemonic, err := idMgr.GenerateNewIdentity(mnemonicPassphrase)
 	if err != nil {
@@ -258,7 +290,7 @@ func (n *Node) Register(appPassword []byte, mnemonicPassphrase []byte) (string, 
 		return "", fmt.Errorf("failed to save identity: %w", err)
 	}
 
-	if err = idMgr.Load(appPassword, false); err != nil {
+	if err = idMgr.Load(appPassword); err != nil {
 		return "", fmt.Errorf("failed to load identity: %w", err)
 	}
 
@@ -280,18 +312,26 @@ func (n *Node) Login(appPassword []byte) error {
 		return errors.New("node is not registered, please register first")
 	}
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForLogin(); err != nil {
 		return err
 	}
 
-	idMgr := identity.NewProtectedIdentity(n.Storage)
-	err := idMgr.Load(appPassword, false)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
+	// Load wipes what it is given, and the move to the root file needs the password once more
+	again := append([]byte(nil), appPassword...)
+	defer memguard.WipeBytes(again)
+	recordLeft := n.takeOverRecord(func(record []byte) ([]byte, error) { return identity.RecordKey(record, again) })
+	err := idMgr.Load(appPassword)
 	if err != nil {
 		// release the database: the next attempt (a fresh node, with the right password) must be
 		// able to open it, or one typo locks the user out until the app restarts
-		n.Storage.Close()
-		n.Storage = nil
+		n.closeProfile()
 		return fmt.Errorf("invalid app password or corrupted identity: %w", err)
+	}
+	n.warnRecordLeft(recordLeft)
+	n.moveRootToFile(func() ([]byte, error) { return idMgr.UnlockKey(again) })
+	if n.Cfg.IsV2() {
+		n.closeProfile()
 	}
 
 	n.identity = idMgr
@@ -309,14 +349,25 @@ func (n *Node) SetUserKey(appPassword []byte) {
 // VerifyPassword reports whether appPassword unlocks this logged-in node's identity. It reuses the
 // already-open storage (no second database handle), so it is safe to call on a running node.
 func (n *Node) VerifyPassword(appPassword []byte) error {
-	if n.Storage == nil {
+	if n.identity == nil {
 		return errors.New("node is not logged in")
 	}
-	probe := identity.NewProtectedIdentity(n.Storage)
-	if err := probe.Load(appPassword, false); err != nil {
+	done, err := n.useProfile()
+	if err != nil {
+		return err
+	}
+	defer done()
+	probe := identity.NewProtectedIdentity(profileStore{n})
+	return passwordError(probe.Load(appPassword))
+}
+
+// passwordError is what a check of the password reports: a root that does not open is a wrong
+// password, a root that cannot be read says why instead.
+func passwordError(err error) error {
+	if errors.Is(err, identity.ErrInvalidPass) {
 		return ErrWrongPassword
 	}
-	return nil
+	return err
 }
 
 // VerifyProfilePassword reports whether appPassword unlocks the identity stored for cfg's profile,
@@ -330,8 +381,10 @@ func VerifyProfilePassword(cfg *config.AppConfig, appPassword []byte) error {
 	if !n.IsRegistered() {
 		return errors.New("profile is not registered")
 	}
-	if err := n.initDB(); err != nil {
-		return err
+	if !n.rootFileSound() && n.hasDatabase() {
+		if err := n.initDB(); err != nil {
+			return err
+		}
 	}
 	defer func() {
 		if n.Storage != nil {
@@ -339,11 +392,8 @@ func VerifyProfilePassword(cfg *config.AppConfig, appPassword []byte) error {
 			n.Storage = nil
 		}
 	}()
-	idMgr := identity.NewProtectedIdentity(n.Storage)
-	if err := idMgr.Load(appPassword, false); err != nil {
-		return ErrWrongPassword
-	}
-	return nil
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
+	return passwordError(idMgr.Load(appPassword))
 }
 
 func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPassword []byte) error {
@@ -351,11 +401,11 @@ func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPasswor
 		return errors.New("node is already registered on this device, please clear data or use Login")
 	}
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForNewProfile(); err != nil {
 		return err
 	}
 
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 
 	err := idMgr.Restore([]byte(mnemonic), mnemonicPassphrase)
 	if err != nil {
@@ -368,7 +418,7 @@ func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPasswor
 		return fmt.Errorf("failed to save recovered identity: %w", err)
 	}
 
-	if err = idMgr.Load(newAppPassword, false); err != nil {
+	if err = idMgr.Load(newAppPassword); err != nil {
 		return fmt.Errorf("failed to load identity after recovery: %w", err)
 	}
 
@@ -377,6 +427,42 @@ func (n *Node) Recover(mnemonic string, mnemonicPassphrase []byte, newAppPasswor
 	n.IsReady = true
 	n.Logger.Info("Identity recovered successfully from mnemonic")
 
+	return nil
+}
+
+// RecoverFromRoot is Recover for a device that is linked to an account (MULTIDEVICE-2B-2): the profile is made from the root of the
+// key tree the main device handed over, not from a phrase, and has no phrase to show. root (64 bytes) is wiped, also on failure.
+func (n *Node) RecoverFromRoot(root []byte, newAppPassword []byte) error {
+	defer func() {
+		for i := range root {
+			root[i] = 0
+		}
+	}()
+	if n.IsRegistered() {
+		return errors.New("node is already registered on this device, please clear data or use Login")
+	}
+	if len(root) != 64 {
+		return errors.New("the root of a key tree is 64 bytes")
+	}
+	if err := n.openForNewProfile(); err != nil {
+		return err
+	}
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
+	if err := idMgr.RestoreRoot(append([]byte(nil), root...)); err != nil {
+		return fmt.Errorf("failed to recover identity from the root: %w", err)
+	}
+	appPassCopy := make([]byte, len(newAppPassword))
+	copy(appPassCopy, newAppPassword)
+	if err := idMgr.Save(appPassCopy); err != nil {
+		return fmt.Errorf("failed to save recovered identity: %w", err)
+	}
+	if err := idMgr.Load(newAppPassword); err != nil {
+		return fmt.Errorf("failed to load identity after recovery: %w", err)
+	}
+	n.identity = idMgr
+	n.SetUserKey(newAppPassword)
+	n.IsReady = true
+	n.Logger.Info("Identity recovered successfully from a linked device")
 	return nil
 }
 
@@ -391,7 +477,68 @@ func (n *Node) Start() (err error) {
 	if !n.IsReady {
 		return errors.New("node is not ready: you must call Login or Register first")
 	}
+	if n.NetworkOff() {
+		return n.startOffline()
+	}
+	return startNetworkFn(n)
+}
 
+// startNetworkFn is the only entry into the v1 network stack (transport, swarm, services). It is a
+// variable so a test can intercept dialling and listening as one point and prove that protocol 2
+// never reaches it.
+var startNetworkFn = func(n *Node) error { return n.startNetwork() }
+
+// NetworkOff reports whether this node runs without the v1 network: protocol 2, where the v2 stack
+// is not built yet. Storage, wallet, profile and settings still work.
+func (n *Node) NetworkOff() bool { return n.Cfg != nil && n.Cfg.IsV2() }
+
+// V2DataDir is <data>/v2 (AD7): the directory of the v2 store, next to the v1 profile database.
+// It is only the path and its creation; the v2 store itself is a later task.
+func (n *Node) V2DataDir() (string, error) {
+	if n.Cfg == nil || n.Cfg.Storage.DatabasePath == "" {
+		return "", errors.New("profile directory unavailable")
+	}
+	dir := filepath.Join(filepath.Dir(n.Cfg.Storage.DatabasePath), "v2")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// startOffline brings up what v2 may use before its own stack exists: the identity and the
+// wallet. It creates no transport, dispatcher, swarm or v1 service, so it opens
+// no socket and starts no goroutine that talks to the network.
+func (n *Node) startOffline() error {
+	n.Logger.Info("EchoFog Core is starting in v2 mode without the v1 network...", "version", config.CurrentProtocolVersion)
+	if n.identity == nil {
+		return errors.New("the identity is not loaded")
+	}
+	n.identity.SwitchAccount(0)
+	activeAccount, err := n.identity.GetActiveAccount()
+	if err != nil {
+		return fmt.Errorf("failed to get active account: %w", err)
+	}
+	n.ID, _ = n.identity.GetPeerID()
+	privBytes, pubBytes, _ := activeAccount.GetIdentityKey()
+	lockedPriv, err := privBytes.Open()
+	if err != nil {
+		return fmt.Errorf("failed to open private key enclave: %w", err)
+	}
+	copy(n.PubKey[:], pubBytes)
+	lockedPriv.Destroy()
+
+	// deriving the wallet address is offline; its servers are contacted on the first request
+	n.initTonWallet()
+	if _, err := n.V2DataDir(); err != nil {
+		return fmt.Errorf("v2 data directory: %w", err)
+	}
+	n.closeProfile()
+	n.countStart()
+	n.Logger.Info("Node started in v2 mode: the v1 network is off")
+	return nil
+}
+
+func (n *Node) startNetwork() error {
 	n.Logger.Info("EchoFog Core is starting P2P network...", "version", config.CurrentProtocolVersion)
 
 	n.identity.SwitchAccount(0)
@@ -525,8 +672,9 @@ func (n *Node) Start() (err error) {
 	n.Swarm.SetLogger(n.Logger)
 	n.Swarm.SetOnlyPinnedGuards(n.AnonMode() == config.AnonRelay)
 	n.Swarm.SetPadsTunnels(n.announcedCaps().Has(handshake.CapTunnelPadding))
-	if n.Cfg.AntiDPI.TLSServerName != "" {
-		n.Swarm.SetAnnouncedSNI(n.Cfg.AntiDPI.TLSServerName)
+	n.seedTunnelPadding()
+	if sni := n.announcedSNI(); sni != "" {
+		n.Swarm.SetAnnouncedSNI(sni)
 	}
 	n.BWProbe = bwprobe.NewForSwarm(n.Swarm)
 	if l := bwprobe.DefaultLimits(); n.Cfg.Network.NoBWProbeServe || n.Cfg.Network.BWProbeMBPerMin > 0 {
@@ -539,10 +687,16 @@ func (n *Node) Start() (err error) {
 	n.ExitService = exit_gateway.NewExitService()
 	n.ExitService.SetSelfIPs(n.publicIPs)
 	n.ExitService.SetLimits(exit_gateway.LimitsFromConfig(n.Cfg.Exit))
+	if err := n.ExitService.SetDNS(n.Cfg.Exit.DNS, !n.Cfg.Exit.DNSNoFallback); err != nil {
+		n.Logger.Warn("exit DNS: using the default servers", "err", err)
+		_ = n.ExitService.SetDNS(nil, !n.Cfg.Exit.DNSNoFallback)
+	}
 	if n.Cfg.Storage.DatabasePath != "" {
 		n.ExitService.SetFreeBudgetFile(filepath.Join(filepath.Dir(n.Cfg.Storage.DatabasePath), "exit-free-budget.json"))
 	}
 	exit_gateway.AttachToSwarm(n.Swarm, n.ExitService)
+	// a download speed burst only for a client this exit serves and that tunnelled through it lately
+	n.BWProbe.SetGate(n.ExitService.ProbeClient)
 
 	// WebSocket transport: lets this node sit behind a CDN (when ws_listen_addr is set) and lets
 	// it dial ws:// / wss:// peers either way
@@ -641,6 +795,16 @@ func (n *Node) Start() (err error) {
 		// route messages through a configured private relay even though it does not advertise itself
 		n.Messenger.SetRelaySelector(n.RelayClient.IsPreferred)
 		n.Messenger.SetRelayFullCheck(n.RelayClient.IsFull)
+		n.RelayClient.OnRelayAck(func(relay types.PeerID, reqID []byte, status, _ byte) {
+			answer := messenger.RelayRefused
+			switch status {
+			case routing.RelayAckStored:
+				answer = messenger.RelayStored
+			case routing.RelayAckForwarded:
+				answer = messenger.RelayForwarded
+			}
+			n.Messenger.HandleRelayAck(relay, reqID, answer)
+		})
 	}
 	if !n.isolated() {
 		n.dialConfiguredRelays()
@@ -677,16 +841,14 @@ func (n *Node) Start() (err error) {
 	}
 
 	if !server {
-		n.CallManager = call.NewCallManager(n.Swarm, nil, n.crypto, n.ID)
+		n.CallManager = call.NewCallManager(newSwarmCallTransport(n), n.Swarm, n.ID)
 		n.CallManager.SetPeerConnector(n.connectForCall)
 		if n.RelayClient != nil {
 			// peers no hole punch reaches (a symmetric NAT) take part through relay circuits
-			n.CallManager.SetFrameSender(newCallLink(n))
 			cm := n.CallManager
 			n.RelayClient.AddDataListener(func(_ uint32, t net_types.MessageType, payload []byte, remote types.PeerID) {
-				switch t {
-				case net_types.TypeCallSignaling, net_types.TypeCallSignalingLossy, net_types.TypeCallMediaAudio, net_types.TypeCallMediaVideo:
-					cm.HandleRelayedFrame(t, payload, remote)
+				if kind, ok := callKindOf(t); ok {
+					cm.HandleRelayedFrame(kind, payload, remote)
 				}
 			})
 		}
@@ -816,7 +978,7 @@ func (n *Node) BootstrapNodes() []string {
 func (n *Node) publishBundleLoop(engine *dht.EchoFogDHT) {
 	delays := []time.Duration{2 * time.Second, 10 * time.Second, 40 * time.Second}
 	for i := 0; ; i++ {
-		pause := 10 * time.Minute
+		pause := jitter.Around(10*time.Minute, jitter.Default) // no fixed DHT store clock
 		if i < len(delays) {
 			pause = delays[i]
 		}
@@ -847,6 +1009,9 @@ func (n *Node) EnsureConnected(ctx context.Context, peer types.PeerID) error {
 }
 
 func (n *Node) Stop() { n.shutdown(true) }
+
+// StopKeepingLog is Stop for a caller that has more to write about it; it closes the log itself (logging.Close).
+func (n *Node) StopKeepingLog() { n.shutdown(false) }
 
 // shutdown stops everything the node started. closeLog also releases the shared log file; a failed
 // start keeps it, since the app goes on logging.
@@ -892,6 +1057,9 @@ func (n *Node) shutdown(closeLog bool) {
 			n.Transport.Close()
 		}
 		// 7. FINALLY close BadgerDB when no background goroutine can access it
+		if !n.awaitProfile() {
+			n.Logger.Warn("stopping while an operation still has the profile database open")
+		}
 		if n.Storage != nil {
 			n.Storage.Close()
 		}
@@ -938,12 +1106,29 @@ func (n *Node) GetMessenger() *messenger.MessageBroker {
 	return n.Messenger
 }
 
+// seedTunnelPadding gives this node padding ranges of its own (exit_gateway.SetPadSeed). The seed
+// is a signature over a fixed label: Ed25519 signs deterministically, so it is the same after
+// every restart, and nobody without the identity key can compute it.
+func (n *Node) seedTunnelPadding() {
+	sig, err := n.identity.SignData([]byte("echofog/tunnel-pad-seed/v1"))
+	if err != nil {
+		return // the shared default ranges stay
+	}
+	seed := sha256.Sum256(sig)
+	exit_gateway.SetPadSeed(seed[:])
+}
+
 // announcedCaps is what the node tells peers it offers: always the DHT; a relay, or only help
 // with hole punching (signaling), or neither.
 func (n *Node) announcedCaps() handshake.Capability {
 	if n.gated() {
-		// a hidden node is nobody's relay or DHT server, and peers keep its address to themselves
-		return handshake.CapUnlisted
+		// a hidden node is nobody's relay or DHT server, and peers keep its address to themselves;
+		// its tunnels are padded all the same (a hidden exit is the recommended setup)
+		caps := handshake.CapUnlisted
+		if n.Cfg.AntiDPI.TunnelPadding {
+			caps |= handshake.CapTunnelPadding
+		}
+		return caps
 	}
 	caps := handshake.CapDHTServer | handshake.CapCircuitMedia
 	if n.AnonMode() != "" {
@@ -954,7 +1139,7 @@ func (n *Node) announcedCaps() handshake.Capability {
 	}
 	if n.Cfg.AntiDPI.TunnelPadding {
 		// announce the TLS-in-TLS padding so peers may pad their exit tunnels to us (and we strip
-		// it). A hidden node returns early above and stays unpadded — consistent on both ends.
+		// it)
 		caps |= handshake.CapTunnelPadding
 	}
 	switch rs := n.Cfg.Relay.Server; {

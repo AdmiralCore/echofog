@@ -1,11 +1,13 @@
 package pkg
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/network"
+	"github.com/echofog/echofog-core/internal/services/convlog"
 	"github.com/echofog/echofog-core/pkg/api/node"
 	coreNode "github.com/echofog/echofog-core/pkg/node"
 	"github.com/stretchr/testify/assert"
@@ -23,6 +25,32 @@ func groupTexts(a *node.NodeApi, group string) []string {
 		out = append(out, m.Text)
 	}
 	return out
+}
+
+// postAsSoonAsLetIn sends a message once the sender's log of the group has them in. The member list comes first, with
+// the message that lets them in; the log, which says who may write, is synced after it. A post refused for that leaves
+// nothing behind.
+func postAsSoonAsLetIn(t *testing.T, a *node.NodeApi, group, text string) {
+	t.Helper()
+	var err error
+	require.Eventually(t, func() bool {
+		_, err = a.SendGroupMessage(group, text)
+		return !errors.Is(err, convlog.ErrNotParticipant)
+	}, 15*time.Second, 50*time.Millisecond, "the log never had the sender in")
+	require.NoError(t, err)
+}
+
+// logWhoKnowsWhom writes down each node's view of the group: its members and the peers it is connected to.
+func logWhoKnowsWhom(t *testing.T, group string, nodes ...*node.NodeApi) {
+	t.Helper()
+	for i, a := range nodes {
+		members, err := a.ListGroupMembers(group)
+		names := make([]string, 0, len(members))
+		for _, m := range members {
+			names = append(names, m.PeerID[:min(8, len(m.PeerID))])
+		}
+		t.Logf("node %d of %d: members %v (err %v), %d peers connected", i+1, len(nodes), names, err, len(a.GetPeers()))
+	}
 }
 
 // Three real nodes: a group made by Alice, joined by Bob and Carol with invites. Messages reach
@@ -65,6 +93,12 @@ func TestThreeNodesShareAGroup(t *testing.T) {
 	_, err = carol.JoinGroup(invite)
 	require.NoError(t, err)
 
+	// if this wait ever runs out, say who knew whom: the failure has not been reproduced
+	t.Cleanup(func() {
+		if t.Failed() {
+			logWhoKnowsWhom(t, g.ID, alice, bob, carol)
+		}
+	})
 	// everybody learns who is in the group
 	require.Eventually(t, func() bool {
 		for _, a := range []*node.NodeApi{alice, bob, carol} {
@@ -77,12 +111,9 @@ func TestThreeNodesShareAGroup(t *testing.T) {
 	}, 15*time.Second, 100*time.Millisecond, "all three should know all three")
 
 	// messages in every direction
-	_, err = bob.SendGroupMessage(g.ID, "hello from bob")
-	require.NoError(t, err)
-	_, err = carol.SendGroupMessage(g.ID, "hello from carol")
-	require.NoError(t, err)
-	_, err = alice.SendGroupMessage(g.ID, "hello from alice")
-	require.NoError(t, err)
+	postAsSoonAsLetIn(t, bob, g.ID, "hello from bob")
+	postAsSoonAsLetIn(t, carol, g.ID, "hello from carol")
+	postAsSoonAsLetIn(t, alice, g.ID, "hello from alice")
 
 	want := []string{"hello from bob", "hello from carol", "hello from alice"}
 	require.Eventually(t, func() bool {

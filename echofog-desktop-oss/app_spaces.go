@@ -2,6 +2,7 @@ package main
 
 import (
 	api "github.com/echofog/echofog-core/pkg/api/node"
+	"github.com/echofog/echofog-core/pkg/dto"
 )
 
 // A group is a space: its main chat, text channels (a ChatRef with Channel set) and voice rooms
@@ -14,6 +15,15 @@ func (a *App) ChatChannels(ref api.ChatRef) ([]api.ChannelDTO, error) {
 		return nil, errNodeNotStarted
 	}
 	return n.ChatChannels(ref)
+}
+
+// ChatVoiceRoster lists who is in a voice room of a group now (the live call book, never the log).
+func (a *App) ChatVoiceRoster(ref api.ChatRef, channel string) ([]api.VoiceMemberDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return nil, errNodeNotStarted
+	}
+	return n.GroupVoice(ref.ID, channel)
 }
 
 // ChatChannelSave creates a channel (spec.ID "") or changes one: name, topic, read-only.
@@ -78,6 +88,24 @@ func (a *App) SetContactProfile(peerID, alias, avatarBase64 string) error {
 		return errNodeNotStarted
 	}
 	return n.SetContactProfile(peerID, alias, avatarBase64)
+}
+
+// ContactSafety is the safety code of me and a contact, and whether it was marked as compared.
+func (a *App) ContactSafety(peerID string) (dto.SafetyDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return dto.SafetyDTO{}, errNodeNotStarted
+	}
+	return n.ContactSafety(peerID)
+}
+
+// SetContactVerified marks (or unmarks) a contact's safety code as compared, on this device only.
+func (a *App) SetContactVerified(peerID string, verified bool) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetContactVerified(peerID, verified)
 }
 
 // LeaveRoomCall says we left a voice room whose call others stay in.
@@ -161,4 +189,41 @@ func (a *App) ChatCategoriesSetup(ref api.ChatRef, textName, voiceName string) (
 		return nil, errNodeNotStarted
 	}
 	return n.ChatCategoriesSetup(ref, textName, voiceName)
+}
+
+// SetOwnProfile hands the core the name and the picture of this account (base64 of a JPEG or WebP of at most
+// 16 KiB, "" for none); the members of the spaces see them.
+func (a *App) SetOwnProfile(name, avatarBase64 string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetOwnProfile(name, avatarBase64)
+}
+
+// AllowContactFromSpaces reports whether the members of the spaces may add this account as a contact.
+func (a *App) AllowContactFromSpaces() (bool, error) {
+	n := a.getAPI()
+	if n == nil {
+		return false, errNodeNotStarted
+	}
+	return n.AllowContactFromSpaces()
+}
+
+// SetAllowContactFromSpaces turns that setting on or off.
+func (a *App) SetAllowContactFromSpaces(on bool) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.SetAllowContactFromSpaces(on)
+}
+
+// AddContactFromSpace adds a member of a space as a contact, when the member allowed it.
+func (a *App) AddContactFromSpace(groupID, node string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.AddContactFromSpace(groupID, node)
 }

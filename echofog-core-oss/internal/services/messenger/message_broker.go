@@ -56,6 +56,13 @@ type MessageBroker struct {
 	stateQ          []MessageState  // states not yet told to the callbacks, in the order they happened
 	stateRunning    bool            // a goroutine is telling them
 	recent          *recentMessages // which message a ratchet header carried, to confirm repeats
+	// deliverFn replaces deliverVia for the outbox (tests: no swarm needed)
+	deliverFn func(target types.PeerID, outboxID string, msg *internal_pb.MessageData) (ok, direct bool)
+	relayMu   sync.Mutex
+	relayWait map[string]relayWait // relay request id (hex) -> the outbox message it carries
+	resetFn   func(types.PeerID)   // replaces sessionReset (tests: no crypto engine needed)
+	brokenFn  func(types.PeerID)   // replaces sessionBroken (tests)
+	outboxMu  sync.Mutex           // a receipt's delete and a retry's write-back of the same message
 
 	myIDHexed string
 }
@@ -259,17 +266,27 @@ func (s *MessageBroker) sendWithTier(targetID types.PeerID, text string, tier En
 	}
 
 	var delivered, direct bool
+	if !opts.noTrack {
+		// until the message is in the outbox: a relay's answer to the send waits for it
+		s.outboxMu.Lock()
+	}
 	if opts.DirectOnly {
 		delivered = s.sw.SendDataForPeer(targetID, net_types.TypeChatMessage, msg) == nil
 		direct = delivered
 	} else {
-		delivered, direct = s.deliverVia(targetID, msg)
+		trackID := innerMsg.Id
+		if opts.noTrack {
+			trackID = ""
+		}
+		delivered, direct = s.deliverVia(targetID, trackID, msg)
 	}
 	if !opts.noTrack {
 		// keep it until the recipient confirms (a retry follows if it never does)
 		if err := s.trackVia(targetID, innerMsg.Id, msg, innerBytes, delivered, delivered && !direct); err != nil && !delivered {
+			s.outboxMu.Unlock()
 			return "", "", fmt.Errorf("could not send or queue the message: %w", err)
 		}
+		s.outboxMu.Unlock()
 	}
 	state := StateSent
 	if delivered && !direct {
@@ -299,13 +316,14 @@ func (s *MessageBroker) sendWithTier(targetID types.PeerID, text string, tier En
 }
 
 // deliverVia hands msg to the peer directly or through a relay and reports whether somebody took it
-// and whether that was the peer itself (direct) or a relay.
-func (s *MessageBroker) deliverVia(targetID types.PeerID, msg *internal_pb.MessageData) (ok, direct bool) {
+// and whether that was the peer itself (direct) or a relay. outboxID names the outbox message it
+// is (empty: not kept), so that the relay's answer reaches it.
+func (s *MessageBroker) deliverVia(targetID types.PeerID, outboxID string, msg *internal_pb.MessageData) (ok, direct bool) {
 	if err := s.sw.SendDataForPeer(targetID, net_types.TypeChatMessage, msg); err == nil {
 		s.log.Info("MessageBroker: message sent to the peer directly", "peer", targetID.String()[:8])
 		return true, true
 	}
-	return s.sendViaRelay(targetID, msg) == nil, false
+	return s.sendViaRelay(targetID, msg, outboxID) == nil, false
 }
 
 // HasRelay reports whether one of the peers we are connected to carries messages for others (a
@@ -319,7 +337,7 @@ func (s *MessageBroker) HasRelay() bool {
 	return false
 }
 
-func (s *MessageBroker) sendViaRelay(targetID types.PeerID, msg *internal_pb.MessageData) error {
+func (s *MessageBroker) sendViaRelay(targetID types.PeerID, msg *internal_pb.MessageData, outboxID string) error {
 	env, err := s.sw.SignMessageData(msg)
 	if err != nil {
 		return err
@@ -397,6 +415,9 @@ func (s *MessageBroker) sendViaRelay(targetID types.PeerID, msg *internal_pb.Mes
 	for _, p := range append(try, full...) {
 		if err := p.Send(net_types.TypeRelayMessageRequest, relayEnv); err == nil {
 			s.log.Info("MessageBroker: message handed to a relay", "peer", targetID.String()[:8], "relay", p.ID().String()[:8])
+			if outboxID != "" {
+				s.awaitRelay(relayMsg.MessageId, targetID, outboxID)
+			}
 			return nil
 		}
 	}
@@ -412,6 +433,13 @@ func (s *MessageBroker) Handle(msg *internal_pb.MessageData, peerID types.PeerID
 		return
 	}
 
+	switch msg.Payload.(type) {
+	case *internal_pb.MessageData_SecureMessage, *internal_pb.MessageData_X3DhInit:
+		// a relay or mailbox handed it over: it got here, so the mailbox may drop its copy
+		// (read, a repeat, or one that cannot be read: keeping it helps nobody)
+		defer s.sendReceipt(peerID, originID, msg.MessageId)
+	}
+
 	switch payload := msg.Payload.(type) {
 	case *internal_pb.MessageData_SecureMessage:
 		authenticated = true
@@ -424,10 +452,7 @@ func (s *MessageBroker) Handle(msg *internal_pb.MessageData, peerID types.PeerID
 		authenticated = true
 		hasSession, _ := s.crypto.HasSession(originID)
 
-		initPacket := types.ToX3DHInitPacket(payload.X3DhInit.EphemeralKey, payload.X3DhInit.IdentityKey, payload.X3DhInit.OneTimeKeyId, types.EncryptedMessage{
-			Header:     types.ToRatchetHeader(payload.X3DhInit.InitialCiphertext.Header.RatchetKey, payload.X3DhInit.InitialCiphertext.Header.Pn, payload.X3DhInit.InitialCiphertext.Header.N),
-			Ciphertext: payload.X3DhInit.InitialCiphertext.Ciphertext,
-		})
+		initPacket := initFromProto(payload.X3DhInit)
 
 		// both sides started a session at once: the one of the larger ID stays
 		myID, _ := s.identity.GetPeerID()
@@ -442,8 +467,14 @@ func (s *MessageBroker) Handle(msg *internal_pb.MessageData, peerID types.PeerID
 		plaintext, err = s.crypto.HandleInitPacket(originID, initPacket, keepOurs, card)
 		if err != nil && !hasSession && !errors.Is(err, crypto.ErrInitReplay) {
 			// the session the sender started cannot be opened here (a prekey it used is gone):
-			// it has to start again from a fresh bundle
-			s.sessionBroken(originID)
+			// it has to start again from a fresh bundle. One started classic from an old bundle
+			// of ours, which the network may still hand out, gets our card as well: the sender
+			// then knows we have a KEM prekey.
+			if errors.Is(err, x3dh.ErrPQDowngrade) {
+				s.breakSession(originID, true)
+			} else {
+				s.sessionBroken(originID)
+			}
 		}
 	case *internal_pb.MessageData_ChatMessage:
 		cm := payload.ChatMessage
@@ -471,16 +502,7 @@ func (s *MessageBroker) Handle(msg *internal_pb.MessageData, peerID types.PeerID
 
 	if plaintext == nil || err != nil {
 		if sm, isSecure := msg.Payload.(*internal_pb.MessageData_SecureMessage); isSecure {
-			// a repeat of a message we read (its receipt got lost): confirm it again, the
-			// session is fine
-			if errors.Is(err, x3dh.ErrOldMessage) {
-				if id, ok := s.recentMessages().get(originID, sm.SecureMessage.GetHeader()); ok {
-					go s.sendAck(originID, id)
-					return
-				}
-			}
-			s.log.Debug("Decryption failed or plaintext is nil", "peer", peerID, "err", err)
-			s.sessionBroken(originID)
+			s.undecryptable(originID, sm.SecureMessage.GetHeader(), err)
 			return
 		}
 		s.log.Debug("Decryption failed or plaintext is nil", "peer", peerID, "err", err)
@@ -501,12 +523,20 @@ func (s *MessageBroker) Handle(msg *internal_pb.MessageData, peerID types.PeerID
 	// the peer sends its keys (and may ask for ours): the first message between two nodes that
 	// never met, when the DHT does not hand out their bundles
 	if strings.HasPrefix(innerMsg.Text, knockPrefix) {
-		s.handleKnock(originID, innerMsg.Text)
+		if s.controlAccepted(originID, msg, innerMsg) {
+			s.handleKnock(originID, innerMsg.Text)
+		}
 		return
 	}
 	// the peer cannot read us: its session with us is gone or never matched ours
 	if strings.HasPrefix(innerMsg.Text, resetPrefix) {
-		s.sessionReset(originID)
+		if s.controlAccepted(originID, msg, innerMsg) {
+			if s.resetFn != nil {
+				s.resetFn(originID)
+			} else {
+				s.sessionReset(originID)
+			}
+		}
 		return
 	}
 	// a receipt for something we sent
@@ -652,22 +682,7 @@ func (s *MessageBroker) toMessageData(targetID types.PeerID, encryptedData types
 			TargetId:  targetID[:],
 			Timestamp: uint64(time.Now().Unix()),
 			HopLimit:  types.HOPLIMIT,
-			Payload: &internal_pb.MessageData_X3DhInit{
-				X3DhInit: &internal_pb.X3DHInit{
-					EphemeralKey: initPacket.EphemeralKey[:],
-					IdentityKey:  initPacket.IdentityKey[:],
-					OneTimeKeyId: opkBytes(initPacket.OneTimeKeyID),
-					SenderBundle: card,
-					InitialCiphertext: &internal_pb.SecureMessage{
-						Header: &internal_pb.RatchetHeader{
-							RatchetKey: encryptedData.Header.DH[:],
-							Pn:         encryptedData.Header.PN,
-							N:          encryptedData.Header.N,
-						},
-						Ciphertext: encryptedData.Ciphertext,
-					},
-				},
-			},
+			Payload:   &internal_pb.MessageData_X3DhInit{X3DhInit: initToProto(initPacket, encryptedData, card)},
 		}
 		return msg, nil
 	}
@@ -735,6 +750,27 @@ func (s *MessageBroker) wantConnection(target types.PeerID) {
 	go connect(target)
 }
 
+// undecryptable handles a ratchet message from origin that did not open. A repeat of a message we
+// read (its receipt got lost, or a relay or mailbox replays captured traffic) leaves the session
+// alone: resetting on it let anyone who carried one message break the session. Anything else
+// means the two sessions no longer match.
+func (s *MessageBroker) undecryptable(origin types.PeerID, h *internal_pb.RatchetHeader, err error) {
+	if errors.Is(err, x3dh.ErrOldMessage) {
+		if id, ok := s.recentMessages().get(origin, h); ok {
+			go s.sendAck(origin, id)
+		} else {
+			s.log.Debug("MessageBroker: an old message came again, dropped", "peer", origin.String()[:8])
+		}
+		return
+	}
+	s.log.Debug("MessageBroker: a message could not be decrypted", "peer", origin.String()[:8], "err", err)
+	if s.brokenFn != nil {
+		s.brokenFn(origin)
+		return
+	}
+	s.sessionBroken(origin)
+}
+
 const (
 	resetPrefix = "fogreset1:"
 	resetPause  = 30 * time.Second
@@ -744,7 +780,10 @@ const (
 // match theirs (both started one at the same moment, one side lost its state, ...). We drop ours
 // and tell origin to drop theirs; the next message of either side starts a new one, and what was
 // waiting for confirmation is encrypted again.
-func (s *MessageBroker) sessionBroken(origin types.PeerID) {
+func (s *MessageBroker) sessionBroken(origin types.PeerID) { s.breakSession(origin, false) }
+
+// breakSession is sessionBroken; withCard sends our card after the reset.
+func (s *MessageBroker) breakSession(origin types.PeerID, withCard bool) {
 	s.connMu.Lock()
 	if s.lastReset == nil || len(s.lastReset) > 4096 {
 		s.lastReset = make(map[types.PeerID]time.Time)
@@ -762,6 +801,9 @@ func (s *MessageBroker) sessionBroken(origin types.PeerID) {
 	s.forgetCiphertexts(origin)
 	go func() {
 		_ = s.SendChatMessageWithTier(origin, resetPrefix, TierPlain, SendOptions{Silent: true, noTrack: true})
+		if withCard {
+			s.sendKnock(origin, true)
+		}
 	}()
 }
 
@@ -935,6 +977,49 @@ func (s *MessageBroker) StartCallbackHandlers(msgDto *dto.MessageDTO) {
 
 func (s *MessageBroker) GetKeeper() *MessageKeeper {
 	return s.keeper
+}
+
+// initToProto is an init packet on the wire, with the first message and the sender's card. The
+// KEM fields stay empty for a classic init, so it is what v0.2.0 sends but for the bundle time.
+func initToProto(p *types.X3DHInit, first types.EncryptedMessage, card []byte) *internal_pb.X3DHInit {
+	return &internal_pb.X3DHInit{
+		EphemeralKey:    p.EphemeralKey[:],
+		IdentityKey:     p.IdentityKey[:],
+		OneTimeKeyId:    opkBytes(p.OneTimeKeyID),
+		SenderBundle:    card,
+		KemCiphertext:   p.KEMCiphertext,
+		KemKeyId:        opkBytes(p.KEMKeyID),
+		BundleCreatedAt: p.BundleCreatedAt,
+		InitialCiphertext: &internal_pb.SecureMessage{
+			Header: &internal_pb.RatchetHeader{
+				RatchetKey: first.Header.DH[:],
+				Pn:         first.Header.PN,
+				N:          first.Header.N,
+			},
+			Ciphertext: first.Ciphertext,
+		},
+	}
+}
+
+// initFromProto reads an init packet; one of v0.2.0 has no KEM fields and no bundle time. A
+// malformed KEM part is kept as it came, so the X3DH layer refuses it instead of reading it classic.
+func initFromProto(p *internal_pb.X3DHInit) types.X3DHInit {
+	first := p.GetInitialCiphertext()
+	h := first.GetHeader()
+	init := types.ToX3DHInitPacket(p.GetEphemeralKey(), p.GetIdentityKey(), p.GetOneTimeKeyId(), types.EncryptedMessage{
+		Header:     types.ToRatchetHeader(h.GetRatchetKey(), h.GetPn(), h.GetN()),
+		Ciphertext: first.GetCiphertext(),
+	})
+	init.KEMCiphertext = p.GetKemCiphertext()
+	if id := p.GetKemKeyId(); len(id) > 0 {
+		var k [32]byte // an id of the wrong length stays zero: it names no key, and is refused
+		if len(id) == len(k) {
+			copy(k[:], id)
+		}
+		init.KEMKeyID = &k
+	}
+	init.BundleCreatedAt = p.GetBundleCreatedAt()
+	return init
 }
 
 func opkBytes(k *[32]byte) []byte {

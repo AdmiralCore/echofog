@@ -48,6 +48,33 @@ const (
 	ActionKeyframeRequest SignalAction = "keyframe_request"
 	ActionKicked          SignalAction = "kicked"
 	ActionNack            SignalAction = "nack"
+	// ActionStreamFeedback is a viewer's report on its path for a stream, to its parent on the
+	// stream's tree; a relay sends its subtree's on with its own. Older nodes reject it as unknown.
+	ActionStreamFeedback SignalAction = "stream_feedback"
+	// ActionStreamWeak names, from a stream's broadcaster to the coordinator, the viewers whose
+	// path cannot carry the stream, to place at the bottom of its tree.
+	ActionStreamWeak SignalAction = "stream_weak"
+	// ActionMediaKey is the coordinator handing one member the call's new media key after the
+	// members changed, sealed to the key exchange key that member's join carried (MediaKeyPayload).
+	// Older nodes reject it as unknown; they keep the room key, which the coordinator then returns
+	// everybody to.
+	ActionMediaKey SignalAction = "media_key"
+	// ActionMediaKeyAck is a member confirming it took the key of KeyAckPayload.Epoch. The
+	// coordinator keeps sending with the previous key until every member has confirmed the new
+	// one; a key handed out once may be lost on a link that had just come back.
+	ActionMediaKeyAck SignalAction = "media_key_ack"
+
+	// ActionDoorAsk is a knocker asking the coordinator of a call with a door for a challenge, and
+	// ActionDoorChallenge the coordinator's answer (services.md 9.4.5). Neither is member-only.
+	ActionDoorAsk       SignalAction = "door_ask"
+	ActionDoorChallenge SignalAction = "door_challenge"
+	// ActionDoorManifest floods the door's part of the manifest of a call with a door.
+	ActionDoorManifest SignalAction = "door_manifest"
+
+	// ActionRefInvalidate is a child telling its parent on a stream's tree that pictures were lost for
+	// good, so that the broadcaster codes the next one without them (RefInvalidatePayload,
+	// services.md 9.1). Older nodes reject it as unknown.
+	ActionRefInvalidate SignalAction = "ref_invalidate"
 )
 
 // Kept for source compatibility with older callers.
@@ -62,7 +89,7 @@ var (
 func IsFlooded(a SignalAction) bool {
 	switch a {
 	case ActionTreeManifest, ActionCoordinatorHeartbeat, ActionStreamAnnounce, ActionStreamClose,
-		ActionStreamTreeUpdate, ActionCoordinatorElection, ActionVADState:
+		ActionStreamTreeUpdate, ActionCoordinatorElection, ActionVADState, ActionDoorManifest:
 		return true
 	}
 	return false
@@ -100,6 +127,16 @@ type StreamAnnouncePayload struct {
 	Codec       string               `json:"codec,omitempty"`
 	QualityID   string               `json:"quality_id,omitempty"`
 	Profile     tree.PeerNodeProfile `json:"profile"`
+	// RefRecovery says the broadcaster answers ref_invalidate; without it a viewer does not ask.
+	RefRecovery bool `json:"ref_recovery,omitempty"`
+}
+
+// RefInvalidatePayload names, in RTP timestamps of a stream's video, the newest picture the asker
+// has whole with everything it refers to (AfterTS) and the newest it has seen anything of (SeenTS).
+type RefInvalidatePayload struct {
+	StreamID string `json:"stream_id"`
+	AfterTS  uint32 `json:"after_ts"`
+	SeenTS   uint32 `json:"seen_ts"`
 }
 
 // StreamSubscribePayload registers a subscriber for a specific stream.
@@ -113,6 +150,52 @@ type StreamSubscribePayload struct {
 type JoinPayload struct {
 	Profile tree.PeerNodeProfile `json:"profile"`
 	Proof   []byte               `json:"proof"`
+	// KX is the member's X25519 key for this call, fresh per call: the coordinator seals each new
+	// media key to it. A node without it (older) keeps the room key for the whole call.
+	KX []byte `json:"kx,omitempty"`
+	// SK is the member's Ed25519 key for this call, fresh per call: it signs every media unit the
+	// member sends under a key handed out to members that all have one. Older nodes send none.
+	SK []byte `json:"sk,omitempty"`
+	// JoinSalt is 16 fresh random bytes per join: with the epoch secret and the member's ID it
+	// derives the member's media sender key on call/2 (media v3, services.md 9.2). Nothing reads it
+	// on v1.
+	JoinSalt []byte `json:"join_salt,omitempty"`
+	// DoorV and Ticket belong to the door of a voice room (services.md 9.4.13): the door's version this
+	// node knows, and the signed ticket an opener gave it for the coordinator's challenge. A coordinator
+	// that does not know doors ignores both.
+	DoorV  int    `json:"door_v,omitempty"`
+	Ticket []byte `json:"ticket,omitempty"`
+}
+
+// DoorManifestPayload carries the door's manifest: Blob is the manifest bytes followed by the coordinator's
+// signature, Key the coordinator's device akey.
+type DoorManifestPayload struct {
+	Blob []byte `json:"blob"`
+	Key  []byte `json:"key"`
+}
+
+// DoorChallengePayload is the coordinator's answer to a door_ask: the challenge for the asker's peer.
+// Its envelope is signed by the coordinator's device key, which is what authenticates it.
+type DoorChallengePayload struct {
+	Peer types.PeerID `json:"peer"`
+	Ch   []byte       `json:"ch"`
+}
+
+// MediaKeyPayload carries a new media key for one member: Eph is the coordinator's ephemeral
+// X25519 key and Sealed the key under AES-GCM keyed from both (see call.sealMediaKey). KeyEpoch
+// only grows; a member ignores one it has seen or passed. Signers, when the key went to members that
+// all sign, names every one's signing key (JoinPayload.SK): units under the key must carry their
+// sender's signature. Without it (an older coordinator, or a member without a key) they carry none.
+type MediaKeyPayload struct {
+	KeyEpoch uint64                  `json:"key_epoch"`
+	Eph      []byte                  `json:"eph"`
+	Sealed   []byte                  `json:"sealed"`
+	Signers  map[types.PeerID][]byte `json:"signers,omitempty"`
+}
+
+// KeyAckPayload confirms the media key of one epoch: a member telling the coordinator it has it.
+type KeyAckPayload struct {
+	Epoch uint64 `json:"epoch"`
 }
 
 // RoomSyncPayload brings a joiner or a lagging member up to date in one message.
@@ -136,6 +219,37 @@ type NackPayload struct {
 	Lost     []media.NackEntry `json:"lost"`
 }
 
+// StreamFeedbackPayload carries the paths of a subtree of a stream's viewers.
+type StreamFeedbackPayload struct {
+	StreamID string           `json:"stream_id"`
+	Reports  []ViewerFeedback `json:"reports"`
+	// Layered says the sender reads the temporal-layer cap of the fragments it is sent, and so does
+	// every child of its on the stream: its parent may leave layers out for it. Older nodes leave
+	// it out and get the whole stream.
+	Layered bool `json:"layered,omitempty"`
+}
+
+// MaxFeedbackReports bounds the viewers one report names.
+const MaxFeedbackReports = 64
+
+// ViewerFeedback is one viewer's path over the last media.FeedbackInterval: how congested it is
+// (media.Congestion), what arrived the first time, the share lost before resends and the queue.
+type ViewerFeedback struct {
+	Viewer  types.PeerID `json:"viewer"`
+	Level   uint8        `json:"level"`
+	Kbps    int          `json:"kbps,omitempty"`
+	Loss    float32      `json:"loss,omitempty"`
+	DelayMs int          `json:"delay_ms,omitempty"`
+	// FirstLoss is the share of units that did not come the first time: rebuilt from parity or asked for again.
+	FirstLoss float32 `json:"first_loss,omitempty"`
+}
+
+// StreamWeakPayload names the viewers of a stream whose path cannot carry it.
+type StreamWeakPayload struct {
+	StreamID string         `json:"stream_id"`
+	Weak     []types.PeerID `json:"weak"`
+}
+
 type ReportPayload struct {
 	Target types.PeerID `json:"target"`
 	Reason string       `json:"reason"`
@@ -146,6 +260,8 @@ type VADPayload struct {
 	Speaker  types.PeerID `json:"speaker"`
 	Speaking bool         `json:"speaking"`
 	AudioDb  float32      `json:"audio_db"`
+	// Pad evens the length of a constant voice's indicator; receivers ignore it.
+	Pad string `json:"pad,omitempty"`
 }
 
 // CoordinatorHeartbeatPayload carries room liveness and a digest of the room state. Signals are
@@ -155,6 +271,9 @@ type CoordinatorHeartbeatPayload struct {
 	Coordinator types.PeerID      `json:"coordinator"`
 	Epoch       uint64            `json:"epoch"`
 	Streams     map[string]uint64 `json:"streams,omitempty"` // stream ID -> tree epoch
+	// Members is how many members the coordinator leads, itself included (0 from older builds):
+	// two coordinators that each lead alone settle which one the other joins by epoch and ID.
+	Members int `json:"members,omitempty"`
 }
 
 // JoinProof binds a member identity to the room key without revealing the key.

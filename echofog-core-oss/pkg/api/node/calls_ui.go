@@ -7,23 +7,20 @@ import (
 	"github.com/echofog/echofog-core/internal/services/call/bridge"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"github.com/echofog/echofog-core/pkg/dto"
 )
 
 var errCallsUnavailable = errors.New("call manager not initialized")
 
-func slotDTO(ev bridge.SlotEvent) dto.CallMediaSlotDTO {
-	return dto.CallMediaSlotDTO{Slot: ev.Slot, Kind: ev.Kind, Peer: ev.Peer, StreamID: ev.StreamID, Active: ev.Active}
-}
-
 // SetupCallMediaCallbacks wires per-source playback slots and moderation events to the UI.
-func (n *NodeApi) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onKicked func(reason string)) {
+func (n *v1CallBackend) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onKicked func(reason string)) {
 	if n.node == nil || n.node.CallManager == nil {
 		return
 	}
 	cm := n.node.CallManager
 	if onSlot != nil {
-		cm.OnMediaSlot = func(ev bridge.SlotEvent) { onSlot(slotDTO(ev)) }
+		cm.OnMediaSlot = func(ev bridge.SlotEvent) { onSlot(v2api.SlotDTO(ev)) }
 	}
 	if onKicked != nil {
 		cm.OnKicked = onKicked
@@ -31,19 +28,19 @@ func (n *NodeApi) SetupCallMediaCallbacks(onSlot func(dto.CallMediaSlotDTO), onK
 }
 
 // GetCallSlots returns current slot assignments, so a reloaded UI can relabel its tracks.
-func (n *NodeApi) GetCallSlots() []dto.CallMediaSlotDTO {
+func (n *v1CallBackend) GetCallSlots() []dto.CallMediaSlotDTO {
 	if n.node == nil || n.node.CallManager == nil {
 		return nil
 	}
 	out := []dto.CallMediaSlotDTO{}
 	for _, ev := range n.node.CallManager.MediaSlots() {
-		out = append(out, slotDTO(ev))
+		out = append(out, v2api.SlotDTO(ev))
 	}
 	return out
 }
 
 // GetCallRoster lists the members of the active call (empty when not in a call).
-func (n *NodeApi) GetCallRoster() dto.CallRosterDTO {
+func (n *v1CallBackend) GetCallRoster() dto.CallRosterDTO {
 	if n.node == nil || n.node.CallManager == nil {
 		return dto.CallRosterDTO{}
 	}
@@ -67,7 +64,7 @@ func (n *NodeApi) GetCallRoster() dto.CallRosterDTO {
 
 // SetCallBackdrop picks the animated background the others see on this node's call tile ("" for
 // the plain one). It is kept for the calls joined later too.
-func (n *NodeApi) SetCallBackdrop(name string) error {
+func (n *v1CallBackend) SetCallBackdrop(name string) error {
 	if tree.CleanBackdrop(name) != name {
 		return errors.New("a backdrop name is lowercase letters, digits and dashes")
 	}
@@ -79,7 +76,7 @@ func (n *NodeApi) SetCallBackdrop(name string) error {
 }
 
 // ReportCallMember flags a member for spam; enough reports remove and ban it from the room.
-func (n *NodeApi) ReportCallMember(peerHex, reason string) error {
+func (n *v1CallBackend) ReportCallMember(peerHex, reason string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errCallsUnavailable
 	}
@@ -91,7 +88,7 @@ func (n *NodeApi) ReportCallMember(peerHex, reason string) error {
 }
 
 // RequestRelayChange asks to receive a watched stream through another relay.
-func (n *NodeApi) RequestRelayChange(streamID string) error {
+func (n *v1CallBackend) RequestRelayChange(streamID string) error {
 	if n.node == nil || n.node.CallManager == nil {
 		return errCallsUnavailable
 	}

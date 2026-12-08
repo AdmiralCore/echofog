@@ -20,6 +20,7 @@ var (
 	iidIMFTransform           = guid("bf94c121-5b05-4e6f-8000-ba598961414d")
 	iidIMFMediaEventGenerator = guid("2cd0bd52-bcd5-4b89-b62c-eadc0c031e7d")
 	iidICodecAPI              = guid("901db4c7-31ce-41a2-85dc-8fa0bf41b8da")
+	iidIMFShutdown            = guid("97ec2ea4-0e42-4937-97ac-9d6d328824e1")
 	iidIMF2DBuffer            = guid("7dc9d5f9-9ed9-44ec-9bbf-0600bb589fbb")
 	mftCategoryVideoEncoder   = guid("f79eac7d-e545-4387-bdee-d647d7bde42a")
 	mfMediaTypeVideo          = guid("73646976-0000-0010-8000-00aa00389b71")
@@ -51,6 +52,8 @@ var (
 	codecBPictureCount        = guid("8d390aac-dc5c-4200-b57f-814d04babab2")
 	codecCABAC                = guid("ee6cad62-d305-4248-a50e-e1b255f7caf8")
 	codecQualityVsSpeed       = guid("98332df8-03cd-476b-89fa-3f9e442dec9f")
+	codecTemporalLayerCount   = guid("19caebff-b74d-4cfd-8c27-c2f9d97d5f52")
+	codecMaxTemporalLayers    = guid("9c668cfe-08e1-424a-934e-b764b064802a")
 )
 
 // vtable slots
@@ -64,6 +67,7 @@ const (
 	attrSetGUID          = 24
 	activateObject       = 33
 	activateShutdown     = 34
+	shutdownShutdown     = 3
 	mediaTypeGetMajor    = 33
 	eventGetType         = 33
 	eventGetStatus       = 35
@@ -78,6 +82,8 @@ const (
 	buffer2DContigLength = 7
 	dxgiManagerReset     = 7
 	genGetEvent          = 3
+	codecIsSupported     = 3
+	codecGetValue        = 8
 	codecSetValue        = 9
 
 	mftGetOutputStreamInfo   = 7
@@ -121,10 +127,14 @@ const (
 	vtBool = 11
 )
 
+// mfStartup initializes Media Foundation for this process. It may be called any number of times:
+// the platform counts the calls.
 func mfStartup() error {
 	return procCall(procMFStartup, 0x20070 /* MF_VERSION */, 0 /* MFSTARTUP_FULL */).err("MFStartup")
 }
 
+// setU32, setU64, setGUID, getU32, getU64 and getString read and write attributes of an IMFAttributes:
+// a media type, a sample, or an encoder's activation object.
 func setU32(attrs unsafe.Pointer, key *windows.GUID, v uint32) error {
 	return comCall(attrs, attrSetUINT32, uintptr(unsafe.Pointer(key)), uintptr(v)).err("SetUINT32")
 }
@@ -165,7 +175,34 @@ type encodedFrame struct {
 	keyframe bool
 	pts      time.Duration // the time the frame went in with
 	took     time.Duration // from going in to coming out
+	ready    time.Duration // from going in to the encoder saying it is done; 0 when it does not say (synchronous)
+	layered  bool          // the encoder makes temporal layers: layer says this frame's
+	layer    frameLayer
+	qp       int  // the frame's average quantiser, 0 when the encoder does not say
+	depth    int  // frames inside the encoder right after this one went in, 0 when it does not say
+	recovery bool // it refers to no picture newer than the one that went in at base
+	base     time.Duration
 }
+
+// frameEncoder is what the stream needs of an encoder: Media Foundation's (mfEncoder) or the NVIDIA
+// encoder called directly (nvEncoder).
+type frameEncoder interface {
+	ready() bool
+	encode(tex unsafe.Pointer, pts time.Duration, keyframe bool) error
+	setBitrate(bps uint32)
+	drain(timeout time.Duration)
+	close()
+	failed() error
+	askedChan() <-chan struct{} // wakes whoever waits for the encoder to want a frame
+	rateBps() uint64
+	label() string
+	layerCount() int
+}
+
+func (e *mfEncoder) askedChan() <-chan struct{} { return e.asked }
+func (e *mfEncoder) rateBps() uint64            { return uint64(e.bitrate.Load()) }
+func (e *mfEncoder) label() string              { return e.name }
+func (e *mfEncoder) layerCount() int            { return e.layers }
 
 // mfEncoder is one hardware H.264 encoder running on the shared device.
 type mfEncoder struct {
@@ -178,6 +215,7 @@ type mfEncoder struct {
 	outSize       uint32 // otherwise, how large ours must be
 	width, height int
 	fps           int
+	layers        int // temporal layers the encoder makes, 1: none (see enableTemporalLayers)
 
 	credits  atomic.Int32  // inputs the encoder asked for and did not get yet
 	asked    chan struct{} // wakes whoever waits for the encoder to want a frame
@@ -186,6 +224,7 @@ type mfEncoder struct {
 	inFlight map[int64]time.Time // pts (100 ns) -> when it went in
 	out      func(encodedFrame)
 	done     chan struct{}
+	looping  bool // the event loop runs; done closes when it ends
 	err      atomic.Pointer[error]
 	sps, pps []byte // the last parameter sets, put before an IDR that comes without them
 }
@@ -215,9 +254,25 @@ func hardwareEncoders() ([]unsafe.Pointer, func(), error) {
 	}, nil
 }
 
+// encoderQuality leans to speed (CODECAPI_AVEncCommonQualityVsSpeed): on an RTX 3070, 66 and 100
+// took 2 ms more a 1080p frame than 33 and scored the same VMAF, within 0.7, on game-like and
+// screen clips (TestEncoderQualityBench), and at 144 fps a frame has 7 ms.
+const encoderQuality = 33
+
+// rateBuffer is how much of the bitrate the encoder's rate buffer holds, which bounds how large a
+// frame after a scene change gets: the same time at any frame rate (held in frames, six, it was
+// 200 ms at 30 fps and 42 ms at 144). The NVIDIA encoder's keyframes ignore it (TestEncoderQualityBench:
+// 90-215 ms of the bitrate whatever it is); the pacer spreads those. A larger buffer bought at
+// most 0.6 VMAF in the same measurement.
+var rateBuffer = 100 * time.Millisecond
+
+// bufferBits is the rate buffer, in bits, for a bitrate: rateBuffer of it.
+func bufferBits(bps uint64) uint64 { return bps * uint64(rateBuffer) / uint64(time.Second) }
+
 // newMFEncoder opens the first hardware H.264 encoder of the device's adapter that takes NV12
-// textures at this size. out receives every frame, on the encoder's event goroutine.
-func newMFEncoder(d *device, width, height, fps, bitrateKbps int, out func(encodedFrame)) (*mfEncoder, error) {
+// textures at this size. quality trades speed for picture (CODECAPI_AVEncCommonQualityVsSpeed,
+// 0-100). out receives every frame, on the encoder's event goroutine.
+func newMFEncoder(d *device, width, height, fps, bitrateKbps, quality, layers int, out func(encodedFrame)) (*mfEncoder, error) {
 	if err := mfStartup(); err != nil {
 		return nil, err
 	}
@@ -232,7 +287,7 @@ func newMFEncoder(d *device, width, height, fps, bitrateKbps int, out func(encod
 		if luid, ok := getU64(a, &mftEnumAdapterLUID); ok && d.adapterLUID != 0 && luid != d.adapterLUID {
 			continue // an encoder of another GPU (a laptop with two)
 		}
-		e, err := openMFEncoder(d, a, name, width, height, fps, bitrateKbps, out)
+		e, err := openMFEncoder(d, a, name, width, height, fps, bitrateKbps, quality, layers, out)
 		if err == nil {
 			return e, nil
 		}
@@ -244,7 +299,11 @@ func newMFEncoder(d *device, width, height, fps, bitrateKbps int, out func(encod
 	return nil, errors.Join(errs...)
 }
 
-func openMFEncoder(d *device, act unsafe.Pointer, name string, width, height, fps, bitrateKbps int, out func(encodedFrame)) (*mfEncoder, error) {
+// openMFEncoder activates one candidate MFT and gets it ready: unlocks its asynchronous mode, hands it
+// the device manager (so frames stay on the GPU), sets what the stream needs through ICodecAPI, sets the
+// media types and starts its event loop. On any failure what it opened is released again and the next
+// candidate is tried by newMFEncoder.
+func openMFEncoder(d *device, act unsafe.Pointer, name string, width, height, fps, bitrateKbps, quality, layers int, out func(encodedFrame)) (*mfEncoder, error) {
 	e := &mfEncoder{name: name, width: width, height: height, fps: fps, out: out, inFlight: make(map[int64]time.Time),
 		asked: make(chan struct{}, 1), done: make(chan struct{})}
 	if err := comCall(act, activateObject, uintptr(unsafe.Pointer(&iidIMFTransform)), uintptr(unsafe.Pointer(&e.mft))).err("ActivateObject"); err != nil {
@@ -292,14 +351,21 @@ func openMFEncoder(d *device, act unsafe.Pointer, name string, width, height, fp
 	e.setCodec(&codecLowLatencyMode, vtBool, 0xFFFF)
 	e.setCodec(&codecRateControlMode, vtUI4, rateControlCBR)
 	e.setCodec(&codecMeanBitRate, vtUI4, uint64(bps))
-	e.setCodec(&codecBufferSize, vtUI4, uint64(bps)/uint64(max(fps, 1))*6)
+	e.setCodec(&codecBufferSize, vtUI4, bufferBits(uint64(bps)))
 	e.setCodec(&codecGOPSize, vtUI4, uint64(fps*600))
 	e.setCodec(&codecBPictureCount, vtUI4, 0)
 	e.setCodec(&codecCABAC, vtBool, 0xFFFF)
-	e.setCodec(&codecQualityVsSpeed, vtUI4, 33)
+	e.setCodec(&codecQualityVsSpeed, vtUI4, uint64(quality))
+	e.layers = e.enableTemporalLayers(layers)
 
 	if err := e.setTypes(); err != nil {
 		return fail(err)
+	}
+	if e.layers > 1 {
+		// a static property: some encoders take it before the types and forget it after
+		if n, ok := e.getCodec(&codecTemporalLayerCount); ok && int(n) != e.layers {
+			e.layers = max(int(n), 1)
+		}
 	}
 	var info struct{ Flags, Size, Alignment uint32 }
 	if err := comCall(e.mft, mftGetOutputStreamInfo, 0, uintptr(unsafe.Pointer(&info))).err("GetOutputStreamInfo"); err != nil {
@@ -313,15 +379,53 @@ func openMFEncoder(d *device, act unsafe.Pointer, name string, width, height, fp
 	if err := comCall(e.mft, mftProcessMessage, mftMessageStartOfStream, 0).err("START_OF_STREAM"); err != nil {
 		return fail(err)
 	}
+	e.looping = true
 	go e.eventLoop()
 	return e, nil
 }
 
+// getCodec reads a ULONG property of the encoder; ok is false where it has none.
+func (e *mfEncoder) getCodec(key *windows.GUID) (uint64, bool) {
+	if e.codec == nil {
+		return 0, false
+	}
+	var v variant
+	if comCall(e.codec, codecGetValue, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(&v))) < 0 {
+		return 0, false
+	}
+	return v.val & 0xffffffff, true
+}
+
+// enableTemporalLayers asks the encoder for want temporal layers (CODECAPI_AVEncVideoTemporalLayerCount)
+// and returns how many it took: 1 where it has no such property, refuses the count or offers fewer.
+// Hardware encoders may leave the property out; the stream then goes out as one layer.
+func (e *mfEncoder) enableTemporalLayers(want int) int {
+	if want <= 1 || e.codec == nil {
+		return 1
+	}
+	if comCall(e.codec, codecIsSupported, uintptr(unsafe.Pointer(&codecTemporalLayerCount))) != 0 {
+		return 1
+	}
+	if most, ok := e.getCodec(&codecMaxTemporalLayers); ok && most >= 1 {
+		want = min(want, int(most))
+	}
+	if want <= 1 || !e.setCodec(&codecTemporalLayerCount, vtUI4, uint64(want)) {
+		return 1
+	}
+	return want
+}
+
+// setCodec sets one ICodecAPI property. It reports false when the encoder does not take it (they
+// silently differ in what they support, so a refusal is not an error) or when it is already closed.
 func (e *mfEncoder) setCodec(key *windows.GUID, vt uint16, val uint64) bool {
+	if e.codec == nil {
+		return false // closed
+	}
 	v := variant{vt: vt, val: val}
 	return comCall(e.codec, codecSetValue, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(&v))) >= 0
 }
 
+// videoType makes a video media type of a subtype with the stream's size, rate and color.
 func (e *mfEncoder) videoType(subtype *windows.GUID) (unsafe.Pointer, error) {
 	var t unsafe.Pointer
 	if err := procCall(procMFCreateMediaType, uintptr(unsafe.Pointer(&t))).err("MFCreateMediaType"); err != nil {
@@ -346,6 +450,9 @@ func (e *mfEncoder) describe(t unsafe.Pointer) {
 	_ = setU32(t, &mfMTTransferFunction, 5)
 }
 
+// setTypes sets the encoder's output type (H.264, High profile, the bitrate) and then its input
+// type, which must be one it offers for NV12 with our size and color on it; the order is the one the
+// asynchronous H.264 encoders accept.
 func (e *mfEncoder) setTypes() error {
 	ot, err := e.videoType(&mfVideoFormatH264)
 	if err != nil {
@@ -432,9 +539,14 @@ func (e *mfEncoder) setBitrate(bps uint32) {
 	}
 	if e.setCodec(&codecMeanBitRate, vtUI4, uint64(bps)) {
 		e.bitrate.Store(bps)
+		e.setCodec(&codecBufferSize, vtUI4, bufferBits(uint64(bps))) // the bound follows the rate
 	}
 }
 
+// eventLoop runs on a goroutine of its own and is the only place that talks to the encoder's event
+// queue. METransformNeedInput adds a credit (the encoder wants a frame; a waiting send is woken
+// through asked), METransformHaveOutput collects the compressed frame (output). It ends when the
+// queue ends (shutdown) or fails, and closes done.
 func (e *mfEncoder) eventLoop() {
 	defer close(e.done)
 	undo, err := mtaThread()
@@ -443,6 +555,7 @@ func (e *mfEncoder) eventLoop() {
 		return
 	}
 	defer undo()
+	defer streamThread("Games")()
 	for {
 		var ev unsafe.Pointer
 		if err := comCall(e.events, genGetEvent, 0, uintptr(unsafe.Pointer(&ev))).err("GetEvent"); err != nil {
@@ -476,6 +589,7 @@ func (e *mfEncoder) eventLoop() {
 	}
 }
 
+// fail records the first error that stopped the encoder; the stream's once-a-second check reads it.
 func (e *mfEncoder) fail(err error) { e.err.CompareAndSwap(nil, &err) }
 
 // failed returns the error that stopped the encoder, if any.
@@ -486,6 +600,10 @@ func (e *mfEncoder) failed() error {
 	return nil
 }
 
+// output collects one compressed frame from the encoder (it provides the sample, or we hand it a
+// buffer, as it says), turns it into Annex-B with parameter sets before every IDR, finds out whether it
+// is a keyframe and which temporal layer it is, and passes it to the stream's callback. The encoder's
+// new-output-type request (some do that once, before the first frame) is answered here.
 func (e *mfEncoder) output() error {
 	var buf struct {
 		StreamID uint32
@@ -555,6 +673,10 @@ func (e *mfEncoder) output() error {
 		f.took = time.Since(in)
 	}
 	f.keyframe = f.keyframe || hasIDR(f.data)
+	if e.layers > 1 {
+		f.layered = true
+		f.data, f.layer = splitLayer(f.data)
+	}
 	e.out(f)
 	return nil
 }
@@ -586,6 +708,9 @@ func (e *mfEncoder) withParameterSets(au []byte) []byte {
 
 // drain stops the encoder: what it holds comes out, then its event loop ends.
 func (e *mfEncoder) drain(timeout time.Duration) {
+	if e.mft == nil {
+		return // closed
+	}
 	comCall(e.mft, mftProcessMessage, mftMessageEndOfStream, 0)
 	if comCall(e.mft, mftProcessMessage, mftMessageCommandDrain, 0) < 0 {
 		return
@@ -596,11 +721,32 @@ func (e *mfEncoder) drain(timeout time.Duration) {
 	}
 }
 
+// close stops the encoder and releases it. Order matters: flush, stop streaming, drop the device
+// manager, shut the MFT down (which ends the event queue and so the event loop), wait for the loop, and
+// only then release. An asynchronous encoder works on threads of its own: releasing one a thread is
+// still using took the process down.
 func (e *mfEncoder) close() {
 	if e.mft != nil {
 		comCall(e.mft, mftProcessMessage, mftMessageCommandFlush, 0)
 		comCall(e.mft, mftProcessMessage, mftMessageEndStreaming, 0)
 		comCall(e.mft, mftProcessMessage, mftMessageSetD3DManager, 0)
+		// An async encoder works on threads of its own. Shut down, its event queue ends our event
+		// loop; only then may it be let go, or one of its threads still busy with a frame finds it
+		// freed and takes the process down without a word (seen once, a level change on a loaded
+		// computer, with a drain that did not finish).
+		if sd, err := queryInterface(e.mft, &iidIMFShutdown, "IMFShutdown"); err == nil {
+			comCall(sd, shutdownShutdown)
+			release(sd)
+		}
+		if e.looping {
+			select {
+			case <-e.done:
+			case <-time.After(2 * time.Second):
+				// Leaked, not freed under the loop. The fields stay as they are: the loop reads
+				// e.events and e.mft on every turn, and a nil there is a crash.
+				return
+			}
+		}
 	}
 	release(e.codec)
 	release(e.events)

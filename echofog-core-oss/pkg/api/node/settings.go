@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/echofog/echofog-core/internal/config"
 	"github.com/echofog/echofog-core/internal/network"
@@ -57,6 +58,9 @@ type persistedSettings struct {
 	// AccessMode is who may reach this node from its next start: "public" or "hidden" (see
 	// config.AccessConfig). Empty: what the configuration says.
 	AccessMode string `json:"accessMode,omitempty"`
+	// V2AccessChoice is the mode chosen on the welcome screen of protocol 2, before the runtime and its store exist;
+	// the first start moves it into the store.
+	V2AccessChoice string `json:"v2AccessChoice,omitempty"`
 	// GuardMode is how this node enters the network: "auto" (the default), "on" or "off" (see
 	// config.AntiDPIConfig.GuardMode). Empty: what the configuration says.
 	GuardMode string `json:"guardMode,omitempty"`
@@ -78,11 +82,34 @@ type persistedSettings struct {
 	AnonWalletDirect bool   `json:"anonWalletDirect,omitempty"`
 	// Privacy is who may write and call; nil: the defaults.
 	Privacy *coreNode.Privacy `json:"privacy,omitempty"`
+	// Protocol is the node implementation the user chose for the next start: config.ProtocolV1 or
+	// config.ProtocolV2; empty: no choice (see appProtocol). It is kept out of SettingsDTO so a frontend that does not know
+	// the field cannot wipe it by saving the ordinary settings.
+	Protocol int `json:"protocol,omitempty"`
+	// LANDiscovery is the switch of nearby contacts: "auto" (empty), "on" or "off" (auto-lan.md section 8).
+	LANDiscovery string `json:"lanDiscovery,omitempty"`
+	// LANNetworks are the networks marked as the user's own (hashes, see lan.IfaceInfo.NetID): in auto mode
+	// nearby contacts are looked for only there.
+	LANNetworks []string `json:"lanNetworks,omitempty"`
+	// HideAchievements is "do not show my achievements": the personal achievements are not counted
+	// and are not returned (docs/protocol/v2/achievements.md §5). Local only.
+	HideAchievements bool `json:"hideAchievements,omitempty"`
+	// HideWrapped is "do not show me in recaps": this account's own events are left out of the recap of a group
+	// (docs/protocol/v2/wrapped.md §3). Local only.
+	HideWrapped bool `json:"hideWrapped,omitempty"`
 }
 
 // loadPersistedSettings applies the settings file to c. It returns what the file holds beyond the
 // config (the exit's free list) and whether it held relay settings.
 func loadPersistedSettings(c *config.AppConfig) (p persistedSettings, relayChosen bool) {
+	p, relayChosen = loadPersistedSettingsFile(c)
+	if f := int(forcedProtocol.Load()); f != 0 {
+		c.Protocol = f // the launch flag: this run only, nothing is saved
+	}
+	return p, relayChosen
+}
+
+func loadPersistedSettingsFile(c *config.AppConfig) (p persistedSettings, relayChosen bool) {
 	p.SettingsDTO = settingsFromConfig(c)
 	path := settingsPath(c)
 	if path == "" {
@@ -96,6 +123,9 @@ func loadPersistedSettings(c *config.AppConfig) (p persistedSettings, relayChose
 		return persistedSettings{SettingsDTO: settingsFromConfig(c)}, false
 	}
 	applySettings(c, p.SettingsDTO)
+	if p.Protocol == config.ProtocolV1 || p.Protocol == config.ProtocolV2 {
+		c.Protocol = p.Protocol
+	}
 	if p.AccessMode == config.AccessPublic || p.AccessMode == config.AccessHidden {
 		c.Access.Mode = p.AccessMode
 	}
@@ -198,4 +228,55 @@ func (n *NodeApi) SetSettings(s SettingsDTO) error {
 	}
 	applySettings(n.node.Cfg, s)
 	return nil
+}
+
+// GetProtocol is the implementation this node started with: config.ProtocolV1 or
+// config.ProtocolV2. SetProtocol only saves the choice for the next start, so this value does not
+// change while the node runs.
+func (n *NodeApi) GetProtocol() int {
+	if n.node == nil || n.node.Cfg == nil {
+		return config.ProtocolV1
+	}
+	return n.node.Cfg.ProtocolOrDefault()
+}
+
+// SetProtocol saves the implementation for the next start. It does not restart the node and does
+// not touch the running configuration: a v1 session keeps running until the app is restarted.
+func (n *NodeApi) SetProtocol(protocol int) error {
+	if n.node == nil || n.node.Cfg == nil {
+		return errors.New("node not started")
+	}
+	if protocol != config.ProtocolV1 && protocol != config.ProtocolV2 {
+		return errors.New("protocol must be 1 or 2")
+	}
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	return saveSettingsLocked(n.node.Cfg, func(p *persistedSettings) { p.Protocol = protocol })
+}
+
+// forcedProtocol is the mode the launch flag chose for this run (0: none).
+var forcedProtocol atomic.Int32
+
+// ForceProtocol makes protocol (1 or 2) the mode of this run, whatever the profile saved (the launch flag
+// --protocol, T11.7). It saves nothing. Any other value, 0 included, takes the choice back.
+func ForceProtocol(protocol int) {
+	if protocol != config.ProtocolV1 && protocol != config.ProtocolV2 {
+		protocol = 0
+	}
+	forcedProtocol.Store(int32(protocol))
+}
+
+// SavedProtocol is the implementation of the next start: the saved choice, or the app's default
+// when nothing was saved (this run may have been forced to another by the launch flag).
+func (n *NodeApi) SavedProtocol() int {
+	if n.node == nil || n.node.Cfg == nil {
+		return config.ProtocolV1
+	}
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	p := savedSettings(n.node.Cfg)
+	if p.Protocol != config.ProtocolV1 && p.Protocol != config.ProtocolV2 {
+		return appProtocol(n.node.Cfg, p)
+	}
+	return p.Protocol
 }

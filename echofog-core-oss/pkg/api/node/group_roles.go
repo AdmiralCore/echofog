@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"maps"
 	"sort"
 	"strings"
@@ -18,26 +19,15 @@ import (
 // way. The group service follows the log's definitions through a copy kept here: it resolves a
 // role's name while holding its own locks, and the log calls the service while holding the log's.
 
-// GroupRoleDTO is one role of a group.
-type GroupRoleDTO struct {
-	ID      string `json:"id"`    // "" in GroupRoleSave: a new role
-	Title   string `json:"title"` // what the app shows ("" the built-in name)
-	Color   uint32 `json:"color"` // 0xRRGGBB, 0 none
-	Rank    int    `json:"rank"`  // members act only on lower ranks; the owner is 100
-	Perms   uint32 `json:"perms"` // permission bits (convlog.Perm*)
-	Builtin bool   `json:"builtin"`
-	Members int    `json:"members"`
-	// what I may do with it: change it (and give it), remove it
-	CanEdit   bool `json:"canEdit"`
-	CanRemove bool `json:"canRemove"`
-}
+type GroupRoleDTO = v2api.GroupRoleDTO
 
 // the log's permission bits are the group service's
 var _ = [1]struct{}{}[uint32(groups.PermAll)^convlog.PermAll|uint32(groups.PermSendMedia)^convlog.PermMedia|
 	uint32(groups.PermJoinVoice)^convlog.PermVoice|uint32(groups.PermPublishStream)^convlog.PermStream|
 	uint32(groups.PermLinks)^convlog.PermLinks|uint32(groups.PermThreads)^convlog.PermThreads|
 	uint32(groups.PermPin)^convlog.PermPin|uint32(groups.PermReact)^convlog.PermReact|
-	uint32(groups.PermInvite)^convlog.PermInvite|uint32(groups.PermManageChannels)^convlog.PermManageChannels]
+	uint32(groups.PermInvite)^convlog.PermInvite|uint32(groups.PermManageChannels)^convlog.PermManageChannels|
+	uint32(groups.PermMentionAll)^convlog.PermMentionAll]
 
 func roleOfLog(r convlog.Role) groups.Role {
 	return groups.Role{Name: r.Name, Rank: r.Rank, Permissions: groups.PermissionMask(r.Perms), Title: r.Title, Color: r.Color}
@@ -121,7 +111,7 @@ func mayEditRole(me, r groups.Role) bool {
 }
 
 // GroupRoles lists a group's roles, highest first, with what I may do with each.
-func (n *NodeApi) GroupRoles(groupID string) ([]GroupRoleDTO, error) {
+func (n *v1GroupBackend) GroupRoles(groupID string) ([]GroupRoleDTO, error) {
 	gf, err := n.groupsFacade()
 	if err != nil {
 		return nil, err
@@ -165,7 +155,7 @@ func (n *NodeApi) roleLog(groupID string) (*convsFacade, convlog.Conv, error) {
 
 // GroupRoleSave defines a role (r.ID "": a new one) or changes one: its title, colour, rank and
 // permissions. A built-in role keeps its rank.
-func (n *NodeApi) GroupRoleSave(groupID string, r GroupRoleDTO) (GroupRoleDTO, error) {
+func (n *v1GroupBackend) GroupRoleSave(groupID string, r GroupRoleDTO) (GroupRoleDTO, error) {
 	f, c, err := n.roleLog(groupID)
 	if err != nil {
 		return GroupRoleDTO{}, err
@@ -193,7 +183,7 @@ func (n *NodeApi) GroupRoleSave(groupID string, r GroupRoleDTO) (GroupRoleDTO, e
 }
 
 // GroupRoleRemove removes a custom role: its members get the group's default role.
-func (n *NodeApi) GroupRoleRemove(groupID, roleID string) error {
+func (n *v1GroupBackend) GroupRoleRemove(groupID, roleID string) error {
 	f, c, err := n.roleLog(groupID)
 	if err != nil {
 		return err

@@ -7,14 +7,22 @@
   import { short, when } from '../format.js';
   import Icon from './ui/Icon.svelte';
   import { t, lang } from '../i18n/index.js';
+  import { contactName } from '../labels.js';
   import { ask } from '../stores/dialog.js';
+  import { features } from '../features.js';
 
   export let contacts = [];
 
-  $: MODES = ['public', 'hidden'].map((id) => ({ id, label: $t('access.mode.' + id), text: $t('access.mode.' + id + 'Text') }));
+  // with the VPN hidden the card speaks of access alone: nothing here is shared or has a price
+  $: plain = $features.vpn ? '' : 'NoVpn';
+  $: MODES = ['public', 'hidden'].map((id) => ({ id, label: $t('access.mode.' + id), text: $t('access.mode.' + id + 'Text' + plain) }));
+
+  // the core's code (AccessNoListenCode) for a node with no address to answer invitations on
+  const NO_LISTEN = 'access-no-listen';
 
   let st = null;
   let error = '';
+  let refusal = ''; // why the picked mode was not taken: it stays beside the switch, a refresh keeps it
   let busy = '';
   let copied = false;
   let qr = '';
@@ -25,7 +33,7 @@
   $: mode = st ? st.nextMode || st.mode : 'public';
   $: hidden = st && st.mode !== 'public';
   $: modeInfo = MODES.find((m) => m.id === mode);
-  $: contactName = (id) => contacts.find((c) => (c.peer_id || '').toLowerCase() === id)?.alias || '';
+  $: nameOf = (id) => contactName(contacts.find((c) => (c.peer_id || '').toLowerCase() === id)?.alias, $t);
 
   async function load() {
     try {
@@ -49,7 +57,18 @@
     }
   }
 
-  const setMode = (id) => id !== mode && run('mode', () => App.SetAccessMode(id));
+  async function setMode(id) {
+    if (id === mode) return;
+    busy = 'mode';
+    refusal = '';
+    try {
+      await App.SetAccessMode(id);
+    } catch (err) {
+      refusal = errText(err);
+    }
+    await load();
+    busy = '';
+  }
   const rotate = async () => {
     if (!(await ask({ message: $t('access.rotateConfirm'), confirm: $t('access.rotate') }))) return;
     run('rotate', async () => {
@@ -89,7 +108,7 @@
       <h2>{$t('access.title')}
         {#if hidden}<span class="chip ok live-chip">{$t('access.mode.' + st.mode).toLowerCase()}</span>{/if}
       </h2>
-      <p class="small muted">{$t('access.hint')}</p>
+      <p class="small muted">{$t('access.hint' + plain)}</p>
     </div>
   </div>
   {#if error}<p class="small error">{error}</p>{/if}
@@ -103,6 +122,7 @@
           <button role="radio" aria-checked={mode === m.id} class:active={mode === m.id} disabled={!!busy} on:click={() => setMode(m.id)}>{m.label}</button>
         {/each}
       </div>
+      {#if refusal}<p class="small error" role="alert">{refusal === NO_LISTEN ? $t('access.noListen') : refusal}</p>{/if}
       <p class="small muted">{modeInfo.text}</p>
       {#if st.nextMode}<p class="small warn">{$t('access.restart')}</p>{/if}
     {/if}
@@ -142,7 +162,7 @@
         {#each st.joined as j (j.peerId)}
           <div class="peer-row">
             <span class="dot" class:on={j.connected}></span>
-            <span class="grow">{#if contactName(j.peerId)}{contactName(j.peerId)} <span class="faint mono">· {short(j.peerId)}</span>{:else}<span class="mono">{short(j.peerId)}</span>{/if}
+            <span class="grow">{#if nameOf(j.peerId)}{nameOf(j.peerId)} <span class="faint mono">· {short(j.peerId)}</span>{:else}<span class="mono">{short(j.peerId)}</span>{/if}
               <span class="small faint">· {when(j.joinedAt, $lang)}</span></span>
             <button class="icon tiny" title={$t('access.remove')} disabled={!!busy} on:click={() => remove(j.peerId)}><Icon name="trash" size={14} /></button>
           </div>

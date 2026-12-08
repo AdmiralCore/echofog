@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sort"
 	"strings"
 	"time"
@@ -13,34 +14,16 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
-// AccessStatus is who may reach this node and the link that lets people in.
-type AccessStatus struct {
-	// Mode is the mode the node runs in: "public", "hidden" or "isolated".
-	Mode string `json:"mode"`
-	// NextMode is the mode saved for the next start, when it differs from Mode.
-	NextMode string `json:"nextMode,omitempty"`
-	// Link is the invitation link ("" while the node knows no address of its own yet).
-	Link string `json:"link"`
-	// WebLink is the same link as an https page that messengers make tappable (the EchoFog link
-	// rides after "#", which never reaches the page's server).
-	WebLink string `json:"webLink"`
-	// LinkError says why there is no link yet.
-	LinkError string `json:"linkError,omitempty"`
-	// SecretFromConfig: the secret is set in the node's configuration and cannot be rotated here.
-	SecretFromConfig bool         `json:"secretFromConfig"`
-	Joined           []JoinedPeer `json:"joined"`
-	Network          string       `json:"network"`
-}
+type AccessStatus = v2api.AccessStatus
 
-// JoinedPeer is somebody who came in with the link.
-type JoinedPeer struct {
-	PeerID    string `json:"peerId"`
-	JoinedAt  int64  `json:"joinedAt"`
-	Connected bool   `json:"connected"`
-}
+type ContactLinkView = v2api.ContactLinkView
+
+var errContactLinkV2 = errors.New("постоянная ссылка контакта доступна только в протоколе 2")
+
+type JoinedPeer = v2api.JoinedPeer
 
 // GetAccessStatus returns the access mode, the invitation link and who joined with it.
-func (n *NodeApi) GetAccessStatus() (AccessStatus, error) {
+func (n *v1NetBackend) GetAccessStatus() (AccessStatus, error) {
 	if n.node == nil || n.node.Access == nil {
 		return AccessStatus{}, errors.New("node is not running")
 	}
@@ -71,7 +54,7 @@ func (n *NodeApi) GetAccessStatus() (AccessStatus, error) {
 // SetAccessMode saves the access mode ("public" or "hidden") for the next start of the node, or
 // for the coming one when the node has not started yet.
 // Isolated is for servers only and is set in the node's configuration.
-func (n *NodeApi) SetAccessMode(mode string) error {
+func (n *v1NetBackend) SetAccessMode(mode string) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node is not running")
 	}
@@ -92,9 +75,34 @@ func (n *NodeApi) SetAccessMode(mode string) error {
 	return nil
 }
 
+// GetDeviceState: protocol 1 has one device per account, which always writes.
+func (n *v1NetBackend) GetDeviceState() (DeviceStateDTO, error) {
+	return DeviceStateDTO{Devices: 1, Primary: true}, nil
+}
+
+// GetDevices: protocol 1 has one device per account.
+func (n *v1NetBackend) GetDevices() ([]DeviceDTO, error) {
+	return []DeviceDTO{{This: true, Primary: true}}, nil
+}
+
+var errLinkV2 = errors.New("linking a device is made by protocol 2")
+
+func (n *v1NetBackend) LinkDeviceScan(text string) (string, error) { return "", errLinkV2 }
+
+func (n *v1NetBackend) LinkDeviceConfirm(yes bool, code, password string) error { return errLinkV2 }
+
+// RevokeDevice: protocol 1 has no other device.
+func (n *v1NetBackend) RevokeDevice(id string) error { return errLinkV2 }
+
+// TakeOverAccount: nothing to take over on a lone device.
+func (n *v1NetBackend) TakeOverAccount(password string) error { return nil }
+
+// MakeDevicePrimary: nothing to do on a lone device.
+func (n *v1NetBackend) MakeDevicePrimary() error { return nil }
+
 // RotateAccessSecret makes a new link: the old one stops letting new people in; those who joined
 // with it stay until removed.
-func (n *NodeApi) RotateAccessSecret() (string, error) {
+func (n *v1NetBackend) RotateAccessSecret() (string, error) {
 	if n.node == nil {
 		return "", errors.New("node is not running")
 	}
@@ -102,7 +110,7 @@ func (n *NodeApi) RotateAccessSecret() (string, error) {
 }
 
 // RemoveJoinedPeer takes somebody off the list of those who joined with the link.
-func (n *NodeApi) RemoveJoinedPeer(peerID string) error {
+func (n *v1NetBackend) RemoveJoinedPeer(peerID string) error {
 	if n.node == nil {
 		return errors.New("node is not running")
 	}
@@ -113,20 +121,11 @@ func (n *NodeApi) RemoveJoinedPeer(peerID string) error {
 	return n.node.RemoveJoined(id)
 }
 
-// InviteInfo is what an invitation link says, for the app to show before connecting.
-type InviteInfo struct {
-	PeerID   string `json:"peerId"`
-	Private  bool   `json:"private"` // the link carries an access secret (a hidden or isolated node)
-	Addrs    int    `json:"addrs"`
-	Relays   int    `json:"relays"`
-	Protocol uint32 `json:"protocol"`
-	Server   bool   `json:"server"`        // the node is a server (a relay or exit on a VPS)
-	SNI      string `json:"sni,omitempty"` // the site the node's traffic looks like
-}
+type InviteInfo = v2api.InviteInfo
 
 // ParseInvite reads an invitation link. It tells a link of another network (a fork) and one made
 // by a newer app apart from a broken one.
-func (n *NodeApi) ParseInvite(link string) (InviteInfo, error) {
+func (n *v1NetBackend) ParseInvite(link string) (InviteInfo, error) {
 	inv, err := access.ParseLink(link, config.NetworkName)
 	if err != nil {
 		return InviteInfo{}, err
@@ -136,7 +135,7 @@ func (n *NodeApi) ParseInvite(link string) (InviteInfo, error) {
 }
 
 // JoinInvite stores the invitation and connects to the node it names; it returns the node's peer ID.
-func (n *NodeApi) JoinInvite(link string) (string, error) {
+func (n *v1NetBackend) JoinInvite(link string) (string, error) {
 	if n.node == nil || n.node.Swarm == nil {
 		return "", errors.New("node is not running")
 	}
@@ -154,7 +153,7 @@ func (n *NodeApi) JoinInvite(link string) (string, error) {
 }
 
 // ForgetInvite drops the stored invitation to a hidden node.
-func (n *NodeApi) ForgetInvite(peerID string) error {
+func (n *v1NetBackend) ForgetInvite(peerID string) error {
 	if n.node == nil {
 		return errors.New("node is not running")
 	}

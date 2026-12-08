@@ -25,6 +25,8 @@ var (
 	procGetWindowLongPtrW    = modUser32.NewProc("GetWindowLongPtrW")
 	procGetWindow            = modUser32.NewProc("GetWindow")
 	procEnumDisplaySettingsW = modUser32.NewProc("EnumDisplaySettingsW")
+	procMonitorFromWindow    = modUser32.NewProc("MonitorFromWindow")
+	procFindWindowExW        = modUser32.NewProc("FindWindowExW")
 )
 
 // captureTarget is what Windows.Graphics.Capture is pointed at: a window or a monitor.
@@ -48,6 +50,7 @@ type devMode struct {
 	_                                             [8]uint32
 }
 
+// monitorInfo is MONITORINFOEXW.
 type monitorInfo struct {
 	Size    uint32
 	Monitor rect
@@ -71,6 +74,7 @@ var (
 	})
 )
 
+// monitors lists the monitors' handles, in the system's order (the one monitor IDs count by).
 func monitors() []uintptr {
 	enumMu.Lock()
 	defer enumMu.Unlock()
@@ -106,8 +110,7 @@ func Sources() []Source {
 			Width: int(mi.Monitor.Right - mi.Monitor.Left), Height: int(mi.Monitor.Bottom - mi.Monitor.Top), Primary: mi.Flags&1 != 0,
 		}
 		// the mode is in real pixels whatever the scaling, and has the refresh rate
-		dm := devMode{Size: uint16(unsafe.Sizeof(devMode{}))}
-		if r, _, _ := procEnumDisplaySettingsW.Call(uintptr(unsafe.Pointer(&mi.Device[0])), uintptr(0xFFFFFFFF), uintptr(unsafe.Pointer(&dm))); r != 0 {
+		if dm, ok := displayMode(&mi); ok {
 			s.Width, s.Height, s.RefreshHz = int(dm.PelsWidth), int(dm.PelsHeight), int(dm.DisplayFrequency)
 		}
 		out = append(out, s)
@@ -122,6 +125,50 @@ func Sources() []Source {
 	return out
 }
 
+// displayMode is a monitor's current display mode, in real pixels, with its refresh rate.
+func displayMode(mi *monitorInfo) (devMode, bool) {
+	dm := devMode{Size: uint16(unsafe.Sizeof(devMode{}))}
+	r, _, _ := procEnumDisplaySettingsW.Call(uintptr(unsafe.Pointer(&mi.Device[0])), uintptr(0xFFFFFFFF), uintptr(unsafe.Pointer(&dm)))
+	return dm, r != 0
+}
+
+// refreshRate is the refresh rate of the monitor a target is on (a window: the one most of it is
+// on), 0 when it is not known.
+func refreshRate(tg captureTarget) int {
+	mon := tg.monitor
+	if tg.hwnd != 0 {
+		mon, _, _ = procMonitorFromWindow.Call(uintptr(tg.hwnd), 2 /* MONITOR_DEFAULTTONEAREST */)
+	}
+	mi := monitorInfo{Size: uint32(unsafe.Sizeof(monitorInfo{}))}
+	if r, _, _ := procGetMonitorInfoW.Call(mon, uintptr(unsafe.Pointer(&mi))); r == 0 {
+		return 0
+	}
+	dm, ok := displayMode(&mi)
+	if !ok || dm.DisplayFrequency <= 1 { // 0 and 1 stand for the hardware's default
+		return 0
+	}
+	return int(dm.DisplayFrequency)
+}
+
+// DisplayRate is the refresh rate of the screen this app's window is on, 0 when it is not known:
+// a viewer tells it to the streams it watches, which pick a frame rate it shows evenly.
+func DisplayRate() int {
+	self := uint32(os.Getpid())
+	for _, h := range topWindows() {
+		var pid uint32
+		_, _ = windows.GetWindowThreadProcessId(h, &pid)
+		if pid != self || !windows.IsWindowVisible(h) {
+			continue
+		}
+		if owner, _, _ := procGetWindow.Call(uintptr(h), 4 /* GW_OWNER */); owner == 0 {
+			return refreshRate(captureTarget{hwnd: h})
+		}
+	}
+	return 0
+}
+
+// windowSource describes a top-level window as a source, or reports false for one a person would not
+// pick (hidden, owned, a tool window, on another virtual desktop, untitled, this app's own, the shell's).
 func windowSource(h windows.HWND, self uint32, shell windows.HWND) (Source, bool) {
 	if h == shell || !windows.IsWindowVisible(h) {
 		return Source{}, false
@@ -160,6 +207,7 @@ func windowSource(h windows.HWND, self uint32, shell windows.HWND) (Source, bool
 	}, true
 }
 
+// processName is the file name of a process's program, or "" when it cannot be read.
 func processName(pid uint32) string {
 	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {

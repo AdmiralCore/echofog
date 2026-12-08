@@ -3,6 +3,7 @@ package dpi
 import (
 	"encoding/binary"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -10,16 +11,24 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/net/ipv4"
 )
+
+// maxDatagram is the longest datagram the multiplexer keeps whole. A pooled buffer holds the
+// datagram in its first maxDatagram bytes and the datagram's control messages (ECN, packet info)
+// after them.
+const maxDatagram = 4096
 
 var packetPool = sync.Pool{
 	New: func() interface{} {
-		return new(make([]byte, 4096))
+		return new(make([]byte, maxDatagram+OOBBufferSize))
 	},
 }
 
 var (
-	ErrClosed      = errors.New("connection closed")
+	ErrClosed = errors.New("connection closed")
+	// ErrSmallBuffer is no longer returned: a datagram longer than the read buffer is truncated.
 	ErrSmallBuffer = errors.New("read buffer too small for packet")
 )
 
@@ -33,7 +42,39 @@ type MuxedConn struct {
 	conn     *net.UDPConn
 	stunConn *filteredConn
 	quicConn *filteredConn
+	closed   atomic.Bool
+
+	// read errors seen by the read loop (its own: no lock), for a rate-limited log line
+	readErrs, readErrsRun int
+	readErrLogged         time.Time
 }
+
+// readErrLogEvery is how often at most a dropped datagram's read error is logged.
+const readErrLogEvery = time.Minute
+
+// readFailed tells the read loop what a read error means. Only a closed socket ends the loop.
+// Anything else is one bad datagram, which is dropped: on Windows a datagram longer than the buffer
+// fails the read with WSAEMSGSIZE, and an ICMP "port unreachable" for an earlier send can surface
+// as WSAECONNRESET. Ending the loop there stopped all UDP reception, QUIC and STUN alike, until the
+// node restarted, and anybody who can reach the port can send a 5 KB datagram.
+func (m *MuxedConn) readFailed(err error) (stop bool) {
+	if m.closed.Load() || errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	m.readErrs++
+	m.readErrsRun++
+	if now := time.Now(); now.Sub(m.readErrLogged) >= readErrLogEvery {
+		slog.Warn("UDP read failed, datagram dropped", "err", err, "errors", m.readErrs)
+		m.readErrLogged, m.readErrs = now, 0
+	}
+	if m.readErrsRun%64 == 0 {
+		time.Sleep(10 * time.Millisecond) // an error that does not go away must not spin a core
+	}
+	return false
+}
+
+// readOK tells readFailed the socket reads again.
+func (m *MuxedConn) readOK() { m.readErrsRun = 0 }
 
 // NewMuxedConn starts demultiplexing conn. Closing the MuxedConn closes conn.
 func NewMuxedConn(conn *net.UDPConn) (*MuxedConn, error) {
@@ -54,26 +95,17 @@ func NewMuxedConn(conn *net.UDPConn) (*MuxedConn, error) {
 	return m, nil
 }
 
-func (m *MuxedConn) readLoop() {
-	for {
-		bufPtr := packetPool.Get().(*[]byte)
-		buf := *bufPtr
-
-		n, addrPort, err := m.conn.ReadFromUDPAddrPort(buf)
-		if err != nil {
-			packetPool.Put(bufPtr)
-			return
-		}
-
-		if isSTUN(buf[:n]) {
-			m.stunConn.push(bufPtr, n, addrPort)
-		} else {
-			m.quicConn.push(bufPtr, n, addrPort)
-		}
+// dispatch hands a datagram read into bufPtr to its consumer, which then owns the buffer.
+func (m *MuxedConn) dispatch(bufPtr *[]byte, n, oobn int, addr netip.AddrPort) {
+	if isSTUN((*bufPtr)[:n]) {
+		m.stunConn.push(bufPtr, n, oobn, addr)
+	} else {
+		m.quicConn.push(bufPtr, n, oobn, addr)
 	}
 }
 
 func (m *MuxedConn) Close() error {
+	m.closed.Store(true)
 	_ = m.stunConn.Close()
 	_ = m.quicConn.Close()
 	return m.conn.Close()
@@ -110,13 +142,13 @@ func newFilteredConn(parent *net.UDPConn, rbSize uint64) (*filteredConn, error) 
 	}, nil
 }
 
-func (f *filteredConn) push(bufPtr *[]byte, n int, addr netip.AddrPort) {
+func (f *filteredConn) push(bufPtr *[]byte, n, oobn int, addr netip.AddrPort) {
 	if f.closed.Load() {
 		packetPool.Put(bufPtr)
 		return
 	}
 
-	if !f.rb.Push(packet{bufPtr: bufPtr, n: n, addr: addr}) {
+	if !f.rb.Push(packet{bufPtr: bufPtr, n: n, oobn: oobn, addr: addr}) {
 		packetPool.Put(bufPtr)
 		return
 	}
@@ -128,28 +160,71 @@ func (f *filteredConn) push(bufPtr *[]byte, n int, addr netip.AddrPort) {
 }
 
 func (f *filteredConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
+	pkt, err := f.next()
+	if err != nil {
+		return 0, nil, err
+	}
+	// A datagram longer than p is cut short, as the kernel does with a short buffer. An error
+	// here would end quic-go's read loop: one oversized datagram from anybody would close the
+	// node's QUIC transport.
+	n = copy(p, (*pkt.bufPtr)[:pkt.n])
+	packetPool.Put(pkt.bufPtr)
+	return n, net.UDPAddrFromAddrPort(pkt.addr), nil
+}
+
+// ReadBatch hands over up to len(ms) queued datagrams with their control messages, waiting for
+// the first one like ReadFrom. Each is copied into the caller's buffers (truncated if longer).
+func (f *filteredConn) ReadBatch(ms []ipv4.Message, _ int) (int, error) {
+	if len(ms) == 0 {
+		return 0, nil
+	}
+	pkt, err := f.next()
+	if err != nil {
+		return 0, err
+	}
+	k := 0
+	for {
+		buf := *pkt.bufPtr
+		m := &ms[k]
+		m.N = copy(m.Buffers[0], buf[:pkt.n])
+		m.NN = copy(m.OOB, buf[maxDatagram:maxDatagram+pkt.oobn])
+		m.Flags = 0
+		m.Addr = net.UDPAddrFromAddrPort(pkt.addr)
+		packetPool.Put(pkt.bufPtr)
+		if k++; k == len(ms) {
+			return k, nil
+		}
+		var ok bool
+		if pkt, ok = f.rb.Pop(); !ok {
+			return k, nil
+		}
+	}
+}
+
+// ReadMsgUDP reads one queued datagram with its control messages.
+func (f *filteredConn) ReadMsgUDP(b, oob []byte) (n, oobn, flags int, addr *net.UDPAddr, err error) {
+	return readMsgViaBatch(f, b, oob)
+}
+
+// WriteMsgUDP writes to the shared socket with control messages (GSO, ECN, source address).
+func (f *filteredConn) WriteMsgUDP(b, oob []byte, addr *net.UDPAddr) (n, oobn int, err error) {
+	return f.parent.WriteMsgUDP(b, oob, addr)
+}
+
+// next waits for the next queued datagram, the read deadline or Close.
+func (f *filteredConn) next() (packet, error) {
 	for {
 		if f.closed.Load() {
-			return 0, nil, ErrClosed
+			return packet{}, ErrClosed
 		}
 
 		dl := f.readDeadline.Load()
 		if dl > 0 && time.Now().UnixNano() > dl {
-			return 0, nil, os.ErrDeadlineExceeded
+			return packet{}, os.ErrDeadlineExceeded
 		}
 
-		pkt, ok := f.rb.Pop()
-		if ok {
-			data := (*pkt.bufPtr)[:pkt.n]
-			if len(p) < len(data) {
-				packetPool.Put(pkt.bufPtr)
-				return 0, nil, ErrSmallBuffer
-			}
-			n = copy(p, data)
-
-			packetPool.Put(pkt.bufPtr)
-
-			return n, net.UDPAddrFromAddrPort(pkt.addr), nil
+		if pkt, ok := f.rb.Pop(); ok {
+			return pkt, nil
 		}
 
 		timeout := time.Second
@@ -161,7 +236,7 @@ func (f *filteredConn) ReadFrom(p []byte) (n int, addr net.Addr, err error) {
 					timeout = until
 				}
 			} else {
-				return 0, nil, os.ErrDeadlineExceeded
+				return packet{}, os.ErrDeadlineExceeded
 			}
 		}
 

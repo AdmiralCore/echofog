@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/network"
+	"github.com/echofog/echofog-core/internal/network/jitter"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
@@ -18,6 +20,20 @@ type exitPoolState struct {
 	maxConns int
 	addr     string        // where the exit was last reached, to redial it once its peer is gone; exitMu
 	stop     chan struct{} // ends the retire loop when the exit is unmarked
+	// freshAge is the link age past which the next stream dials a fresh link: freshLinkAge,
+	// drawn anew after each fresh link so new connections do not come every exact minute
+	freshAge atomic.Int64
+}
+
+func (st *exitPoolState) drawFreshAge() {
+	st.freshAge.Store(int64(jitter.Around(freshLinkAge, jitter.Default)))
+}
+
+func (st *exitPoolState) staleAfter() time.Duration {
+	if d := time.Duration(st.freshAge.Load()); d > 0 {
+		return d
+	}
+	return freshLinkAge
 }
 
 // retireEvery is how often a marked exit's old, idle links are looked for and closed.
@@ -63,6 +79,7 @@ func (s *Swarm) MarkExitPeer(exit types.PeerID, maxConns int) {
 		return
 	}
 	st := &exitPoolState{maxConns: maxConns, stop: make(chan struct{})}
+	st.drawFreshAge()
 	s.exitPools[exit] = st
 	s.wg.Add(1)
 	go s.retireLoop(exit, st.stop)
@@ -137,8 +154,13 @@ func (s *Swarm) exitPoolFor(exit types.PeerID) *exitPoolState {
 // returns true only when it took ownership of event.Conn (attached it, or deliberately rejected it
 // because the pool is full and every link is busy). It returns false — leaving the connection for
 // addPeer — for an ordinary connection and when there is no live connection to the peer yet (the
-// pool link then simply becomes the primary).
-func (s *Swarm) tryAttachExitLink(event network.NewConnEvent) bool {
+// pool link then simply becomes the primary). With ownership it also takes release, the
+// connection's admission slot (nil for none), and gives it back once the connection is refused or
+// gone: before, every pool link of an inbound client kept its slot until the node restarted.
+func (s *Swarm) tryAttachExitLink(event network.NewConnEvent, release func()) bool {
+	if release == nil {
+		release = func() {}
+	}
 	if !event.PoolLink {
 		return false
 	}
@@ -166,6 +188,7 @@ func (s *Swarm) tryAttachExitLink(event network.NewConnEvent) bool {
 	if s.IsCamouflagePeer(event.PeerID) {
 		if quicNoise(event.Conn.Protocol(), event.Reality) {
 			_ = event.Conn.CloseWithError(network.ErrCodeNormalClose, "QUIC noise link to camouflage exit")
+			release()
 			return true
 		}
 		if !p.primaryIsCamouflaged() {
@@ -182,6 +205,7 @@ func (s *Swarm) tryAttachExitLink(event network.NewConnEvent) bool {
 		// links). Refuse the new link rather than close one a stream may be on; the pool dials again
 		// at its next rotation.
 		_ = event.Conn.CloseWithError(network.ErrCodeNormalClose, "exit pool full")
+		release()
 		return true
 	}
 
@@ -197,6 +221,7 @@ func (s *Swarm) tryAttachExitLink(event network.NewConnEvent) bool {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		defer release()
 		select {
 		case <-conn.Context().Done():
 		case <-p.ctx.Done():
@@ -255,7 +280,7 @@ func (s *Swarm) freshenExitLink(ctx context.Context, exit types.PeerID, st *exit
 			return false
 		}
 		age, ok := p.newestLinkAge(camouflage)
-		return ok && age > freshLinkAge
+		return ok && age > st.staleAfter()
 	}
 	if !stale() {
 		return
@@ -279,6 +304,7 @@ func (s *Swarm) freshenExitLink(ctx context.Context, exit types.PeerID, st *exit
 	dctx, cancel := context.WithTimeout(ctx, freshLinkWait)
 	defer cancel()
 	s.dialPoolLink(dctx, exit, addr, camouflage)
+	st.drawFreshAge()
 	tick := time.NewTicker(camouflageLinkPoll)
 	defer tick.Stop()
 	for stale() {

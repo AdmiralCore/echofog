@@ -14,4 +14,4 @@ export const sameGroup = (a, b) => a && b && !a.system && !b.system && a.mine ==
 export const dayKey = (ts) => new Date(ts || 0).toDateString();
 
 /** How far a message of mine got, as the screens name it. */
-export const stateOf = (m) => (m.failed ? 'notSent' : m.pending ? m.state || 'waiting' : 'delivered');
+export const stateOf = (m) => (m.failed ? 'notSent' : m.pending ? m.state || 'waiting' : m.state === 'read' ? 'read' : 'delivered');

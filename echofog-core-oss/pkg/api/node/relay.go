@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"net"
 	"strconv"
 	"strings"
@@ -26,51 +27,17 @@ const (
 	maxRelays       = 16
 )
 
-// RelaySettingsDTO is what the user chooses about relaying. The server part is what this node does
-// for others; Relays is which relays this node itself prefers.
-type RelaySettingsDTO struct {
-	Server        bool     `json:"server"`        // relay calls and messages for others
-	Private       bool     `json:"private"`       // serve only AllowedPeers, do not advertise
-	SignalingOnly bool     `json:"signalingOnly"` // only help peers connect directly; relay no traffic
-	AllowedPeers  []string `json:"allowedPeers"`  // peer IDs a private relay serves
-	Relays        []string `json:"relays"`        // "host:port/<peer id>" (or ws URL) to connect to and prefer
-	// ListenPort fixes the port this node listens on, so its relay link stays the same after a
-	// restart; 0 picks a free port at every start. Takes effect after a restart.
-	ListenPort int `json:"listenPort"`
-}
+type RelaySettingsDTO = v2api.RelaySettingsDTO
 
-// RelayStatus is the relay settings together with what they produce right now.
-type RelayStatus struct {
-	Settings RelaySettingsDTO `json:"settings"`
-	// Chosen: the user saved relay settings. False means the defaults are in effect, which make
-	// every desktop a public relay.
-	Chosen bool `json:"chosen"`
-	// Link is the relay link to give to others, empty when they could not reach this node.
-	Link string `json:"link"`
-	// WebLink is the relay link as an https page that messengers make tappable.
-	WebLink string `json:"webLink"`
-	Addr    string `json:"addr"`
-	NAT     string `json:"nat"`
-	Mapped  bool   `json:"mapped"`
-	Reason  string `json:"reason"` // why there is no link (English; the UI uses Code)
-	Code    string `json:"code"`   // reason code the UI translates: connecting|nomap|cgnat|symmetric
-	// RestartNeeded: the listen port was changed and is not in use yet.
-	RestartNeeded bool `json:"restartNeeded"`
+// DeviceDTO is a device of the account.
+type DeviceDTO = v2api.DeviceDTO
 
-	ActiveCircuits int    `json:"activeCircuits"`
-	BytesRouted    uint64 `json:"bytesRouted"`
-	Forwarded      uint64 `json:"forwarded"`
-	AccessRefused  uint64 `json:"accessRefused"`
+// DeviceStateDTO is the role of this device in the account (MULTIDEVICE-1).
+type DeviceStateDTO = v2api.DeviceStateDTO
 
-	Using []RelayUse `json:"using"`
-}
+type RelayStatus = v2api.RelayStatus
 
-// RelayUse is one relay from Settings.Relays and whether this node is connected to it.
-type RelayUse struct {
-	Addr      string `json:"addr"`
-	PeerID    string `json:"peerId"`
-	Connected bool   `json:"connected"`
-}
+type RelayUse = v2api.RelayUse
 
 // ParseRelayAddrSNI reads a relay link, a "host:port/<peer id>" address or a ws:// URL ending in the
 // peer ID, and returns the address, the peer ID, and the camouflage SNI (if present).
@@ -209,7 +176,7 @@ func applyRelaySettings(c *config.AppConfig, r RelaySettingsDTO) {
 }
 
 // GetRelaySettings returns the relay settings in effect.
-func (n *NodeApi) GetRelaySettings() (RelaySettingsDTO, error) {
+func (n *v1NetBackend) GetRelaySettings() (RelaySettingsDTO, error) {
 	if n.node == nil || n.node.Cfg == nil {
 		return RelaySettingsDTO{}, errors.New("node not started")
 	}
@@ -220,7 +187,7 @@ func (n *NodeApi) GetRelaySettings() (RelaySettingsDTO, error) {
 
 // SetRelaySettings saves the relay settings and applies them at once, except the listen port,
 // which is used from the next start.
-func (n *NodeApi) SetRelaySettings(r RelaySettingsDTO) error {
+func (n *v1NetBackend) SetRelaySettings(r RelaySettingsDTO) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node not started")
 	}
@@ -240,7 +207,7 @@ func (n *NodeApi) SetRelaySettings(r RelaySettingsDTO) error {
 }
 
 // AddRelay adds a relay link or address to the preferred relays and connects to it.
-func (n *NodeApi) AddRelay(link string) error {
+func (n *v1NetBackend) AddRelay(link string) error {
 	cur, err := n.GetRelaySettings()
 	if err != nil {
 		return err
@@ -260,7 +227,7 @@ func (n *NodeApi) AddRelay(link string) error {
 }
 
 // GetRelayStatus returns the relay settings, the link to share and what the relay is doing.
-func (n *NodeApi) GetRelayStatus() (RelayStatus, error) {
+func (n *v1NetBackend) GetRelayStatus() (RelayStatus, error) {
 	cur, err := n.GetRelaySettings()
 	if err != nil {
 		return RelayStatus{}, err
@@ -294,7 +261,7 @@ func (n *NodeApi) GetRelayStatus() (RelayStatus, error) {
 // StartVPNVia connects the proxy through one particular node: an invitation link, a relay link,
 // "host:port/<peer id>" or a bare peer ID (then looked up in the network). Use it for a friend's
 // exit that lets you in for free, a hidden exit, or an exit that is not in the market list.
-func (n *NodeApi) StartVPNVia(target string) error {
+func (n *v1NetBackend) StartVPNVia(target string) error {
 	if n.node == nil || n.node.Swarm == nil {
 		return errors.New("node is not running")
 	}

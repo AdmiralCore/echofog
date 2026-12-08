@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sort"
 	"strings"
 	"time"
@@ -32,12 +33,7 @@ type joinRequest struct {
 	Origin string `json:"-"`
 }
 
-// GroupJoinRequestDTO is a request waiting for a decision.
-type GroupJoinRequestDTO struct {
-	PeerID string `json:"peerId"`
-	TS     int64  `json:"ts"`
-	Invite string `json:"invite,omitempty"` // the invitation's note
-}
+type GroupJoinRequestDTO = v2api.GroupJoinRequestDTO
 
 // noteRequestLocked keeps a newcomer's request, if we may decide on it. Call with f.mu held.
 func (f *groupsFacade) noteRequestLocked(groupID string, origin types.PeerID, pubHex string, inv convlog.Invite) []func() {
@@ -95,7 +91,7 @@ func (f *groupsFacade) requestsLocked(groupID string) []joinRequest {
 }
 
 // GroupJoinRequests lists the requests to join a group waiting for us to decide.
-func (n *NodeApi) GroupJoinRequests(groupID string) ([]GroupJoinRequestDTO, error) {
+func (n *v1GroupBackend) GroupJoinRequests(groupID string) ([]GroupJoinRequestDTO, error) {
 	gf, err := n.groupsFacade()
 	if err != nil {
 		return nil, err
@@ -113,7 +109,7 @@ func (n *NodeApi) GroupJoinRequests(groupID string) ([]GroupJoinRequestDTO, erro
 }
 
 // GroupJoinDecide accepts a request (the newcomer is let in) or declines it (they are told).
-func (n *NodeApi) GroupJoinDecide(groupID, peerID string, accept bool) error {
+func (n *v1GroupBackend) GroupJoinDecide(groupID, peerID string, accept bool) error {
 	gf, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -211,7 +207,7 @@ func (n *NodeApi) quickInvite(groupID string) (string, error) {
 }
 
 // GroupTimeout keeps a member from writing for minutes (0 lifts a timeout); the member stays.
-func (n *NodeApi) GroupTimeout(groupID, memberID string, minutes int) error {
+func (n *v1GroupBackend) GroupTimeout(groupID, memberID string, minutes int) error {
 	f, c, err := n.roleLog(groupID)
 	if err != nil {
 		return err
@@ -249,11 +245,10 @@ func (n *NodeApi) GroupTimeout(groupID, memberID string, minutes int) error {
 	return nil
 }
 
-// GroupModEntry is one line of a group's moderation log.
-type GroupModEntry = convlog.ModEntry
+type GroupModEntry = v2api.GroupModEntry
 
 // GroupModerationLog is what a group's members did to each other, the newest first.
-func (n *NodeApi) GroupModerationLog(groupID string) ([]GroupModEntry, error) {
+func (n *v1GroupBackend) GroupModerationLog(groupID string) ([]GroupModEntry, error) {
 	f, c, err := n.roleLog(groupID)
 	if err != nil {
 		return nil, err

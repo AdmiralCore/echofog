@@ -460,7 +460,7 @@ func TestSyncCatchesUpBothWays(t *testing.T) {
 
 	ma, _ := la.Meta(ca)
 	mb, _ := lb.Meta(cb)
-	if string(ma.Digest()) != string(mb.Digest()) {
+	if string(la.Digest(ca)) != string(lb.Digest(cb)) {
 		t.Fatalf("not in sync: %v vs %v", ma.VV, mb.VV)
 	}
 	if ma.VV[peerHex(a.id)] != 150 || ma.VV[peerHex(b.id)] != 6 {

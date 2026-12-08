@@ -15,7 +15,7 @@ import (
 )
 
 // A live run through a real Tor: EF_LIVE_TOR=127.0.0.1:9050 (tor, or 9150 for Tor Browser) and,
-// optionally, EF_LIVE_RELAY=<annotated relay address>; the first built-in bootstrap node otherwise.
+// EF_LIVE_RELAY=<annotated relay address> (a build carries no bootstrap node to fall back to).
 // The node joins through the relay over Tor, and no TCP connection of its own goes to the relay.
 func TestLiveJoinThroughTor(t *testing.T) {
 	proxy := os.Getenv("EF_LIVE_TOR")
@@ -24,7 +24,7 @@ func TestLiveJoinThroughTor(t *testing.T) {
 	}
 	relay := os.Getenv("EF_LIVE_RELAY")
 	if relay == "" {
-		relay = config.DefaultBootstrapNodes[0]
+		t.Skip("set EF_LIVE_RELAY to the relay to join through")
 	}
 	info := network.ParseAddrInfo(relay)
 	require.True(t, info.Named, "the relay address needs its peer ID")

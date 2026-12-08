@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	mrand "math/rand/v2"
 	"net"
 	"reflect"
 	"slices"
@@ -218,6 +219,7 @@ type Conn struct {
 	// It is reset as soon as we receive a packet from the peer.
 	keepAlivePingSent bool
 	keepAliveInterval time.Duration
+	keepAliveJitter   time.Duration // offset of the next keep-alive, drawn anew after each one
 
 	datagramQueue *datagramQueue
 
@@ -336,7 +338,7 @@ var newConnection = func(
 		MaxUniStreamNum:                 protocol.StreamNum(s.config.MaxIncomingUniStreams),
 		MaxAckDelay:                     protocol.MaxAckDelayInclGranularity,
 		AckDelayExponent:                protocol.AckDelayExponent,
-		MaxUDPPayloadSize:               protocol.MaxPacketBufferSize,
+		MaxUDPPayloadSize:               s.config.maxUDPPayloadSize(),
 		StatelessResetToken:             &statelessResetToken,
 		OriginalDestinationConnectionID: origDestConnID,
 		// For interoperability with quic-go versions before May 2023, this value must be set to a value
@@ -374,6 +376,7 @@ var newConnection = func(
 	)
 	s.cryptoStreamHandler = cs
 	s.packer = newPacketPacker(srcConnID, s.connIDManager.Get, s.initialStream, s.handshakeStream, s.sentPacketHandler, s.retransmissionQueue, cs, s.framer, &s.receivedPacketHandler, s.datagramQueue, s.perspective, false)
+	s.packer.(*packetPacker).skipServerInitialPadding = s.config.AllowSmallInitial
 	s.unpacker = newPacketUnpacker(cs, s.srcConnIDLen)
 	s.cryptoStreamManager = newCryptoStreamManager(s.initialStream, s.handshakeStream, s.oneRTTStream)
 	return &wrappedConn{Conn: s}
@@ -468,7 +471,7 @@ var newClientConnection = func(
 		MaxBidiStreamNum:               protocol.StreamNum(s.config.MaxIncomingStreams),
 		MaxUniStreamNum:                protocol.StreamNum(s.config.MaxIncomingUniStreams),
 		MaxAckDelay:                    protocol.MaxAckDelayInclGranularity,
-		MaxUDPPayloadSize:              protocol.MaxPacketBufferSize,
+		MaxUDPPayloadSize:              s.config.maxUDPPayloadSize(),
 		AckDelayExponent:               protocol.AckDelayExponent,
 		// For interoperability with quic-go versions before May 2023, this value must be set to a value
 		// different from protocol.DefaultActiveConnectionIDLimit.
@@ -499,6 +502,7 @@ var newClientConnection = func(
 		tlsConf,
 		enable0RTT,
 		s.config.ChromeParrot,
+		s.config.ClientHelloHook,
 		s.rttStats,
 		s.qlogger,
 		logger,
@@ -704,6 +708,7 @@ runLoop:
 			c.logger.Debugf("Sending a keep-alive PING to keep the connection alive.")
 			c.framer.QueueControlFrame(&wire.PingFrame{})
 			c.keepAlivePingSent = true
+			c.drawKeepAliveJitter()
 		} else if !c.handshakeComplete && now.Sub(c.creationTime) >= c.config.handshakeTimeout() {
 			c.destroyImpl(qerr.ErrHandshakeTimeout)
 			break runLoop
@@ -891,8 +896,19 @@ func (c *Conn) nextKeepAliveTime() monotime.Time {
 	if c.config.KeepAlivePeriod == 0 || c.keepAlivePingSent {
 		return 0
 	}
-	keepAliveInterval := max(c.keepAliveInterval, c.rttStats.PTO(true)*3/2)
+	keepAliveInterval := max(c.keepAliveInterval+c.keepAliveJitter, c.rttStats.PTO(true)*3/2)
 	return c.lastPacketReceivedTime.Add(keepAliveInterval)
+}
+
+// drawKeepAliveJitter picks the offset of the next keep-alive within ±KeepAliveJitter of the interval.
+func (c *Conn) drawKeepAliveJitter() {
+	f := min(max(c.config.KeepAliveJitter, 0), 0.5)
+	span := time.Duration(f * float64(c.keepAliveInterval))
+	if span <= 0 {
+		c.keepAliveJitter = 0
+		return
+	}
+	c.keepAliveJitter = time.Duration(mrand.Int64N(int64(2*span)+1)) - span
 }
 
 func (c *Conn) maybeResetTimer() {
@@ -2469,6 +2485,7 @@ func (c *Conn) applyTransportParameters() {
 		c.idleTimeout = min(c.idleTimeout, params.MaxIdleTimeout)
 	}
 	c.keepAliveInterval = min(c.config.KeepAlivePeriod, c.idleTimeout/2)
+	c.drawKeepAliveJitter()
 	c.streamsMap.HandleTransportParameters(params)
 	c.frameParser.SetAckDelayExponent(params.AckDelayExponent)
 	c.connFlowController.UpdateSendWindow(params.InitialMaxData)
@@ -2914,6 +2931,9 @@ func (c *Conn) maxPacketSize() protocol.ByteCount {
 		// If the server sends a max_udp_payload_size that's smaller than this size, we can ignore this:
 		// Apparently the server still processed the (fully padded) Initial packet anyway.
 		if c.perspective == protocol.PerspectiveClient {
+			if c.config.InitialFlightSize != 0 && !c.handshakeComplete {
+				return protocol.ByteCount(c.config.InitialFlightSize)
+			}
 			return protocol.ByteCount(c.config.InitialPacketSize)
 		}
 		// On the server side, there's no downside to using 1200 bytes until we received the client's transport
@@ -2983,7 +3003,7 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 			initialSendWindow = c.peerParams.InitialMaxStreamDataBidiLocal
 		}
 	}
-	return newStreamFlowController(
+	fc := newStreamFlowController(
 		id,
 		c.connFlowController,
 		protocol.ByteCount(c.config.InitialStreamReceiveWindow),
@@ -2992,6 +3012,10 @@ func (c *Conn) newFlowController(id protocol.StreamID) *streamFlowController {
 		c.rttStats,
 		c.logger,
 	)
+	if allow := c.config.AllowStreamWindowIncrease; allow != nil {
+		fc.allowWindowIncrease = func(delta protocol.ByteCount) bool { return allow(c, id, uint64(delta)) }
+	}
+	return fc
 }
 
 // scheduleSending signals that we have data for sending
@@ -3064,6 +3088,9 @@ func (c *Conn) onStreamCompleted(id protocol.StreamID) {
 		c.closeLocal(err)
 	}
 	c.framer.RemoveActiveStream(id)
+	if c.config.StreamCompleted != nil {
+		c.config.StreamCompleted(c, id)
+	}
 }
 
 func (c *Conn) updateStreamPriority(id protocol.StreamID) {

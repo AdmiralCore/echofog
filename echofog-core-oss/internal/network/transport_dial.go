@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"net/netip"
 
 	"github.com/apernet/quic-go"
 	"github.com/echofog/echofog-core/internal/network/dpi"
@@ -155,6 +156,19 @@ func (q *QuicTransport) ExpectPeer(addr string, id types.PeerID) {
 	}
 }
 
+// ExpectPeerIP tells the transport that the node at ip has peer ID id for any port. A birthday
+// punch sprays guessed ports, so the peer is known by IP before its exact address is.
+func (q *QuicTransport) ExpectPeerIP(ip string, id types.PeerID) {
+	if q.obfs == nil {
+		return
+	}
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return
+	}
+	_ = q.obfs.ExpectIP(addr.Unmap(), dpi.NodeKey(q.obfsSecret, id))
+}
+
 // SetRegionNoise installs the region policy: a predicate that reports whether the node at addr is
 // in this node's own region (its own country, or the local network). When it is, a camouflage SNI
 // is ignored and the peer is dialed over the cheaper noise obfuscation instead of QUIC-REALITY:
@@ -241,18 +255,19 @@ func (q *QuicTransport) dial(ctx context.Context, addr string) error {
 
 		// REALITY client dial: shape the first Initial like a real Chrome's first visit to a site.
 		//   - ChromeParrot makes quic-go send Chrome's ClientHello (via uTLS) and Chrome's transport
-		//     parameters: real GREASE (a GREASE cipher, GREASE-typed extensions, a GREASE key share
-		//     and version), the X25519MLKEM768 key share, and a GREASE transport parameter. Without
-		//     it the wire carried Go's crypto/tls fingerprint, which a JA3/JA4 censor blocks.
+		//     parameters: the captured Chrome 157 shape — no GREASE cipher, extension or key share,
+		//     the X25519MLKEM768 key share, ECH in GREASE form and one GREASE transport parameter.
+		//     Without it the wire carried Go's crypto/tls fingerprint, which a JA3/JA4 censor blocks.
 		//   - 1250-byte Initials (ChromeParrot also pins this), via InitialPacketSize.
 		//   - The stealth token rides in the ClientHello random (tls.Config.Rand below): uTLS reads
 		//     the 32-byte random as its first rand draw, so the token lands there and the Initial's
 		//     Token field stays empty, as Chrome's is (a token only follows a NEW_TOKEN from an
-		//     earlier visit). GREASE values are drawn from a later, fixed-size seed, so they do not
-		//     disturb the token.
+		//     earlier visit). uTLS still reads its GREASE seed from a later, fixed-size draw, so that
+		//     does not disturb the token.
 		// This needs the patched apernet/quic-go fork (see go.mod replace): stock ChromeParrot adds
-		// the GREASE but its uTLS handshake cannot carry the TLS exporter EchoFog's peer-auth channel
-		// binding needs; the fork exposes it (Conn.ExportKeyingMaterial, used by quicMuxConn). Only
+		// GREASE that real Chrome does not send over QUIC, and its uTLS handshake cannot carry the
+		// TLS exporter EchoFog's peer-auth channel binding needs; the fork drops the GREASE and
+		// exposes the exporter (Conn.ExportKeyingMaterial, used by quicMuxConn). Only
 		// this ephemeral, one-connection-per-dial config is reshaped; the shared listener and noise
 		// dials keep quic-go's own.
 		if q.realityConn != nil && haveExpected {
@@ -283,7 +298,9 @@ func (q *QuicTransport) dial(ctx context.Context, addr string) error {
 			var pconn net.PacketConn = uconn
 			if reality {
 				if q.realityConn != nil {
-					pconn = NewQuicRealityConn(uconn, q)
+					rc := NewQuicRealityConn(uconn, q)
+					rc.browserClient = true
+					pconn = rc.PacketConn()
 				}
 			} else if q.obfs != nil {
 				// Mask the ephemeral socket with the node's shared obfuscator so the rotated noise

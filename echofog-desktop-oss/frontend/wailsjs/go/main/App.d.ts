@@ -24,6 +24,8 @@ export function AddGroupMember(arg1:string,arg2:string):Promise<void>;
 
 export function AddRelay(arg1:string):Promise<void>;
 
+export function AllowLinkEntry(arg1:string):Promise<void>;
+
 export function AppVersion():Promise<string>;
 
 export function AuthorizePayment(arg1:string):Promise<void>;
@@ -32,7 +34,11 @@ export function AutoUnlock():Promise<main.AutoUnlockDTO>;
 
 export function BlockPeer(arg1:string):Promise<void>;
 
+export function CallCatchUpView(arg1:string):Promise<boolean>;
+
 export function CallStreamStats(arg1:string):Promise<node.StreamStatsDTO>;
+
+export function CallTag(arg1:string):Promise<string>;
 
 export function CancelFile(arg1:string):Promise<void>;
 
@@ -52,9 +58,19 @@ export function ChatChannelSave(arg1:node.ChatRef,arg2:node.ChannelSpec):Promise
 
 export function ChatChannels(arg1:node.ChatRef):Promise<Array<node.ChannelDTO>>;
 
+export function ChatVoiceRoster(arg1:node.ChatRef,arg2:string):Promise<Array<node.VoiceMemberDTO>>;
+
 export function ChatDelete(arg1:node.ChatRef,arg2:string):Promise<void>;
 
+export function ChatDraftPut(arg1:dto.DraftDTO):Promise<void>;
+
+export function ChatDrafts():Promise<Array<dto.DraftDTO>>;
+
 export function ChatEdit(arg1:node.ChatRef,arg2:string,arg3:string):Promise<void>;
+
+export function ChatSearch(arg1:node.ChatRef,arg2:string,arg3:string,arg4:number):Promise<node.ChatSearchPage>;
+
+export function ChatForward(arg1:node.ChatRef,arg2:string,arg3:node.ChatRef):Promise<node.ChatMessage>;
 
 export function ChatGroupPhoto(arg1:node.ChatRef,arg2:string):Promise<void>;
 
@@ -70,6 +86,12 @@ export function ChatMarkRead(arg1:node.ChatRef,arg2:string):Promise<void>;
 
 export function ChatMessage(arg1:node.ChatRef,arg2:string):Promise<convlog.Message>;
 
+export function ChatPollClose(arg1:node.ChatRef,arg2:string):Promise<void>;
+
+export function ChatPollSend(arg1:node.ChatRef,arg2:node.PollRequest):Promise<convlog.Message>;
+
+export function ChatPollVote(arg1:node.ChatRef,arg2:string,arg3:Array<number>):Promise<void>;
+
 export function ChatPin(arg1:node.ChatRef,arg2:string,arg3:boolean):Promise<void>;
 
 export function ChatPins(arg1:node.ChatRef):Promise<Array<convlog.Message>>;
@@ -78,11 +100,17 @@ export function ChatReact(arg1:node.ChatRef,arg2:string,arg3:string,arg4:boolean
 
 export function ChatSend(arg1:node.ChatRef,arg2:node.SendRequest):Promise<convlog.Message>;
 
+export function ChatSendVoice(arg1:node.ChatRef,arg2:node.VoiceRequest):Promise<convlog.Message>;
+
+export function ChatVoiceClip(arg1:node.ChatRef,arg2:string):Promise<node.VoiceClipDTO>;
+
 export function ChatThread(arg1:node.ChatRef,arg2:string,arg3:string,arg4:number):Promise<node.ChatPage>;
 
 export function ChatThreadTitle(arg1:node.ChatRef,arg2:string,arg3:string):Promise<void>;
 
 export function ChatThreads(arg1:node.ChatRef):Promise<Array<convlog.Message>>;
+
+export function CheckBootstrapNode(arg1:string):Promise<boolean>;
 
 export function CheckForUpdate():Promise<main.UpdateInfo>;
 
@@ -92,6 +120,8 @@ export function CheckRecoveryPhrase(arg1:string):Promise<string>;
 
 export function CheckSites(arg1:string,arg2:Array<string>):Promise<Array<node.SiteCheck>>;
 
+export function CheckVolunteer(arg1:boolean):Promise<node.VolunteerStatus>;
+
 export function ClearVPNHistory():Promise<void>;
 
 export function ConnectLastExit():Promise<void>;
@@ -100,15 +130,23 @@ export function ConnectToLocalPeer(arg1:string):Promise<void>;
 
 export function ConnectionReport():Promise<node.ConnectionReport>;
 
+export function ContactSafety(arg1:string):Promise<dto.SafetyDTO>;
+
 export function CreateGroup(arg1:string,arg2:string,arg3:string):Promise<node.GroupDTO>;
+
+export function DeclineCall(arg1:string):Promise<void>;
 
 export function DeclineFile(arg1:string):Promise<void>;
 
 export function DeleteContact(arg1:string):Promise<void>;
 
+export function DeleteDamagedProfile(arg1:string,arg2:string):Promise<void>;
+
 export function DeleteGroup(arg1:string,arg2:string):Promise<void>;
 
 export function DeleteProfile(arg1:string,arg2:string):Promise<void>;
+
+export function DismissAllMessageRequests():Promise<number>;
 
 export function DismissMessageRequest(arg1:string):Promise<void>;
 
@@ -127,6 +165,40 @@ export function ForgetLastCrash():Promise<void>;
 export function ForgetUnlock():Promise<void>;
 
 export function GetAccessStatus():Promise<node.AccessStatus>;
+
+export function GetLANDiscovery():Promise<node.LANStatus>;
+
+export function GetHidePresence():Promise<boolean>;
+
+export function GetReadReceipts():Promise<boolean>;
+
+export function GetVolunteer():Promise<node.VolunteerStatus>;
+
+export function OfferDroppedFiles(arg1:string,arg2:string,arg3:Array<string>):Promise<Array<main.PickedFile>>;
+
+export function PickFiles(arg1:string,arg2:string):Promise<Array<main.PickedFile>>;
+
+export function ProfileKeyDamaged(arg1:string):Promise<boolean>;
+
+export function SaveSpaceMeta(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function SendPickedAlbum(arg1:string,arg2:string,arg3:string,arg4:string,arg5:Array<string>,arg6:string):Promise<void>;
+
+export function SetGroupLook(arg1:string,arg2:string,arg3:string):Promise<void>;
+
+export function GroupLook(arg1:string):Promise<node.GroupLookDTO>;
+
+export function PutGroupLookFile(arg1:string,arg2:string,arg3:string):Promise<string>;
+
+export function GetGroupLookFile(arg1:string,arg2:string):Promise<string>;
+
+export function SendPickedFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
+
+export function SendPickedGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;
+
+export function SetLANDiscovery(arg1:string):Promise<void>;
+
+export function SetLANNetwork(arg1:boolean):Promise<void>;
 
 export function GetAnonymity():Promise<node.AnonymityStatus>;
 
@@ -148,7 +220,11 @@ export function GetChatHistory(arg1:string,arg2:number,arg3:number):Promise<Arra
 
 export function GetContacts():Promise<Array<dto.ContactDTO>>;
 
+export function GetCountry():Promise<node.CountryStatus>;
+
 export function GetDownloadDir():Promise<string>;
+
+export function GetFeatures():Promise<main.Features>;
 
 export function GetExitPayment():Promise<node.ExitPaymentStatus>;
 
@@ -179,6 +255,8 @@ export function GetPrivacy():Promise<node.Privacy>;
 export function GetProbeDomains():Promise<Array<string>>;
 
 export function GetProfiles():Promise<Array<string>>;
+
+export function GetProtocol():Promise<main.ProtocolDTO>;
 
 export function GetProxySettings():Promise<node.ProxyStatus>;
 
@@ -280,6 +358,20 @@ export function ListGroupMembers(arg1:string):Promise<Array<node.GroupMemberDTO>
 
 export function ListGroups():Promise<Array<node.GroupDTO>>;
 
+export function PhoneGame(arg1:node.ChatRef,arg2:string):Promise<any>;
+
+export function PixelClear(arg1:string,arg2:string):Promise<void>;
+
+export function PixelExport(arg1:string,arg2:string,arg3:number):Promise<string>;
+
+export function PixelHistory(arg1:string,arg2:number,arg3:number):Promise<any>;
+
+export function PixelPlace(arg1:string,arg2:number,arg3:number,arg4:number):Promise<void>;
+
+export function PixelSetup(arg1:string,arg2:boolean,arg3:number,arg4:number,arg5:number):Promise<void>;
+
+export function PixelWall(arg1:string):Promise<any>;
+
 export function ListSavedMessages():Promise<Array<dto.SavedMessageDTO>>;
 
 export function ListScreenSources():Promise<Array<nativecap.Source>>;
@@ -326,17 +418,53 @@ export function ReleaseKillSwitch():Promise<void>;
 
 export function RememberUnlock(arg1:string,arg2:boolean):Promise<void>;
 
+export function ForgetRemembered(arg1:string):Promise<void>;
+
 export function RemoveBootstrapNode(arg1:string):Promise<void>;
 
 export function RemoveGroupMember(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+export function RevokePublicLink():Promise<void>;
+
+export function SetHidePresence(arg1:boolean):Promise<void>;
+
+export function SetReadReceipts(arg1:boolean):Promise<void>;
+
+export function SetVolunteer(arg1:boolean,arg2:number,arg3:number):Promise<node.VolunteerStatus>;
+
+export function TransferPicture(arg1:string):Promise<string>;
+
+export function UnbanGroupMember(arg1:string,arg2:string):Promise<void>;
+export function GroupBans(arg1:string):Promise<Array<string>>;
+export function ForgetGroup(arg1:string):Promise<void>;
+export function RetryPendingJoins():Promise<number>;
 
 export function RemoveJoinedPeer(arg1:string):Promise<void>;
+
+export function RevokeDevice(arg1:string):Promise<void>;
+
+export function WipeRevokedDevice():Promise<void>;
 
 export function ReportCallMember(arg1:string,arg2:string):Promise<void>;
 
 export function RequestRelayChange(arg1:string):Promise<void>;
 
+export function GetDeviceState():Promise<node.DeviceStateDTO>;
+
+export function TakeOverAccount(arg1:string):Promise<void>;
+
+export function MakeDevicePrimary():Promise<void>;
+
 export function RotateAccessSecret():Promise<string>;
+
+export function RollDice(arg1:string,arg2:string,arg3:string,arg4:number):Promise<void>;
+
+export function RestartCallBridge():Promise<string>;
+
+export function BuildDevReport():Promise<string>;
+
+export function OpenLogFolder():Promise<void>;
+
+export function ShowDevReport():Promise<void>;
 
 export function SaveConnectionReport(arg1:string):Promise<string>;
 
@@ -349,10 +477,6 @@ export function SaveStreamLog(arg1:string,arg2:string):Promise<string>;
 export function SaveTextFile(arg1:string,arg2:string):Promise<string>;
 
 export function SelectProfile(arg1:string):Promise<void>;
-
-export function SendFile(arg1:string,arg2:string):Promise<dto.FileTransferDTO>;
-
-export function SendGroupFile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<node.GroupMessageDTO>;
 
 export function SendGroupMessage(arg1:string,arg2:string):Promise<node.GroupMessageDTO>;
 
@@ -370,17 +494,27 @@ export function SetAutoPay(arg1:boolean,arg2:string,arg3:string):Promise<void>;
 
 export function SetAutostart(arg1:boolean):Promise<void>;
 
+export function SetBootstrapNodeEnabled(arg1:number,arg2:boolean):Promise<void>;
+
 export function SetCallBackdrop(arg1:string):Promise<void>;
 
 export function SetContactProfile(arg1:string,arg2:string,arg3:string):Promise<void>;
 
+export function SetContactVerified(arg1:string,arg2:boolean):Promise<void>;
+
+export function SetCountry(arg1:string):Promise<void>;
+
 export function SetCustomSites(arg1:Array<string>):Promise<void>;
+
+export function SetDiceParticipation(arg1:boolean):Promise<void>;
 
 export function SetExitFavorite(arg1:string,arg2:boolean):Promise<void>;
 
 export function SetExitFreePeers(arg1:Array<string>):Promise<void>;
 
 export function SetExitName(arg1:string,arg2:string):Promise<void>;
+
+export function SetFeatures(arg1:main.Features):Promise<void>;
 
 export function SetGroupRole(arg1:string,arg2:string,arg3:string):Promise<void>;
 
@@ -396,6 +530,8 @@ export function SetProbeDomains(arg1:Array<string>):Promise<void>;
 
 export function SetProfileService(arg1:main.ProfileService):Promise<void>;
 
+export function SetProtocol(arg1:number):Promise<void>;
+
 export function SetProxySettings(arg1:string,arg2:string):Promise<void>;
 
 export function SetRelaySettings(arg1:node.RelaySettingsDTO):Promise<void>;
@@ -406,13 +542,39 @@ export function SetSupportPercent(arg1:number):Promise<void>;
 
 export function SetUploadCapacity(arg1:number):Promise<void>;
 
+export function SetMicMuted(arg1:boolean):Promise<void>;
+
 export function SetVADState(arg1:boolean,arg2:number):Promise<void>;
 
 export function SetVPNAutoSwitch(arg1:boolean):Promise<void>;
 
+export function SetVoiceAutoDownload(arg1:boolean):Promise<void>;
+
 export function SetWholeComputer(arg1:boolean):Promise<void>;
 
+export function SetWindowOpen(arg1:boolean):Promise<void>;
+
+export function SharingApprove(arg1:string,arg2:string):Promise<void>;
+
+export function SharingCloseOpen():Promise<void>;
+
+export function SharingOpenFor(arg1:number):Promise<void>;
+
+export function SharingReject(arg1:string):Promise<void>;
+
+export function SharingRevoke(arg1:string):Promise<void>;
+
 export function ShowTransferFile(arg1:string):Promise<void>;
+
+export function StageGive(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
+
+export function StageHand(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function StageInfo(arg1:string,arg2:string):Promise<any>;
+
+export function StageSetMode(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function StageTake(arg1:string,arg2:string,arg3:string,arg4:string):Promise<void>;
 
 export function StartGroupCall(arg1:string):Promise<node.GroupCall>;
 
@@ -481,3 +643,55 @@ export function VaultExecuteWithdraw():Promise<string>;
 export function VaultRequestWithdraw():Promise<string>;
 
 export function WatchStream(arg1:string):Promise<void>;
+
+export function SendRoomDanmaku(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<void>;
+
+export function SendRoomScrawl(arg1:string,arg2:string,arg3:string,arg4:number,arg5:Array<node.ScrawlPointDTO>):Promise<void>;
+
+export function SetRoomSwitch(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<void>;
+
+export function GroupAvatarPose(arg1:string,arg2:number,arg3:string):Promise<void>;
+
+export function GroupAvatars(arg1:string):Promise<Array<node.AvatarSetDTO>>;
+
+export function ClearMediaCache():Promise<dto.CacheClearedDTO>;
+
+export function GetStorageUsage():Promise<dto.StorageUsageDTO>;
+
+export function PinFile(arg1:string,arg2:boolean):Promise<void>;
+
+export function SetAutoDownload(arg1:number):Promise<void>;
+
+export function SetMediaLimit(arg1:number):Promise<void>;
+
+export function SetOwnProfile(arg1:string,arg2:string):Promise<void>;
+
+export function AllowContactFromSpaces():Promise<boolean>;
+
+export function SetAllowContactFromSpaces(arg1:boolean):Promise<void>;
+
+export function AccountInvites():Promise<number>;
+
+export function AccountInvitesRevoke():Promise<number>;
+
+export function AccountCopyOpen(arg1:string,arg2:string):Promise<node.AccountImportInfo>;
+
+export function AccountCopyPick():Promise<string>;
+
+export function AccountCopySave(arg1:string):Promise<string>;
+
+export function AddContactFromSpace(arg1:string,arg2:string):Promise<void>;
+
+export function GetDevices():Promise<Array<node.DeviceDTO>>;
+
+export function LinkDeviceScan(arg1:string):Promise<string>;
+
+export function LinkDeviceConfirm(arg1:boolean,arg2:string,arg3:string):Promise<void>;
+
+export function LinkGuestStart(arg1:string,arg2:string):Promise<string>;
+
+export function LinkGuestMatched(arg1:boolean):Promise<void>;
+
+export function LinkGuestState():Promise<main.LinkGuestDTO>;
+
+export function LinkGuestCancel():Promise<void>;

@@ -84,27 +84,11 @@ func (n *Node) shutPasses() {
 	}
 }
 
-// PassView is a pass as the owner sees it: its link and state, with the secret left out.
-type PassView struct {
-	ID         string       `json:"id"`
-	Label      string       `json:"label,omitempty"`
-	Link       string       `json:"link"`
-	WebLink    string       `json:"webLink"` // the https form, which messengers make tappable
-	State      string       `json:"state"` // active, expired, used_up, revoked
-	Created    int64        `json:"created"`
-	Expires    int64        `json:"expires,omitempty"`
-	MaxDevices int          `json:"maxDevices"`
-	QuotaBytes int64        `json:"quotaBytes,omitempty"`
-	UsedBytes  int64        `json:"usedBytes"`
-	Devices    []PassDevice `json:"devices"`
-}
-
-// PassDevice is one device bound to a pass.
-type PassDevice struct {
-	PeerID    string `json:"peerId"`
-	JoinedAt  int64  `json:"joinedAt"`
-	Connected bool   `json:"connected"`
-}
+// PassView and PassDevice are kept under their old names: the types moved to pkg/api/types.
+type (
+	PassView   = types.PassView
+	PassDevice = types.PassDevice
+)
 
 func (n *Node) passView(p access.Pass) PassView {
 	v := PassView{ID: p.ID, Label: p.Label, State: p.State(time.Now()), Created: p.Created, Expires: p.Expires,

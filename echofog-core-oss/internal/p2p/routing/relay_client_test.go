@@ -1,12 +1,15 @@
 package routing
 
 import (
+	"crypto/ed25519"
 	"encoding/binary"
 	"testing"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/network/net_types"
+	internal_pb "github.com/echofog/echofog-core/internal/proto"
 	"github.com/echofog/echofog-core/pkg/api/types"
+	"google.golang.org/protobuf/proto"
 )
 
 // inboundOpen builds the [cid][origin:32] notification a relay sends to announce an inbound circuit.
@@ -305,7 +308,7 @@ func TestClientCircuit_RoundTripFromPongs(t *testing.T) {
 	if c.RTT() != 0 {
 		t.Fatalf("a pong with no ping out must not count, got %v", c.RTT())
 	}
-	c.pingAt.Store(now.Add(-80 * time.Millisecond).UnixNano())
+	c.pingAt.Store(monoNanos(now.Add(-80 * time.Millisecond)))
 	c.notePong(now)
 	if c.RTT() != 80*time.Millisecond {
 		t.Fatalf("the first answer is the round trip, got %v", c.RTT())
@@ -314,9 +317,101 @@ func TestClientCircuit_RoundTripFromPongs(t *testing.T) {
 	if c.RTT() != 80*time.Millisecond {
 		t.Fatalf("a second pong for the same ping must not count, got %v", c.RTT())
 	}
-	c.pingAt.Store(now.UnixNano())
+	c.pingAt.Store(monoNanos(now))
 	c.notePong(now.Add(40 * time.Millisecond))
 	if c.RTT() != 70*time.Millisecond {
 		t.Fatalf("later answers are smoothed (80*3+40)/4, got %v", c.RTT())
+	}
+}
+
+// A ping answered within one tick of the wall clock (on Windows half a millisecond or more: a relay
+// on the same machine, a fast LAN) is still a round trip measured, not 0, which reads as "not
+// measured yet". pkg/circuitswitch waited for it and failed about every other run on Windows.
+func TestClientCircuit_AFastPongIsMeasured(t *testing.T) {
+	c := &ClientCircuit{ID: 1, CreatedAt: time.Now()}
+	now := time.Now()
+	c.pingAt.Store(monoNanos(now))
+	c.notePong(now)
+	if c.RTT() <= 0 {
+		t.Fatalf("an answer at once must count, got %v", c.RTT())
+	}
+	// the monotonic clock: a real ping and pong a moment apart, however coarse the wall clock
+	c2 := &ClientCircuit{ID: 2, CreatedAt: time.Now()}
+	sent := time.Now()
+	c2.pingAt.Store(monoNanos(sent))
+	for time.Since(sent) < 50*time.Microsecond {
+	}
+	c2.notePong(time.Now())
+	if c2.RTT() < 50*time.Microsecond {
+		t.Fatalf("a 50 us round trip read %v", c2.RTT())
+	}
+}
+
+// Another connected peer announcing a circuit "from" Bob cannot take Bob's route when it goes
+// quiet, neither by the open nor by sending frames over it, until a fresh envelope signed by
+// Bob comes over that circuit. Through the relay that carries the route it may (tested above).
+func TestRelayClient_QuietRouteIsNotHijackedThroughAnotherRelay(t *testing.T) {
+	rc := NewRelayClient(nil, nil, nil)
+	realRelay, attacker := mkID(0x20), mkID(0x66)
+	bobPub, bobPriv, _ := ed25519.GenerateKey(nil)
+	bob := types.PeerPubKeyToID(types.PeerPublicKey(bobPub))
+
+	const oldCID = 1001
+	rc.mu.Lock()
+	rc.circuits[oldCID] = &ClientCircuit{ID: oldCID, RelayPeerID: realRelay, RemotePeerID: bob,
+		CreatedAt: time.Now().Add(-time.Minute)}
+	rc.circuits[oldCID].lastRecv.Store(time.Now().Add(-circuitStaleAfter - time.Second).UnixNano())
+	rc.peerToCircuit[bob] = oldCID
+	rc.mu.Unlock()
+
+	rc.handleInboundCircuitOpen(inboundOpen(2002, bob), attacker)
+	if cid, _ := rc.CircuitTo(bob); cid != oldCID {
+		t.Fatalf("an open through another relay took Bob's quiet route: %d", cid)
+	}
+	frame := func(mt net_types.MessageType, data []byte) []byte {
+		b := make([]byte, 5, 5+len(data))
+		binary.BigEndian.PutUint32(b[:4], 2002)
+		b[4] = byte(mt)
+		return append(b, data...)
+	}
+	rc.handleCircuitData(frame(net_types.TypeHolePunch, nil), attacker)
+	if cid, _ := rc.CircuitTo(bob); cid != oldCID {
+		t.Fatalf("frames over the attacker's circuit took Bob's quiet route: %d", cid)
+	}
+
+	envelope := func(priv ed25519.PrivateKey, ts time.Time) []byte {
+		data, _ := proto.Marshal(&internal_pb.MessageData{OriginId: bob[:], Timestamp: uint64(ts.Unix())})
+		env, _ := proto.Marshal(&internal_pb.Envelope{PubKey: priv.Public().(ed25519.PublicKey), Data: data,
+			Signature: ed25519.Sign(priv, data)})
+		return env
+	}
+	// an old envelope of Bob's, replayed, proves nothing
+	rc.handleCircuitData(frame(net_types.TypeChatMessage, envelope(bobPriv, time.Now().Add(-time.Hour))), attacker)
+	if cid, _ := rc.CircuitTo(bob); cid != oldCID {
+		t.Fatalf("a stale envelope proved the circuit: %d", cid)
+	}
+	// a fresh one, signed by Bob, does: Bob really moved to this relay
+	rc.handleCircuitData(frame(net_types.TypeChatMessage, envelope(bobPriv, time.Now())), attacker)
+	if cid, _ := rc.CircuitTo(bob); cid != 2002 {
+		t.Fatalf("a circuit proven by Bob should take the quiet route, got %d", cid)
+	}
+}
+
+// A peer we use as a relay may carry the far end's new circuit onto a quiet route: that is how a
+// call follows SwitchCircuit to another relay.
+func TestRelayClient_QuietRouteFollowsTheFarEndToAnotherRelay(t *testing.T) {
+	rc := NewRelayClient(nil, nil, nil)
+	r1, r2, bob := mkID(0x20), mkID(0x21), mkID(0x0b)
+	rc.AddPreferred(r2)
+
+	rc.mu.Lock()
+	rc.circuits[1] = &ClientCircuit{ID: 1, RelayPeerID: r1, RemotePeerID: bob, CreatedAt: time.Now().Add(-time.Minute)}
+	rc.circuits[1].lastRecv.Store(time.Now().Add(-circuitStaleAfter - time.Second).UnixNano())
+	rc.peerToCircuit[bob] = 1
+	rc.mu.Unlock()
+
+	rc.handleInboundCircuitOpen(inboundOpen(2, bob), r2)
+	if cid, _ := rc.CircuitTo(bob); cid != 2 {
+		t.Fatalf("the quiet route did not follow bob to the other relay: %d", cid)
 	}
 }

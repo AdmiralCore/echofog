@@ -1,0 +1,667 @@
+{
+  "description": "fair dice and coin of a call, dice.md section 3: the commitment, the manifest, the result seed, the number rolled, expand, and the negative set",
+  "seeds": {
+    "dice call": "6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75",
+    "dice node side c 0": "1e15afedb501e9ea45f1bf282ea77fd744e39a195f2c3640f56384f05f7bf9d4",
+    "dice roll id side c": "837becb060eb6cefac8ccafe6abea3bbad7437809f0528acc4e1fce097bebf1d",
+    "dice node side c 00": "93ed9a424a1fe72f201e998759425250201c8afd5fb18e5434756c9c680266e0",
+    "dice secret side c 00": "415ec85fbe81b3e0b513e7e8f3843b6634b2f3543edea0facefcaaa310164652",
+    "dice node side c 01": "068d5a0aab289e1dadc6ebe6f5f7807f2715f07e81e0d88989725416bcfc31fa",
+    "dice secret side c 01": "f5784f37468a783488ef25a9bd301b1c4fd6bf178d8fc28d4d4559d861819d0e",
+    "dice node side c 02": "ed0a361088f938c0e1129b3904b9d76649c15c2e4059da0b175694d195db11da",
+    "dice secret side c 02": "4b6ffbd4207018cc8149182c8a20a13c70b50d7f63da4d6849384466e317b2a8",
+    "dice node side e 0": "70572aa7ac903e45d364833967c6dcbe92bb8af49483df79a317efec218a2d4f",
+    "dice roll id side e": "009ef30cc50e4f4a72a95c486ba74b7330bc563588f536f6b559acf8b2209e76",
+    "dice node side e 00": "0950d08493465707f83d0ea7c0f72bfa19e4cb182108843dd035568ce370bdf8",
+    "dice secret side e 00": "f5c781a5aec9720747ba3a8d465868cff6a4cf7ee2ceed4802434e669d690cc0",
+    "dice node side e 01": "162b15ff4863d158c3fd9a4011b3fd7f3de045caa2630077f9950bf84e86498a",
+    "dice secret side e 01": "3796e4b3be68c5d31ef27b59e832a2e15909916498bf402e1aa48a5990a559ee",
+    "dice node side e 02": "c40e27a55a9622bb17fe04b285e4363c33e6a5f0a0b4cf99569c215536f9300b",
+    "dice secret side e 02": "5fefef82736f836ae2db5c7feb8dadbd79076266dd1afafacff7a95d585faf18",
+    "dice node side g 0": "a44cd21e059c58ae668a7a013121f346a04e0284a1ab56380369ea016f9a107d",
+    "dice roll id side g": "78c36de51db362edc4c0615eb35911b52af85bee28c58413d8641c1d181fc279",
+    "dice node side g 00": "39b7993359b01afbddedb840a1dfa6bb908e76f4f596fb59e9cc16bcf2698ad3",
+    "dice secret side g 00": "2612b77377dc52e4574dfb91844dbe4adc16f34aeaa1e350bf6f5bc9413c974e",
+    "dice node side g 01": "b7d1be47dd7937767fa0ab9fb8d7b976b44023ca38efd724465a22aed4dcb713",
+    "dice secret side g 01": "02a7bdfda1112fa75c29d7f34fa0b6762695c3f2f97d7e137af20bc836fc67d9",
+    "dice node side g 02": "22bbfc1c0ea44c916ac4e210a8744b31c0a0667f1ae39894f11b33e135ff7ccc",
+    "dice secret side g 02": "bdbd9799d3defe18c35799f805a60ccf588733f35de927d367235362fe73620c",
+    "dice node side i 0": "f19e392e14a5e615f9132995b510659788ac9cbae87a02b44bf79c4e3974ac35",
+    "dice roll id side i": "c2933eba5909a4f68f664af7efe073b2cab0e0b15846988c93fb26729d63c20d",
+    "dice node side i 00": "9f00778acef1d234347587717c04607f48c65f3399ce42004509a1132e2c34e3",
+    "dice secret side i 00": "8234df6fa75437e25596796c54fb6741998ef5f0cbb6c5453746b4cbd9cf7557",
+    "dice node side i 01": "858ac0fe8382eb66aa5143841bc458e97a62efc4a9e1292a36810cede7ac61c8",
+    "dice secret side i 01": "4464fab870daaa76c4faf3edbdd587e476b413cf3d7220c07e7323ea1d923f4d",
+    "dice node side i 02": "8db35c700fcfc4f16d8dd3f1c942f2cf8e495ffc1c26cd29d267c7651d67bf4b",
+    "dice secret side i 02": "9c380cac99d404ce4c31ddb48b5fcf377d0e71dd283bf8a0a3162b11ec1d5bf7",
+    "dice node side k 0": "bc71e591a33941df2d44078e8726cfabc67e54eae58545b40add86391fa73c52",
+    "dice roll id side k": "74b71b02d1672911f9881e1e968d7e1fb697fbc20225f38c8c520979a620a97e",
+    "dice node side k 00": "2bda61817d0caf69b54923bba02816c50a31383ba209a1062f5b2c3eb6f573af",
+    "dice secret side k 00": "b1845c05b51f2ea19b576161685473e2219a1be2ca7cd799a3546ed30b33fd86",
+    "dice node side k 01": "43406d3805f923ce2886495b005c79cf9b795d2f8d09c952721b5b1c2567811a",
+    "dice secret side k 01": "63bf3ffd7698bc496f1513a8ac26a9a6ee527cdc89d1a0d7e1d65274eefc14f7",
+    "dice node side k 02": "b3ca1443b5e9ba5df7d3df06605ad61f28dac40b53010c3e204f76543c20bd2a",
+    "dice secret side k 02": "a84acb263fa657e2480a6d6a24d5982aac8d766ed8156d4121150a7a5c298bd3",
+    "dice node side m 0": "781b858f4232da869debca9fdbd5f4238ffb17312c1cc71196ac546873262e11",
+    "dice roll id side m": "e3fc9f62547f96c40bde6c7fa9bb7cc9565198e904f1ce8a987be388cb51c20d",
+    "dice node side m 00": "d6330d405cae1de2c7a18b8aebc5117f9287f31c5f84c0b00e8c34140f788711",
+    "dice secret side m 00": "cdcdd60d09c435eedb6fdb01d78f1c5b50e734f8fc97542dc192cb766a5c0fc5",
+    "dice node side m 01": "36fe2e3b58aaa11a51ff0800efae1ed2441d81c5c76a00ede6dc2e497f302093",
+    "dice secret side m 01": "54a5e59ee703b84b097257ecbf232c0558516db3097a4c03d4b8432f6137c7ec",
+    "dice node side m 02": "74db483ce19dc03d61e5c6d7ce967db9ba2a3717b92ea3d55d640e66b91ee2b7",
+    "dice secret side m 02": "2dc93dbd85ee2d3fdd78f28e8fd5c08489366eed5a33be147fd80d8ec4d6253b",
+    "dice node side u 0": "c6d870862d838a6d581066ac2e1cb46a345b49a33ef06214fc5d529a6fd362c6",
+    "dice roll id side u": "09c71696008103a1f1b7eb797323ce61980d5f912f8d81b40811cfc5e41a7ce6",
+    "dice node side u 00": "fd9406bbc5365c4ce6e47adb2a31b5abc808be46fabdb352083894c685bd250c",
+    "dice secret side u 00": "7311f2a673bd8c8b9f6cebbcdc387fdb39e0b404006aa74fc487822b3bff0336",
+    "dice node side u 01": "ae1c1e41495846f115126773cc1e50c6bf4399570a296bcc6e5ef0a55e1b44ce",
+    "dice secret side u 01": "4f532b9d48e590d0dc0df3f599fcdb175bf5f6c6e0a49836b66021e97c1e1c89",
+    "dice node side u 02": "5bfac13d925f8b99522bc3fce13a0af2e9fa8dc4ca482e5b2b95a21f11711b7c",
+    "dice secret side u 02": "9b3c16c2c881d5936f9df080010c396f2cb18747f505256049d21653ee5a984a",
+    "dice node sixteen 0": "77fa2347daab4d85845270427e06f7194483795e1d38d2115d28ca8ef4791ef8",
+    "dice roll id sixteen": "0be5bc1d9f5e1b5baebca8dea5013c253a890c3d6357274d414696f5eef4c2b2",
+    "dice node sixteen 00": "35021b65531f44cf02ef38aae15f5ad96ded45a1f7846b9c965d9ba58085601b",
+    "dice secret sixteen 00": "cbf35f05d3b170a691037b15261bf4156378cb9e21f0b6f1233e6a77fff14e3c",
+    "dice node sixteen 01": "e5922a453e8029e34e8a3bb408b625a97bc6a8d6e30ab39259cbf4799663acb3",
+    "dice secret sixteen 01": "5cb0620c9869272b98b75f8a6def93759f912240efbecba650213a9c4d8c2d22",
+    "dice node sixteen 02": "f30e1c27ff3ab16b7f52c5913b12395d50dd00df2f62e4912f852571c01c110a",
+    "dice secret sixteen 02": "e6fa1f0031dbe15ebb94e6a8e2aea8f90d874018778e75025377c0a85027bcf5",
+    "dice node sixteen 03": "9f83b2fca1676067026fbf8a3cf18998895a86ba3d24b5ac58c73780d1935706",
+    "dice secret sixteen 03": "177d9b9c08a5f2e6ca5308dc65eb9582f7e8714d2bb3dee44c11fc229d239abe",
+    "dice node sixteen 04": "90f803b8bcc3dd89465ee3b583ccbebac2b2bafa0830519bcfb85aec2874604b",
+    "dice secret sixteen 04": "28b190d209f3035d55778c1eff8d3b61bb91ddbd335c4c3615bac8f3c401787f",
+    "dice node sixteen 05": "35d2cc5915d53e92a30ca43e431fc601e00ebf24bfaffabace6c1626574e5daa",
+    "dice secret sixteen 05": "0a2d7df794312371275dfaa91b1d520024afbaaaf13abebb991a22f8583887d1",
+    "dice node sixteen 06": "8d15e3c0a66e856e15fece607d847a2d576d88e8afb7bb27d8d68fd268a37767",
+    "dice secret sixteen 06": "b5a34ec2e577afa3400f5e2aede6c82aa9483dcc7663fbfcad02734770b49308",
+    "dice node sixteen 07": "f83271d5e75048f928beb217eebf1797a57872a1da2d057d2eb5b60f12d8a7fe",
+    "dice secret sixteen 07": "550e754f0a33b08f44e493985af9b00f2569e81ecd6a0096a2019df5b3f6a1dc",
+    "dice node sixteen 08": "1ede9bf382f96e0910fe5f21ff8440b6ac9e7464b2671b4d93814393b6da4d8c",
+    "dice secret sixteen 08": "e71f415d45e79ed277b6c1913e6026bc24767052442ff6a383db82c4749da9f0",
+    "dice node sixteen 09": "b153f84070cbae26f91a4d2fc4fe2eacccd8aa081ab79ff37aef729fd933d539",
+    "dice secret sixteen 09": "b569410617459d27e7943a99f74826e2e594aa6fc92fdd0c4cf693f96e002ad9",
+    "dice node sixteen 10": "a467b9079865a8e1df0638102449ce50b78df0bd764e7354e69b8392b152b788",
+    "dice secret sixteen 10": "6a6cc4cb6786826f1e1e83f3635ad9f043f8584c73b2fbb1f678508415f5f728",
+    "dice node sixteen 11": "c6a570f1c2c77cbba39d79761cd99b9672accc67c79745eccaa397230fd7c1ac",
+    "dice secret sixteen 11": "62167d895ea9e3582f694a0299878aae063f6bedf9a180827757c40a74f562b3",
+    "dice node sixteen 12": "e7a9f94b20dd6728af029fd6f90c70e918e56b73ce6835a6389ea500d7e8c5cb",
+    "dice secret sixteen 12": "1f8a077198d39356d9f6f52ae2d23ed76d2b39947b8552d345b87feb4b30d646",
+    "dice node sixteen 13": "460c79f067bdc036198168b474ac5525e12c0dc9a4b5e43198af26744c756fe6",
+    "dice secret sixteen 13": "5cce7f5d3fe2f0d139a07bd214fb1d76beaa09492956a31e60e786157ed4ce35",
+    "dice node sixteen 14": "cd59da6a8291eb7c59c8547762b8e23affd1dc3512172c3ec1bdff0ad7d42e76",
+    "dice secret sixteen 14": "d47210447fd953bc7e4ad6ee778ceccd904275142976c58b82dda4693e6e3948",
+    "dice node sixteen 15": "633775fede2260236b0c0e995f66dce2eae7c4119cb53aea6ecde01c759d2717",
+    "dice secret sixteen 15": "33f687a61e64d5f452ad090904017400b3eccb2855444b496a432e2ed83a4415",
+    "dice node neg 0": "3b14660844af4bbbdd1ed57db6683d13ae3b520a975bd1b2c4c50c375a141b6b",
+    "dice roll id neg": "5a0c95bb8ac8ab973d3190bdc2a77a2b1b08d6616f6d619df3e0926e1013a382",
+    "dice node neg 1": "6562bc7fcfe17f7cd6efc0f1c24edf69d1e521aeefc54a86b85d0c7e54db7f45",
+    "dice secret neg 1": "7316d03b40ba5a25e7a7b6233c67107ca3309538cdf241cbee64946d9560a3ae",
+    "dice secret neg other": "74fc70f00d74aee89b6f536ab2fcc8533f9b4e8d741bd5377a04d963e005399b",
+    "dice call other": "23ec0a84b5dc8873e30f3f3f3b584d265f1150bba469866785539f2ffb54a7e3",
+    "dice node neg a": "1316e817b91e937e69a1a7c76136bc7bcb4bad23aba5b49a15d35e3ea058e139",
+    "dice node neg b": "b11254e8d153a5cfc95c855faa868814e5c60e4d73fc44965487171d88767d29",
+    "dice node close 1": "cb93c1de00738b23bef90fee007fa25a4136e6bc77b3c064a1669ede36e3702a",
+    "dice node close 2": "d6e50849a1c5f1b45f555e7d19e82cf34121ccef294bdb88b283cbe04b46f3b7",
+    "dice node close 3": "82f3a8fec2e202074c977c72d9b63bee9e5a75a6130d99af80afe0f6ed76d2ee",
+    "dice node many a": "bc1ad174fc5d5b2e402df994a22aec5f9c8950fad2ea0938eaa1eeb8460ff95b",
+    "dice node many b": "3434d7e1a0669c0caa411a772608e4acca6b8529eab75e9de6dec08e63503f38",
+    "dice node many c": "4c6c83bc02c4d2b398784574cb8936c79d0c44d1c5b91a8a8b5a6f102c6ccb69",
+    "dice node many d": "30f1efd19cf84b24acb552af5c021b2cb7fc569c7a9e83dc7fe846df569bb455",
+    "dice node many e": "83fe9ded86c8a032f916ebfec5a196927bbe058cc95d9a2aff8e2829114c3053",
+    "dice node many f": "6902e433c567f9930e84bc1a0af9927107ac5119f0362330c2e2c44dd7c1e1af",
+    "dice node many g": "be5c77547e4da76ae10901e3442fee73ad9f8add80194ef9ab0b66c249b6f678",
+    "dice node many h": "b6261701a58a042d82443428e716b650b28cae95e249b440a36a93155bfa5bce",
+    "dice node many i": "f21a222b267eada2fa96b58017e96efbea573bb1ad31d3f02d00877ef36175c8",
+    "dice node many j": "07f3aaea7bf11a32f981a3d48f2d8b285c2b159371b8651738fdc338da52729a",
+    "dice node many k": "3c7812b95ae942bd3603b8edd4ca017fb71086e200c852ea020dc10db5c84241",
+    "dice node many l": "ecc432d2c761b9a5e4ac0e242f97e60166596e3cbd1ac2839fc0f30f495d0042",
+    "dice node many m": "ea975b8c5330d0f39c1ad0ab321285e4f1008ab68094951a0b6457ba1a4ab6f4",
+    "dice node many n": "861907011d00a88bb01e414633ae657c35a056548d324ba91dcd85c0e60a0cba",
+    "dice node many o": "44ea9739642ffd9af24f136c52c9ca78258984cd95d158b0da2f7146266ecafd",
+    "dice node many p": "91af7ed02c1fca9483ca3e721e80d8c4d62b2fee9d0abcc228e18753d07f092a",
+    "dice node many q": "ed58848716bd4629ef6b23c05e8b7d1b8ea9c35f844874063ff8f6a25baed082"
+  },
+  "context": {
+    "group": "grp-vectors",
+    "room": "room-1",
+    "call": "d1.6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75"
+  },
+  "layout": "commit = SHA-256(\"echofog/dice/commit/2\" ‖ str(g) ‖ str(r) ‖ str(c) ‖ O ‖ I ‖ u8(N) ‖ id ‖ s); manifest = SHA-256(\"echofog/dice/manifest/2\" ‖ str(g) ‖ str(r) ‖ str(c) ‖ O ‖ I ‖ u8(N) ‖ u8(count) ‖ (id ‖ h)...) with the members ascending by node ID; R = SHA-256(\"echofog/dice/result/2\" ‖ M ‖ s...) in the same order; x = first 8 bytes of SHA-256(\"echofog/dice/value/2\" ‖ R ‖ u32(ctr)) big-endian; value = 1 + x mod N when x < (2^64 div N) * N",
+  "rolls": [
+    {
+      "sides": 2,
+      "opener": "1e15afedb501e9ea45f1bf282ea77fd744e39a195f2c3640f56384f05f7bf9d4",
+      "roll_id": "837becb060eb6cefac8ccafe6abea3bb",
+      "participants_sorted": [
+        {
+          "id": "068d5a0aab289e1dadc6ebe6f5f7807f2715f07e81e0d88989725416bcfc31fa",
+          "secret": "f5784f37468a783488ef25a9bd301b1c4fd6bf178d8fc28d4d4559d861819d0e",
+          "commitment": "ac5d288eb503f3c18a40b7865e277de8d7a464288b1bcc993b00d5bb2afb7188"
+        },
+        {
+          "id": "1e15afedb501e9ea45f1bf282ea77fd744e39a195f2c3640f56384f05f7bf9d4",
+          "secret": "415ec85fbe81b3e0b513e7e8f3843b6634b2f3543edea0facefcaaa310164652",
+          "commitment": "fafd0c54e4e2683d753c9df4faaa125ccd083edf901f9808fe7a84cccf0510c2"
+        },
+        {
+          "id": "ed0a361088f938c0e1129b3904b9d76649c15c2e4059da0b175694d195db11da",
+          "secret": "4b6ffbd4207018cc8149182c8a20a13c70b50d7f63da4d6849384466e317b2a8",
+          "commitment": "ecf58ec055030ebbd78f0fac6b0e0f42aafe3be5b09eb4065fb36166b3e8e5d1"
+        }
+      ],
+      "manifest": "44e318418a671d86957aeb757207e3c680056774d6f441da0f08f56d3a08b62f",
+      "seed_R": "e7d239c34e0d244f4115fc38fa8b9f394ac0dbe8f8f0658eec957f4a3092684c",
+      "counter_reached": 0,
+      "uniform": 1,
+      "value": 2
+    },
+    {
+      "sides": 4,
+      "opener": "70572aa7ac903e45d364833967c6dcbe92bb8af49483df79a317efec218a2d4f",
+      "roll_id": "009ef30cc50e4f4a72a95c486ba74b73",
+      "participants_sorted": [
+        {
+          "id": "162b15ff4863d158c3fd9a4011b3fd7f3de045caa2630077f9950bf84e86498a",
+          "secret": "3796e4b3be68c5d31ef27b59e832a2e15909916498bf402e1aa48a5990a559ee",
+          "commitment": "2ab933c03b17d652c780c2be1290c5bf62b1692da75c8e68998976396adddbd1"
+        },
+        {
+          "id": "70572aa7ac903e45d364833967c6dcbe92bb8af49483df79a317efec218a2d4f",
+          "secret": "f5c781a5aec9720747ba3a8d465868cff6a4cf7ee2ceed4802434e669d690cc0",
+          "commitment": "ea6b9c4159357fbd4c526a2e81fadd5755904ed35d8a3863b288b2d2f766b1d7"
+        },
+        {
+          "id": "c40e27a55a9622bb17fe04b285e4363c33e6a5f0a0b4cf99569c215536f9300b",
+          "secret": "5fefef82736f836ae2db5c7feb8dadbd79076266dd1afafacff7a95d585faf18",
+          "commitment": "ffbbb8f0352696279b32a5ee259f6143212cf965b43d5703ccc96c6fb32f326c"
+        }
+      ],
+      "manifest": "d2b67645f87ee70dc7c596caf9138372cbccc208c9073ba9b57c1b25c3e3fc6d",
+      "seed_R": "412684bc9cab141a814234c239deff3ee7f8fc9908d3d54c061df65fef66ba5d",
+      "counter_reached": 0,
+      "uniform": 1,
+      "value": 2
+    },
+    {
+      "sides": 6,
+      "opener": "a44cd21e059c58ae668a7a013121f346a04e0284a1ab56380369ea016f9a107d",
+      "roll_id": "78c36de51db362edc4c0615eb35911b5",
+      "participants_sorted": [
+        {
+          "id": "22bbfc1c0ea44c916ac4e210a8744b31c0a0667f1ae39894f11b33e135ff7ccc",
+          "secret": "bdbd9799d3defe18c35799f805a60ccf588733f35de927d367235362fe73620c",
+          "commitment": "ea01d73206af7bdb77370631fb2919ff5d7bad50270f457033492a443196ca08"
+        },
+        {
+          "id": "a44cd21e059c58ae668a7a013121f346a04e0284a1ab56380369ea016f9a107d",
+          "secret": "2612b77377dc52e4574dfb91844dbe4adc16f34aeaa1e350bf6f5bc9413c974e",
+          "commitment": "cf62b644af36cb103977c75aa883de7de6e17999fbaab7630c69dc317f2b4e5d"
+        },
+        {
+          "id": "b7d1be47dd7937767fa0ab9fb8d7b976b44023ca38efd724465a22aed4dcb713",
+          "secret": "02a7bdfda1112fa75c29d7f34fa0b6762695c3f2f97d7e137af20bc836fc67d9",
+          "commitment": "80563b9bb09f491ed8c32b22b3e426c0d997278966405412303afc3d75bc5801"
+        }
+      ],
+      "manifest": "d10c9fee869ec897aa78b322000b8468d52631cf3db83533d4efd22f2e9d32e7",
+      "seed_R": "cc6806d22b369e420df57a84a1cd1a3e75a8c28fbfdb4a1bf75a8977c5264947",
+      "counter_reached": 0,
+      "uniform": 2,
+      "value": 3
+    },
+    {
+      "sides": 8,
+      "opener": "f19e392e14a5e615f9132995b510659788ac9cbae87a02b44bf79c4e3974ac35",
+      "roll_id": "c2933eba5909a4f68f664af7efe073b2",
+      "participants_sorted": [
+        {
+          "id": "858ac0fe8382eb66aa5143841bc458e97a62efc4a9e1292a36810cede7ac61c8",
+          "secret": "4464fab870daaa76c4faf3edbdd587e476b413cf3d7220c07e7323ea1d923f4d",
+          "commitment": "fd2a8479ef16d65c374ba0cb8844b4321d4832b2889dd2066100374af2978cc8"
+        },
+        {
+          "id": "8db35c700fcfc4f16d8dd3f1c942f2cf8e495ffc1c26cd29d267c7651d67bf4b",
+          "secret": "9c380cac99d404ce4c31ddb48b5fcf377d0e71dd283bf8a0a3162b11ec1d5bf7",
+          "commitment": "83d30c7772aa63245752145c83e94d0521c38eb108e5104662d3efa854665055"
+        },
+        {
+          "id": "f19e392e14a5e615f9132995b510659788ac9cbae87a02b44bf79c4e3974ac35",
+          "secret": "8234df6fa75437e25596796c54fb6741998ef5f0cbb6c5453746b4cbd9cf7557",
+          "commitment": "b9e1dbb34857bf13069df5985dc0d050312b799987327f5b0fe21260ec557601"
+        }
+      ],
+      "manifest": "01578b49c6014543a5442cd5cc7c289d562ca1b1bd5a13d2f94d824c3d526ddb",
+      "seed_R": "16100cda7672fbc3d8ae98dd5d4c60cf57f8663a51e82071fd8bd1a6b5dc469d",
+      "counter_reached": 0,
+      "uniform": 4,
+      "value": 5
+    },
+    {
+      "sides": 10,
+      "opener": "bc71e591a33941df2d44078e8726cfabc67e54eae58545b40add86391fa73c52",
+      "roll_id": "74b71b02d1672911f9881e1e968d7e1f",
+      "participants_sorted": [
+        {
+          "id": "43406d3805f923ce2886495b005c79cf9b795d2f8d09c952721b5b1c2567811a",
+          "secret": "63bf3ffd7698bc496f1513a8ac26a9a6ee527cdc89d1a0d7e1d65274eefc14f7",
+          "commitment": "588cf0cf8c5722cfebec0d097a959ada003a8e513e03b732c5095734acd696dc"
+        },
+        {
+          "id": "b3ca1443b5e9ba5df7d3df06605ad61f28dac40b53010c3e204f76543c20bd2a",
+          "secret": "a84acb263fa657e2480a6d6a24d5982aac8d766ed8156d4121150a7a5c298bd3",
+          "commitment": "ca93366a4e9a062d5a6d5da1c01df2062ce1fb16dbc24efe3f0bedebdc920d5c"
+        },
+        {
+          "id": "bc71e591a33941df2d44078e8726cfabc67e54eae58545b40add86391fa73c52",
+          "secret": "b1845c05b51f2ea19b576161685473e2219a1be2ca7cd799a3546ed30b33fd86",
+          "commitment": "701060686bf51390929942b363ac41cd50ddd1147226c9671051a2f1d62d4dd5"
+        }
+      ],
+      "manifest": "397c2519c9bfb58d81b027be20fc469079cc526748fddbcc363625db40c3e1a0",
+      "seed_R": "561fcd529ced13f81b3702557b95b58fbcc82bbe370a33c2099dc89f244cdd6c",
+      "counter_reached": 0,
+      "uniform": 2,
+      "value": 3
+    },
+    {
+      "sides": 12,
+      "opener": "781b858f4232da869debca9fdbd5f4238ffb17312c1cc71196ac546873262e11",
+      "roll_id": "e3fc9f62547f96c40bde6c7fa9bb7cc9",
+      "participants_sorted": [
+        {
+          "id": "36fe2e3b58aaa11a51ff0800efae1ed2441d81c5c76a00ede6dc2e497f302093",
+          "secret": "54a5e59ee703b84b097257ecbf232c0558516db3097a4c03d4b8432f6137c7ec",
+          "commitment": "a4c74b55f0305d4ebba961e54b321b861b12ab3bb9f19aad11eb055592c2700b"
+        },
+        {
+          "id": "74db483ce19dc03d61e5c6d7ce967db9ba2a3717b92ea3d55d640e66b91ee2b7",
+          "secret": "2dc93dbd85ee2d3fdd78f28e8fd5c08489366eed5a33be147fd80d8ec4d6253b",
+          "commitment": "4b08433f05acd8cc5bd2279171c21a5cf829dbd97604f0c3088b3bc5c4d67e9a"
+        },
+        {
+          "id": "781b858f4232da869debca9fdbd5f4238ffb17312c1cc71196ac546873262e11",
+          "secret": "cdcdd60d09c435eedb6fdb01d78f1c5b50e734f8fc97542dc192cb766a5c0fc5",
+          "commitment": "ddb9792bcded08c532e38fec27602aae6130e78bda8435073dd640ba9b39793b"
+        }
+      ],
+      "manifest": "a68d452e66d62f8136234aa642608b517b605988d146f2ada8877f71aa05fa1c",
+      "seed_R": "bf1785870ff8708682f0c3996f9f66842e325b6a111256fc117fb0d8eca738a7",
+      "counter_reached": 0,
+      "uniform": 6,
+      "value": 7
+    },
+    {
+      "sides": 20,
+      "opener": "c6d870862d838a6d581066ac2e1cb46a345b49a33ef06214fc5d529a6fd362c6",
+      "roll_id": "09c71696008103a1f1b7eb797323ce61",
+      "participants_sorted": [
+        {
+          "id": "5bfac13d925f8b99522bc3fce13a0af2e9fa8dc4ca482e5b2b95a21f11711b7c",
+          "secret": "9b3c16c2c881d5936f9df080010c396f2cb18747f505256049d21653ee5a984a",
+          "commitment": "8fb66347b8c91ef6cbf8e441f1a99429d3b45dca77f56333ab4e539d0937ed5a"
+        },
+        {
+          "id": "ae1c1e41495846f115126773cc1e50c6bf4399570a296bcc6e5ef0a55e1b44ce",
+          "secret": "4f532b9d48e590d0dc0df3f599fcdb175bf5f6c6e0a49836b66021e97c1e1c89",
+          "commitment": "2f9d43f47181723b4f03e1aef4db1c724cc94f4660260c6ff7aa1c49b598d308"
+        },
+        {
+          "id": "c6d870862d838a6d581066ac2e1cb46a345b49a33ef06214fc5d529a6fd362c6",
+          "secret": "7311f2a673bd8c8b9f6cebbcdc387fdb39e0b404006aa74fc487822b3bff0336",
+          "commitment": "6cc9aa491b240d1a516b608b3562afb0c2ac8422868df652e64e20b0bfcc54b3"
+        }
+      ],
+      "manifest": "68e7db4a16218dcb80117b0f535980e97504f44e75641d7d7f73a7ff0d32ae86",
+      "seed_R": "ffe0232982e69f672c59dcf93ef808d85c3f0479025c5bf1c4fb2b3b23038e1a",
+      "counter_reached": 0,
+      "uniform": 5,
+      "value": 6
+    }
+  ],
+  "one_seed_for_every_n": {
+    "seed_R": "ffe0232982e69f672c59dcf93ef808d85c3f0479025c5bf1c4fb2b3b23038e1a",
+    "values": [
+      {
+        "n": 2,
+        "uniform": 1,
+        "counter_reached": 0,
+        "value": 2
+      },
+      {
+        "n": 4,
+        "uniform": 1,
+        "counter_reached": 0,
+        "value": 2
+      },
+      {
+        "n": 6,
+        "uniform": 5,
+        "counter_reached": 0,
+        "value": 6
+      },
+      {
+        "n": 8,
+        "uniform": 5,
+        "counter_reached": 0,
+        "value": 6
+      },
+      {
+        "n": 10,
+        "uniform": 5,
+        "counter_reached": 0,
+        "value": 6
+      },
+      {
+        "n": 12,
+        "uniform": 5,
+        "counter_reached": 0,
+        "value": 6
+      },
+      {
+        "n": 20,
+        "uniform": 5,
+        "counter_reached": 0,
+        "value": 6
+      }
+    ]
+  },
+  "sixteen_participants": {
+    "sides": 20,
+    "opener": "77fa2347daab4d85845270427e06f7194483795e1d38d2115d28ca8ef4791ef8",
+    "roll_id": "0be5bc1d9f5e1b5baebca8dea5013c25",
+    "participants_sorted": [
+      {
+        "id": "1ede9bf382f96e0910fe5f21ff8440b6ac9e7464b2671b4d93814393b6da4d8c",
+        "secret": "e71f415d45e79ed277b6c1913e6026bc24767052442ff6a383db82c4749da9f0",
+        "commitment": "95f7dc8f3e7a904f214ce92e35858e65500c16c16dfd6aabb1e3ccde84ba5e8c"
+      },
+      {
+        "id": "35d2cc5915d53e92a30ca43e431fc601e00ebf24bfaffabace6c1626574e5daa",
+        "secret": "0a2d7df794312371275dfaa91b1d520024afbaaaf13abebb991a22f8583887d1",
+        "commitment": "95610409a640be0d7d6c7f895d177f32ca5e8bb60d10218c65bb8723849ad941"
+      },
+      {
+        "id": "460c79f067bdc036198168b474ac5525e12c0dc9a4b5e43198af26744c756fe6",
+        "secret": "5cce7f5d3fe2f0d139a07bd214fb1d76beaa09492956a31e60e786157ed4ce35",
+        "commitment": "a45fa57c81becef69358e9a62f101145fff1faef43f4a88cf3441d93de740ce9"
+      },
+      {
+        "id": "633775fede2260236b0c0e995f66dce2eae7c4119cb53aea6ecde01c759d2717",
+        "secret": "33f687a61e64d5f452ad090904017400b3eccb2855444b496a432e2ed83a4415",
+        "commitment": "419a29a4096966c5b3b6d701832a7c738a7e2ce985f03b8e96e9e09908ae2376"
+      },
+      {
+        "id": "77fa2347daab4d85845270427e06f7194483795e1d38d2115d28ca8ef4791ef8",
+        "secret": "cbf35f05d3b170a691037b15261bf4156378cb9e21f0b6f1233e6a77fff14e3c",
+        "commitment": "3cfbc3269772d52598106dfaa5ae5f23c588459695a7d22cf41fa00aa5a3f899"
+      },
+      {
+        "id": "8d15e3c0a66e856e15fece607d847a2d576d88e8afb7bb27d8d68fd268a37767",
+        "secret": "b5a34ec2e577afa3400f5e2aede6c82aa9483dcc7663fbfcad02734770b49308",
+        "commitment": "70c8bc84e01753d06647fb22cdef22585a4b3336a3d69a35cf229763898de926"
+      },
+      {
+        "id": "90f803b8bcc3dd89465ee3b583ccbebac2b2bafa0830519bcfb85aec2874604b",
+        "secret": "28b190d209f3035d55778c1eff8d3b61bb91ddbd335c4c3615bac8f3c401787f",
+        "commitment": "4c43f0be4b9a0434b8a32cb7ee8eee710cddc644a387f2cea761f00275a17a6b"
+      },
+      {
+        "id": "9f83b2fca1676067026fbf8a3cf18998895a86ba3d24b5ac58c73780d1935706",
+        "secret": "177d9b9c08a5f2e6ca5308dc65eb9582f7e8714d2bb3dee44c11fc229d239abe",
+        "commitment": "3552c181878e9ff217118a448ecc0609a49dae0ca582ee9a05c3a184c5e81a88"
+      },
+      {
+        "id": "a467b9079865a8e1df0638102449ce50b78df0bd764e7354e69b8392b152b788",
+        "secret": "6a6cc4cb6786826f1e1e83f3635ad9f043f8584c73b2fbb1f678508415f5f728",
+        "commitment": "c49ea5c5d37fd354b4a6fa0251a1878ddc9e3f5dc2bd4554d250282f95fe7cc2"
+      },
+      {
+        "id": "b153f84070cbae26f91a4d2fc4fe2eacccd8aa081ab79ff37aef729fd933d539",
+        "secret": "b569410617459d27e7943a99f74826e2e594aa6fc92fdd0c4cf693f96e002ad9",
+        "commitment": "6dd0b9e913db7e61c9f0d2040f0e031d05288277d336584cb76c6e1c7cb7988e"
+      },
+      {
+        "id": "c6a570f1c2c77cbba39d79761cd99b9672accc67c79745eccaa397230fd7c1ac",
+        "secret": "62167d895ea9e3582f694a0299878aae063f6bedf9a180827757c40a74f562b3",
+        "commitment": "4a1bd572eea55a11e38e05b40c696507a55629f6e40d521384730ba815120947"
+      },
+      {
+        "id": "cd59da6a8291eb7c59c8547762b8e23affd1dc3512172c3ec1bdff0ad7d42e76",
+        "secret": "d47210447fd953bc7e4ad6ee778ceccd904275142976c58b82dda4693e6e3948",
+        "commitment": "9744c0ecd56a3b07206d49901cf0040021343b71e5e1687443ae2f371cc06843"
+      },
+      {
+        "id": "e5922a453e8029e34e8a3bb408b625a97bc6a8d6e30ab39259cbf4799663acb3",
+        "secret": "5cb0620c9869272b98b75f8a6def93759f912240efbecba650213a9c4d8c2d22",
+        "commitment": "6261781706d063af271709ba23851e2be273618cb0479767beedf2dc3937f010"
+      },
+      {
+        "id": "e7a9f94b20dd6728af029fd6f90c70e918e56b73ce6835a6389ea500d7e8c5cb",
+        "secret": "1f8a077198d39356d9f6f52ae2d23ed76d2b39947b8552d345b87feb4b30d646",
+        "commitment": "c2d7bd837cb910cb504ef4511d089ea743cb5e17af55ae8a351b5fdce51d1973"
+      },
+      {
+        "id": "f30e1c27ff3ab16b7f52c5913b12395d50dd00df2f62e4912f852571c01c110a",
+        "secret": "e6fa1f0031dbe15ebb94e6a8e2aea8f90d874018778e75025377c0a85027bcf5",
+        "commitment": "0640c82b5db9aebae5f1f15161fa32d8bff5cc2bf30d04e99a32b6b501c8befd"
+      },
+      {
+        "id": "f83271d5e75048f928beb217eebf1797a57872a1da2d057d2eb5b60f12d8a7fe",
+        "secret": "550e754f0a33b08f44e493985af9b00f2569e81ecd6a0096a2019df5b3f6a1dc",
+        "commitment": "ad9f0831b388cef54cfee6fd8b013b4d77c2f400490fe83559062bc4bb0af004"
+      }
+    ],
+    "manifest": "d4bc604afb0613fa125dd3e143646943980e4e22bdc753d195e33be9edfdbc50",
+    "seed_R": "446b027a55205c041ae637d07f3bdb2811c9c13935ad13dedf3c97fd0984579f",
+    "counter_reached": 0,
+    "uniform": 11,
+    "value": 12
+  },
+  "retry": {
+    "note": "no hash reaches x >= lim in practice (the chance is below 2^-59), so the retry is fixed on given draws, one for each counter",
+    "cases": [
+      {
+        "n": 6,
+        "lim": 18446744073709551612,
+        "draws": [
+          18446744073709551615,
+          7
+        ],
+        "accepted_counter": 1,
+        "uniform": 1
+      },
+      {
+        "n": 20,
+        "lim": 18446744073709551600,
+        "draws": [
+          18446744073709551615,
+          7
+        ],
+        "accepted_counter": 1,
+        "uniform": 7
+      }
+    ],
+    "edges": [
+      {
+        "n": 6,
+        "lim": 18446744073709551612,
+        "draw_below_lim": 18446744073709551611,
+        "uniform": 5,
+        "counter": 0,
+        "draw_at_lim": 18446744073709551612,
+        "then": 3,
+        "uniform_after_retry": 3,
+        "counter_after_retry": 1
+      },
+      {
+        "n": 20,
+        "lim": 18446744073709551600,
+        "draw_below_lim": 18446744073709551599,
+        "uniform": 19,
+        "counter": 0,
+        "draw_at_lim": 18446744073709551600,
+        "then": 3,
+        "uniform_after_retry": 3,
+        "counter_after_retry": 1
+      }
+    ]
+  },
+  "expand": [
+    {
+      "label": "test",
+      "k": 0,
+      "expand": "02aa68e5f6fb4f30f2442515264757f993660a83b11f10320fdf0987d7a897be"
+    },
+    {
+      "label": "test",
+      "k": 1,
+      "expand": "0da60a9d026e1b5a53c1f6c77046e6a79be598c01c8ff7973df59433d76b8f0f"
+    },
+    {
+      "label": "",
+      "k": 0,
+      "expand": "41eaf26a418119762eb8fd95d56f73f99a581a3b09130e8118abec795a680b90"
+    },
+    {
+      "label": "deal",
+      "k": 7,
+      "expand": "2ce35d6c9bc95c4dc1b0b6017c0486364a7d8644e260bd6e977f1d50ba9a7f1d"
+    }
+  ],
+  "negative": {
+    "commitments": [
+      {
+        "name": "commitment of the secret that was committed",
+        "group": "grp-vectors",
+        "room": "room-1",
+        "call": "d1.6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75",
+        "opener": "3b14660844af4bbbdd1ed57db6683d13ae3b520a975bd1b2c4c50c375a141b6b",
+        "roll_id": "5a0c95bb8ac8ab973d3190bdc2a77a2b",
+        "sides": 6,
+        "id": "6562bc7fcfe17f7cd6efc0f1c24edf69d1e521aeefc54a86b85d0c7e54db7f45",
+        "secret": "7316d03b40ba5a25e7a7b6233c67107ca3309538cdf241cbee64946d9560a3ae",
+        "commitment": "cb8e872468503dcc8b40f4fcdcd64a14b9840a7b4848f40c7c0883baa659d311",
+        "opens": true
+      },
+      {
+        "name": "a reveal that does not open its commitment",
+        "group": "grp-vectors",
+        "room": "room-1",
+        "call": "d1.6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75",
+        "opener": "3b14660844af4bbbdd1ed57db6683d13ae3b520a975bd1b2c4c50c375a141b6b",
+        "roll_id": "5a0c95bb8ac8ab973d3190bdc2a77a2b",
+        "sides": 6,
+        "id": "6562bc7fcfe17f7cd6efc0f1c24edf69d1e521aeefc54a86b85d0c7e54db7f45",
+        "secret": "74fc70f00d74aee89b6f536ab2fcc8533f9b4e8d741bd5377a04d963e005399b",
+        "commitment": "cb8e872468503dcc8b40f4fcdcd64a14b9840a7b4848f40c7c0883baa659d311",
+        "opens": false
+      },
+      {
+        "name": "a commit of another group",
+        "group": "grp-vectors",
+        "room": "room-1",
+        "call": "d1.6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75",
+        "opener": "3b14660844af4bbbdd1ed57db6683d13ae3b520a975bd1b2c4c50c375a141b6b",
+        "roll_id": "5a0c95bb8ac8ab973d3190bdc2a77a2b",
+        "sides": 6,
+        "id": "6562bc7fcfe17f7cd6efc0f1c24edf69d1e521aeefc54a86b85d0c7e54db7f45",
+        "secret": "7316d03b40ba5a25e7a7b6233c67107ca3309538cdf241cbee64946d9560a3ae",
+        "commitment": "c3af81018bce7fa223ff9d5cb5c855591b6cb0d5aee915e9c093df2a83ca3e26",
+        "opens": false
+      },
+      {
+        "name": "a commit of another room",
+        "group": "grp-vectors",
+        "room": "room-1",
+        "call": "d1.6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75",
+        "opener": "3b14660844af4bbbdd1ed57db6683d13ae3b520a975bd1b2c4c50c375a141b6b",
+        "roll_id": "5a0c95bb8ac8ab973d3190bdc2a77a2b",
+        "sides": 6,
+        "id": "6562bc7fcfe17f7cd6efc0f1c24edf69d1e521aeefc54a86b85d0c7e54db7f45",
+        "secret": "7316d03b40ba5a25e7a7b6233c67107ca3309538cdf241cbee64946d9560a3ae",
+        "commitment": "5351bfd65d3cf214f6e4f953f972305a6d79a37c8bd579e8571fe4c649ba5b85",
+        "opens": false
+      },
+      {
+        "name": "a commit of another call",
+        "group": "grp-vectors",
+        "room": "room-1",
+        "call": "d1.6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75",
+        "opener": "3b14660844af4bbbdd1ed57db6683d13ae3b520a975bd1b2c4c50c375a141b6b",
+        "roll_id": "5a0c95bb8ac8ab973d3190bdc2a77a2b",
+        "sides": 6,
+        "id": "6562bc7fcfe17f7cd6efc0f1c24edf69d1e521aeefc54a86b85d0c7e54db7f45",
+        "secret": "7316d03b40ba5a25e7a7b6233c67107ca3309538cdf241cbee64946d9560a3ae",
+        "commitment": "5a46ca0d7b761ad26b0f734eb14e8cb8f41a869219f7c237bb78789416dedf15",
+        "opens": false
+      },
+      {
+        "name": "a commit of another number of sides",
+        "group": "grp-vectors",
+        "room": "room-1",
+        "call": "d1.6e5db6768e4cc2abbbe66f6c7245352dca47e7811a0785ca6a78a7b759a8ba75",
+        "opener": "3b14660844af4bbbdd1ed57db6683d13ae3b520a975bd1b2c4c50c375a141b6b",
+        "roll_id": "5a0c95bb8ac8ab973d3190bdc2a77a2b",
+        "sides": 6,
+        "id": "6562bc7fcfe17f7cd6efc0f1c24edf69d1e521aeefc54a86b85d0c7e54db7f45",
+        "secret": "7316d03b40ba5a25e7a7b6233c67107ca3309538cdf241cbee64946d9560a3ae",
+        "commitment": "f0e82cf0cf1640311cb64e2ee2cfea746bfb400562a0a4e2f46fb5c3c4026355",
+        "opens": false
+      }
+    ],
+    "manifest": {
+      "members": [
+        {
+          "id": "1316e817b91e937e69a1a7c76136bc7bcb4bad23aba5b49a15d35e3ea058e139",
+          "commitment": "cb8e872468503dcc8b40f4fcdcd64a14b9840a7b4848f40c7c0883baa659d311"
+        },
+        {
+          "id": "b11254e8d153a5cfc95c855faa868814e5c60e4d73fc44965487171d88767d29",
+          "commitment": "a3306649195126f9a9580d9fcbb3a9eefa4cde955b991fb714ee55c851a13d7f"
+        }
+      ],
+      "manifest": "62f86d4dbd8e1383ee5ea8f990e5e4a997209f6c96cf56a712160d6e4eb75baa",
+      "same_ids_other_commitment_of_the_second": {
+        "commitment": "cb8e872468503dcc8b40f4fcdcd64a14b9840a7b4848f40c7c0883baa659d311",
+        "manifest": "f6bcf0c7bc9d4f658fef69411922182c99ed431ff2145eb477b629eca05cd98d"
+      }
+    },
+    "close_wire": [
+      {
+        "name": "a close with the list sorted",
+        "event": "{\"ph\":\"close\",\"i\":\"5a0c95bb8ac8ab973d3190bdc2a77a2b\",\"p\":[\"82f3a8fec2e202074c977c72d9b63bee\",\"cb93c1de00738b23bef90fee007fa25a\",\"d6e50849a1c5f1b45f555e7d19e82cf3\"]}",
+        "accepted": true
+      },
+      {
+        "name": "a close with an unsorted list",
+        "event": "{\"ph\":\"close\",\"i\":\"5a0c95bb8ac8ab973d3190bdc2a77a2b\",\"p\":[\"cb93c1de00738b23bef90fee007fa25a\",\"82f3a8fec2e202074c977c72d9b63bee\",\"d6e50849a1c5f1b45f555e7d19e82cf3\"]}",
+        "accepted": false
+      },
+      {
+        "name": "a close with a participant twice",
+        "event": "{\"ph\":\"close\",\"i\":\"5a0c95bb8ac8ab973d3190bdc2a77a2b\",\"p\":[\"82f3a8fec2e202074c977c72d9b63bee\",\"82f3a8fec2e202074c977c72d9b63bee\",\"cb93c1de00738b23bef90fee007fa25a\"]}",
+        "accepted": false
+      },
+      {
+        "name": "a close with a list of one",
+        "event": "{\"ph\":\"close\",\"i\":\"5a0c95bb8ac8ab973d3190bdc2a77a2b\",\"p\":[\"82f3a8fec2e202074c977c72d9b63bee\"]}",
+        "accepted": false
+      },
+      {
+        "name": "a close with an empty list",
+        "event": "{\"ph\":\"close\",\"i\":\"5a0c95bb8ac8ab973d3190bdc2a77a2b\",\"p\":[]}",
+        "accepted": false
+      },
+      {
+        "name": "a close with seventeen participants",
+        "event": "{\"ph\":\"close\",\"i\":\"5a0c95bb8ac8ab973d3190bdc2a77a2b\",\"p\":[\"07f3aaea7bf11a32f981a3d48f2d8b28\",\"30f1efd19cf84b24acb552af5c021b2c\",\"3434d7e1a0669c0caa411a772608e4ac\",\"3c7812b95ae942bd3603b8edd4ca017f\",\"44ea9739642ffd9af24f136c52c9ca78\",\"4c6c83bc02c4d2b398784574cb8936c7\",\"6902e433c567f9930e84bc1a0af99271\",\"83fe9ded86c8a032f916ebfec5a19692\",\"861907011d00a88bb01e414633ae657c\",\"91af7ed02c1fca9483ca3e721e80d8c4\",\"b6261701a58a042d82443428e716b650\",\"bc1ad174fc5d5b2e402df994a22aec5f\",\"be5c77547e4da76ae10901e3442fee73\",\"ea975b8c5330d0f39c1ad0ab321285e4\",\"ecc432d2c761b9a5e4ac0e242f97e601\",\"ed58848716bd4629ef6b23c05e8b7d1b\",\"f21a222b267eada2fa96b58017e96efb\"]}",
+        "accepted": false
+      },
+      {
+        "name": "a close with sixteen participants",
+        "event": "{\"ph\":\"close\",\"i\":\"5a0c95bb8ac8ab973d3190bdc2a77a2b\",\"p\":[\"07f3aaea7bf11a32f981a3d48f2d8b28\",\"30f1efd19cf84b24acb552af5c021b2c\",\"3434d7e1a0669c0caa411a772608e4ac\",\"3c7812b95ae942bd3603b8edd4ca017f\",\"44ea9739642ffd9af24f136c52c9ca78\",\"4c6c83bc02c4d2b398784574cb8936c7\",\"6902e433c567f9930e84bc1a0af99271\",\"83fe9ded86c8a032f916ebfec5a19692\",\"861907011d00a88bb01e414633ae657c\",\"91af7ed02c1fca9483ca3e721e80d8c4\",\"b6261701a58a042d82443428e716b650\",\"bc1ad174fc5d5b2e402df994a22aec5f\",\"be5c77547e4da76ae10901e3442fee73\",\"ea975b8c5330d0f39c1ad0ab321285e4\",\"ecc432d2c761b9a5e4ac0e242f97e601\",\"ed58848716bd4629ef6b23c05e8b7d1b\"]}",
+        "accepted": true
+      }
+    ]
+  }
+}

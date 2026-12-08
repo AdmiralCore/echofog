@@ -1,6 +1,7 @@
 package node
 
 import (
+	"crypto/sha256"
 	"errors"
 	"os"
 	"path/filepath"
@@ -63,7 +64,11 @@ func (n *Node) initTonWallet() {
 	n.Logger.Info("TON wallet ready", "network", net, "address", w.Address())
 
 	// Vouchers signed to this node and not cashed yet are money: keep cashing them even when the
-	// exit is not shared any more.
+	// exit is not shared any more. Protocol 2 keeps the v1 network off, and cashing goes to the
+	// TON network, so the book waits for the v2 stack.
+	if n.NetworkOff() {
+		return
+	}
 	if p := n.exitVoucherPath(); p != "" {
 		if _, err := os.Stat(p); err == nil {
 			n.exitLedgerMu.Lock()
@@ -105,12 +110,17 @@ var ErrWrongPassword = errors.New("wrong password")
 // TonRecoveryPhrase re-checks the app password, then returns the 24-word TON phrase for export
 // into another TON wallet.
 func (n *Node) TonRecoveryPhrase(appPassword []byte) ([]string, error) {
-	if n.identity == nil || n.Storage == nil {
+	if n.identity == nil {
 		return nil, errors.New("log in first")
 	}
-	probe := identity.NewProtectedIdentity(n.Storage)
-	if err := probe.Load(appPassword, false); err != nil {
-		return nil, ErrWrongPassword
+	done, err := n.useProfile()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	probe := identity.NewProtectedIdentity(profileStore{n})
+	if err := passwordError(probe.Load(appPassword)); err != nil {
+		return nil, err
 	}
 	return tonwallet.DeriveRecoveryPhrase(n.identity)
 }
@@ -134,9 +144,30 @@ func (n *Node) EnableExitPayments() error {
 		n.exitLedger = exit_gateway.NewLedger(path)
 		n.exitLedger.Start()
 	}
+	if key, err := payTagKey(n.identity); err == nil {
+		n.ExitService.SetPayTagKey(key)
+	} else {
+		n.Logger.Warn("exit pay tags stay unkeyed", "err", err)
+	}
 	n.ExitService.SetPayments(n.exitLedger, n.ID, n.TonWallet.Address())
 	n.ExitService.SetVouchers(n.openExitVouchersLocked())
 	return nil
+}
+
+// payTagKey is the secret the exit keys its clients' pay tags with: a hash of a signature by the
+// wallet key over a fixed domain. ed25519 signs deterministically, so it is the same after every
+// restart and on a restored device, and only the holder of the key can make it.
+func payTagKey(s tonwallet.Signer) ([]byte, error) {
+	if s == nil {
+		return nil, errors.New("no identity")
+	}
+	sig, err := s.SignWalletTransaction([]byte("echofog/exit-pay-tag-key/v1"))
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(sig)
+	clear(sig)
+	return sum[:], nil
 }
 
 // ExitLedger returns the ledger once payments are enabled.

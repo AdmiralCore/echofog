@@ -2,6 +2,7 @@ package call
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
@@ -12,10 +13,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/echofog/echofog-core/internal/network/net_types"
 	"github.com/echofog/echofog-core/internal/services/call/media"
 	"github.com/echofog/echofog-core/internal/services/call/signaling"
+	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/internal/services/call/tree"
+	"github.com/echofog/echofog-core/internal/testutil"
+	v2call "github.com/echofog/echofog-core/internal/v2/call"
+	callpb "github.com/echofog/echofog-core/internal/v2/call/pb"
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,15 +46,63 @@ func (s *testSigner) id() types.PeerID                 { return types.PeerPubKey
 
 // mesh is an in-memory network: every frame is delivered asynchronously, nodes can be cut off.
 type mesh struct {
-	mu    sync.Mutex
-	nodes map[types.PeerID]*CallManager
-	dead  map[types.PeerID]bool
-	sent  atomic.Uint64
-	drop  func(t net_types.MessageType, payload []byte) bool // simulated packet loss
+	inflight atomic.Int64 // deliveries scheduled and not yet handled
+	mu       sync.Mutex
+	nodes    map[types.PeerID]*CallManager
+	dead     map[types.PeerID]bool
+	sent     atomic.Uint64
+	drop     func(t transport.Kind, payload []byte) bool                   // simulated packet loss
+	links    map[[2]types.PeerID]*shaper                                   // bottlenecks, by (from, to)
+	tap      func(from, to types.PeerID, t transport.Kind, payload []byte) // sees every frame sent
+	block    func(from, to types.PeerID, t transport.Kind) bool            // a link that swallows frames
+	// dropTo loses a frame on one direction of one link, by what it carries: a test can lose one
+	// signal without cutting the link.
+	dropTo func(from, to types.PeerID, t transport.Kind, payload []byte) bool
 }
 
 func newMesh() *mesh {
-	return &mesh{nodes: make(map[types.PeerID]*CallManager), dead: make(map[types.PeerID]bool)}
+	return &mesh{nodes: make(map[types.PeerID]*CallManager), dead: make(map[types.PeerID]bool), links: make(map[[2]types.PeerID]*shaper)}
+}
+
+// shaper is a bottleneck link, as a home router or a Wi-Fi hop is one: it sends kbps, and what
+// has to wait queues up to queue long, past which it is dropped.
+type shaper struct {
+	mu      sync.Mutex
+	kbps    float64
+	queue   time.Duration
+	free    time.Time // when the link has sent all it holds
+	dropped atomic.Uint64
+	passed  atomic.Uint64
+}
+
+// admit returns how long a packet takes to come out of the link, or false if it is dropped.
+func (s *shaper) admit(size int, now time.Time) (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	start := now
+	if s.free.After(now) {
+		start = s.free
+	}
+	if start.Sub(now) > s.queue {
+		s.dropped.Add(1)
+		return 0, false
+	}
+	s.free = start.Add(time.Duration(float64(size*8) / s.kbps * float64(time.Millisecond)))
+	s.passed.Add(1)
+	return s.free.Sub(now), true
+}
+
+// shape puts a bottleneck on the link from one peer to another (nil kbps 0 removes it).
+func (m *mesh) shape(from, to types.PeerID, kbps float64, queue time.Duration) *shaper {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if kbps <= 0 {
+		delete(m.links, [2]types.PeerID{from, to})
+		return nil
+	}
+	s := &shaper{kbps: kbps, queue: queue}
+	m.links[[2]types.PeerID{from, to}] = s
+	return s
 }
 
 type meshPort struct {
@@ -58,39 +110,84 @@ type meshPort struct {
 	self types.PeerID
 }
 
-func (p meshPort) SendRawFrame(to types.PeerID, t net_types.MessageType, payload []byte) error {
+func (p meshPort) SendRawFrame(to types.PeerID, t transport.Kind, payload []byte) error {
 	return p.m.deliver(p.self, to, t, payload)
 }
 
-func (p meshPort) SendUnreliableFrame(to types.PeerID, t net_types.MessageType, payload []byte) error {
+func (p meshPort) SendUnreliableFrame(to types.PeerID, t transport.Kind, payload []byte) error {
 	return p.m.deliver(p.self, to, t, payload)
 }
 
-func (m *mesh) deliver(from, to types.PeerID, t net_types.MessageType, payload []byte) error {
+func (m *mesh) deliver(from, to types.PeerID, t transport.Kind, payload []byte) error {
+	// counted before the cut is looked at: a frame that passed it just before a node was cut off is on its
+	// way for whoever then waits for the mesh to fall quiet
+	m.inflight.Add(1)
+	scheduled := false
+	defer func() {
+		if !scheduled {
+			m.inflight.Add(-1)
+		}
+	}()
 	m.mu.Lock()
 	target := m.nodes[to]
 	cut := m.dead[from] || m.dead[to]
 	drop := m.drop
+	dropTo := m.dropTo
+	link := m.links[[2]types.PeerID{from, to}]
+	tap := m.tap
+	if m.block != nil && m.block(from, to, t) {
+		cut = true
+	}
 	m.mu.Unlock()
+	if tap != nil {
+		tap(from, to, t, payload)
+	}
 	if target == nil {
 		return fmt.Errorf("peer %s not connected", to)
 	}
-	if cut || (drop != nil && drop(t, payload)) {
+	if cut || (drop != nil && drop(t, target.peekSignal(from, payload))) ||
+		(dropTo != nil && dropTo(from, to, t, target.peekSignal(from, payload))) {
 		return nil // a crashed peer or a lossy link silently swallows traffic
 	}
 	m.sent.Add(1)
 	data := append([]byte(nil), payload...)
-	go func() {
+	wait := time.Duration(0)
+	// The shapes model a media bottleneck. Call control is small and travels reliably: letting
+	// a full media queue drop a heartbeat or a new media key would fail the room, not the link.
+	media := t == transport.MediaAudio || t == transport.MediaVideo
+	if link != nil && media {
+		var ok bool
+		if wait, ok = link.admit(len(payload), time.Now()); !ok {
+			return nil
+		}
+	}
+	scheduled = true
+	time.AfterFunc(wait, func() {
+		defer m.inflight.Add(-1)
 		switch t {
-		case net_types.TypeCallSignaling:
+		case transport.Signal, transport.SignalLossy:
 			_ = target.handleIncomingSignaling(data, from)
-		case net_types.TypeCallMediaAudio:
+		case transport.MediaAudio:
 			_ = target.handleIncomingAudio(data, from)
-		case net_types.TypeCallMediaVideo:
+		case transport.MediaVideo:
 			_ = target.handleIncomingVideo(data, from)
 		}
-	}()
+	})
 	return nil
+}
+
+// peekSignal is a sealed signal as its receiver opens it, for tests that look at signals on the
+// wire; anything else comes back as it is.
+func (cm *CallManager) peekSignal(from types.PeerID, payload []byte) []byte {
+	if !isSealedSignal(payload) {
+		return payload
+	}
+	cm.mu.Lock()
+	defer cm.mu.Unlock()
+	if inner, err := cm.openSignalLocked(cm.activeRoom, from, payload); err == nil {
+		return inner
+	}
+	return payload
 }
 
 func (m *mesh) kill(id types.PeerID) {
@@ -103,11 +200,19 @@ func (m *mesh) kill(id types.PeerID) {
 type mediaLog struct {
 	mu    sync.Mutex
 	units map[string]map[uint32]bool
+	// raw keeps the payloads of the last audio units (whisper tests read what the room got).
+	raw [][]byte
 }
 
 func (l *mediaLog) tap(p *media.MediaPacket) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if p.Kind == media.FrameAudio {
+		l.raw = append(l.raw, append([]byte(nil), p.Payload...))
+		if len(l.raw) > 400 {
+			l.raw = l.raw[1:]
+		}
+	}
 	k := fmt.Sprintf("%d/%s/%s", p.Kind, p.Broadcaster, p.StreamID)
 	if l.units[k] == nil {
 		l.units[k] = make(map[uint32]bool)
@@ -132,6 +237,25 @@ type testNode struct {
 
 func newRoom(t *testing.T, m *mesh, n int) ([]*testNode, []byte) {
 	t.Helper()
+	return newRoomWith(t, m, n, nil)
+}
+
+// holdTicks stops the room loops of nodes and waits until nothing is on its way through the mesh:
+// from then on the nodes do only what the test makes them do. Call it after the room is made: the
+// loops are let go again before the nodes leave.
+func holdTicks(t *testing.T, m *mesh, nodes ...*testNode) {
+	t.Helper()
+	for _, nd := range nodes {
+		gate := &nd.cm.tickGate
+		gate.Lock()
+		t.Cleanup(gate.Unlock)
+	}
+	require.Eventually(t, func() bool { return m.inflight.Load() == 0 }, testutil.Slow(10*time.Second), time.Millisecond, "the mesh did not fall quiet")
+}
+
+// newRoomWith is newRoom with a chance to set each manager up before it joins.
+func newRoomWith(t *testing.T, m *mesh, n int, setup func(i int, cm *CallManager)) ([]*testNode, []byte) {
+	t.Helper()
 	key := make([]byte, 32)
 	_, _ = rand.Read(key)
 
@@ -141,6 +265,9 @@ func newRoom(t *testing.T, m *mesh, n int) ([]*testNode, []byte) {
 		cm := newCallManager(meshPort{m, s.id()}, s, s.id())
 		log := &mediaLog{units: make(map[string]map[uint32]bool)}
 		cm.OnMedia = log.tap
+		if setup != nil {
+			setup(i, cm)
+		}
 		nodes[i] = &testNode{cm: cm, id: s.id(), log: log}
 		m.mu.Lock()
 		m.nodes[s.id()] = cm
@@ -159,7 +286,7 @@ func newRoom(t *testing.T, m *mesh, n int) ([]*testNode, []byte) {
 			_ = nd.cm.LeaveRoom()
 		}
 	})
-	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, 5*time.Second, 20*time.Millisecond, "room did not form")
+	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, testutil.Slow(5*time.Second), 20*time.Millisecond, "room did not form")
 	return nodes, key
 }
 
@@ -209,6 +336,23 @@ func unit(i uint32, size int) []byte {
 	b := make([]byte, size)
 	binary.BigEndian.PutUint32(b, i)
 	return b
+}
+
+// A manager takes the times of its events from its clock, so a test can pin them; the
+// default is time.Now.
+func TestRoom_JoinUsesTheManagerClock(t *testing.T) {
+	m := newMesh()
+	s := newTestSigner()
+	cm := newCallManager(meshPort{m, s.id()}, s, s.id())
+	fixed := time.Now().Add(-time.Minute)
+	cm.now = func() time.Time { return fixed }
+	require.NoError(t, cm.JoinRoom("room-1", s.id(), make([]byte, 32), tree.PeerNodeProfile{UploadKbps: 40000}))
+	t.Cleanup(func() { _ = cm.LeaveRoom() })
+
+	cm.mu.RLock()
+	got := cm.activeRoom.startedAt
+	cm.mu.RUnlock()
+	assert.Equal(t, fixed, got)
 }
 
 func TestRoom_FormsAndAgreesOnTopology(t *testing.T) {
@@ -430,6 +574,7 @@ func TestRoom_KeyframeRequestReachesBroadcaster(t *testing.T) {
 
 	q, _ := tree.QualityByID("720p30")
 	require.NoError(t, b.cm.StartStream("s", "screen", q))
+	b.cm.SetRewindEnabled("s", false) // this test is about the keyframe requests of viewers: no periodic ones for a buffer
 	// joining viewers ask for a keyframe as soon as they are attached
 	for _, nd := range nodes {
 		if nd != b {
@@ -451,10 +596,10 @@ func TestRoom_KeyframeRequestReachesBroadcaster(t *testing.T) {
 		}
 	}
 	m.mu.Lock()
-	m.drop = func(t net_types.MessageType, payload []byte) bool {
+	m.drop = func(t transport.Kind, payload []byte) bool {
 		p, err := media.Decode(payload)
 		// with its parity too, or FEC rebuilds it
-		return t == net_types.TypeCallMediaVideo && err == nil && (p.Seq == 2 || p.Kind == media.FrameVideoFEC)
+		return t == transport.MediaVideo && err == nil && (p.Seq == 2 || p.Kind == media.FrameVideoRS)
 	}
 	m.mu.Unlock()
 	require.NoError(t, b.cm.PublishVideo("s", unit(0, 100))) // seq 1
@@ -512,9 +657,9 @@ func TestRoom_LostFragmentRecoveredByNack(t *testing.T) {
 	var dropped atomic.Bool
 	var keyframeRequests, nackSignals atomic.Int32
 	m.mu.Lock()
-	m.drop = func(t net_types.MessageType, payload []byte) bool {
+	m.drop = func(t transport.Kind, payload []byte) bool {
 		switch t {
-		case net_types.TypeCallSignaling:
+		case transport.Signal:
 			if env, err := signaling.DecodeSignal(payload); err == nil {
 				switch env.Action {
 				case signaling.ActionKeyframeRequest:
@@ -523,7 +668,7 @@ func TestRoom_LostFragmentRecoveredByNack(t *testing.T) {
 					nackSignals.Add(1)
 				}
 			}
-		case net_types.TypeCallMediaVideo:
+		case transport.MediaVideo:
 			p, err := media.Decode(payload)
 			// the first copy of fragment 1 of seq 2 is lost, on whichever link carries it first
 			return err == nil && p.Seq == 2 && p.FragIdx == 1 && dropped.CompareAndSwap(false, true)
@@ -823,9 +968,9 @@ func parentLostCounter(m *mesh, from types.PeerID) func() map[types.PeerID]int {
 	var mu sync.Mutex
 	got := make(map[types.PeerID]int)
 	m.mu.Lock()
-	m.drop = func(t net_types.MessageType, payload []byte) bool {
+	m.drop = func(t transport.Kind, payload []byte) bool {
 		var env signaling.CallSignalEnvelope
-		if t != net_types.TypeCallSignaling || json.Unmarshal(payload, &env) != nil ||
+		if t != transport.Signal || json.Unmarshal(payload, &env) != nil ||
 			env.Action != signaling.ActionParentLost || env.Sender != from {
 			return false
 		}
@@ -934,6 +1079,74 @@ func TestRoom_StaleReportAboutCoordinatorIsIgnored(t *testing.T) {
 	assert.True(t, still, "the coordinator stays in its own room")
 }
 
+// A node that led the call and then joined the half that kept going is no longer the coordinator.
+// A member of its old half that still probes it must not take its answer as proof of life, or it
+// never notices the new coordinator and stays behind alone at the old epoch.
+func TestRoom_AFormerCoordinatorDoesNotAnswerForTheCoordinator(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 2)
+	wasCoord, member := nodes[0], nodes[1]
+
+	wasCoord.cm.mu.Lock()
+	wasCoord.cm.activeRoom.Coordinator = member.id
+	wasCoord.cm.activeRoom.IsCoordinator = false
+	wasCoord.cm.mu.Unlock()
+
+	var pongs atomic.Int32
+	m.mu.Lock()
+	m.tap = func(from, to types.PeerID, _ transport.Kind, payload []byte) {
+		if from != wasCoord.id || to != member.id {
+			return
+		}
+		env, err := signaling.DecodeSignal(member.cm.peekSignal(from, payload))
+		if err == nil && env.Action == signaling.ActionPong {
+			pongs.Add(1)
+		}
+	}
+	m.mu.Unlock()
+
+	raw, err := signaling.EncodeSignedSignal(member.cm.signer, signaling.ActionPing, "room-1", member.id, 1, nil)
+	require.NoError(t, err)
+	require.NoError(t, wasCoord.cm.handleIncomingSignaling(raw, member.id))
+	time.Sleep(200 * time.Millisecond) // the pong, if any, travels asynchronously
+	assert.Zero(t, pongs.Load(), "a node that no longer leads does not answer for the coordinator")
+}
+
+// A coordinator left alone by a cut line has counted down its members on its own, so its epoch is
+// higher than that of the room that kept going. When it asks that room to take it back, the room's
+// sync must bring it in even at the older epoch: the lone half yields, the half with the members
+// keeps the call.
+func TestRoom_LoneCoordinatorTakesTheRoomThatKeptGoing(t *testing.T) {
+	m := newMesh()
+	nodes, _ := newRoom(t, m, 3)
+	kept, cut := nodes[0], nodes[1]
+
+	// the cut-off node as it comes back: alone, leading its own half at a higher epoch
+	cut.cm.mu.Lock()
+	room := cut.cm.activeRoom
+	room.Coordinator, room.IsCoordinator = cut.id, true
+	room.formerCoordinator = kept.id
+	room.joined = true
+	room.Epoch = 40
+	room.ConnectedPeers = map[types.PeerID]tree.PeerNodeProfile{cut.id: room.MyProfile}
+	cut.cm.mu.Unlock()
+
+	kept.cm.mu.Lock()
+	sync := signaling.RoomSyncPayload{Voice: kept.cm.activeRoom.VoiceManifest, Streams: kept.cm.activeRoom.StreamEngine.Snapshot()}
+	raw, err := kept.cm.encodeLocked(kept.cm.activeRoom, signaling.ActionRoomSync, sync)
+	kept.cm.mu.Unlock()
+	require.NoError(t, err)
+	require.Greater(t, len(sync.Voice.Profiles), 1, "the kept room has the other members")
+
+	require.NoError(t, cut.cm.handleIncomingSignaling(raw, kept.id))
+	s, ok := cut.cm.Snapshot()
+	require.True(t, ok)
+	assert.Equal(t, kept.id, s.Coordinator, "the lone half joins the room that kept going")
+	assert.False(t, s.IsCoordinator)
+	assert.Equal(t, sync.Voice.Epoch, s.Epoch)
+	assert.True(t, s.Joined)
+}
+
 // A member cut off for longer than the timeouts takes over; once its line is back the two halves
 // become one room again.
 func TestRoom_CutOffMemberRejoinsAfterItsLineComesBack(t *testing.T) {
@@ -945,16 +1158,16 @@ func TestRoom_CutOffMemberRejoinsAfterItsLineComesBack(t *testing.T) {
 	require.Eventually(t, func() bool {
 		s, ok := cut.cm.Snapshot()
 		return ok && s.IsCoordinator
-	}, 6*time.Second, 50*time.Millisecond, "the cut-off member takes over alone")
+	}, testutil.Slow(6*time.Second), 50*time.Millisecond, "the cut-off member takes over alone")
 	require.Eventually(t, func() bool {
 		s, _ := nodes[0].cm.Snapshot()
 		return len(s.Members) == 2
-	}, 6*time.Second, 50*time.Millisecond, "the coordinator drops it")
+	}, testutil.Slow(6*time.Second), 50*time.Millisecond, "the coordinator drops it")
 
 	m.mu.Lock()
 	delete(m.dead, cut.id)
 	m.mu.Unlock()
-	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, 6*time.Second, 50*time.Millisecond,
+	require.Eventually(t, func() bool { return roomConverged(nodes, nil) }, testutil.Slow(6*time.Second), 50*time.Millisecond,
 		"one room again: %v", dumpRoom(nodes, nil))
 }
 
@@ -999,4 +1212,39 @@ func TestRoom_BackdropsReachEveryMember(t *testing.T) {
 	nodes[2].cm.SetBackdrop("")
 	delete(want, nodes[2].id)
 	require.Eventually(t, backdropsAre(all, want), 5*time.Second, 20*time.Millisecond)
+}
+
+// Every JOIN attempt, the first and a rejoin in the same room, carries its own fresh 16-byte
+// join_salt: the v2 call/2 mapping refuses a join without it (ValidateJoin), and the guard admits
+// the new pair while the old one is a replay (services.md 9.1-9.2).
+func TestARejoinInTheSameRoomCarriesAFreshJoinSalt(t *testing.T) {
+	id := types.PeerID{7}
+	cm := newCallManager(nil, nil, id)
+	key := make([]byte, 32)
+	require.NoError(t, cm.JoinRoom("r1", id, key, tree.PeerNodeProfile{UploadKbps: 6000}))
+
+	cm.mu.Lock()
+	room := cm.activeRoom
+	cm.sendJoinLocked(room, cm.now()) // a member enters by sending a JOIN; the salt is born here
+	first := cm.joinPayloadLocked(room)
+	cm.mu.Unlock()
+	require.Len(t, first.JoinSalt, media.JoinSalt3Len, "a join carries a 16-byte salt")
+
+	guard := v2call.NewJoinGuard(v2call.JoinGuardConfig{RefuseDelay: time.Millisecond})
+	admit := func(p signaling.JoinPayload) error {
+		signer := newTestSigner()
+		j := &callpb.Join{MediaKey: append([]byte(nil), signer.pub[:]...), JoinSalt: p.JoinSalt}
+		return guard.Admit(context.Background(), "r1", [32]byte(id), j, time.Now().UnixMilli())
+	}
+	require.NoError(t, admit(first), "the first join is admitted")
+	require.ErrorIs(t, admit(first), v2call.ErrJoinRefused, "a join with the old salt is a replay")
+
+	// The answer is lost and the member joins the same room again: a fresh salt lets it in at once.
+	cm.mu.Lock()
+	cm.sendJoinLocked(room, cm.now())
+	second := cm.joinPayloadLocked(room)
+	cm.mu.Unlock()
+	require.Len(t, second.JoinSalt, media.JoinSalt3Len)
+	require.NotEqual(t, first.JoinSalt, second.JoinSalt, "every join attempt gets its own salt")
+	require.NoError(t, admit(second), "the rejoin with the new salt passes")
 }

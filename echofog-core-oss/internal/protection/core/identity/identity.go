@@ -12,9 +12,6 @@ import (
 	"github.com/echofog/echofog-core/internal/crypto/keymanager"
 	"github.com/echofog/echofog-core/internal/storage"
 	"github.com/echofog/echofog-core/pkg/api/types"
-	"golang.org/x/crypto/argon2"
-	"golang.org/x/crypto/chacha20poly1305"
-	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -96,6 +93,21 @@ func (m *identityManager) RestoreFromMnemonic(mnemonic []byte, passphrase []byte
 	return nil
 }
 
+// RestoreFromRoot makes the key tree of the profile from the root a device link handed over: 64 bytes, the BIP-39 seed (the
+// key and the chain code), as KeyManagerFromPhrase makes it. The caller's slice is wiped.
+func (m *identityManager) RestoreFromRoot(root []byte) error {
+	defer memguard.WipeBytes(root)
+	if len(root) != 64 {
+		return errors.New("identity: the root of a key tree is 64 bytes")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.KeyManager = keymanager.NewKeyManager(root, m.storage)
+	m.isUnlocked = true
+	_ = m.refreshCachedKeys()
+	return nil
+}
+
 func (m *identityManager) GenerateNewIdentity(passphrase []byte) (*ProtectedMnemonic, error) {
 	mnemonicEnclave, err := keymanager.GenerateSecureMnemonic()
 	if err != nil {
@@ -115,19 +127,13 @@ func (m *identityManager) GenerateNewIdentity(passphrase []byte) (*ProtectedMnem
 		_ = pm.Close()
 	}(protectedM)
 
-	rootIEnclave, err := keymanager.SeedFromMnemonic(mnemonic.Bytes(), passphrase)
+	km, err := keymanager.KeyManagerFromPhrase(mnemonic.Bytes(), passphrase, m.storage)
 	if err != nil {
 		return nil, err
 	}
-
-	rootI, err := rootIEnclave.Open()
-	if err != nil {
-		return nil, err
-	}
-	defer rootI.Destroy()
 
 	m.mu.Lock()
-	m.KeyManager = keymanager.NewKeyManager(rootI.Bytes(), m.storage)
+	m.KeyManager = km
 	m.isUnlocked = true
 	_ = m.refreshCachedKeys()
 	m.mu.Unlock()
@@ -138,42 +144,11 @@ func (m *identityManager) GenerateNewIdentity(passphrase []byte) (*ProtectedMnem
 // The password becomes the key of the identity root through Argon2id at the second recommended
 // setting of RFC 9106 (t=3, 64 MiB, 4 lanes). Roots sealed before that used t=1; they still open,
 // and are sealed again at the current setting on the next unlock.
-const (
-	kdfCurrent = "argon2id-t3-chacha20"
-	kdfT1      = "argon2id-chacha20" // t=1, 64 MiB, 4 lanes
-)
-
-func passwordKey(passphrase, salt []byte, alg string) []byte {
-	t := uint32(3)
-	if alg == kdfT1 || alg == "" {
-		t = 1
-	}
-	return argon2.IDKey(passphrase, salt, t, 64*1024, 4, 32)
-}
-
 func (m *identityManager) SaveToStorage(passphrase []byte) error {
 	defer memguard.WipeBytes(passphrase)
 
 	if m.KeyManager == nil {
 		return ErrKeyManagerNil
-	}
-
-	salt := make([]byte, 32)
-	if _, err := rand.Read(salt); err != nil {
-		return err
-	}
-
-	encryptedKey := passwordKey(passphrase, salt, kdfCurrent)
-	defer memguard.WipeBytes(encryptedKey)
-
-	aead, err := chacha20poly1305.NewX(encryptedKey)
-	if err != nil {
-		return err
-	}
-
-	nonce := make([]byte, aead.NonceSize())
-	if _, err = rand.Read(nonce); err != nil {
-		return err
 	}
 
 	masterKeyEnc, masterCCEnc := m.KeyManager.GetSecretKeys()
@@ -193,55 +168,34 @@ func (m *identityManager) SaveToStorage(passphrase []byte) error {
 	combinedBuf := memguard.NewBufferFromBytes(append(lockedMK.Bytes(), lockedCC.Bytes()...))
 	defer combinedBuf.Destroy()
 
-	encryptedData := aead.Seal(nil, nonce, combinedBuf.Bytes(), nil)
-
-	protoToSave := &IdentityKeysInStorage{
-		EncryptedData: encryptedData,
-		Salt:          salt,
-		Nonce:         nonce,
-		Algorithm:     kdfCurrent,
-	}
-
-	dataToSave, err := proto.Marshal(protoToSave)
+	root, err := sealRoot(combinedBuf.Bytes(), passphrase, rand.Reader)
 	if err != nil {
-		memguard.WipeBytes(encryptedData)
 		return err
 	}
-
-	return m.storage.Set([]byte("system:identity:root"), dataToSave)
+	return m.storage.Set([]byte(RootRecordKey), root.encode())
 }
 
-func (m *identityManager) LoadFromStorage(passphrase []byte, isDuress bool) error {
+func (m *identityManager) LoadFromStorage(passphrase []byte) error {
 	defer memguard.WipeBytes(passphrase)
 
-	if isDuress {
-		slog.Warn("DURESS PASSWORD ACTIVATED. Initiating silent wipe...")
-		m.PanicButton()
-		fakeSeed := memguard.NewBuffer(64)
-		defer fakeSeed.Destroy()
-		m.KeyManager = keymanager.NewKeyManager(fakeSeed.Bytes(), m.storage)
-		m.isUnlocked = true
-		return nil
-	}
-
-	protoKeys, err := m.readRoot()
+	root, err := m.readRoot()
 	if err != nil {
 		return err
 	}
 
-	encryptedKey := passwordKey(passphrase, protoKeys.Salt, protoKeys.Algorithm)
-	defer memguard.WipeBytes(encryptedKey)
+	key := root.passwordKey(passphrase)
+	defer memguard.WipeBytes(key)
 
-	if err := m.openRoot(protoKeys, encryptedKey); err != nil {
+	if err := m.openRoot(root, key); err != nil {
 		return err
 	}
 
-	if protoKeys.Algorithm != kdfCurrent {
+	if root.kdf != kdfNow {
 		// SaveToStorage wipes what it is given; the caller's passphrase is wiped by our defer
 		if err := m.SaveToStorage(append([]byte(nil), passphrase...)); err != nil {
 			slog.Warn("could not re-seal the identity at the stronger password setting; it stays at the old one", "err", err)
 		} else {
-			slog.Info("identity re-sealed at the stronger password setting", "from", protoKeys.Algorithm, "to", kdfCurrent)
+			slog.Info("identity re-sealed at the stronger password setting", "from_passes", root.kdf.time, "to_passes", kdfNow.time)
 		}
 	}
 	return nil
@@ -254,70 +208,51 @@ func (m *identityManager) LoadFromStorage(passphrase []byte, isDuress bool) erro
 func (m *identityManager) UnlockKey(passphrase []byte) ([]byte, error) {
 	defer memguard.WipeBytes(passphrase)
 
-	protoKeys, err := m.readRoot()
+	root, err := m.readRoot()
 	if err != nil {
 		return nil, err
 	}
-	key := passwordKey(passphrase, protoKeys.Salt, protoKeys.Algorithm)
-	aead, err := chacha20poly1305.NewX(key)
+	key := root.passwordKey(passphrase)
+	plain, err := root.open(key)
 	if err != nil {
 		memguard.WipeBytes(key)
 		return nil, err
 	}
-	root, err := aead.Open(nil, protoKeys.Nonce, protoKeys.EncryptedData, nil)
-	if err != nil {
-		memguard.WipeBytes(key)
-		return nil, ErrInvalidPass
-	}
-	memguard.WipeBytes(root)
+	memguard.WipeBytes(plain)
 	return key, nil
 }
 
 // LoadWithKey unlocks the identity with a key from UnlockKey instead of the password. A key that
 // no longer opens the root gives ErrInvalidPass. The caller's key is left as it is.
 func (m *identityManager) LoadWithKey(key []byte) error {
-	protoKeys, err := m.readRoot()
+	root, err := m.readRoot()
 	if err != nil {
 		return err
 	}
-	return m.openRoot(protoKeys, key)
+	return m.openRoot(root, key)
 }
 
 // readRoot reads the sealed identity root from storage.
-func (m *identityManager) readRoot() (*IdentityKeysInStorage, error) {
-	savedProto, err := m.storage.Get([]byte("system:identity:root"))
+func (m *identityManager) readRoot() (*sealedRoot, error) {
+	saved, err := m.storage.Get([]byte(RootRecordKey))
 	if err != nil {
 		return nil, err
 	}
-	defer memguard.WipeBytes(savedProto)
-
-	var protoKeys IdentityKeysInStorage
-	if err = proto.Unmarshal(savedProto, &protoKeys); err != nil {
-		return nil, err
-	}
-	return &protoKeys, nil
+	defer memguard.WipeBytes(saved)
+	return parseRoot(saved)
 }
 
 // openRoot unseals the identity root with key, what the password becomes, and unlocks the
 // identity with it.
-func (m *identityManager) openRoot(protoKeys *IdentityKeysInStorage, key []byte) error {
-	aead, err := chacha20poly1305.NewX(key)
+func (m *identityManager) openRoot(root *sealedRoot, key []byte) error {
+	plain, err := root.open(key)
 	if err != nil {
 		return err
 	}
-
-	decryptedData, err := aead.Open(nil, protoKeys.Nonce, protoKeys.EncryptedData, nil)
-	if err != nil {
-		return ErrInvalidPass
-	}
-	defer memguard.WipeBytes(decryptedData)
-
-	if len(decryptedData) != 64 {
-		return errors.New("invalid key length in storage")
-	}
+	defer memguard.WipeBytes(plain)
 
 	m.mu.Lock()
-	m.KeyManager = keymanager.NewKeyManager(decryptedData, m.storage)
+	m.KeyManager = keymanager.NewKeyManager(plain, m.storage)
 	m.isUnlocked = true
 	_ = m.refreshCachedKeys()
 	m.mu.Unlock()

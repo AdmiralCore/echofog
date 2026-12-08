@@ -3,6 +3,7 @@ package tree
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"sort"
 	"sync"
 
@@ -114,6 +115,7 @@ func (e *StreamTreeEngine) Subscribe(streamID string, subscriber types.PeerID, p
 		return nil, ErrStreamNotFound
 	}
 	profile.PeerID = subscriber
+	old := s.Profiles[subscriber]
 	e.profiles[subscriber] = profile
 	s.Profiles[subscriber] = profile
 
@@ -121,6 +123,9 @@ func (e *StreamTreeEngine) Subscribe(streamID string, subscriber types.PeerID, p
 		return cloneManifest(s), nil
 	}
 	if _, dup := s.ParentMap[subscriber]; dup {
+		if old.DisplayHz != profile.DisplayHz {
+			s.Epoch++ // the viewer moved to another screen: the broadcaster learns it with the manifest
+		}
 		return cloneManifest(s), nil
 	}
 
@@ -261,6 +266,7 @@ func (e *StreamTreeEngine) removeSubscriberLocked(s *StreamManifest, sub types.P
 		return false
 	}
 	s.Subscribers = append(s.Subscribers[:idx], s.Subscribers[idx+1:]...)
+	s.Weak = removePeer(s.Weak, sub)
 	delete(s.Profiles, sub)
 	delete(s.Avoid, sub)
 
@@ -297,6 +303,27 @@ func (e *StreamTreeEngine) ApplyManifest(m *StreamManifest) bool {
 	}
 	e.streams[m.StreamID] = c
 	return true
+}
+
+// CountFrom moves a stream's epoch up to at least this. A coordinator counts a new registration from its
+// clock: members take a manifest only above the epoch they hold, and one may still hold the tree of an
+// earlier registration of the ID.
+func (e *StreamTreeEngine) CountFrom(streamID string, epoch uint64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s, ok := e.streams[streamID]; ok && s.Epoch < epoch {
+		s.Epoch = epoch
+	}
+}
+
+// Rewind lets the next manifest of a stream be taken whatever its epoch: the one held here is no
+// longer the coordinator's. The tree held stays in use until that manifest comes.
+func (e *StreamTreeEngine) Rewind(streamID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if s, ok := e.streams[streamID]; ok {
+		s.Epoch = 0
+	}
 }
 
 // Snapshot returns copies of every stream manifest, used to resync joiners and new coordinators.
@@ -431,7 +458,41 @@ func (e *StreamTreeEngine) profileLocked(s *StreamManifest, id types.PeerID) Pee
 }
 
 func (e *StreamTreeEngine) capacityLocked(s *StreamManifest, id types.PeerID) int {
+	if id != s.Broadcaster && containsPeer(s.Weak, id) {
+		return 0
+	}
 	return RelayCapacity(e.profileLocked(s, id), s.BitrateKbps, id == s.Broadcaster)
+}
+
+// SetWeak records the subscribers of a stream whose path cannot carry it (the broadcaster's
+// finding). A weak subscriber that feeds others is no place for them: the tree is built again,
+// strong relays first. changed is false when the list is the one the stream had.
+func (e *StreamTreeEngine) SetWeak(streamID string, weak []types.PeerID) (sm *StreamManifest, changed bool, err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s, ok := e.streams[streamID]
+	if !ok {
+		return nil, false, ErrStreamNotFound
+	}
+	var list []types.PeerID
+	for _, p := range weak {
+		if containsPeer(s.Subscribers, p) && !containsPeer(list, p) {
+			list = append(list, p)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return bytes.Compare(list[i][:], list[j][:]) < 0 })
+	if slices.Equal(list, s.Weak) {
+		return cloneManifest(s), false, nil
+	}
+	s.Weak = list
+	s.Epoch++
+	for _, p := range list {
+		if len(s.DistributionTree[p]) > 0 {
+			e.rebuildLocked(s)
+			break
+		}
+	}
+	return cloneManifest(s), true, nil
 }
 
 func (e *StreamTreeEngine) depthLocked(s *StreamManifest, id types.PeerID) int {
@@ -567,6 +628,7 @@ func cloneManifest(m *StreamManifest) *StreamManifest {
 	c := *m
 	c.Subscribers = append([]types.PeerID(nil), m.Subscribers...)
 	c.Overflow = append([]types.PeerID(nil), m.Overflow...)
+	c.Weak = append([]types.PeerID(nil), m.Weak...)
 	c.DistributionTree = make(map[types.PeerID][]types.PeerID, len(m.DistributionTree))
 	for k, v := range m.DistributionTree {
 		c.DistributionTree[k] = append([]types.PeerID(nil), v...)

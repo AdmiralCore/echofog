@@ -48,6 +48,25 @@ type AccessConfig struct {
 // Gated reports whether the node keeps to the people it invited.
 func (a AccessConfig) Gated() bool { return a.Mode == AccessHidden || a.Mode == AccessIsolated }
 
+// Values of AppConfig.Protocol: which node implementation runs, not the wire protocol version
+// (that is NetworkConfig.ProtocolVersion).
+const (
+	// ProtocolV1 runs the v1 network stack. The default.
+	ProtocolV1 = 1
+	// ProtocolV2 runs v2: for now the node starts without the v1 network (storage, wallet,
+	// profile and settings still work) while internal/v2/app is being built.
+	ProtocolV2 = 2
+)
+
+// protocolFromEnv lets a test build or the owner switch the mode without editing a profile:
+// ECHOFOG_PROTOCOL=2 starts in v2 mode. The saved profile setting still wins over it.
+func protocolFromEnv() int {
+	if strings.TrimSpace(os.Getenv("ECHOFOG_PROTOCOL")) == "2" {
+		return ProtocolV2
+	}
+	return ProtocolV1
+}
+
 // Values of AppConfig.Role.
 const (
 	// RoleClient runs everything a person needs: chat, contacts, calls, file transfer, and answers
@@ -84,15 +103,11 @@ const (
 	TCPRotateOff  = "off"
 )
 
-// DefaultBootstrapNodes are the public nodes a fresh install joins the network through
-// ("host:port/<peer id>?sni=<site it imitates>&srv=1", so the very first dial is disguised). Operators add their own with the bootstrap option of the node, and app
-// users in Settings. The name stays valid when the node moves to another server; the addresses
-// still work where its DNS is blocked.
-var DefaultBootstrapNodes = []string{
-	"34.158.189.116:443/5f0909b6648e4adbc08c4d89d9d31ed21d2349ba01ba3cddbea34ef9af2a324d?sni=d-hp-integrationdb-stag.hp-infra.net&srv=1",
-	"34.32.224.253:443/98466572ebb322301eec59937bebc6677023c909471344ff493d036dbb9f8ad0?sni=aifraud.ru&srv=1",
-	"echofog-node.duckdns.org:443/5f0909b6648e4adbc08c4d89d9d31ed21d2349ba01ba3cddbea34ef9af2a324d?sni=d-hp-integrationdb-stag.hp-infra.net&srv=1",
-}
+// DefaultBootstrapNodes are the nodes a fresh install joins the network through
+// ("host:port/<peer id>?sni=<site it imitates>&srv=1"). Empty: a build carries no addresses, so a
+// fresh install dials nothing until the person opens a link or an invitation, or adds a node in
+// Settings; operators give theirs with the bootstrap option of the node (ECHOFOG_BOOTSTRAP).
+var DefaultBootstrapNodes []string
 
 // SeedNodes adds seed nodes at build time, comma-separated host:port/peerid (the host may be a
 // domain name), so a release carries them without a code change:
@@ -207,8 +222,9 @@ type NetworkConfig struct {
 	// HolePunch lets two peers behind NATs open a direct connection, coordinated through a relay.
 	HolePunch bool `json:"hole_punch"`
 
-	// NoBWProbeServe stops the node answering other peers' download speed probes, a 12 MB burst
-	// each. BWProbeMBPerMin caps what answering them sends a minute, all peers together (0 = 48).
+	// NoBWProbeServe stops the node answering other peers' download speed probes, a 4 MB burst
+	// each, only to clients of this exit. BWProbeMBPerMin caps what answering them sends a minute,
+	// all peers together (0 = 16).
 	NoBWProbeServe  bool `json:"no_bwprobe_serve,omitempty"`
 	BWProbeMBPerMin int  `json:"bwprobe_mb_per_min,omitempty"`
 }
@@ -461,6 +477,12 @@ type ExitConfig struct {
 	FreePeerMBPerDay int64 `json:"free_peer_mb_per_day,omitempty"`
 	FreeIPMBPerDay   int64 `json:"free_ip_mb_per_day,omitempty"`
 	FreeGBPerMonth   int64 `json:"free_gb_per_month,omitempty"`
+	// DNS: the DNS-over-HTTPS servers (https:// URLs) the exit resolves its clients' names with,
+	// tried in order [Cloudflare 1.1.1.1, then Quad9 9.9.9.9, both by address]; ["system"] keeps
+	// the machine's resolver, which sees every name in the clear. DNSNoFallback: when none of the
+	// servers answers, fail the lookup instead of asking the machine's resolver.
+	DNS           []string `json:"dns,omitempty"`
+	DNSNoFallback bool     `json:"dns_no_fallback,omitempty"`
 }
 
 type StorageConfig struct {
@@ -486,10 +508,25 @@ type AppConfig struct {
 	Access   AccessConfig   `json:"access"`
 	// Role is RoleClient (default, also when empty) or RoleServer.
 	Role string `json:"role,omitempty"`
+	// Protocol is ProtocolV1 (default, also when empty or unknown) or ProtocolV2. It selects the
+	// implementation at the next start; the saved profile setting overrides the default.
+	Protocol int `json:"protocol,omitempty"`
 }
 
 // IsServer reports whether the node runs as a server: network services only, no chat or calls.
 func (c *AppConfig) IsServer() bool { return c != nil && c.Role == RoleServer }
+
+// ProtocolOrDefault is the protocol to run: ProtocolV2 only when asked for it explicitly,
+// ProtocolV1 otherwise. An unknown value never selects a half-working mode.
+func (c *AppConfig) ProtocolOrDefault() int {
+	if c != nil && c.Protocol == ProtocolV2 {
+		return ProtocolV2
+	}
+	return ProtocolV1
+}
+
+// IsV2 reports whether this configuration starts the v2 node (without the v1 network for now).
+func (c *AppConfig) IsV2() bool { return c.ProtocolOrDefault() == ProtocolV2 }
 
 // DefaultTonNetwork is the TON network of the built-in wallet: "testnet" while the vault contract
 // has not had an independent security audit, so testers never pay real money. A release build
@@ -509,6 +546,7 @@ func DefaultConfig(profileName string) *AppConfig {
 	cfg.Ton.Network = DefaultTonNetwork
 	cfg.Access.Mode = AccessPublic
 	cfg.Role = RoleClient
+	cfg.Protocol = protocolFromEnv()
 
 	cfg.Network.ListenAddr = ":0"
 	cfg.Network.MaxConnections = 100

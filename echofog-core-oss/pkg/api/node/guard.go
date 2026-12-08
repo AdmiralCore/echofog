@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strings"
 
 	"github.com/echofog/echofog-core/internal/config"
@@ -20,36 +21,12 @@ const maxPinnedGuards = 8
 // and that path has its own disguise (a camouflaged exit, REALITY/TLS). Guard mode is about how
 // the node itself joins and talks to the network.
 
-// GuardServer is one of the node's guards.
-type GuardServer struct {
-	PeerID    string `json:"peerId"`
-	Addr      string `json:"addr,omitempty"`
-	Connected bool   `json:"connected"`
-	Pinned    bool   `json:"pinned,omitempty"` // the user pinned this relay as a way in
-}
+type GuardServer = v2api.GuardServer
 
-// GuardStatus is how the node enters the network and which guards it holds.
-type GuardStatus struct {
-	// Mode is "auto" (on for a normal app, off in the home region when allowed), "on" (always) or
-	// "off" (the node dials the mesh directly, the old way).
-	Mode string `json:"mode"`
-	// Active: the node holds guards now (mode decided, not a server).
-	Active bool `json:"active"`
-	// Connected is how many guards are up; Wanted how many it aims to hold.
-	Connected int           `json:"connected"`
-	Wanted    int           `json:"wanted"`
-	Guards    []GuardServer `json:"guards"`
-	// Country is the node's own country (ISO code, "" not known yet). StoodDown: "auto" holds no
-	// guards because that country does not censor (guard_auto.go).
-	Country   string `json:"country,omitempty"`
-	StoodDown bool   `json:"stoodDown,omitempty"`
-	// Pinned are the relays the user chose to always route through (their own relay, or a trusted
-	// one). Each is always held as a guard; the node leans on them first.
-	Pinned []BootstrapNode `json:"pinned"`
-}
+type GuardStatus = v2api.GuardStatus
 
 // GetGuardStatus reports how the node enters the network and its guards.
-func (n *NodeApi) GetGuardStatus() (GuardStatus, error) {
+func (n *v1NetBackend) GetGuardStatus() (GuardStatus, error) {
 	if n.node == nil || n.node.Cfg == nil {
 		return GuardStatus{}, errors.New("node not started")
 	}
@@ -85,7 +62,7 @@ func (n *NodeApi) GetGuardStatus() (GuardStatus, error) {
 
 // SetGuardMode saves how the node enters the network and applies it: "auto", "on" or "off". It
 // takes effect for new dials at once and fully as the node settles on its guards.
-func (n *NodeApi) SetGuardMode(mode string) error {
+func (n *v1NetBackend) SetGuardMode(mode string) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node is not running")
 	}
@@ -138,7 +115,7 @@ func normalizePinnedGuards(in []string) ([]string, error) {
 // PinGuard saves a relay to always route through (a relay link or host:port/<peer id>?sni=…) and
 // starts holding it as a guard at once. The node leans on pinned relays first, so its mesh traffic
 // goes through them.
-func (n *NodeApi) PinGuard(entry string) error {
+func (n *v1NetBackend) PinGuard(entry string) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node not started")
 	}
@@ -178,7 +155,7 @@ func (n *NodeApi) PinGuard(entry string) error {
 
 // UnpinGuard forgets one of the user's pinned relays (by any accepted form of it). It keeps its
 // place in the guard rotation until it expires like any other, then makes room for another.
-func (n *NodeApi) UnpinGuard(entry string) error {
+func (n *v1NetBackend) UnpinGuard(entry string) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node not started")
 	}

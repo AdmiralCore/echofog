@@ -4,6 +4,7 @@ package nativecap
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -14,10 +15,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The sound of a shared screen: everything the computer plays except this app's process tree, so
-// viewers hear the game or the film but not the call, which the webview (a child of this process)
-// plays. WASAPI process loopback (Windows 10 2004 and newer) delivers it as PCM; the interface
-// plays it into the screen-sound track, which the webview encodes as Opus like a captured tab's.
+// The sound of a shared screen. For a window it is what that window's program plays, with the
+// processes it started (a browser plays from a child process), so a notification or music from
+// another window stays out, as other apps share a window's sound. For a monitor it is everything
+// the computer plays except this app's process tree, so viewers hear the game or the film but not
+// the call, which the webview (a child of this process) plays. WASAPI process loopback (Windows 10
+// 2004 and newer) delivers it as PCM; the interface plays it into the screen-sound track, which
+// the webview encodes as Opus like a captured tab's.
 
 var (
 	modMmdevapi                     = windows.NewLazySystemDLL("mmdevapi.dll")
@@ -77,13 +81,14 @@ type AudioCapture struct {
 	once sync.Once
 }
 
-// StartAudio captures what the computer plays, without this process tree. onPCM receives
-// interleaved 48 kHz stereo 16-bit frames every 10 ms or so, on a goroutine of its own, and must
-// not keep the slice; while nothing plays it receives nothing.
-func StartAudio(onPCM func([]byte)) (*AudioCapture, error) {
+// StartAudio captures the sound of a source (a Source ID): a window's program, or for a monitor
+// what the computer plays without this process tree. onPCM receives interleaved 48 kHz stereo
+// 16-bit frames every 10 ms or so, on a goroutine of its own, and must not keep the slice; while
+// nothing plays it receives nothing.
+func StartAudio(source string, onPCM func([]byte)) (*AudioCapture, error) {
 	a := &AudioCapture{stop: make(chan struct{}), done: make(chan struct{})}
 	ready := make(chan error, 1)
-	go a.run(onPCM, ready)
+	go a.run(soundPID(source), onPCM, ready)
 	if err := <-ready; err != nil {
 		<-a.done
 		return nil, err
@@ -97,27 +102,178 @@ func (a *AudioCapture) Stop() {
 	<-a.done
 }
 
-func (a *AudioCapture) run(onPCM func([]byte), ready chan<- error) {
+// run is the capture's goroutine: all of the capture's COM lives on its one OS thread, reconnects
+// too. It opens the loopback client (a window's process tree, or all but this one), reports to
+// ready, and reads it until Stop; when the device goes (the output device changed) it opens the
+// capture again (audioLoop).
+func (a *AudioCapture) run(pid uint32, onPCM func([]byte), ready chan<- error) {
 	defer close(a.done)
-	started := false
-	fail := func(err error) {
-		if !started {
-			ready <- err
-		}
-	}
 	undo, err := mtaThread()
 	if err != nil {
-		fail(err)
+		ready <- err
 		return
 	}
 	defer undo()
-	client, err := activateLoopback()
+	first, err := openWASAPILoopback(pid)
 	if err != nil {
-		fail(err)
+		ready <- err
 		return
 	}
-	defer release(client)
+	ready <- nil
+	l := &audioLoop{
+		open:    func() (loopback, error) { return openWASAPILoopback(pid) },
+		onPCM:   onPCM,
+		stop:    a.stop,
+		backoff: audioBackoff,
+		log:     slog.Info,
+	}
+	l.run(first)
+}
 
+// audioBackoff is how long a lost capture waits before each attempt to open it again; the last
+// one repeats until it opens or Stop.
+var audioBackoff = []time.Duration{500 * time.Millisecond, time.Second, 3 * time.Second}
+
+// loopback is an open sound capture.
+type loopback interface {
+	// read waits up to ms for sound and passes what the capture holds to onPCM. An error means the
+	// capture is broken (its device went) and has to be opened again.
+	read(ms uint32, onPCM func([]byte)) error
+	close()
+}
+
+// audioLoop reads a capture and replaces it when it breaks. Between the break and the new capture
+// it passes silence at the pace of the clock (10 ms at a time), so the screen's sound track keeps
+// its length instead of jumping when the sound comes back.
+type audioLoop struct {
+	open    func() (loopback, error)
+	onPCM   func([]byte)
+	stop    <-chan struct{}
+	backoff []time.Duration
+	log     func(msg string, args ...any)
+}
+
+// run reads cur until Stop, opening it again whenever it breaks; every capture it had is closed.
+func (l *audioLoop) run(cur loopback) {
+	for {
+		err := l.pump(cur)
+		cur.close()
+		if err == nil {
+			return
+		}
+		if cur = l.reopen(err); cur == nil {
+			return
+		}
+	}
+}
+
+// pump reads cur until Stop (nil) or until it breaks (its error).
+func (l *audioLoop) pump(cur loopback) error {
+	for {
+		select {
+		case <-l.stop:
+			return nil
+		default:
+		}
+		if err := cur.read(100, l.onPCM); err != nil {
+			return err
+		}
+	}
+}
+
+// reopen opens the capture again after cause broke it, waiting backoff before each attempt and
+// passing silence meanwhile; nil when Stop came first. One log line tells the reconnect.
+func (l *audioLoop) reopen(cause error) loopback {
+	const step = AudioRate / 100 // 10 ms of frames
+	zeros := make([]byte, step*audioBytesPerFrame)
+	start := time.Now()
+	var sent int64
+	silence := func() {
+		due := int64(time.Since(start)) * AudioRate / int64(time.Second)
+		for ; sent+step <= due; sent += step {
+			l.onPCM(zeros)
+		}
+	}
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	var last error
+	for attempt := 0; ; attempt++ {
+		wait := time.NewTimer(l.backoff[min(attempt, len(l.backoff)-1)])
+	waiting:
+		for {
+			select {
+			case <-l.stop:
+				wait.Stop()
+				return nil
+			case <-tick.C:
+				silence()
+			case <-wait.C:
+				break waiting
+			}
+		}
+		next, err := l.open()
+		if err != nil {
+			last = err
+			continue
+		}
+		silence()
+		l.log("screen sound reconnected after its device changed", "cause", cause, "attempts", attempt+1,
+			"gap", time.Since(start).Round(time.Millisecond), "lastErr", last)
+		return next
+	}
+}
+
+// AUDCLNT_E_* codes a capture meets when its device goes. Any failed read breaks the capture;
+// these only name why.
+const (
+	audclntDeviceInvalidated    hresult = -2004287484 // 0x88890004
+	audclntServiceNotRunning    hresult = -2004287472 // 0x88890010
+	audclntResourcesInvalidated hresult = -2004287450 // 0x88890026
+)
+
+// audioError is a failed read of the capture.
+type audioError struct {
+	op string
+	hr hresult
+}
+
+// Error says what failed and the HRESULT, by name where it is an AUDCLNT one.
+func (e *audioError) Error() string {
+	switch e.hr {
+	case audclntDeviceInvalidated:
+		return e.op + ": AUDCLNT_E_DEVICE_INVALIDATED"
+	case audclntServiceNotRunning:
+		return e.op + ": AUDCLNT_E_SERVICE_NOT_RUNNING"
+	case audclntResourcesInvalidated:
+		return e.op + ": AUDCLNT_E_RESOURCES_INVALIDATED"
+	}
+	return e.op + ": " + hrName(e.hr)
+}
+
+// wasapiLoopback is an open, started process loopback capture.
+type wasapiLoopback struct {
+	client, capture unsafe.Pointer
+	event           windows.Handle
+	started         bool
+	buf             []byte
+}
+
+// openWASAPILoopback opens and starts the process loopback of pid's tree (0: all but ours) as
+// 48 kHz stereo 16-bit with a buffer event; on a failure it frees what it made.
+func openWASAPILoopback(pid uint32) (loopback, error) {
+	client, err := activateLoopback(pid)
+	if err != nil {
+		return nil, err
+	}
+	l := &wasapiLoopback{client: client}
+	if err := l.init(); err != nil {
+		l.close()
+		return nil, err
+	}
+	return l, nil
+}
+
+func (l *wasapiLoopback) init() error {
 	format := struct {
 		Tag, Channels     uint16
 		Rate, BytesPerSec uint32
@@ -125,81 +281,117 @@ func (a *AudioCapture) run(onPCM func([]byte), ready chan<- error) {
 		Extra             uint16
 	}{1 /* PCM */, 2, AudioRate, AudioRate * audioBytesPerFrame, audioBytesPerFrame, 16, 0}
 	const flags = 0x00020000 | 0x00040000 | 0x80000000 | 0x08000000 // LOOPBACK | EVENTCALLBACK | AUTOCONVERTPCM | SRC_DEFAULT_QUALITY
-	if err := comCall(client, clientInitialize, 0 /* shared */, flags, uintptr(200*time.Millisecond/100), 0, uintptr(unsafe.Pointer(&format)), 0).err("IAudioClient.Initialize"); err != nil {
-		fail(err)
-		return
+	if err := comCall(l.client, clientInitialize, 0 /* shared */, flags, uintptr(200*time.Millisecond/100), 0, uintptr(unsafe.Pointer(&format)), 0).err("IAudioClient.Initialize"); err != nil {
+		return err
 	}
 	event, err := windows.CreateEvent(nil, 0, 0, nil)
 	if err != nil {
-		fail(err)
-		return
+		return err
 	}
-	defer windows.CloseHandle(event)
-	if err := comCall(client, clientSetEventHandle, uintptr(event)).err("SetEventHandle"); err != nil {
-		fail(err)
-		return
+	l.event = event
+	if err := comCall(l.client, clientSetEventHandle, uintptr(event)).err("SetEventHandle"); err != nil {
+		return err
 	}
-	var capture unsafe.Pointer
-	if err := comCall(client, clientGetService, uintptr(unsafe.Pointer(&iidIAudioCaptureClient)), uintptr(unsafe.Pointer(&capture))).err("GetService(IAudioCaptureClient)"); err != nil {
-		fail(err)
-		return
+	if err := comCall(l.client, clientGetService, uintptr(unsafe.Pointer(&iidIAudioCaptureClient)), uintptr(unsafe.Pointer(&l.capture))).err("GetService(IAudioCaptureClient)"); err != nil {
+		return err
 	}
-	defer release(capture)
-	if err := comCall(client, clientStart).err("IAudioClient.Start"); err != nil {
-		fail(err)
-		return
+	if err := comCall(l.client, clientStart).err("IAudioClient.Start"); err != nil {
+		return err
 	}
-	defer comCall(client, clientStop)
-	started = true
-	ready <- nil
+	l.started = true
+	return nil
+}
 
-	var buf []byte
+// read waits for the buffer event (or ms) and passes every packet the capture holds. It asks for
+// the next packet's size after a timeout too: a capture whose device went gets no more events, and
+// only the HRESULT of that call tells it from a quiet one, which has no packets either. A silent
+// packet is passed as zeros so the sound keeps its timing.
+func (l *wasapiLoopback) read(ms uint32, onPCM func([]byte)) error {
+	_, _ = windows.WaitForSingleObject(l.event, ms)
 	for {
-		select {
-		case <-a.stop:
-			return
-		default:
+		var frames uint32
+		if hr := comCall(l.capture, captureGetNextPacketSize, uintptr(unsafe.Pointer(&frames))); hr < 0 {
+			return &audioError{"GetNextPacketSize", hr}
 		}
-		if ev, _ := windows.WaitForSingleObject(event, 100); ev != windows.WAIT_OBJECT_0 {
-			continue
+		if frames == 0 {
+			return nil
 		}
-		for {
-			var frames uint32
-			if comCall(capture, captureGetNextPacketSize, uintptr(unsafe.Pointer(&frames))) < 0 || frames == 0 {
-				break
-			}
-			var data unsafe.Pointer
-			var bufFlags uint32
-			if comCall(capture, captureGetBuffer, uintptr(unsafe.Pointer(&data)), uintptr(unsafe.Pointer(&frames)), uintptr(unsafe.Pointer(&bufFlags)), 0, 0) < 0 {
-				break
-			}
-			n := int(frames) * audioBytesPerFrame
-			if cap(buf) < n {
-				buf = make([]byte, n)
-			}
-			buf = buf[:n]
-			if bufFlags&0x2 == 0 && data != nil { // not AUDCLNT_BUFFERFLAGS_SILENT
-				copy(buf, unsafe.Slice((*byte)(data), n))
-			} else {
-				clear(buf)
-			}
-			comCall(capture, captureReleaseBuffer, uintptr(frames))
-			if n > 0 {
-				onPCM(buf)
-			}
+		var data unsafe.Pointer
+		var bufFlags uint32
+		// The two zeros are where the device position and its QPC time would go: the sound's
+		// timestamp is dropped here (AUDIO-3b).
+		if hr := comCall(l.capture, captureGetBuffer, uintptr(unsafe.Pointer(&data)), uintptr(unsafe.Pointer(&frames)), uintptr(unsafe.Pointer(&bufFlags)), 0, 0); hr < 0 {
+			return &audioError{"GetBuffer", hr}
+		}
+		n := int(frames) * audioBytesPerFrame
+		if cap(l.buf) < n {
+			l.buf = make([]byte, n)
+		}
+		buf := l.buf[:n]
+		if bufFlags&0x2 == 0 && data != nil { // not AUDCLNT_BUFFERFLAGS_SILENT
+			copy(buf, unsafe.Slice((*byte)(data), n))
+		} else {
+			clear(buf)
+		}
+		if hr := comCall(l.capture, captureReleaseBuffer, uintptr(frames)); hr < 0 {
+			return &audioError{"ReleaseBuffer", hr}
+		}
+		if n > 0 {
+			onPCM(buf)
 		}
 	}
 }
 
-// activateLoopback opens an IAudioClient on the process loopback of everything but our process
-// tree.
-func activateLoopback() (unsafe.Pointer, error) {
+// close stops the client and frees the capture client, the client and the event.
+func (l *wasapiLoopback) close() {
+	if l.started {
+		comCall(l.client, clientStop)
+		l.started = false
+	}
+	release(l.capture)
+	release(l.client)
+	l.capture, l.client = nil, nil
+	if l.event != 0 {
+		windows.CloseHandle(l.event)
+		l.event = 0
+	}
+}
+
+// soundPID is the process whose tree a source's sound comes from: a window's program (for a Store
+// app, the one inside the frame window, not the frame's host); 0 for a monitor, or a window of
+// this app.
+func soundPID(source string) uint32 {
+	tg, err := target(source)
+	if err != nil || tg.hwnd == 0 {
+		return 0
+	}
+	var pid uint32
+	_, _ = windows.GetWindowThreadProcessId(tg.hwnd, &pid)
+	class, _ := windows.UTF16PtrFromString("Windows.UI.Core.CoreWindow")
+	if core, _, _ := procFindWindowExW.Call(uintptr(tg.hwnd), 0, uintptr(unsafe.Pointer(class)), 0); core != 0 {
+		var inner uint32
+		if _, _ = windows.GetWindowThreadProcessId(windows.HWND(core), &inner); inner != 0 {
+			pid = inner
+		}
+	}
+	if pid == uint32(os.Getpid()) {
+		return 0
+	}
+	return pid
+}
+
+// activateLoopback opens an IAudioClient on the process loopback of pid's process tree, or with
+// pid 0 of everything but ours.
+func activateLoopback(pid uint32) (unsafe.Pointer, error) {
 	if err := procActivateAudioInterfaceAsync.Find(); err != nil {
 		return nil, err
 	}
 	params := struct {
 		Type, TargetPID, Mode uint32
 	}{1 /* PROCESS_LOOPBACK */, uint32(os.Getpid()), 1 /* EXCLUDE_TARGET_PROCESS_TREE */}
+	if pid != 0 {
+		params.TargetPID, params.Mode = pid, 0 // INCLUDE_TARGET_PROCESS_TREE
+	}
 	blob := struct {
 		vt   uint16
 		_    [3]uint16

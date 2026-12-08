@@ -6,11 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	api "github.com/echofog/echofog-core/pkg/api/node"
 	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/echofog/echofog-core/pkg/logging"
 	coreNode "github.com/echofog/echofog-core/pkg/node"
+	"github.com/echofog/echofog-desktop/internal/nativecap"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -23,13 +25,25 @@ type App struct {
 	api            *api.NodeApi
 	activeProfile  string
 	profileService ProfileService
-	unlock         unlockState  // "remember on this computer" (app_unlock.go)
-	screen         nativeScreen // the app's own screen capture, while it runs
+	unlock         unlockState    // "remember on this computer" (app_unlock.go)
+	screen         nativeScreen   // the app's own screen capture, while it runs
+	files          *fileTickets   // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
+	pw             pwThrottle     // wrong passwords slow down (app_devguard.go)
+	linkGuest      linkGuestState // the first-run screen "Sign in from another device" (app_linkguest.go)
+	names          namesCore      // set by tests only: stands for the node in the name methods (app_names.go)
+
+	// stopLinks ends the taking of links from later processes; it stands apart from mu, which a slow stop holds
+	stopLinks atomic.Pointer[func()]
+
+	// stand-ins for tests; nil is the real thing (app_quit.go)
+	hideWindow  func(context.Context)
+	profileHeld func(profile string) bool
+	sayClosing  func(on bool)
 }
 
 // NewApp creates a new App facade instance.
 func NewApp() *App {
-	return &App{profileService: NewProfileService()}
+	return &App{profileService: NewProfileService(), files: newFileTickets()}
 }
 
 // SetProfileService allows injection of custom or mock ProfileService for testing.
@@ -54,7 +68,10 @@ func (a *App) startup(ctx context.Context) {
 		_ = os.Setenv("ECHOFOG_LOG_FILE", logging.DefaultFilePath())
 	}
 	runtime.LogInfo(ctx, "Wails frontend connected via bridge")
+	a.applyFeatureSafety()
 	a.serveLinkHandoff(ctx)
+	go a.followDisplayRate(ctx)
+	go a.runAutoLock(ctx) // SEC-REST-1
 }
 
 // Safe helpers
@@ -85,7 +102,7 @@ func (a *App) IsRegistered() bool {
 		return svc.IsRegistered(ctx, profile)
 	}
 
-	cfg := api.GetDefaultConfig(profile)
+	cfg := api.GetConfiguredConfig(profile)
 	tempNode := coreNode.NewNode(ctx, cfg, "Pre-Init-"+profile)
 	return tempNode.IsRegistered()
 }
@@ -99,7 +116,7 @@ func (a *App) Register(appPassword string, passphrase string) (string, error) {
 	}
 	profile := a.activeProfile
 
-	cfg := api.GetDefaultConfig(profile)
+	cfg := api.GetConfiguredConfig(profile)
 	node := coreNode.NewNode(a.ctx, cfg, profile)
 	a.api = api.NewNodeApi(node)
 
@@ -114,6 +131,10 @@ func (a *App) Register(appPassword string, passphrase string) (string, error) {
 }
 
 func (a *App) Login(appPassword string) error {
+	if a.getAPI() == nil {
+		a.awaitPreviousRun(a.getActiveProfile())
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
@@ -121,12 +142,16 @@ func (a *App) Login(appPassword string) error {
 		return errors.New("please select a profile first")
 	}
 	profile := a.activeProfile
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 
-	cfg := api.GetDefaultConfig(profile)
+	cfg := api.GetConfiguredConfig(profile)
 	node := coreNode.NewNode(a.ctx, cfg, profile)
 	a.api = api.NewNodeApi(node)
 
 	err := a.api.Login(appPassword)
+	a.loginResult(err)
 	if err != nil {
 		slog.Error("Login failed", "profile", profile, "error", err)
 		a.api = nil // the failed node released the database; the next attempt builds a fresh one
@@ -163,7 +188,7 @@ func (a *App) Recover(mnemonic string, passphrase string, appPassword string) er
 	}
 	profile := a.activeProfile
 
-	cfg := api.GetDefaultConfig(profile)
+	cfg := api.GetConfiguredConfig(profile)
 	node := coreNode.NewNode(a.ctx, cfg, "EchoFog-Node")
 	a.api = api.NewNodeApi(node)
 
@@ -214,12 +239,20 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 	if appPassword == "" {
 		return errors.New("the app password is required to delete a profile")
 	}
+	// the same count of wrong passwords as the login, for an open profile and one on disk (SEC-REST-1b)
+	if err := a.loginWait(); err != nil {
+		return err
+	}
 
 	// The active profile keeps its database open, so the profile service cannot reopen it to check
 	// the password. Verify against the live node first (a typo then leaves the session untouched),
 	// then stop the node to release the database before the directory is removed.
 	if isActive && activeAPI != nil {
 		if err := activeAPI.VerifyPassword(appPassword); err != nil {
+			if errors.Is(err, api.ErrKeyDamaged) {
+				return errKeyDamaged
+			}
+			a.pw.failed()
 			slog.Warn("Profile deletion refused: wrong app password", "profile", profileName)
 			return errors.New("wrong app password")
 		}
@@ -229,11 +262,19 @@ func (a *App) DeleteProfile(profileName string, appPassword string) error {
 			a.api = nil
 		}
 		a.mu.Unlock()
+		// stopping leaves the long-term keys in memory: those of a deleted profile do not stay
+		if err := activeAPI.TriggerPanicButton(); err != nil {
+			slog.Warn("The keys of the profile could not be wiped from memory", "error", err)
+		}
 	}
 
 	if err := svc.DeleteProfile(profileName, appPassword); err != nil {
+		if errors.Is(err, errWrongAppPassword) {
+			a.pw.failed()
+		}
 		return err
 	}
+	a.pw.ok()
 
 	a.mu.Lock()
 	if a.activeProfile == profileName {
@@ -277,6 +318,7 @@ func (a *App) startEventListeners(nodeAPI *api.NodeApi, ctx context.Context) {
 	if nodeAPI == nil {
 		return
 	}
+	a.wireNotices(ctx, nodeAPI)
 
 	msgCh := nodeAPI.MessageHandler()
 	go func() {
@@ -285,6 +327,11 @@ func (a *App) startEventListeners(nodeAPI *api.NodeApi, ctx context.Context) {
 			a.emitIncomingCall(ctx, msg)
 		}
 	}()
+	// protocol 2: a personal call invitation arrives as a chat message, not through MessageHandler
+	nodeAPI.OnIncomingCall(func(c api.IncomingCall) {
+		event, payload := callEventOf(c)
+		safeEventsEmit(ctx, event, payload)
+	})
 	// a message of ours was handed to a relay, confirmed by the recipient, or given up
 	nodeAPI.OnMessageState(func(ev api.MessageStateDTO) {
 		safeEventsEmit(ctx, "message:state", ev)
@@ -304,6 +351,16 @@ func (a *App) startEventListeners(nodeAPI *api.NodeApi, ctx context.Context) {
 	// a connection to a peer came up or went away: the contact's online mark
 	nodeAPI.OnPeerState(func(ev api.PeerStateDTO) {
 		safeEventsEmit(ctx, "peer:state", ev)
+	})
+	// the connection state of the link changed (no entry node, a dial failed or came up): the
+	// window reads the status again; the event carries no address
+	nodeAPI.OnLinkState(func(ev api.LinkStateEvent) {
+		safeEventsEmit(ctx, "v2:link", ev)
+	})
+
+	// a contact appeared on or left this local network (auto-lan.md): the "nearby" mark
+	nodeAPI.OnLANNearby(func(device string, on bool) {
+		safeEventsEmit(ctx, "lan:nearby", map[string]interface{}{"device": device, "on": on})
 	})
 
 	peerCh := nodeAPI.PeerDiscoveryHandler()
@@ -432,10 +489,28 @@ func (a *App) DeleteContact(peerID string) error {
 	return nodeAPI.DeleteContact(peerID)
 }
 
+// GetContactLink returns the permanent contact link of the "Me" screen (protocol 2).
+func (a *App) GetContactLink() (api.ContactLinkView, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return api.ContactLinkView{}, errors.New("node not started")
+	}
+	return nodeAPI.GetContactLink()
+}
+
+// RevokeContactLink revokes the permanent contact link; the next GetContactLink makes a new one.
+func (a *App) RevokeContactLink() error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return errors.New("node not started")
+	}
+	return nodeAPI.RevokeContactLink()
+}
+
 func (a *App) GetNetworkStatus() map[string]interface{} {
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
-		return map[string]interface{}{"peerCount": 0, "bytesRx": 0, "bytesTx": 0, "status": "OFFLINE"}
+		return map[string]interface{}{"peerCount": 0, "bytesRx": 0, "bytesTx": 0, "status": "OFFLINE", "state": "offline", "reason": "network", "sessions": 0}
 	}
 	s := nodeAPI.GetNetworkStats()
 	status := "OFFLINE"
@@ -447,8 +522,14 @@ func (a *App) GetNetworkStatus() map[string]interface{} {
 		"bytesRx":   s.BytesRx,
 		"bytesTx":   s.BytesTx,
 		"status":    status,
+		"state":     s.State,
+		"reason":    s.Reason,
+		"sessions":  s.Sessions,
 	}
 }
+
+// CallTag is what the window's log holds of a call: its ID is a secret.
+func (a *App) CallTag(callID string) string { return api.CallTag(callID) }
 
 // JoinRoom enters a call room and returns the SDP Offer for local WebRTC loopback.
 func (a *App) JoinRoom(callID string, coordPeerID string) (string, error) {
@@ -489,8 +570,12 @@ func (a *App) JoinRoom(callID string, coordPeerID string) (string, error) {
 	return nodeAPI.JoinCall(callID, coordPeerID)
 }
 
-// wireCallMediaEvents tells the UI which person or stream each loopback track carries.
+// wireCallMediaEvents tells the UI which person or stream each loopback track carries, and when the
+// loopback itself is lost or up.
 func (a *App) wireCallMediaEvents(nodeAPI *api.NodeApi, ctx context.Context) {
+	nodeAPI.SetupCallLinkCallback(func(up bool) {
+		safeEventsEmit(ctx, "call:media_link", map[string]interface{}{"up": up})
+	})
 	nodeAPI.SetupCallMediaCallbacks(
 		func(slot dto.CallMediaSlotDTO) { safeEventsEmit(ctx, "call:media_slot", slot) },
 		func(reason string) { safeEventsEmit(ctx, "call:kicked", map[string]interface{}{"reason": reason}) },
@@ -533,6 +618,35 @@ func (a *App) RequestRelayChange(streamID string) error {
 	return nodeAPI.RequestRelayChange(streamID)
 }
 
+// RestartCallBridge returns the offer that restarts a broken loopback without leaving the call; the
+// page answers it with SubmitCallAnswer.
+func (a *App) RestartCallBridge() (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.RestartCallBridge()
+}
+
+// RebuildCallBridge makes a new media bridge after the old one gave up; the call stays (STREAM-FREEZE-3).
+func (a *App) RebuildCallBridge() (string, error) {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return "", errNodeNotStarted
+	}
+	return nodeAPI.RebuildCallBridge()
+}
+
+// RequestCallKeyframe asks the publisher of a watched stream for a key picture, when the window's decoder is stuck
+// (FREEZE-PLI-1). At most one request a second per stream; false when none was asked.
+func (a *App) RequestCallKeyframe(streamID string) bool {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return false
+	}
+	return nodeAPI.RequestCallKeyframe(streamID)
+}
+
 // SubmitCallAnswer forwards the browser SDP Answer to the local Pion WebRTC loopback bridge.
 func (a *App) SubmitCallAnswer(sdpAnswer string) error {
 	nodeAPI := a.getAPI()
@@ -543,6 +657,14 @@ func (a *App) SubmitCallAnswer(sdpAnswer string) error {
 }
 
 // LeaveRoom exits the call room and releases media loopback resources.
+func (a *App) DeclineCall(callID string) error {
+	nodeAPI := a.getAPI()
+	if nodeAPI == nil {
+		return nil
+	}
+	return nodeAPI.DeclineCall(callID)
+}
+
 func (a *App) LeaveRoom() error {
 	a.StopNativeScreen()
 	nodeAPI := a.getAPI()
@@ -576,7 +698,16 @@ func (a *App) WatchStream(streamID string) error {
 	if nodeAPI == nil {
 		return errors.New("node API not initialized")
 	}
+	// the broadcaster picks a frame rate this screen shows evenly
+	nodeAPI.SetDisplayRate(nativecap.DisplayRate())
 	return nodeAPI.WatchStream(streamID)
+}
+
+// CallCatchUpView asks the call to catch up with the live picture on one playback slot of the window (does nothing
+// unless ECHOFOG_VIEW_CATCHUP=1).
+func (a *App) CallCatchUpView(slot string) bool {
+	nodeAPI := a.getAPI()
+	return nodeAPI != nil && nodeAPI.CallCatchUpView(slot)
 }
 
 // CallStreamStats returns what one stream of the active call does on this node (totals).
@@ -595,6 +726,13 @@ func (a *App) UnwatchStream(streamID string) error {
 		return errors.New("node API not initialized")
 	}
 	return nodeAPI.UnwatchStream(streamID)
+}
+
+// SetMicMuted says whether the window closed its microphone.
+func (a *App) SetMicMuted(muted bool) {
+	if nodeAPI := a.getAPI(); nodeAPI != nil {
+		nodeAPI.SetMicMuted(muted)
+	}
 }
 
 // SetVADState broadcasts voice activity detection status to the call room.

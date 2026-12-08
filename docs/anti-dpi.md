@@ -2,6 +2,9 @@
 
 # Anti-DPI: how the disguise works and where it stops
 
+> **This page still describes protocol v1 (0.2.x).** It is being rewritten for 0.3.0, the first release on
+> protocol v2; some commands, settings and limits here no longer apply. Current overview: [README](../README.md).
+
 A censor's DPI box looks at a few things: which protocol a flow speaks, which site name (SNI) it
 asks for and whether that site really lives at that address, how the TLS greeting is built, what
 the server does when the censor connects to it himself, and the shape of the flow over time (how
@@ -56,9 +59,10 @@ not on loopback) also stays off while there is no site, and comes on only at the
 ### UDP to a camouflage node: HTTP/3 to the imitated site
 
 A client that dials a camouflage node sends a real QUIC v1 handshake shaped like Chrome's: the same
-extension order, GREASE values, the post-quantum key share Chrome sends, and a first packet of 1250
-bytes. The SNI is the node's site. A censor that decrypts the first packet (QUIC hides it only
-under keys anyone can compute, and GFW and TSPU do compute them) reads an ordinary HTTP/3 visit.
+extension order, no GREASE cipher or extension (Chrome sends none over QUIC), the post-quantum key
+share Chrome sends, ECH in its GREASE form and one GREASE transport parameter, and a first packet
+of 1250 bytes. The SNI is the node's site. A censor that decrypts the first packet (QUIC hides it
+only under keys anyone can compute, and GFW and TSPU do compute them) reads an ordinary HTTP/3 visit.
 
 The client proves it knows the node's ID with a token hidden in the ClientHello's random field.
 The token is tied to the key share of the same ClientHello, so it cannot be lifted into another

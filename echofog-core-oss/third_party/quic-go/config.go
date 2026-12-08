@@ -18,6 +18,15 @@ func (c *Config) handshakeTimeout() time.Duration {
 	return 2 * c.HandshakeIdleTimeout
 }
 
+// maxUDPPayloadSize is the max_udp_payload_size to advertise: the configured
+// value, or quic-go's historical 1452.
+func (c *Config) maxUDPPayloadSize() protocol.ByteCount {
+	if c.MaxUDPPayloadSize > 0 {
+		return protocol.ByteCount(c.MaxUDPPayloadSize)
+	}
+	return protocol.MaxPacketBufferSize
+}
+
 func (c *Config) maxRetryTokenAge() time.Duration {
 	return c.handshakeTimeout()
 }
@@ -39,11 +48,23 @@ func validateConfig(config *Config) error {
 	if config.MaxConnectionReceiveWindow > quicvarint.Max {
 		config.MaxConnectionReceiveWindow = quicvarint.Max
 	}
-	if config.InitialPacketSize > 0 && config.InitialPacketSize < protocol.MinInitialPacketSize {
-		config.InitialPacketSize = protocol.MinInitialPacketSize
+	// AllowSmallInitial (EchoFog noise3) lowers the floors: the outer path of a noise3 flow may
+	// carry less than 1200 bytes of inner datagram.
+	minPacket := uint16(protocol.MinInitialPacketSize)
+	if config.AllowSmallInitial {
+		minPacket = 800
+	}
+	if config.InitialPacketSize > 0 && config.InitialPacketSize < minPacket {
+		config.InitialPacketSize = minPacket
 	}
 	if config.InitialPacketSize > protocol.MaxPacketBufferSize {
 		config.InitialPacketSize = protocol.MaxPacketBufferSize
+	}
+	if config.InitialFlightSize != 0 && (config.InitialFlightSize < 200 || !config.AllowSmallInitial) {
+		return fmt.Errorf("invalid initial flight size: %d (minimum 200, needs AllowSmallInitial)", config.InitialFlightSize)
+	}
+	if config.MaxUDPPayloadSize != 0 && config.MaxUDPPayloadSize < minPacket {
+		return fmt.Errorf("invalid max_udp_payload_size: %d (minimum %d)", config.MaxUDPPayloadSize, minPacket)
 	}
 	// check that all QUIC versions are actually supported
 	for _, v := range config.Versions {
@@ -118,7 +139,13 @@ func populateConfig(config *Config) *Config {
 		initialConnectionReceiveWindow = chromeInitialMaxData
 		maxIncomingStreams = chromeMaxIncomingStreams
 		maxIncomingUniStreams = chromeMaxIncomingUniStreams
-		initialPacketSize = chromeInitialPacketSize
+		// Chrome sends 1250; a caller may ask for less (1232 towards an IPv6 address, which must
+		// fit PMTU 1280: 1232 + 48), never for more.
+		if config.InitialPacketSize > 0 && config.InitialPacketSize < chromeInitialPacketSize {
+			initialPacketSize = config.InitialPacketSize
+		} else {
+			initialPacketSize = chromeInitialPacketSize
+		}
 		// The auto-tuning ceilings must not sit below the starting windows.
 		maxStreamReceiveWindow = max(maxStreamReceiveWindow, initialStreamReceiveWindow)
 		maxConnectionReceiveWindow = max(maxConnectionReceiveWindow, initialConnectionReceiveWindow)
@@ -130,11 +157,14 @@ func populateConfig(config *Config) *Config {
 		HandshakeIdleTimeout:             handshakeIdleTimeout,
 		MaxIdleTimeout:                   idleTimeout,
 		KeepAlivePeriod:                  config.KeepAlivePeriod,
+		KeepAliveJitter:                  config.KeepAliveJitter,
 		InitialStreamReceiveWindow:       initialStreamReceiveWindow,
 		MaxStreamReceiveWindow:           maxStreamReceiveWindow,
 		InitialConnectionReceiveWindow:   initialConnectionReceiveWindow,
 		MaxConnectionReceiveWindow:       maxConnectionReceiveWindow,
 		AllowConnectionWindowIncrease:    config.AllowConnectionWindowIncrease,
+		AllowStreamWindowIncrease:        config.AllowStreamWindowIncrease,
+		StreamCompleted:                  config.StreamCompleted,
 		MaxIncomingStreams:               maxIncomingStreams,
 		MaxIncomingUniStreams:            maxIncomingUniStreams,
 		TokenStore:                       config.TokenStore,
@@ -142,6 +172,9 @@ func populateConfig(config *Config) *Config {
 		OmitMaxDatagramFrameSize:         omitMaxDatagramFrameSize,
 		AssumePeerMaxDatagramFrameSize:   config.AssumePeerMaxDatagramFrameSize,
 		InitialPacketSize:                initialPacketSize,
+		AllowSmallInitial:                config.AllowSmallInitial,
+		InitialFlightSize:                config.InitialFlightSize,
+		MaxUDPPayloadSize:                config.MaxUDPPayloadSize,
 		DisablePathMTUDiscovery:          config.DisablePathMTUDiscovery,
 		EnableStreamResetPartialDelivery: config.EnableStreamResetPartialDelivery,
 		Allow0RTT:                        config.Allow0RTT,
@@ -149,5 +182,6 @@ func populateConfig(config *Config) *Config {
 		MaxDatagramFrameSize:             config.MaxDatagramFrameSize,
 		DisablePathManager:               config.DisablePathManager,
 		ChromeParrot:                     config.ChromeParrot,
+		ClientHelloHook:                  config.ClientHelloHook,
 	}
 }

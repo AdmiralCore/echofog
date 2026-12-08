@@ -45,8 +45,9 @@ fixed:
 - **Local attacks on the desktop app.** Profile deletion could be tricked into touching files
   outside the profiles folder (it now also requires the app password); the local status page could
   be reached from a web page through DNS rebinding; and the **Emergency lock** left a copy of the
-  identity key in memory. All three are fixed. Large wallet sends now ask for confirmation, and
-  logs mask IP addresses.
+  identity key in memory. All three are fixed. Every wallet send now asks for confirmation in a
+  system dialog, a hidden wallet refuses to pay, the app window has a content policy, cannot send a
+  file by naming its path and does not follow links away from the app; logs mask IP addresses.
 
 Between 20 and 27 October more work landed, part of it after problems found in our own testing:
 
@@ -93,7 +94,26 @@ Between 28 and 31 October:
   or forged to mute a speaker, is dropped. Joining a private group takes a valid, signed invitation,
   and a banned member cannot slip messages in dated before the ban.
 
+On 2 November:
+
+- **Messages recorded now, read later with a quantum computer.** Relays and mailboxes may hold a
+  message for up to 7 days, and anyone can record traffic. The first key agreement of a one-to-one
+  chat is now post-quantum hybrid (PQXDH with ML-KEM-768, as in Signal), so reading a recorded chat
+  takes breaking both X25519 and ML-KEM. Chats with apps of version 0.2.0 stay classic. Between two
+  apps that both have it, a classic session is refused whatever key bundle it was started from: one
+  stripped of the new key on the way, or an old bundle signed before the update (replayed by
+  someone who kept it, or still in a cache). The sender then fetches a fresh bundle.
+
 ## Known limitations (still open)
+
+- **Post-quantum protection covers only the start of a chat.** The ratchet that follows, the keys
+  of group chats and calls, and all signatures still use X25519 and Ed25519 only. A recorded
+  one-to-one chat is covered, but if a device's keys leak, a quantum attacker could go on reading
+  later messages of that chat. A post-quantum ratchet is the next step.
+- **The ML-KEM private key passes through ordinary memory.** Go's ML-KEM cannot be given locked
+  memory or wiped through its API. The key is kept sealed and expanded only to open a new chat's
+  first message, then wiped in place, but short-lived copies the library makes on the way are not,
+  and may end up in swap or a crash dump.
 
 - **The DHT lists public nodes.** Their address and ID are published together, so a censor who
   crawls the DHT can find them and confirm they are EchoFog nodes. The per-node disguise key only
@@ -123,10 +143,11 @@ What EchoFog tries to protect:
 - **The protocol, from passive observers.** Someone watching your connection to an exit should see
   what looks like a browser opening an ordinary site over HTTP/3 or HTTPS. A probe that connects to a
   camouflage node without the right token sees the real site that node imitates.
-- **Data on your disk.** It is encrypted and opens only with your password or recovery phrase.
-  The exception is *Remember on this computer* (Windows): then the key is sealed for your Windows
-  account, and anyone who can use that account, or any program running in it, can open the
-  profile and read your messages. Payments still ask the password unless you switch that off.
+- **The data in the app's database.** Messages, contacts, groups and keys are stored encrypted
+  and open only with your password or recovery phrase. The exception is *Remember on this
+  computer* (Windows): then the key is sealed for your Windows account, and anyone who can use that
+  account, or any program running in it, can open the profile and read your messages. Payments still
+  ask the password unless you switch that off.
 
 What it does **not** protect:
 
@@ -138,7 +159,33 @@ What it does **not** protect:
   through Tor or use anonymous mode.
 - **Payment metadata on TON.** The blockchain is public. Your vault, your deposits and the vouchers
   an exit collects are visible on-chain and can link your vault to the exits you paid.
+- **Files you receive or save.** A received file is written as an ordinary file to the app's
+  download folder (`App.DownloadDir()`, normally `Downloads/EchoFog`). It is not encrypted. The
+  system file viewer, thumbnails and previews, search indexing, the Recycle Bin and backups can see
+  it, and so can anyone who can read that folder. A file you save from the app goes wherever you
+  choose and is not encrypted either.
+- **Interface settings.** The app keeps its connection settings in `ui_settings.json` next to the
+  database as ordinary JSON (file mode 0600): anonymous mode, the proxy, pinned guard relays,
+  bootstrap nodes, the kill switch, the access mode, relay settings, the call route, privacy rules
+  and the protocol. The file holds no message text, contact or group names, keys or tokens, but it
+  shows how the app was configured and which relays and nodes it was told to use.
+- **Logs and `crash.log`.** Both are plain text. The app log keeps technical events — errors,
+  state changes, counts — and shortened identifiers; a rare storage or group error path can write a
+  full device or group identifier, and a host name from a failed connection can stay in the error
+  text. It does not keep the text of messages, contact or group names, keys, tokens or the recovery
+  phrase. IP addresses are masked. `crash.log` keeps a technical crash trace. They stay on your
+  computer unless you copy or send them.
+- **The v1 wallet, if you have one.** Signed payment vouchers are kept in
+  `ton/vouchers-signed.json` next to the database as plain text. It holds no recovery phrase or
+  private key, but it shows which exits you paid and how much.
+- **Screenshots and screen recording.** EchoFog does not stop the system or other programs from
+  capturing its window, and a camera can photograph the screen.
 - **A compromised computer.** If someone controls your device, they can read what you read.
+
+**Emergency lock is a lock, not a wipe.** It erases the decrypted keys from memory, stops the node
+and the VPN and closes the app. Everything already on disk stays: the encrypted database, received
+and saved files, logs, `crash.log` and the wallet file. The profile opens again with your password
+or recovery phrase.
 
 ## Reporting a vulnerability
 
@@ -200,8 +247,10 @@ EchoFog — **экспериментальный** проект.
 - **Локальные атаки на десктопное приложение.** Удаление профиля можно было обманом направить на
   файлы за пределами папки профилей (теперь оно ещё и требует пароль приложения); до локальной
   страницы статуса можно было достучаться с веб-страницы через DNS rebinding; а **Экстренная
-  блокировка** оставляла в памяти копию ключа личности. Все три исправлены. Кроме того, крупные
-  переводы из кошелька теперь требуют подтверждения, а в логах IP-адреса скрыты.
+  блокировка** оставляла в памяти копию ключа личности. Все три исправлены. Кроме того, любой
+  перевод из кошелька подтверждается в системном окне, скрытый кошелёк не платит, у окна приложения
+  есть политика содержимого, оно не может отправить файл по пути и не уходит по ссылкам со своих
+  страниц, а в логах IP-адреса скрыты.
 
 С 20 по 27 октября сделано ещё кое-что, частью после проблем, найденных нашими же тестами:
 
@@ -251,7 +300,28 @@ EchoFog — **экспериментальный** проект.
   действительным подписанным приглашением, а забаненный участник не может протащить сообщения,
   датированные до бана.
 
+2 ноября:
+
+- **Сообщения, записанные сейчас и прочитанные потом на квантовом компьютере.** Релеи и почтовые
+  ящики могут держать сообщение до 7 дней, а записать трафик может кто угодно. Первое согласование
+  ключей в личном чате теперь постквантовый гибрид (PQXDH с ML-KEM-768, как у Signal), так что для
+  чтения записанной переписки придётся взломать и X25519, и ML-KEM. Чаты с приложениями версии 0.2.0
+  остаются классическими. Между двумя приложениями, где это уже есть, классическая сессия
+  отвергается, с какого бы набора ключей её ни начали: с набора, из которого по дороге убрали новый
+  ключ, или со старого набора, подписанного до обновления (его повторил тот, кто его сохранил, или
+  он остался в кэше). Отправитель тогда берёт свежий набор.
+
 ### Известные ограничения (пока не решены)
+
+- **Постквантовая защита покрывает только начало чата.** Храповик, который идёт дальше, ключи
+  групповых чатов и звонков и все подписи пока только на X25519 и Ed25519. Записанная личная
+  переписка защищена, но если ключи с устройства утекут, квантовая атака сможет читать и следующие
+  сообщения этого чата. Постквантовый храповик — следующий шаг.
+- **Закрытый ключ ML-KEM проходит через обычную память.** Реализации ML-KEM в Go нельзя дать
+  защищённую память, и её API не умеет затирать ключ. Ключ хранится запечатанным и разворачивается
+  только чтобы открыть первое сообщение нового чата, а потом затирается на месте. Но кратковременные
+  копии, которые библиотека делает по ходу, не затираются и могут попасть в файл подкачки или в
+  дамп при падении.
 
 - **DHT публикует публичные ноды.** Их адрес и ID лежат там вместе, так что цензор, который обходит
   DHT, может их найти и убедиться, что это ноды EchoFog. Ключ маскировки, привязанный к ноде,
@@ -282,11 +352,11 @@ EchoFog — **экспериментальный** проект.
   должен видеть то, что похоже на браузер, открывающий обычный сайт по HTTP/3 или HTTPS. Зонд,
   который подключается к ноде с маскировкой без правильного токена, видит настоящий сайт, под
   который она маскируется.
-- **Данные на диске.** Они зашифрованы и открываются только паролем или фразой восстановления.
-  Исключение — *Запомнить на этом компьютере* (Windows): тогда ключ защищён вашей учётной записью
-  Windows, и профиль откроет и сообщения прочитает любой, у кого есть доступ к этой учётной записи,
-  или любая программа, запущенная в ней. Платежи по-прежнему спрашивают пароль, если вы это не
-  выключили.
+- **Данные в базе приложения.** Сообщения, контакты, группы и ключи хранятся
+  зашифрованными и открываются только паролем или фразой восстановления. Исключение —
+  *Запомнить на этом компьютере* (Windows): тогда ключ защищён вашей учётной записью Windows, и
+  профиль откроет и сообщения прочитает любой, у кого есть доступ к этой учётной записи, или любая
+  программа, запущенная в ней. Платежи по-прежнему спрашивают пароль, если вы это не выключили.
 
 Что он **не** защищает:
 
@@ -298,8 +368,35 @@ EchoFog — **экспериментальный** проект.
   IP-адрес, если вы не идёте через Tor и не включили анонимный режим.
 - **Метаданные платежей в TON.** Блокчейн публичный. Ваше хранилище, депозиты и чеки, которые
   собирает выходной узел, видны в сети и могут связать ваше хранилище с узлами, которым вы платили.
+- **Полученные и сохранённые файлы.** Полученный файл записывается обычным файлом в папку
+  загрузок приложения (`App.DownloadDir()`, обычно `Downloads/EchoFog`). Он не зашифрован: его
+  видят системный просмотрщик, эскизы и превью, поисковый индекс, корзина и резервные копии, а
+  также любой, у кого есть доступ к этой папке. Файл, сохранённый из приложения, ложится туда,
+  куда вы указали, и тоже не шифруется.
+- **Настройки интерфейса.** Настройки подключения приложение хранит в `ui_settings.json` рядом с
+  базой как обычный JSON (права файла 0600): анонимный режим, прокси, закреплённые релеи охраны,
+  bootstrap-узлы, kill switch, режим доступа, настройки релея, маршрут звонков, правила приватности
+  и протокол. Текста сообщений, имён контактов и групп, ключей и токенов в файле нет, но он
+  показывает, как приложение было настроено и на какие релеи и узлы ему велели ходить.
+- **Журналы и `crash.log`.** Оба файла — открытый текст. В журнале приложения технические
+  события (ошибки, смена состояния, счётчики); идентификаторы в нём укорачиваются, но в редком
+  пути ошибки хранилища или группы может оказаться полный ID устройства или группы, а в тексте
+  ошибки неудачного подключения — имя хоста. Текста сообщений, имён контактов и групп, ключей,
+  токенов и фразы восстановления в журнале нет. IP-адреса замаскированы. `crash.log` хранит
+  технический след падения. Оба файла остаются на вашем компьютере, если вы сами их не скопируете
+  и не отправите.
+- **Кошелёк v1, если он есть.** Подписанные платёжные чеки лежат в `ton/vouchers-signed.json`
+  рядом с базой как открытый текст. Фразы восстановления и закрытого ключа там нет, но видно,
+  каким выходам и сколько вы заплатили.
+- **Скриншоты и запись экрана.** EchoFog не мешает системе и другим программам снимать своё окно,
+  а экран можно сфотографировать камерой.
 - **Взломанный компьютер.** Если кто-то управляет вашим устройством, он прочитает всё, что читаете
   вы.
+
+**Экстренная блокировка — это блокировка, а не стирание.** Она стирает расшифрованные ключи из
+памяти, останавливает ноду и VPN и закрывает приложение. Всё, что уже есть на диске, остаётся:
+зашифрованная база, полученные и сохранённые файлы, журналы, `crash.log` и файл кошелька. Профиль
+снова откроется вашим паролем или фразой восстановления.
 
 ### Как сообщить об уязвимости
 

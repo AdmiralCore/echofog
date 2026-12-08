@@ -2,6 +2,10 @@ import { writable, get } from 'svelte/store';
 import { App, waitForBridge, errText } from '../api.js';
 import { tr } from '../i18n/index.js';
 import { log } from '../uilog.js';
+import { loadProtocol } from './protocol.js';
+import { forgetLocalTraces } from '../traces.js';
+import { flushDrafts, forgetDrafts, wipeDrafts } from './drafts.js';
+import { wipeMissed } from './missed.js';
 
 // screen: 'loading' | 'profiles' | 'login' | 'create' | 'restore' | 'phrase' | 'access' | 'app'
 export const screen = writable('loading');
@@ -11,6 +15,8 @@ export const recoveryPhrase = writable('');
 export const me = writable({ id: '', pubKey: '' });
 // why the profile remembered on this computer asks the password after all: { reason, error } or null
 export const unlockNote = writable(null);
+// true after a restore by phrase, until closed: the app says what the phrase does not bring back
+export const restoredNote = writable(false);
 
 export async function boot() {
   await waitForBridge();
@@ -88,30 +94,71 @@ export async function chooseAccess(mode) {
 export async function restore(phrase, password, passphrase = '') {
   await App.Recover(phrase.trim().split(/\s+/).join(' '), passphrase, password);
   await start();
+  restoredNote.set(true);
+}
+
+/** The profile was made from a link of another device (MULTIDEVICE-2B-4): the node starts like after a recovery. */
+export async function enterLinked() {
+  await start();
 }
 
 async function start() {
   await App.StartNode();
+  // the protocol is asked once, before the app screen: the screens draw prices, the deposit and
+  // auto-pay by it, and a later answer would show v1 money on protocol 2 for a moment
+  await loadProtocol();
   me.set({ id: await App.GetMyID(), pubKey: await App.GetMyPubKey() });
   screen.set('app');
 }
 
+// what is half-written is saved while the node still runs; a core that does not answer does not hold the lock back
+const saveDrafts = () => Promise.race([flushDrafts(), new Promise((r) => setTimeout(r, 1500))]);
+
 export async function logout() {
+  await saveDrafts();
   try { await App.Logout(); } catch (_) { /* already stopped */ }
+  wipeDrafts();
+  wipeMissed();
   me.set({ id: '', pubKey: '' });
   profile.set('');
+  restoredNote.set(false);
   await boot();
+}
+
+/** The Go side locked by itself (SEC-REST-1): the session is gone already; the same profile's password screen comes back. */
+export function lockedByApp() {
+  wipeDrafts();
+  wipeMissed();
+  me.set({ id: '', pubKey: '' });
+  unlockNote.set({ reason: 'autolock' });
+  screen.set('login');
 }
 
 /** Lock: the node stops and the same profile's password screen comes back; the remembered unlock stays. */
 export async function lock() {
+  await saveDrafts();
   try { await App.Lock(); } catch (_) { /* already stopped */ }
+  wipeDrafts();
+  wipeMissed();
   me.set({ id: '', pubKey: '' });
   screen.set('login');
 }
 
 export async function removeProfile(name, appPassword) {
   await App.DeleteProfile(name, appPassword);
+  await forgetRemoved(name);
+}
+
+/** A profile with a damaged key file takes no password: its typed name confirms the removal. */
+export async function removeDamagedProfile(name, typedName) {
+  await App.DeleteDamagedProfile(name, typedName);
+  await forgetRemoved(name);
+}
+
+async function forgetRemoved(name) {
+  forgetDrafts(name);
+  wipeMissed();
+  forgetLocalTraces(undefined, name); // the page's storage outlives the profile (SEC-REST-1)
   profiles.set((await App.GetProfiles()) || []);
   if (get(profile) === name) profile.set('');
 }

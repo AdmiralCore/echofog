@@ -44,6 +44,18 @@ const (
 	// maxLamportJump is how far an event may push the conversation clock in one step; more is
 	// clock-inflation spam (it would pin the author's messages to the bottom forever).
 	maxLamportJump = 1 << 24
+	// maxFutureSkewMs is how far ahead of this device's clock an event's own date may be (EVENT-CLOCK-SKEW-1): a
+	// device's clock is never exact, but an event dated later waits until its date is near, and has no effect before.
+	maxFutureSkewMs = int64(5 * 60 * 1000)
+	// MaxUnknownFields bounds the protobuf fields an event carries that this build does not know
+	// (the signature does not cover them, a relay could append more).
+	MaxUnknownFields = 1 << 10
+	// MaxUnknownPerAuthor bounds the events of a kind this build does not know that one author may
+	// have in one conversation.
+	MaxUnknownPerAuthor = 1000
+	// MaxWaitingPerAuthor bounds the operations of one author that wait for their message in a conversation; one
+	// past it is not kept and is asked for again.
+	MaxWaitingPerAuthor = 1000
 )
 
 // ConvID names a conversation.
@@ -124,7 +136,16 @@ func appendLP(out, b []byte) []byte {
 // signedBytes is the canonical encoding the author signs: fixed order, length prefixed, the body
 // by its hash. It does not depend on protobuf's encoding.
 func signedBytes(e *Event) []byte {
-	out := make([]byte, 0, 160+len(e.Ext))
+	out := unsignedByDevice(e)
+	if len(e.DeviceSig) != 0 {
+		out = appendLP(append(out, "dev"...), e.DeviceSig)
+	}
+	return out
+}
+
+// unsignedByDevice is signedBytes without the device signature: what the device signs.
+func unsignedByDevice(e *Event) []byte {
+	out := make([]byte, 0, 240+len(e.Ext))
 	out = append(out, "echofog-ev-sig-v1"...)
 	out = appendLP(out, e.Conv)
 	out = appendLP(out, e.Author)
@@ -137,19 +158,36 @@ func signedBytes(e *Event) []byte {
 	out = appendLP(out, e.Thread)
 	out = appendLP(out, bodyHash(e))
 	out = appendLP(out, e.Ext)
+	if len(e.Prev) != 0 {
+		out = appendLP(out, e.Prev)
+	}
+	if len(e.Lane) != 0 {
+		// a previous event starts with its length (a zero byte), so the two cannot be mistaken
+		out = append(out, "lane"...)
+		out = appendLP(out, e.Lane)
+	}
 	return out
 }
 
-// idOf is the event's id: it stays the same when the body is stripped.
-func idOf(e *Event) EventID {
+// chainHash names an event in a chain (Event.prev, MemberBody.seen): its full hash.
+type chainHash [hashLen]byte
+
+// id is the event's id, the front of its full hash.
+func (h chainHash) id() EventID { return EventID(h[:eventIDLen]) }
+
+// hashOf is the event's full hash: it stays the same when the body is stripped.
+func hashOf(e *Event) chainHash {
 	h := sha256.New()
 	h.Write([]byte("echofog-ev-v1"))
 	h.Write(signedBytes(e))
 	h.Write(e.Sig)
-	var id EventID
-	copy(id[:], h.Sum(nil))
-	return id
+	var out chainHash
+	h.Sum(out[:0])
+	return out
 }
+
+// idOf is the event's id.
+func idOf(e *Event) EventID { return hashOf(e).id() }
 
 // Sign fills e.Sig with sign (the author's identity key).
 func Sign(e *Event, sign func([]byte) ([]byte, error)) error {
@@ -192,11 +230,17 @@ func check(e *Event) error {
 		return errors.New("both a body and a stripped body")
 	case e.Body == nil && len(e.BodyHash) != 0 && len(e.BodyHash) != hashLen:
 		return errors.New("bad body hash")
+	case len(e.Prev) != 0 && len(e.Prev) != hashLen:
+		return errors.New("bad previous event")
+	case len(e.Lane) != 0 && !validLane(e.Lane):
+		return errors.New("bad lane")
+	case len(e.DeviceSig) != 0 && (len(e.DeviceSig) != ed25519.SignatureSize || len(e.Lane) == 0):
+		return errors.New("bad device signature")
 	case len(e.Sig) != ed25519.SignatureSize:
 		return errors.New("bad signature size")
 	}
 	switch e.Kind {
-	case KindEdit, KindDelete, KindReact, KindPin:
+	case KindEdit, KindDelete, KindReact, KindPin, KindPollVote, KindPollClose:
 		if len(e.Target) == 0 {
 			return errors.New("operation without a target")
 		}
@@ -207,7 +251,17 @@ func check(e *Event) error {
 	return nil
 }
 
-// Decode parses and verifies an encoded event.
+// KnownKind reports whether this build has a view of events of kind k.
+func KnownKind(k uint32) bool {
+	switch k {
+	case KindMsg, KindEdit, KindDelete, KindReact, KindPin, KindMember, KindChannel, KindThread, KindProfile, KindClose, KindPixel, KindAvatar, KindSound, KindReach, KindMemberKeys, KindGroupMeta, KindMemberProfile, KindGroupLook, KindPollVote, KindPollClose, KindDevices:
+		return true
+	}
+	return false
+}
+
+// Decode parses and verifies an encoded event. The fields it does not know stay in the event (they
+// are kept and forwarded), up to MaxUnknownFields: past that the event is refused whole.
 func Decode(raw []byte) (*Event, EventID, error) {
 	if len(raw) > MaxEventSize {
 		return nil, EventID{}, errors.New("event too large")
@@ -215,6 +269,9 @@ func Decode(raw []byte) (*Event, EventID, error) {
 	var e Event
 	if err := proto.Unmarshal(raw, &e); err != nil {
 		return nil, EventID{}, err
+	}
+	if len(e.ProtoReflect().GetUnknown()) > MaxUnknownFields {
+		return nil, EventID{}, errors.New("too many unknown fields")
 	}
 	if err := check(&e); err != nil {
 		return nil, EventID{}, err

@@ -53,7 +53,7 @@ func (n *NodeApi) contactsReady() (*contacts.ContactService, error) {
 
 // BlockPeer blocks a peer: its messages, calls, files and group invitations are ignored, and in
 // shared groups its messages and calls stay hidden. It is not told.
-func (n *NodeApi) BlockPeer(peerID string) error {
+func (n *v1ContactBackend) BlockPeer(peerID string) error {
 	c, err := n.contactsReady()
 	if err != nil {
 		return err
@@ -71,7 +71,7 @@ func (n *NodeApi) BlockPeer(peerID string) error {
 }
 
 // UnblockPeer lifts a block.
-func (n *NodeApi) UnblockPeer(peerID string) error {
+func (n *v1ContactBackend) UnblockPeer(peerID string) error {
 	c, err := n.contactsReady()
 	if err != nil {
 		return err
@@ -80,7 +80,7 @@ func (n *NodeApi) UnblockPeer(peerID string) error {
 }
 
 // GetBlockedPeers lists the blocked peers, the latest first.
-func (n *NodeApi) GetBlockedPeers() ([]contacts.Blocked, error) {
+func (n *v1ContactBackend) GetBlockedPeers() ([]contacts.Blocked, error) {
 	c, err := n.contactsReady()
 	if err != nil {
 		return nil, err
@@ -94,7 +94,7 @@ func (n *NodeApi) GetBlockedPeers() ([]contacts.Blocked, error) {
 
 // GetMessageRequests lists strangers who wrote first, the latest first. Their messages are read
 // with GetMessages like any chat.
-func (n *NodeApi) GetMessageRequests() ([]contacts.Request, error) {
+func (n *v1ContactBackend) GetMessageRequests() ([]contacts.Request, error) {
 	c, err := n.contactsReady()
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func (n *NodeApi) GetMessageRequests() ([]contacts.Request, error) {
 }
 
 // AcceptMessageRequest makes the stranger a contact named alias.
-func (n *NodeApi) AcceptMessageRequest(peerID, alias string) error {
+func (n *v1ContactBackend) AcceptMessageRequest(peerID, alias string) error {
 	c, err := n.contactsReady()
 	if err != nil {
 		return err
@@ -116,7 +116,7 @@ func (n *NodeApi) AcceptMessageRequest(peerID, alias string) error {
 }
 
 // DismissMessageRequest removes a request without blocking; the stranger can write again.
-func (n *NodeApi) DismissMessageRequest(peerID string) error {
+func (n *v1ContactBackend) DismissMessageRequest(peerID string) error {
 	c, err := n.contactsReady()
 	if err != nil {
 		return err
@@ -124,9 +124,27 @@ func (n *NodeApi) DismissMessageRequest(peerID string) error {
 	return c.DismissRequest(peerID)
 }
 
+// DismissAllMessageRequests removes every request, as DismissMessageRequest does one, and reports how many.
+func (n *v1ContactBackend) DismissAllMessageRequests() (int, error) {
+	c, err := n.contactsReady()
+	if err != nil {
+		return 0, err
+	}
+	list, err := c.Requests()
+	if err != nil {
+		return 0, err
+	}
+	for i, r := range list {
+		if err := c.DismissRequest(r.PeerID); err != nil {
+			return i, err
+		}
+	}
+	return len(list), nil
+}
+
 // CanRing reports whether a direct call from peer may ring (blocked peers and, by default,
 // strangers may not).
-func (n *NodeApi) CanRing(peerID string) bool {
+func (n *v1ContactBackend) CanRing(peerID string) bool {
 	id, err := types.PeerIDFromString(strings.ToLower(strings.TrimSpace(peerID)))
 	if err != nil || n.node == nil {
 		return false

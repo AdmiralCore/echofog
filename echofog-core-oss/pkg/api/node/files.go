@@ -29,9 +29,21 @@ func (n *NodeApi) files() (*filexfer.Service, error) {
 	return n.node.Files, nil
 }
 
+var errAlbumProtocol = errors.New("альбомы доступны только в протоколе 2")
+
+// SendAlbum: albums are a feature of protocol 2.
+func (n *v1FileBackend) SendAlbum(pubKeyHex string, paths []string, caption string) error {
+	return errAlbumProtocol
+}
+
+// SendGroupAlbum: albums are a feature of protocol 2.
+func (n *v1FileBackend) SendGroupAlbum(groupID, channel, thread string, paths []string, caption string) error {
+	return errAlbumProtocol
+}
+
 // SendFile offers a file to the contact with this public key. It shows in the chat at once; its
 // bytes move once the contact accepts.
-func (n *NodeApi) SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, error) {
+func (n *v1FileBackend) SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, error) {
 	if _, err := n.files(); err != nil {
 		return dto.FileTransferDTO{}, err
 	}
@@ -50,7 +62,7 @@ func (n *NodeApi) SendFile(pubKeyHex string, path string) (dto.FileTransferDTO, 
 }
 
 // AcceptFile starts receiving an offered file into the download folder.
-func (n *NodeApi) AcceptFile(id string) (dto.FileTransferDTO, error) {
+func (n *v1FileBackend) AcceptFile(id string) (dto.FileTransferDTO, error) {
 	f, err := n.files()
 	if err != nil {
 		return dto.FileTransferDTO{}, err
@@ -63,7 +75,7 @@ func (n *NodeApi) AcceptFile(id string) (dto.FileTransferDTO, error) {
 }
 
 // DeclineFile turns an offered file down.
-func (n *NodeApi) DeclineFile(id string) error {
+func (n *v1FileBackend) DeclineFile(id string) error {
 	f, err := n.files()
 	if err != nil {
 		return err
@@ -72,7 +84,7 @@ func (n *NodeApi) DeclineFile(id string) error {
 }
 
 // CancelFile stops a transfer either way.
-func (n *NodeApi) CancelFile(id string) error {
+func (n *v1FileBackend) CancelFile(id string) error {
 	f, err := n.files()
 	if err != nil {
 		return err
@@ -81,7 +93,7 @@ func (n *NodeApi) CancelFile(id string) error {
 }
 
 // GetFileTransfer is one transfer.
-func (n *NodeApi) GetFileTransfer(id string) (dto.FileTransferDTO, error) {
+func (n *v1FileBackend) GetFileTransfer(id string) (dto.FileTransferDTO, error) {
 	f, err := n.files()
 	if err != nil {
 		return dto.FileTransferDTO{}, err
@@ -94,7 +106,7 @@ func (n *NodeApi) GetFileTransfer(id string) (dto.FileTransferDTO, error) {
 }
 
 // ListFileTransfers is every transfer with a contact (peer ID in hex), or all of them for "".
-func (n *NodeApi) ListFileTransfers(peerIDHex string) ([]dto.FileTransferDTO, error) {
+func (n *v1FileBackend) ListFileTransfers(peerIDHex string) ([]dto.FileTransferDTO, error) {
 	f, err := n.files()
 	if err != nil {
 		return nil, err
@@ -115,7 +127,7 @@ func (n *NodeApi) ListFileTransfers(peerIDHex string) ([]dto.FileTransferDTO, er
 
 // FileTransferPath is the file of a finished incoming transfer (or the source of an outgoing one),
 // when it is still there: for "open" and "show in folder".
-func (n *NodeApi) FileTransferPath(id string) (string, error) {
+func (n *v1FileBackend) FileTransferPath(id string) (string, error) {
 	f, err := n.files()
 	if err != nil {
 		return "", err
@@ -134,7 +146,7 @@ func (n *NodeApi) FileTransferPath(id string) (string, error) {
 }
 
 // DownloadDir is where received files go.
-func (n *NodeApi) DownloadDir() string {
+func (n *v1FileBackend) DownloadDir() string {
 	if n.node == nil {
 		return ""
 	}
@@ -142,7 +154,7 @@ func (n *NodeApi) DownloadDir() string {
 }
 
 // OnFileTransfer calls cb whenever a transfer changes (progress a few times a second).
-func (n *NodeApi) OnFileTransfer(cb func(dto.FileTransferDTO)) func() {
+func (n *v1FileBackend) OnFileTransfer(cb func(dto.FileTransferDTO)) func() {
 	if n.node == nil || n.node.EventBus == nil {
 		return func() {}
 	}

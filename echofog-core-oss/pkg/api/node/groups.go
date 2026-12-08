@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"log/slog"
 	"strings"
 	"sync"
@@ -34,53 +35,13 @@ const (
 	maxGroupText   = 8192
 )
 
-type GroupDTO struct {
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Kind        string `json:"kind"`
-	ReadOnly    bool   `json:"readOnly"`
-	Creator     string `json:"creator"`
-	CreatedAt   int64  `json:"createdAt"`
-	Members     int    `json:"members"`
-	MyRole      string `json:"myRole"`
-}
+type GroupDTO = v2api.GroupDTO
 
-type GroupMemberDTO struct {
-	PeerID    string `json:"peerId"`
-	Role      string `json:"role"`
-	RoleTitle string `json:"roleTitle,omitempty"` // a custom (or renamed) role's name
-	RoleColor uint32 `json:"roleColor,omitempty"` // 0xRRGGBB
-	JoinedAt  int64  `json:"joinedAt"`
-	IsMe      bool   `json:"isMe"`
-	Online    bool   `json:"online"` // the node has a link to them now (oneself: always)
-	// what I may do to this member: remove, ban, give one of Roles (its present role included),
-	// hand the group over to them
-	CanKick     bool     `json:"canKick"`
-	CanBan      bool     `json:"canBan"`
-	Roles       []string `json:"roles,omitempty"`
-	CanTransfer bool     `json:"canTransfer"`
-	// Timeout: until when they may not write (unix seconds, 0 none); CanTimeout: I may give or
-	// lift one (a member below my rank, and I may remove members)
-	Timeout    int64 `json:"timeout,omitempty"`
-	CanTimeout bool  `json:"canTimeout"`
-}
+type GroupMemberDTO = v2api.GroupMemberDTO
 
-type GroupMessageDTO struct {
-	ID        string        `json:"id"`
-	GroupID   string        `json:"groupId"`
-	Sender    string        `json:"sender"`
-	Text      string        `json:"text"`
-	Timestamp int64         `json:"timestamp"`
-	IsMine    bool          `json:"isMine"`
-	Delivered int           `json:"delivered"` // members whose node took it at once
-	Queued    int           `json:"queued"`    // members who are offline: it is sent when they are back
-	Failed    int           `json:"failed"`
-	File      *GroupFileDTO `json:"file,omitempty"` // a file posted in the group (Text is its name)
-	// Verified: the author is certain, by their signature or because the message came over their
-	// own session. Only history from a member of an older version can be unverified.
-	Verified bool `json:"verified"`
-}
+type GroupLookDTO = v2api.GroupLookDTO
+
+type GroupMessageDTO = v2api.GroupMessageDTO
 
 // storedGroupMsg is a message as kept: with its author's signature, so it can be handed to a
 // newcomer as history that cannot be altered on the way.
@@ -90,30 +51,12 @@ type storedGroupMsg struct {
 	FD  string `json:"fd,omitempty"` // digest of the file offer the signature covers
 }
 
-// GroupFileDTO is the file of a group message; its transfer (GetFileTransfer with ID) has the state.
-type GroupFileDTO struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size int64  `json:"size"`
-	Mime string `json:"mime,omitempty"`
-	// a picture's thumbnail (base64 JPEG) and its size
-	Thumb string `json:"thumb,omitempty"`
-	TW    int    `json:"tw,omitempty"`
-	TH    int    `json:"th,omitempty"`
-	// Channel and Thread are where in a space it was posted ("" the main channel, no thread)
-	Channel string `json:"channel,omitempty"`
-	Thread  string `json:"thread,omitempty"`
-}
+type GroupFileDTO = v2api.GroupFileDTO
 
 // maxThumb bounds a thumbnail somebody else sent (ours are about 6 KB).
-const maxThumb = 16 << 10
+const maxThumb = v2api.MaxThumb
 
-func thumbOK(s string) string {
-	if len(s) > maxThumb {
-		return ""
-	}
-	return s
-}
+func thumbOK(s string) string { return v2api.ThumbOK(s) }
 
 type groupsHolder struct {
 	mu   sync.Mutex
@@ -145,6 +88,7 @@ type groupsFacade struct {
 	histSent   map[string]time.Time              // when history was last handed to whom
 	aliveSent  map[string]int64                  // group -> when we last announced our call there (unix s)
 	inCall     map[string]map[types.PeerID]int64 // call key -> who announced being in it, when (unix s)
+	aliveRound map[string]int                    // call key -> where our next keep-alive to unlinked members starts
 
 	async   bool // handle() sends its follow-ups from a goroutine (set for the real node)
 	nudgeMu sync.Mutex
@@ -760,7 +704,7 @@ func (n *NodeApi) openGroups() (*groupsFacade, bool, error) {
 	return f, true, nil
 }
 
-func (n *NodeApi) CreateGroup(title, description, kind string) (GroupDTO, error) {
+func (n *v1GroupBackend) CreateGroup(title, description, kind string) (GroupDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return GroupDTO{}, err
@@ -768,7 +712,7 @@ func (n *NodeApi) CreateGroup(title, description, kind string) (GroupDTO, error)
 	return f.Create(title, description, kind)
 }
 
-func (n *NodeApi) ListGroups() ([]GroupDTO, error) {
+func (n *v1GroupBackend) ListGroups() ([]GroupDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return nil, err
@@ -776,11 +720,11 @@ func (n *NodeApi) ListGroups() ([]GroupDTO, error) {
 	return f.List()
 }
 
-func (n *NodeApi) GetGroupInvite(groupID string) (string, error) {
+func (n *v1GroupBackend) GetGroupInvite(groupID string) (string, error) {
 	return n.quickInvite(groupID)
 }
 
-func (n *NodeApi) JoinGroup(invite string) (GroupDTO, error) {
+func (n *v1GroupBackend) JoinGroup(invite string) (GroupDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return GroupDTO{}, err
@@ -788,7 +732,7 @@ func (n *NodeApi) JoinGroup(invite string) (GroupDTO, error) {
 	return f.Join(invite)
 }
 
-func (n *NodeApi) AddGroupMember(groupID, pubKeyHex string) error {
+func (n *v1GroupBackend) AddGroupMember(groupID, pubKeyHex string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -796,7 +740,21 @@ func (n *NodeApi) AddGroupMember(groupID, pubKeyHex string) error {
 	return f.AddMember(groupID, pubKeyHex)
 }
 
-func (n *NodeApi) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
+// SetOwnProfile does nothing on protocol 1: the v1 groups have no profiles.
+func (n *v1GroupBackend) SetOwnProfile(name, avatarBase64 string) error { return nil }
+
+// AllowContactFromSpaces is off on protocol 1.
+func (n *v1GroupBackend) AllowContactFromSpaces() (bool, error) { return false, nil }
+
+// SetAllowContactFromSpaces is a v2 feature: the v1 groups have no profiles.
+func (n *v1GroupBackend) SetAllowContactFromSpaces(on bool) error { return ErrV2NotBuilt }
+
+// AddContactFromSpace is a v2 feature: the v1 groups have no profiles.
+func (n *v1GroupBackend) AddContactFromSpace(groupID, node string) error {
+	return ErrV2NotBuilt
+}
+
+func (n *v1GroupBackend) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return nil, err
@@ -817,7 +775,7 @@ func (n *NodeApi) ListGroupMembers(groupID string) ([]GroupMemberDTO, error) {
 	return list, nil
 }
 
-func (n *NodeApi) SendGroupMessage(groupID, text string) (GroupMessageDTO, error) {
+func (n *v1GroupBackend) SendGroupMessage(groupID, text string) (GroupMessageDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return GroupMessageDTO{}, err
@@ -849,7 +807,7 @@ func (n *NodeApi) mirrorOwnGroupPost(groupID string, d GroupMessageDTO, err erro
 // SendGroupFile posts a file in a group: in a channel of a space ("" the main one), or as a comment
 // in the thread under root ("" none). Every member gets the offer; each who accepts fetches it
 // from this node (the transfer's Delivered counts them).
-func (n *NodeApi) SendGroupFile(groupID, channel, thread, path string) (GroupMessageDTO, error) {
+func (n *v1FileBackend) SendGroupFile(groupID, channel, thread, path string) (GroupMessageDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return GroupMessageDTO{}, err
@@ -877,7 +835,7 @@ func (n *NodeApi) SendGroupFile(groupID, channel, thread, path string) (GroupMes
 
 // GetGroupMessages returns a group's messages, oldest first. A group on the conversation log is
 // read from the log (edits applied, deleted messages left out).
-func (n *NodeApi) GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO, error) {
+func (n *v1GroupBackend) GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return nil, err
@@ -902,17 +860,10 @@ func (n *NodeApi) GetGroupMessages(groupID string, limit int) ([]GroupMessageDTO
 	return f.Messages(groupID, limit)
 }
 
-// CallInvite is what InviteToCall sent: the call to join, and the invitation message with its
-// state, so the caller can tell whether the other side has been reached at all (see
-// MessageDTO.State; OnMessageState reports when it changes).
-type CallInvite struct {
-	CallID      string `json:"callId"`
-	Coordinator string `json:"coordinator"`
-	MessageID   string `json:"messageId"`
-	State       string `json:"state"`
-}
+// CallInvite is a sent invitation to a call (the shared backend of protocol 2 answers it too).
+type CallInvite = v2api.CallInvite
 
-func (n *NodeApi) InviteToCall(pubKeyHex string) (CallInvite, error) {
+func (n *v1CallBackend) InviteToCall(pubKeyHex string) (CallInvite, error) {
 	pub, derr := hex.DecodeString(strings.TrimSpace(pubKeyHex))
 	if derr != nil || len(pub) != 32 {
 		return CallInvite{}, errors.New("peer key must be 32 bytes of hex")
@@ -937,25 +888,15 @@ func (n *NodeApi) InviteToCall(pubKeyHex string) (CallInvite, error) {
 	return CallInvite{CallID: callID, Coordinator: self, MessageID: msgID, State: state}, nil
 }
 
-const CallInvitePrefix = "fogcall://"
+const CallInvitePrefix = v2api.CallInvitePrefix
 
-// ParseCallInvite reads the call invitation that InviteToCall sends as a chat message:
-// "fogcall://<call id>/<coordinator peer id>".
 func ParseCallInvite(text string) (callID, coordinator string, ok bool) {
-	rest, found := strings.CutPrefix(text, CallInvitePrefix)
-	if !found {
-		return "", "", false
-	}
-	callID, coordinator, found = strings.Cut(rest, "/")
-	if !found || callID == "" || coordinator == "" {
-		return "", "", false
-	}
-	return callID, coordinator, true
+	return v2api.ParseCallInvite(text)
 }
 
 // SubscribeGroupEvents calls cb whenever something happens in a group: a message arrived, members
 // changed, somebody started a call, the node was added to or removed from a group.
-func (n *NodeApi) SubscribeGroupEvents(cb func(GroupEvent)) {
+func (n *v1GroupBackend) SubscribeGroupEvents(cb func(GroupEvent)) {
 	n.groupsH.mu.Lock()
 	n.groupsH.subs = append(n.groupsH.subs, cb)
 	n.groupsH.mu.Unlock()
@@ -971,7 +912,7 @@ func (n *NodeApi) publishGroupEvent(ev GroupEvent) {
 }
 
 // SetGroupRole gives a member the role admin, moderator, member or restricted.
-func (n *NodeApi) SetGroupRole(groupID, memberID, role string) error {
+func (n *v1GroupBackend) SetGroupRole(groupID, memberID, role string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -979,8 +920,13 @@ func (n *NodeApi) SetGroupRole(groupID, memberID, role string) error {
 	return f.SetRole(groupID, memberID, role)
 }
 
+// RetryPendingJoins does nothing on protocol 1: a v1 join request is not repeated.
+func (n *v1GroupBackend) RetryPendingJoins() (int, error) {
+	return 0, nil
+}
+
 // RemoveGroupMember kicks a member out of the group, or bans them.
-func (n *NodeApi) RemoveGroupMember(groupID, memberID string, ban bool) error {
+func (n *v1GroupBackend) RemoveGroupMember(groupID, memberID string, ban bool) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -989,7 +935,7 @@ func (n *NodeApi) RemoveGroupMember(groupID, memberID string, ban bool) error {
 }
 
 // LeaveGroup leaves the group and forgets it on this node.
-func (n *NodeApi) LeaveGroup(groupID string) error {
+func (n *v1GroupBackend) LeaveGroup(groupID string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -998,7 +944,7 @@ func (n *NodeApi) LeaveGroup(groupID string) error {
 }
 
 // StartGroupCall tells the members that a call opens and returns what the caller joins with.
-func (n *NodeApi) StartGroupCall(groupID string) (GroupCall, error) {
+func (n *v1CallBackend) StartGroupCall(groupID string) (GroupCall, error) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return GroupCall{}, err
@@ -1007,7 +953,7 @@ func (n *NodeApi) StartGroupCall(groupID string) (GroupCall, error) {
 }
 
 // KeepGroupCallAlive tells the group the call is still going; call it periodically while in it.
-func (n *NodeApi) KeepGroupCallAlive(groupID, callID, coordinator string) error {
+func (n *v1CallBackend) KeepGroupCallAlive(groupID, callID, coordinator string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -1016,7 +962,7 @@ func (n *NodeApi) KeepGroupCallAlive(groupID, callID, coordinator string) error 
 }
 
 // ActiveGroupCall is the call going on in the group, if there is one.
-func (n *NodeApi) ActiveGroupCall(groupID string) (GroupCall, bool) {
+func (n *v1CallBackend) ActiveGroupCall(groupID string) (GroupCall, bool) {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return GroupCall{}, false
@@ -1025,7 +971,7 @@ func (n *NodeApi) ActiveGroupCall(groupID string) (GroupCall, bool) {
 }
 
 // TransferGroupOwnership hands the group to another member; the owner becomes an admin.
-func (n *NodeApi) TransferGroupOwnership(groupID, memberID string) error {
+func (n *v1GroupBackend) TransferGroupOwnership(groupID, memberID string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -1034,7 +980,7 @@ func (n *NodeApi) TransferGroupOwnership(groupID, memberID string) error {
 }
 
 // DeleteGroup removes the group for everybody. Only the owner can.
-func (n *NodeApi) DeleteGroup(groupID string) error {
+func (n *v1GroupBackend) DeleteGroup(groupID string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
@@ -1043,10 +989,25 @@ func (n *NodeApi) DeleteGroup(groupID string) error {
 }
 
 // EndGroupCall tells the group that its call is over. Call it when the last person leaves.
-func (n *NodeApi) EndGroupCall(groupID, callID string) error {
+func (n *v1CallBackend) EndGroupCall(groupID, callID string) error {
 	f, err := n.groupsFacade()
 	if err != nil {
 		return err
 	}
 	return f.EndCall(groupID, "", callID)
+}
+
+// UnbanGroupMember lifts a ban. Lifting a ban is not offered by the protocol-1 groups.
+func (n *v1GroupBackend) UnbanGroupMember(groupID, memberID string) error {
+	return errors.New("lifting a ban is not offered by the protocol-1 groups")
+}
+
+// GroupBans lists the banned members. The protocol-1 groups offer no such list.
+func (n *v1GroupBackend) GroupBans(groupID string) ([]string, error) {
+	return nil, errors.New("the ban list is not offered by the protocol-1 groups")
+}
+
+// ForgetGroup removes a space from the list. The protocol-1 groups do not keep an ended line to remove.
+func (n *v1GroupBackend) ForgetGroup(groupID string) error {
+	return errors.New("forgetting a space is not offered by the protocol-1 groups")
 }

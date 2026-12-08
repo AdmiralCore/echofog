@@ -37,16 +37,23 @@ func (p *ProtectedIdentity) Restore(mnemonic []byte, passphrase []byte) error {
 	return p.manager.RestoreFromMnemonic(mnemonic, passphrase)
 }
 
+// RestoreRoot is Restore from the root of a key tree (a linked device); root is wiped.
+func (p *ProtectedIdentity) RestoreRoot(root []byte) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.manager.RestoreFromRoot(root)
+}
+
 func (p *ProtectedIdentity) GenerateNewIdentity(passphrase []byte) (*ProtectedMnemonic, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.manager.GenerateNewIdentity(passphrase)
 }
 
-func (p *ProtectedIdentity) Load(passphrase []byte, isDuress bool) error {
+func (p *ProtectedIdentity) Load(passphrase []byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.manager.LoadFromStorage(passphrase, isDuress)
+	return p.manager.LoadFromStorage(passphrase)
 }
 
 // UnlockKey checks the password and returns the key it becomes for the stored root, which
@@ -208,4 +215,29 @@ func (p *ProtectedIdentity) GenerateTLSConfig() (*tls.Config, error) {
 
 func (p *ProtectedIdentity) GenerateEphemeralKey() (types.PeerPublicKey, error) {
 	panic("implement me")
+}
+
+// V2Master returns copies of the root key and chain code of the unlocked identity (T11.7:
+// the v2 account is derived from them, AD7). The caller wipes both.
+func (p *ProtectedIdentity) V2Master() (key, chain []byte, err error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if !p.manager.isUnlocked || p.manager.KeyManager == nil {
+		return nil, nil, errors.New("identity is locked")
+	}
+	k, c := p.manager.KeyManager.GetSecretKeys()
+	if k == nil || c == nil {
+		return nil, nil, errors.New("identity is locked")
+	}
+	kb, err := k.Open()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer kb.Destroy()
+	cb, err := c.Open()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer cb.Destroy()
+	return append([]byte(nil), kb.Bytes()...), append([]byte(nil), cb.Bytes()...), nil
 }

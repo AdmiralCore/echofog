@@ -45,6 +45,7 @@ export namespace convlog {
 	    id: string;
 	    name: string;
 	    size: number;
+	    root?: string;
 	    mime?: string;
 	    thumb?: string;
 	    w?: number;
@@ -59,6 +60,7 @@ export namespace convlog {
 	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.size = source["size"];
+	        this.root = source["root"];
 	        this.mime = source["mime"];
 	        this.thumb = source["thumb"];
 	        this.w = source["w"];
@@ -121,6 +123,7 @@ export namespace convlog {
 	    deleted: boolean;
 	    deletedBy?: string;
 	    withheld?: boolean;
+	    silent?: boolean;
 	    pinned: boolean;
 	    pinnedBy?: string;
 	    pinnedAt?: number;
@@ -129,6 +132,9 @@ export namespace convlog {
 	    lastReplyAt?: number;
 	    threadTitle?: string;
 	    legacy?: boolean;
+	    mentions?: string[];
+	    mentionsAll?: boolean;
+	    mentioned?: boolean;
 	    state?: string;
 	    kind: string;
 	    file?: FileRef;
@@ -157,6 +163,7 @@ export namespace convlog {
 	        this.deleted = source["deleted"];
 	        this.deletedBy = source["deletedBy"];
 	        this.withheld = source["withheld"];
+	        this.silent = source["silent"];
 	        this.pinned = source["pinned"];
 	        this.pinnedBy = source["pinnedBy"];
 	        this.pinnedAt = source["pinnedAt"];
@@ -165,6 +172,9 @@ export namespace convlog {
 	        this.lastReplyAt = source["lastReplyAt"];
 	        this.threadTitle = source["threadTitle"];
 	        this.legacy = source["legacy"];
+	        this.mentions = source["mentions"];
+	        this.mentionsAll = source["mentionsAll"];
+	        this.mentioned = source["mentioned"];
 	        this.state = source["state"];
 	        this.kind = source["kind"];
 	        this.file = this.convertValues(source["file"], FileRef);
@@ -303,6 +313,40 @@ export namespace dto {
 	        this.last_seen = source["last_seen"];
 	    }
 	}
+	export class SafetyDTO {
+	    code: string;
+	    verified: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SafetyDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.verified = source["verified"];
+	    }
+	}
+	export class DraftDTO {
+	    key: string;
+	    text: string;
+	    replyId?: string;
+	    replySender?: string;
+	    replyMine?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DraftDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.text = source["text"];
+	        this.replyId = source["replyId"];
+	        this.replySender = source["replySender"];
+	        this.replyMine = source["replyMine"];
+	    }
+	}
 	export class FileTransferDTO {
 	    id: string;
 	    peer: string;
@@ -320,6 +364,9 @@ export namespace dto {
 	    members?: number;
 	    delivered?: number;
 	    fetching?: number;
+	    pinned?: boolean;
+	    cleared?: boolean;
+	    voiceNote?: boolean;
 	    created: number;
 	    updated: number;
 	
@@ -345,9 +392,94 @@ export namespace dto {
 	        this.members = source["members"];
 	        this.delivered = source["delivered"];
 	        this.fetching = source["fetching"];
+	        this.pinned = source["pinned"];
+	        this.cleared = source["cleared"];
+	        this.voiceNote = source["voiceNote"];
 	        this.created = source["created"];
 	        this.updated = source["updated"];
 	    }
+	}
+	export class CacheClearedDTO {
+	    files: number;
+	    bytes: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CacheClearedDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.files = source["files"];
+	        this.bytes = source["bytes"];
+	    }
+	}
+	export class StorageChatDTO {
+	    chatId: string;
+	    bytes: number;
+	    files: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new StorageChatDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.chatId = source["chatId"];
+	        this.bytes = source["bytes"];
+	        this.files = source["files"];
+	    }
+	}
+	export class StorageUsageDTO {
+	    history: number;
+	    media: number;
+	    voice: number;
+	    logs: number;
+	    db: number;
+	    total: number;
+	    mediaFiles: number;
+	    chats: StorageChatDTO[];
+	    downloadDir: string;
+	    mediaLimit: number;
+	    autoDownloadMax: number;
+	    voiceAutoDownload: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new StorageUsageDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.history = source["history"];
+	        this.media = source["media"];
+	        this.voice = source["voice"];
+	        this.logs = source["logs"];
+	        this.db = source["db"];
+	        this.total = source["total"];
+	        this.mediaFiles = source["mediaFiles"];
+	        this.chats = this.convertValues(source["chats"], StorageChatDTO);
+	        this.downloadDir = source["downloadDir"];
+	        this.mediaLimit = source["mediaLimit"];
+	        this.autoDownloadMax = source["autoDownloadMax"];
+	        this.voiceAutoDownload = source["voiceAutoDownload"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class MessageDTO {
 	    id: string;
@@ -632,6 +764,23 @@ export namespace logging {
 
 export namespace main {
 	
+	export class LinkGuestDTO {
+	    code: string;
+	    done: boolean;
+	    copy?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LinkGuestDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.code = source["code"];
+	        this.done = source["done"];
+	        this.copy = source["copy"];
+	    }
+	}
+	
 	export class AutoUnlockDTO {
 	    profile: string;
 	    unlocked: boolean;
@@ -688,6 +837,20 @@ export namespace main {
 	        this.os = source["os"];
 	    }
 	}
+	export class Features {
+	    vpn: boolean;
+	    wallet: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Features(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.vpn = source["vpn"];
+	        this.wallet = source["wallet"];
+	    }
+	}
 	export class NativeScreenInfo {
 	    available: boolean;
 	    reason?: string;
@@ -716,12 +879,15 @@ export namespace main {
 	    encodeSeconds: number;
 	    width: number;
 	    height: number;
+	    fps: number;
+	    lowered?: string;
 	    sourceWidth: number;
 	    sourceHeight: number;
 	    bitrateKbps: number;
 	    encoder: string;
 	    adapter: string;
 	    hardware: boolean;
+	    temporalLayers?: number;
 	    pacerDelayMs: number;
 	
 	    static createFrom(source: any = {}) {
@@ -743,13 +909,46 @@ export namespace main {
 	        this.encodeSeconds = source["encodeSeconds"];
 	        this.width = source["width"];
 	        this.height = source["height"];
+	        this.fps = source["fps"];
+	        this.lowered = source["lowered"];
 	        this.sourceWidth = source["sourceWidth"];
 	        this.sourceHeight = source["sourceHeight"];
 	        this.bitrateKbps = source["bitrateKbps"];
 	        this.encoder = source["encoder"];
 	        this.adapter = source["adapter"];
 	        this.hardware = source["hardware"];
+	        this.temporalLayers = source["temporalLayers"];
 	        this.pacerDelayMs = source["pacerDelayMs"];
+	    }
+	}
+	export class PickedFile {
+	    token: string;
+	    name: string;
+	    size: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PickedFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.name = source["name"];
+	        this.size = source["size"];
+	    }
+	}
+	export class ProtocolDTO {
+	    running: number;
+	    next: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProtocolDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.running = source["running"];
+	        this.next = source["next"];
 	    }
 	}
 	export class RememberedUnlockDTO {
@@ -775,6 +974,9 @@ export namespace main {
 	    latest?: string;
 	    url?: string;
 	    newer: boolean;
+	    manifest?: boolean;
+	    important?: boolean;
+	    components?: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new UpdateInfo(source);
@@ -786,6 +988,9 @@ export namespace main {
 	        this.latest = source["latest"];
 	        this.url = source["url"];
 	        this.newer = source["newer"];
+	        this.manifest = source["manifest"];
+	        this.important = source["important"];
+	        this.components = source["components"];
 	    }
 	}
 
@@ -825,6 +1030,56 @@ export namespace nativecap {
 }
 
 export namespace node {
+	
+	export class AccountImportInfo {
+	    contacts: number;
+	    rules: number;
+	    profile: boolean;
+	    spaces: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new AccountImportInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.contacts = source["contacts"];
+	        this.rules = source["rules"];
+	        this.profile = source["profile"];
+	        this.spaces = source["spaces"];
+	    }
+	}
+	export class AvatarSetDTO {
+	    node: string;
+	    poses: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AvatarSetDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.node = source["node"];
+	        this.poses = source["poses"];
+	    }
+	}
+	export class ScrawlPointDTO {
+	    t: number;
+	    x: number;
+	    y: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ScrawlPointDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.t = source["t"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	    }
+	}
+
 	
 	export class JoinedPeer {
 	    peerId: string;
@@ -897,6 +1152,8 @@ export namespace node {
 	    restart?: boolean;
 	    hasProxy: boolean;
 	    hasRelay: boolean;
+	    relayAvailable: boolean;
+	    relayNote?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AnonymityStatus(source);
@@ -914,6 +1171,30 @@ export namespace node {
 	        this.restart = source["restart"];
 	        this.hasProxy = source["hasProxy"];
 	        this.hasRelay = source["hasRelay"];
+	        this.relayAvailable = source["relayAvailable"];
+	        this.relayNote = source["relayNote"];
+	    }
+	}
+	export class LANStatus {
+	    mode: string;
+	    state: string;
+	    locked?: string;
+	    nearby: string[];
+	    overLan: string[];
+	    outside: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LANStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.state = source["state"];
+	        this.locked = source["locked"];
+	        this.nearby = source["nearby"];
+	        this.overLan = source["overLan"];
+	        this.outside = source["outside"];
 	    }
 	}
 	export class BootstrapNode {
@@ -921,6 +1202,11 @@ export namespace node {
 	    peerId: string;
 	    link: string;
 	    connected: boolean;
+	    builtin?: boolean;
+	    index?: number;
+	    enabled: boolean;
+	    kind?: string;
+	    fromLink?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BootstrapNode(source);
@@ -932,12 +1218,20 @@ export namespace node {
 	        this.peerId = source["peerId"];
 	        this.link = source["link"];
 	        this.connected = source["connected"];
+	        this.builtin = source["builtin"];
+	        this.index = source["index"];
+	        this.enabled = source["enabled"];
+	        this.kind = source["kind"];
+	        this.fromLink = source["fromLink"];
 	    }
 	}
 	export class BootstrapStatus {
 	    builtIn: BootstrapNode[];
 	    custom: BootstrapNode[];
 	    peers: number;
+	    protocol?: number;
+	    seq?: number;
+	    expires?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new BootstrapStatus(source);
@@ -948,6 +1242,9 @@ export namespace node {
 	        this.builtIn = this.convertValues(source["builtIn"], BootstrapNode);
 	        this.custom = this.convertValues(source["custom"], BootstrapNode);
 	        this.peers = source["peers"];
+	        this.protocol = source["protocol"];
+	        this.seq = source["seq"];
+	        this.expires = source["expires"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1103,6 +1400,7 @@ export namespace node {
 	    voice: boolean;
 	    topic?: string;
 	    readOnly: boolean;
+	    broadcast?: boolean;
 	    position: number;
 	    parent?: string;
 	    category?: boolean;
@@ -1111,6 +1409,8 @@ export namespace node {
 	    overrides?: convlog.Override[];
 	    unread: number;
 	    lastTs: number;
+	    mentions?: number;
+	    last?: convlog.Message;
 	    canSend: boolean;
 	    canJoin: boolean;
 	    call?: GroupCall;
@@ -1126,6 +1426,7 @@ export namespace node {
 	        this.voice = source["voice"];
 	        this.topic = source["topic"];
 	        this.readOnly = source["readOnly"];
+	        this.broadcast = source["broadcast"];
 	        this.position = source["position"];
 	        this.parent = source["parent"];
 	        this.category = source["category"];
@@ -1134,6 +1435,8 @@ export namespace node {
 	        this.overrides = this.convertValues(source["overrides"], convlog.Override);
 	        this.unread = source["unread"];
 	        this.lastTs = source["lastTs"];
+	        this.mentions = source["mentions"];
+	        this.last = this.convertValues(source["last"], convlog.Message);
 	        this.canSend = source["canSend"];
 	        this.canJoin = source["canJoin"];
 	        this.call = this.convertValues(source["call"], GroupCall);
@@ -1157,12 +1460,31 @@ export namespace node {
 		    return a;
 		}
 	}
+	export class VoiceMemberDTO {
+	    peerId: string;
+	    muted: boolean;
+	    camera?: boolean;
+	    stream?: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new VoiceMemberDTO(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.peerId = source["peerId"];
+	        this.muted = source["muted"];
+	        this.camera = source["camera"];
+	        this.stream = source["stream"];
+	    }
+	}
 	export class ChannelSpec {
 	    id: string;
 	    name: string;
 	    voice: boolean;
 	    topic: string;
 	    readOnly: boolean;
+	    broadcast?: boolean;
 	    position: number;
 	    parent: string;
 	    category: boolean;
@@ -1181,6 +1503,7 @@ export namespace node {
 	        this.voice = source["voice"];
 	        this.topic = source["topic"];
 	        this.readOnly = source["readOnly"];
+	        this.broadcast = source["broadcast"];
 	        this.position = source["position"];
 	        this.parent = source["parent"];
 	        this.category = source["category"];
@@ -1312,6 +1635,7 @@ export namespace node {
 	}
 	export class ConnectionReport {
 	    text: string;
+	    full: string;
 	    country: string;
 	    provider: string;
 	    version: string;
@@ -1323,6 +1647,7 @@ export namespace node {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.text = source["text"];
+	        this.full = source["full"];
 	        this.country = source["country"];
 	        this.provider = source["provider"];
 	        this.version = source["version"];
@@ -1342,6 +1667,8 @@ export namespace node {
 	    call: boolean;
 	    stream: boolean;
 	    slowFree?: boolean;
+	    info?: boolean;
+	    mentionAll?: boolean;
 	    mutedUntil?: number;
 	
 	    static createFrom(source: any = {}) {
@@ -1363,6 +1690,8 @@ export namespace node {
 	        this.call = source["call"];
 	        this.stream = source["stream"];
 	        this.slowFree = source["slowFree"];
+	        this.info = source["info"];
+	        this.mentionAll = source["mentionAll"];
 	        this.mutedUntil = source["mutedUntil"];
 	    }
 	}
@@ -1373,10 +1702,12 @@ export namespace node {
 	    last?: convlog.Message;
 	    lastTs: number;
 	    unread: number;
+	    mutedUntil?: number;
 	    request: boolean;
 	    upgraded: boolean;
 	    kind: string;
 	    name: string;
+	    description?: string;
 	    peerId?: string;
 	    pubKey?: string;
 	    avatar?: string;
@@ -1400,10 +1731,12 @@ export namespace node {
 	        this.last = this.convertValues(source["last"], convlog.Message);
 	        this.lastTs = source["lastTs"];
 	        this.unread = source["unread"];
+	        this.mutedUntil = source["mutedUntil"];
 	        this.request = source["request"];
 	        this.upgraded = source["upgraded"];
 	        this.kind = source["kind"];
 	        this.name = source["name"];
+	        this.description = source["description"];
 	        this.peerId = source["peerId"];
 	        this.pubKey = source["pubKey"];
 	        this.avatar = source["avatar"];
@@ -1433,6 +1766,62 @@ export namespace node {
 		    }
 		    return a;
 		}
+	}
+	export class CountryStatus {
+	    protocol: number;
+	    code?: string;
+	    source?: string;
+	    detected?: string;
+	    auto?: string;
+	    suggested?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CountryStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.protocol = source["protocol"];
+	        this.code = source["code"];
+	        this.source = source["source"];
+	        this.detected = source["detected"];
+	        this.auto = source["auto"];
+	        this.suggested = source["suggested"];
+	    }
+	}
+	export class ExitClientDTO {
+	    id: string;
+	    label: string;
+	    byLink: boolean;
+	    streams: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExitClientDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.byLink = source["byLink"];
+	        this.streams = source["streams"];
+	    }
+	}
+	export class ExitKnownDTO {
+	    id: string;
+	    label: string;
+	    since: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExitKnownDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.since = source["since"];
+	    }
 	}
 	export class ExitNode {
 	    peerId: string;
@@ -1518,6 +1907,24 @@ export namespace node {
 	        this.paysByVault = source["paysByVault"];
 	    }
 	}
+	export class ExitWaitDTO {
+	    id: string;
+	    since: number;
+	    last: number;
+	    tries: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExitWaitDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.since = source["since"];
+	        this.last = source["last"];
+	        this.tries = source["tries"];
+	    }
+	}
 	
 	export class GroupDTO {
 	    id: string;
@@ -1529,6 +1936,7 @@ export namespace node {
 	    createdAt: number;
 	    members: number;
 	    myRole: string;
+	    closed?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new GroupDTO(source);
@@ -1545,6 +1953,7 @@ export namespace node {
 	        this.createdAt = source["createdAt"];
 	        this.members = source["members"];
 	        this.myRole = source["myRole"];
+	        this.closed = source["closed"];
 	    }
 	}
 	export class GroupFileDTO {
@@ -1573,6 +1982,24 @@ export namespace node {
 	        this.th = source["th"];
 	        this.channel = source["channel"];
 	        this.thread = source["thread"];
+	    }
+	}
+	export class GroupLookDTO {
+	    preset: string;
+	    fid?: string;
+	    by?: string;
+	    at?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new GroupLookDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.preset = source["preset"];
+	        this.fid = source["fid"];
+	        this.by = source["by"];
+	        this.at = source["at"];
 	    }
 	}
 	export class GroupInviteDTO {
@@ -1661,6 +2088,8 @@ export namespace node {
 	    peerId: string;
 	    ts: number;
 	    invite?: string;
+	    name?: string;
+	    avatar?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new GroupJoinRequestDTO(source);
@@ -1671,6 +2100,8 @@ export namespace node {
 	        this.peerId = source["peerId"];
 	        this.ts = source["ts"];
 	        this.invite = source["invite"];
+	        this.name = source["name"];
+	        this.avatar = source["avatar"];
 	    }
 	}
 	export class GroupMemberDTO {
@@ -1687,6 +2118,9 @@ export namespace node {
 	    canTransfer: boolean;
 	    timeout?: number;
 	    canTimeout: boolean;
+	    name?: string;
+	    avatar?: string;
+	    canAddContact?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new GroupMemberDTO(source);
@@ -1707,6 +2141,9 @@ export namespace node {
 	        this.canTransfer = source["canTransfer"];
 	        this.timeout = source["timeout"];
 	        this.canTimeout = source["canTimeout"];
+	        this.name = source["name"];
+	        this.avatar = source["avatar"];
+	        this.canAddContact = source["canAddContact"];
 	    }
 	}
 	export class GroupMessageDTO {
@@ -1980,6 +2417,48 @@ export namespace node {
 	        this.reason = source["reason"];
 	    }
 	}
+	export class DeviceStateDTO {
+	    devices: number;
+	    primary: boolean;
+	    readOnly: boolean;
+	    banner?: string;
+	    revoked?: boolean;
+	    erase?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new DeviceStateDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.devices = source["devices"];
+	        this.primary = source["primary"];
+	        this.readOnly = source["readOnly"];
+	        this.banner = source["banner"];
+	        this.revoked = source["revoked"];
+	        this.erase = source["erase"];
+	    }
+	}
+	export class DeviceDTO {
+	    id?: string;
+	    label?: string;
+	    primary: boolean;
+	    this: boolean;
+	    added: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new DeviceDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.primary = source["primary"];
+	        this.this = source["this"];
+	        this.added = source["added"];
+	    }
+	}
 	export class RelaySettingsDTO {
 	    server: boolean;
 	    private: boolean;
@@ -2125,10 +2604,34 @@ export namespace node {
 	        this.city = source["city"];
 	    }
 	}
+	export class PollRequest {
+	    question: string;
+	    options: string[];
+	    multi: boolean;
+	    closesAt?: number;
+	    replyTo?: string;
+	    thread?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PollRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.question = source["question"];
+	        this.options = source["options"];
+	        this.multi = source["multi"];
+	        this.closesAt = source["closesAt"];
+	        this.replyTo = source["replyTo"];
+	        this.thread = source["thread"];
+	    }
+	}
 	export class SendRequest {
 	    text: string;
 	    replyTo?: string;
 	    thread?: string;
+	    mentions?: string[];
+	    mentionAll?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new SendRequest(source);
@@ -2137,6 +2640,42 @@ export namespace node {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.text = source["text"];
+	        this.replyTo = source["replyTo"];
+	        this.thread = source["thread"];
+	        this.mentions = source["mentions"];
+	        this.mentionAll = source["mentionAll"];
+	    }
+	}
+	export class VoiceClipDTO {
+	    audio?: string;
+	    fetching?: boolean;
+	    failed?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new VoiceClipDTO(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.audio = source["audio"];
+	        this.fetching = source["fetching"];
+	        this.failed = source["failed"];
+	    }
+	}
+	export class VoiceRequest {
+	    audio: string;
+	    levels?: string;
+	    replyTo?: string;
+	    thread?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new VoiceRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.audio = source["audio"];
+	        this.levels = source["levels"];
 	        this.replyTo = source["replyTo"];
 	        this.thread = source["thread"];
 	    }
@@ -2154,6 +2693,46 @@ export namespace node {
 	        this.directSocket = source["directSocket"];
 	        this.socketBufferMb = source["socketBufferMb"];
 	    }
+	}
+	export class SharingAccess {
+	    link: string;
+	    web: string;
+	    anyUntil: number;
+	    clients: ExitClientDTO[];
+	    waiting: ExitWaitDTO[];
+	    confirmed: ExitKnownDTO[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SharingAccess(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.link = source["link"];
+	        this.web = source["web"];
+	        this.anyUntil = source["anyUntil"];
+	        this.clients = this.convertValues(source["clients"], ExitClientDTO);
+	        this.waiting = this.convertValues(source["waiting"], ExitWaitDTO);
+	        this.confirmed = this.convertValues(source["confirmed"], ExitKnownDTO);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class SharingConfig {
 	    pricePerMb: number;
@@ -2186,6 +2765,7 @@ export namespace node {
 	    paymentsReady: boolean;
 	    payAddress: string;
 	    earnedUsdt: string;
+	    access?: SharingAccess;
 	
 	    static createFrom(source: any = {}) {
 	        return new SharingStatus(source);
@@ -2205,6 +2785,7 @@ export namespace node {
 	        this.paymentsReady = source["paymentsReady"];
 	        this.payAddress = source["payAddress"];
 	        this.earnedUsdt = source["earnedUsdt"];
+	        this.access = this.convertValues(source["access"], SharingAccess);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2450,5 +3031,37 @@ export namespace node {
 		}
 	}
 
+	export class VolunteerStatus {
+	    protocol: number;
+	    enabled: boolean;
+	    alwaysOn: boolean;
+	    checked: boolean;
+	    offer: boolean;
+	    failed: string[];
+	    diskMB: number;
+	    trafficMB: number;
+	    published: boolean;
+	    drainUntil: number;
+	    retryMinutes?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new VolunteerStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.protocol = source["protocol"];
+	        this.enabled = source["enabled"];
+	        this.alwaysOn = source["alwaysOn"];
+	        this.checked = source["checked"];
+	        this.offer = source["offer"];
+	        this.failed = source["failed"];
+	        this.diskMB = source["diskMB"];
+	        this.trafficMB = source["trafficMB"];
+	        this.published = source["published"];
+	        this.drainUntil = source["drainUntil"];
+	        this.retryMinutes = source["retryMinutes"];
+	    }
+	}
 }
 

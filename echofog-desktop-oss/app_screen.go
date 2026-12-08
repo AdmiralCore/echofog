@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -17,11 +19,21 @@ import (
 // (another system, Windows before 1903, no hardware encoder, any failure to start) the interface
 // shares through the webview as before.
 
+// The call recovers from a viewer's loss without a keyframe through the capture, where its encoder
+// can (call.RefEncoder in the core).
+var _ interface {
+	RefRecovery() bool
+	InvalidateRefs(afterTS uint32) bool
+} = (*nativecap.Stream)(nil)
+
 // screenRole is the capture role of a shared screen in the call (bridge.RoleScreen).
 const screenRole = "screen"
 
 var screenLog = slog.Default().With("component", "call-screen")
 
+// nativeScreen is the app's own screen capture of the call: the running stream, its sound capture and
+// what is needed to start the stream again at another quality. mu guards all of it; the *Locked
+// methods of App expect it held.
 type nativeScreen struct {
 	mu       sync.Mutex
 	stream   *nativecap.Stream
@@ -66,16 +78,21 @@ func (a *App) StartNativeScreen(streamID, sourceID, qualityID string, cursor boo
 	return nil
 }
 
+// startNativeScreenLocked starts the capture of a source into the stream streamID: the quality
+// preset gives the size, frame rate and bitrate, every lighter preset goes to the stream as a level it
+// can step down to, and the stream's packets go to the call as the screen role's RTP. mu must be held.
 func (a *App) startNativeScreenLocked(streamID, sourceID, qualityID string, cursor bool) error {
 	nodeAPI := a.getAPI()
 	if nodeAPI == nil {
 		return errors.New("node API not initialized")
 	}
 	var q *struct{ w, h, fps, kbps int }
+	var levels []nativecap.Level // the presets the stream can go down to
 	for _, p := range nodeAPI.ListStreamQualities() {
 		if p.ID == qualityID {
 			q = &struct{ w, h, fps, kbps int }{p.Width, p.Height, p.FPS, p.BitrateKbps}
 		}
+		levels = append(levels, nativecap.Level{Width: p.Width, Height: p.Height, FPS: p.FPS, Kbps: p.BitrateKbps})
 	}
 	if q == nil {
 		return errors.New("unknown stream quality " + qualityID)
@@ -86,8 +103,17 @@ func (a *App) startNativeScreenLocked(streamID, sourceID, qualityID string, curs
 	var s *nativecap.Stream
 	s, err := nativecap.Start(nativecap.Options{
 		Source: sourceID, Width: q.w, Height: q.h, FPS: q.fps, BitrateKbps: q.kbps, Cursor: cursor,
-		MTU:     min(nodeAPI.CaptureRTPBudget(streamID), 1200),
-		Publish: func(p []byte) { nodeAPI.PublishCaptureRTP(screenRole, p) },
+		MTU:         min(nodeAPI.CaptureRTPBudget(streamID), 1200),
+		Publish:     func(p []byte) { nodeAPI.PublishCaptureRTP(screenRole, p) },
+		Levels:      levels,
+		RefRecovery: screenRefRecovery(),
+		OnLevel: func(l nativecap.Level, why string) {
+			screenLog.Info("Native screen capture changed its level", "stream", streamID, "width", l.Width, "height", l.Height, "fps", l.FPS, "why", why)
+		},
+		OnMinimized: func(minimized bool) {
+			screenLog.Info("Native screen capture: the shared window was minimized or shown again", "stream", streamID, "minimized", minimized)
+			safeEventsEmit(ctx, "screen:native_minimized", map[string]any{"streamId": streamID, "minimized": minimized})
+		},
 		OnEnd: func(err error) {
 			screenLog.Warn("Native screen capture ended by itself", "stream", streamID, "err", err)
 			a.screen.mu.Lock()
@@ -114,8 +140,44 @@ func (a *App) startNativeScreenLocked(streamID, sourceID, qualityID string, curs
 	st := s.Stats()
 	screenLog.Info("Native screen capture started", "stream", streamID, "source", sourceKind(sourceID), "quality", qualityID,
 		"width", st.Width, "height", st.Height, "source_width", st.SourceWidth, "source_height", st.SourceHeight,
-		"fps", q.fps, "kbps", q.kbps, "encoder", st.Encoder, "adapter", st.Adapter)
+		"fps", q.fps, "kbps", q.kbps, "encoder", st.Encoder, "adapter", st.Adapter, "temporal_layers", st.TemporalLayers, "ref_recovery", s.RefRecovery())
 	return nil
+}
+
+// refRecoveryByDefault turns on recovery of a native screen stream without a keyframe (the NVIDIA
+// encoder). Off until it has been checked on real machines; ECHOFOG_REF_RECOVERY=1 or 0 overrides.
+const refRecoveryByDefault = false
+
+func screenRefRecovery() bool {
+	switch os.Getenv("ECHOFOG_REF_RECOVERY") {
+	case "1":
+		return true
+	case "0":
+		return false
+	}
+	return refRecoveryByDefault
+}
+
+// displayRateEvery is how often the refresh rate of the screen the app's window is on is looked at.
+const displayRateEvery = 5 * time.Second
+
+// followDisplayRate tells the call the refresh rate of the screen this app's window is on, now and
+// whenever it changes (the window moved to another monitor, the mode changed), until ctx ends. The
+// broadcasters of the streams watched pick a frame rate this screen shows evenly from it; the call
+// ignores a rate it already has, and one given outside a call.
+func (a *App) followDisplayRate(ctx context.Context) {
+	t := time.NewTicker(displayRateEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if nodeAPI := a.getAPI(); nodeAPI != nil {
+				nodeAPI.SetDisplayRate(nativecap.DisplayRate())
+			}
+		}
+	}
 }
 
 // UpdateNativeScreen restarts the capture of the shared screen at another quality (size and
@@ -157,6 +219,8 @@ func (a *App) StartNativeScreenAudio() error {
 	return a.startNativeAudioLocked()
 }
 
+// startNativeAudioLocked starts the sound capture of the source being shared and feeds it to the
+// interface as 20 ms PCM events. A failure leaves the picture running without sound. mu must be held.
 func (a *App) startNativeAudioLocked() error {
 	if a.screen.stream == nil {
 		return errors.New("no native screen capture is running")
@@ -166,7 +230,7 @@ func (a *App) startNativeAudioLocked() error {
 	ctx := a.ctx
 	a.mu.RUnlock()
 	var pending []byte
-	audio, err := nativecap.StartAudio(func(pcm []byte) {
+	audio, err := nativecap.StartAudio(a.screen.sourceID, func(pcm []byte) {
 		pending = append(pending, pcm...)
 		n := 0
 		for ; len(pending)-n >= screenPCMChunk; n += screenPCMChunk {
@@ -190,6 +254,7 @@ func (a *App) StopNativeScreenAudio() {
 	a.screen.mu.Unlock()
 }
 
+// stopNativeAudioLocked stops the sound capture, if it runs. mu must be held.
 func (a *App) stopNativeAudioLocked() {
 	if a.screen.audio != nil {
 		a.screen.audio.Stop()
@@ -197,6 +262,8 @@ func (a *App) stopNativeAudioLocked() {
 	}
 }
 
+// stopNativeScreenLocked stops the capture, its sound, and the call's use of it (why goes to the log);
+// the totals of a stream that goes on at another quality are kept in earlier. mu must be held.
 func (a *App) stopNativeScreenLocked(why string) {
 	a.stopNativeAudioLocked()
 	s := a.screen.stream
@@ -215,7 +282,7 @@ func (a *App) stopNativeScreenLocked(why string) {
 		a.screen.earlier = nativecap.Stats{}
 	}
 	screenLog.Info("Native screen capture stopped", "stream", a.screen.streamID, "why", why, "captured", st.Captured,
-		"encoded", st.Encoded, "sent", st.Sent, "skipped", st.Skipped, "keyframes", st.Keyframes, "mbytes", st.Bytes/1_000_000)
+		"encoded", st.Encoded, "sent", st.Sent, "skipped", st.Skipped, "keyframes", st.Keyframes, "key_kb", st.KeyBytes/1000, "key_max_kb", st.KeyMaxBytes/1000, "mbytes", st.Bytes/1_000_000)
 }
 
 // logNativeScreen puts what the capture does into the log every 10 s, so a stream log (which
@@ -237,8 +304,10 @@ func logNativeScreen(s *nativecap.Stream, streamID string) {
 			}
 			screenLog.Info("Native screen capture", "stream", streamID, "captured_fps", int(rate(prev.Captured, cur.Captured)),
 				"encoded_fps", int(rate(prev.Encoded, cur.Encoded)), "sent_fps", int(rate(prev.Sent, cur.Sent)),
+				"idr", cur.Keyframes-prev.Keyframes, "idr_kb", int((cur.KeyBytes-prev.KeyBytes)/1000), "idr_max_kb", int(cur.KeyMaxBytes/1000),
 				"waits", cur.Skipped-prev.Skipped, "encode_ms", int(ms*10)/10.0, "mbps", int(rate(prev.Bytes, cur.Bytes)*8/1e5)/10.0,
-				"kbps_cap", cur.BitrateKbps, "pacer_ms", int(cur.PacerDelayMs*10)/10.0)
+				"kbps_cap", cur.BitrateKbps, "pacer_ms", int(cur.PacerDelayMs*10)/10.0,
+				"width", cur.Width, "height", cur.Height, "fps", cur.FPS, "lowered", cur.Lowered)
 			prev, at = cur, now
 		}
 	}

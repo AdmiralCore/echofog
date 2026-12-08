@@ -1,0 +1,52 @@
+/*
+ * Effects of themes (LOOK-8): the rules by which the layers of the zones live or stand.
+ * <html data-fx> is "on" | "off" | "still" (lib/stores/fx.js): the switch "Theme effects" and the motion mode decide it.
+ *   off   - the switch is off or the motion is reduced (data-motion="reduced"): no layers at all, only the colours of the theme;
+ *   still - moderate motion: the layers stand on their frame;
+ *   on    - everything moves. Effects of a theme (LOOK-9 and later) may start an animation ONLY in a rule under
+ *           :root[data-fx="on"], so that none runs in reduced motion (a guard in test/look8.test.mjs).
+ * <html data-fx-halt> is set while nothing may be drawn: the window is hidden, a call carries a picture, or a layer is not seen.
+ * No backdrop-filter here: the blur is for big still panels only (LOOK-5), never for the layers that move.
+ */
+:root[data-fx="off"] .look-layers,
+:root[data-fx="off"] .look-front {
+  display: none;
+}
+
+:root[data-fx="still"] .look-layers,
+:root[data-fx="still"] .look-layers::before,
+:root[data-fx="still"] .look-layers::after,
+:root[data-fx="still"] .look-layers *,
+:root[data-fx="still"] .look-layers *::before,
+:root[data-fx="still"] .look-layers *::after,
+:root[data-fx="still"] .look-front,
+:root[data-fx="still"] .look-front * {
+  animation: none !important;
+}
+
+:root[data-fx-halt] .look-layers,
+:root[data-fx-halt] .look-layers::before,
+:root[data-fx-halt] .look-layers::after,
+:root[data-fx-halt] .look-layers *,
+:root[data-fx-halt] .look-layers *::before,
+:root[data-fx-halt] .look-layers *::after,
+:root[data-fx-halt] .look-front,
+:root[data-fx-halt] .look-front * {
+  animation-play-state: paused !important;
+}
+
+/* keyframes of the effects of themes (the rules that use them are in skins.css, under data-fx="on") */
+@keyframes blink{50%{opacity:0}}
+@keyframes candle{0%,100%{opacity:1;transform:scale(1)}30%{opacity:.72;transform:scale(.96,1.03)}55%{opacity:.92}75%{opacity:.66;transform:scale(1.03,.97)}}
+@keyframes clouds{to{background-position:220% 0,-220% 0,220% 0,0 0}}
+@keyframes ember-line{to{background-position:-200% 100%}}
+@keyframes flick{0%,100%{opacity:1}35%{opacity:.78}60%{opacity:.94}80%{opacity:.7}}
+@keyframes fogmove{to{background-position:200% 0}}
+@keyframes grid{to{background-position:0 60px,50% 0}}
+@keyframes nebula{to{transform:scale(1.12) translate(-2%,2%)}}
+@keyframes rays{from{transform:rotate(-3deg);opacity:.75}to{transform:rotate(4deg);opacity:1}}
+@keyframes sheen{to{background-position:-200% 0}}
+@keyframes blink2{50%{opacity:.35}}
+@keyframes march{to{background-position-x:400px}}
+@keyframes pennant{from{transform:rotate(-2.5deg) skewX(-3deg)}to{transform:rotate(2.5deg) skewX(3deg)}}
+@keyframes scan{to{transform:translateY(calc(100vh + 140px))}}

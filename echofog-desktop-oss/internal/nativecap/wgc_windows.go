@@ -55,45 +55,48 @@ const (
 	asyncInfoGetStatus      = 7
 )
 
-var (
-	borderlessOnce sync.Once
-	borderless     bool
-)
+var borderlessAccess = &borderlessGate{ask: askBorderless, now: time.Now}
 
-// allowBorderless asks once whether captures may go without the yellow frame Windows draws around
-// what is captured (Windows 11; an unpackaged app is granted it without asking the user). The frame
-// shows on the user's own screen for as long as the stream runs, which they found in the way.
-func allowBorderless() bool {
-	borderlessOnce.Do(func() {
-		statics, err := activationFactory("Windows.Graphics.Capture.GraphicsCaptureAccess", &iidCaptureAccessStatics)
-		if err != nil {
-			return // older Windows: the frame cannot be turned off
+// allowBorderless says whether captures may go without the yellow frame Windows draws around what is
+// captured (Windows 11; an unpackaged app is granted it without asking the user). The frame shows on
+// the user's own screen for as long as the stream runs, which they found in the way. Only a yes is
+// remembered: a refusal is asked again, at most every 30 s, so a failure once does not leave the frame
+// on for the rest of the process.
+func allowBorderless() bool { return borderlessAccess.allowed() }
+
+// askBorderless asks the system once.
+func askBorderless() bool {
+	statics, err := activationFactory("Windows.Graphics.Capture.GraphicsCaptureAccess", &iidCaptureAccessStatics)
+	if err != nil {
+		return false // older Windows: the frame cannot be turned off
+	}
+	defer release(statics)
+	var op unsafe.Pointer
+	if comCall(statics, accessRequestAsync, 0 /* GraphicsCaptureAccessKind.Borderless */, uintptr(unsafe.Pointer(&op))) < 0 {
+		return false
+	}
+	defer release(op)
+	info, err := queryInterface(op, &iidIAsyncInfo, "IAsyncInfo")
+	if err != nil {
+		return false
+	}
+	defer release(info)
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		var status int32
+		comCall(info, asyncInfoGetStatus, uintptr(unsafe.Pointer(&status)))
+		if status != 0 { // Started
+			return status == 1 // Completed; the session says itself whether it is allowed
 		}
-		defer release(statics)
-		var op unsafe.Pointer
-		if comCall(statics, accessRequestAsync, 0 /* GraphicsCaptureAccessKind.Borderless */, uintptr(unsafe.Pointer(&op))) < 0 {
-			return
-		}
-		defer release(op)
-		info, err := queryInterface(op, &iidIAsyncInfo, "IAsyncInfo")
-		if err != nil {
-			return
-		}
-		defer release(info)
-		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			var status int32
-			comCall(info, asyncInfoGetStatus, uintptr(unsafe.Pointer(&status)))
-			if status != 0 { // Started
-				borderless = status == 1 // Completed; the session says itself whether it is allowed
-				return
-			}
-		}
-	})
-	return borderless
+	}
+	return false
 }
 
 // poolBuffers is how many frames a stream's capture may hold; a thumbnail needs one.
 const poolBuffers = 3
+
+// streamPoolBuffers is the pool of a stream's capture: 4 frames, so a send that holds the loop for a frame does not
+// stop the capture from taking the next one (CAPTURE-FIX-3; the thumbnails keep poolBuffers).
+const streamPoolBuffers = 4
 
 // captureSupported reports whether this Windows has Windows.Graphics.Capture.
 func captureSupported() bool {
@@ -160,6 +163,12 @@ type wgcCapture struct {
 	latestNew          bool          // latest holds a picture not sent yet
 }
 
+// newWGCCapture starts capturing a window or a monitor with Windows.Graphics.Capture on the device d:
+// it makes the capture item, a free-threaded frame pool of buffers frames (the capture's own queue; the
+// encoder never waits on it), the session, and hooks the FrameArrived delegate. The cursor setting, the
+// yellow border (turned off where the system allows) and the minimum interval between frames (1 ms:
+// the system's default holds a capture to its own pace, far below a fast screen's) are set on the
+// session. A source with no picture (a minimized window) fails here.
 func newWGCCapture(d *device, src captureTarget, cursor bool, minInterval time.Duration, buffers int) (*wgcCapture, error) {
 	c := &wgcCapture{d: d, handler: &frameHandler{vtbl: &frameHandlerVtbl, arrived: make(chan struct{}, 1)}, hwnd: src.hwnd, buffers: uintptr(buffers)}
 	fail := func(err error) (*wgcCapture, error) { c.close(); return nil, err }
@@ -234,8 +243,10 @@ func newWGCCapture(d *device, src captureTarget, cursor bool, minInterval time.D
 	return c, nil
 }
 
+// packSize packs a SizeInt32 into the one register WinRT passes it in.
 func packSize(w, h int32) uintptr { return uintptr(uint32(w)) | uintptr(uint32(h))<<32 }
 
+// boolArg is a bool as a register argument.
 func boolArg(b bool) uintptr {
 	if b {
 		return 1
@@ -243,6 +254,7 @@ func boolArg(b bool) uintptr {
 	return 0
 }
 
+// newLatest makes the texture c.latest copies the newest picture into: BGRA, the pool's size.
 func (c *wgcCapture) newLatest() (unsafe.Pointer, error) {
 	return c.d.texture(texture2DDesc{Width: uint32(c.poolW), Height: uint32(c.poolH), Format: dxgiFormatB8G8R8A8,
 		BindFlags: d3d11BindRenderTarget | d3d11BindShaderResource})
@@ -251,25 +263,36 @@ func (c *wgcCapture) newLatest() (unsafe.Pointer, error) {
 // arrived fires when the pool may hold a new frame.
 func (c *wgcCapture) arrived() <-chan struct{} { return c.handler.arrived }
 
-// next takes the newest frame waiting in the pool into c.latest. It reports false when none was
-// waiting, and resized when the picture changed size (c.latest is a new texture then).
-func (c *wgcCapture) next() (got, resized bool, err error) {
-	for {
+// next takes the frames waiting in the pool into c.latest, the newest last. It returns how many
+// frames it took (0: none was waiting), and resized when the picture changed size (c.latest is a
+// new texture then).
+func (c *wgcCapture) next() (n int, resized bool, err error) {
+	return drainPool(func() (unsafe.Pointer, error) {
 		var frame unsafe.Pointer
-		if err := comCall(c.pool, poolTryGetNextFrame, uintptr(unsafe.Pointer(&frame))).err("TryGetNextFrame"); err != nil {
-			return got, resized, err
-		}
-		if frame == nil {
-			return got, resized, nil
-		}
-		copied, r, err := c.take(frame)
+		err := comCall(c.pool, poolTryGetNextFrame, uintptr(unsafe.Pointer(&frame))).err("TryGetNextFrame")
+		return frame, err
+	}, c.take, func(frame unsafe.Pointer) {
 		closeObject(frame)
 		release(frame)
-		if err != nil {
-			return got, resized, err
+	})
+}
+
+// drainPool pulls frames until pull returns nil, takes each, and counts the ones that were copied.
+func drainPool(pull func() (unsafe.Pointer, error), take func(unsafe.Pointer) (bool, bool, error), done func(unsafe.Pointer)) (n int, resized bool, err error) {
+	for {
+		frame, err := pull()
+		if err != nil || frame == nil {
+			return n, resized, err
 		}
-		got = got || copied
+		copied, r, err := take(frame)
+		done(frame)
+		if copied {
+			n++
+		}
 		resized = resized || r
+		if err != nil {
+			return n, resized, err
+		}
 	}
 }
 
@@ -332,9 +355,8 @@ func closeObject(obj unsafe.Pointer) {
 	}
 }
 
-// gone reports whether the captured window was closed.
-func (c *wgcCapture) gone() bool { return c.hwnd != 0 && !windows.IsWindow(c.hwnd) }
-
+// close ends the capture. The delegate stays registered for a few seconds more: the pool may still be
+// inside it on another thread.
 func (c *wgcCapture) close() {
 	if c.pool != nil && c.token != 0 {
 		comCall(c.pool, poolRemoveFrameArrived, uintptr(c.token))

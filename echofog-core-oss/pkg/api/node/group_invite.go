@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"strconv"
 	"strings"
 	"time"
@@ -108,34 +109,9 @@ func mayInvite(role groups.Role) bool {
 // Managed invitations: made on the group's log with how long they let people in, how many and
 // with which role, listed for the members who invite, and revoked there (convlog/invites.go).
 
-// GroupInviteDTO is one invitation of a group.
-type GroupInviteDTO struct {
-	N     string `json:"n"`
-	Label string `json:"label,omitempty"`
-	Exp   int64  `json:"exp"`            // unix seconds
-	Uses  uint32 `json:"uses,omitempty"` // 0: no limit
-	Used  uint32 `json:"used"`
-	Role  string `json:"role,omitempty"`
-	// Approval: who comes with it waits until someone who lets members in accepts them
-	Approval bool   `json:"approval,omitempty"`
-	Issuer   string `json:"issuer"`
-	Mine     bool   `json:"mine"`
-	State    string `json:"state"`             // active, used, expired, revoked
-	Link     string `json:"link,omitempty"`    // ours only: its maker keeps it
-	WebLink  string `json:"webLink,omitempty"` // its https form
-	// CanRevoke: its maker, or who manages roles
-	CanRevoke bool `json:"canRevoke"`
-}
+type GroupInviteDTO = v2api.GroupInviteDTO
 
-// GroupInviteSpec is an invitation as the app wants it made.
-type GroupInviteSpec struct {
-	Label string `json:"label"`
-	Hours int    `json:"hours"` // how long it lets people in: 1 hour to 31 days
-	Uses  uint32 `json:"uses"`  // 0: no limit
-	Role  string `json:"role"`  // "": the group's default role
-	// Approval: who comes with it waits until someone who lets members in accepts them
-	Approval bool `json:"approval"`
-}
+type GroupInviteSpec = v2api.GroupInviteSpec
 
 const invLinkPrefix = "grp/invlink/" // + group + "/" + n: the links of invitations we made
 
@@ -152,7 +128,7 @@ func (n *NodeApi) invitesLog(groupID string) (*convsFacade, convlog.Conv, *group
 }
 
 // GroupInvites lists a private group's invitations, the newest first.
-func (n *NodeApi) GroupInvites(groupID string) ([]GroupInviteDTO, error) {
+func (n *v1GroupBackend) GroupInvites(groupID string) ([]GroupInviteDTO, error) {
 	f, c, gf, err := n.invitesLog(groupID)
 	if err != nil {
 		return nil, err
@@ -184,7 +160,7 @@ func (n *NodeApi) GroupInvites(groupID string) ([]GroupInviteDTO, error) {
 }
 
 // GroupInviteCreate makes an invitation to a private group and returns it with its link.
-func (n *NodeApi) GroupInviteCreate(groupID string, spec GroupInviteSpec) (GroupInviteDTO, error) {
+func (n *v1GroupBackend) GroupInviteCreate(groupID string, spec GroupInviteSpec) (GroupInviteDTO, error) {
 	f, c, gf, err := n.invitesLog(groupID)
 	if err != nil {
 		return GroupInviteDTO{}, err
@@ -213,7 +189,7 @@ func (n *NodeApi) GroupInviteCreate(groupID string, spec GroupInviteSpec) (Group
 }
 
 // GroupInviteRevoke ends an invitation: nobody new comes in with it.
-func (n *NodeApi) GroupInviteRevoke(groupID, nonce string) error {
+func (n *v1GroupBackend) GroupInviteRevoke(groupID, nonce string) error {
 	f, c, _, err := n.invitesLog(groupID)
 	if err != nil {
 		return err
@@ -237,7 +213,7 @@ func (n *NodeApi) GroupInviteRevoke(groupID, nonce string) error {
 // their own (in a private group: for one person, for a week, with role, "" the default) as a
 // message, which their app shows as a card with a button to join. It returns how many got one;
 // the first failure ends it.
-func (n *NodeApi) GroupInviteContacts(groupID string, peerIDs []string, role string) (int, error) {
+func (n *v1GroupBackend) GroupInviteContacts(groupID string, peerIDs []string, role string) (int, error) {
 	if len(peerIDs) == 0 {
 		return 0, nil
 	}

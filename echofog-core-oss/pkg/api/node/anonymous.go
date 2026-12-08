@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"net"
 	"net/http"
 	"net/url"
@@ -17,27 +18,10 @@ import (
 // "relay" (only the user's own relay sees it) or "" (off). Like the proxy it takes effect on the
 // next start, since links made before would go on showing the address. See pkg/node/anonymous.go.
 
-// AnonymityStatus is the anonymous mode saved for the next start and the one in effect now.
-type AnonymityStatus struct {
-	Mode         string `json:"mode"`         // saved for the next start: "tor", "relay" or ""
-	WalletDirect bool   `json:"walletDirect"` // saved: the TON wallet may reach its servers directly
-	Running      string `json:"running"`      // in effect now
-	// SeenBy is who sees this computer's address now: "nobody" (Tor), "relay" (the own relay
-	// alone), or "network" (the nodes this one links to, as without anonymous mode).
-	SeenBy string `json:"seenBy"`
-	// Broken says why the mode in effect cannot hold ("" when it does): the node then connects
-	// nowhere.
-	Broken  string   `json:"broken,omitempty"`
-	Proxy   string   `json:"proxy,omitempty"`   // the Tor proxy in effect
-	Relays  []string `json:"relays,omitempty"`  // the relays the node may connect to now (relay mode)
-	Restart bool     `json:"restart,omitempty"` // what is saved differs from what runs
-	// HasProxy and HasRelay: what the saved settings give each mode to work with.
-	HasProxy bool `json:"hasProxy"`
-	HasRelay bool `json:"hasRelay"`
-}
+type AnonymityStatus = v2api.AnonymityStatus
 
 // GetAnonymity reports the anonymous mode, saved and in effect.
-func (n *NodeApi) GetAnonymity() (AnonymityStatus, error) {
+func (n *v1NetBackend) GetAnonymity() (AnonymityStatus, error) {
 	if n.node == nil || n.node.Cfg == nil {
 		return AnonymityStatus{}, errors.New("node not started")
 	}
@@ -75,7 +59,7 @@ func (n *NodeApi) GetAnonymity() (AnonymityStatus, error) {
 // SetAnonymity saves the anonymous mode for the next start: "tor" needs the Tor proxy set (Settings,
 // Tor and proxy), "relay" a relay pinned to go in through (Settings, Joining the network).
 // walletDirect lets the TON wallet reach its servers directly while it is on.
-func (n *NodeApi) SetAnonymity(mode string, walletDirect bool) error {
+func (n *v1NetBackend) SetAnonymity(mode string, walletDirect bool) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node not started")
 	}
@@ -117,13 +101,20 @@ const ownHTTPTimeout = 30 * time.Second
 // rate): through the Tor proxy when one is set, through the VPN exit while it runs, and none (nil)
 // in anonymous mode through the own relay with no VPN on, since the site would see the address.
 func (n *NodeApi) OwnHTTPClient() *http.Client {
-	if p := network.OutboundProxy(); p != "" {
+	p := network.OutboundProxy()
+	if p == "" && n.node != nil && n.node.Cfg != nil && n.node.Cfg.IsV2() {
+		p = n.node.Cfg.Network.Proxy // protocol 2 has no global outbound proxy: the saved setting is the one in effect
+	}
+	if p != "" {
 		d, err := proxy.SOCKS5("tcp", p, nil, network.DirectDialer(10*time.Second))
 		if cd, ok := d.(proxy.ContextDialer); err == nil && ok {
 			// names go to the proxy unresolved: a lookup here would show on this network
 			return &http.Client{Timeout: ownHTTPTimeout, Transport: &http.Transport{DialContext: cd.DialContext}}
 		}
 		return nil
+	}
+	if n.V2Blocked() {
+		return nil // protocol 2 is closed for the profile's own route: nothing goes out beside it
 	}
 	n.vpn.mu.Lock()
 	srv := n.vpn.server

@@ -1,0 +1,5 @@
+build/
+*.aar
+*.apk
+*.keystore
+*.idsig

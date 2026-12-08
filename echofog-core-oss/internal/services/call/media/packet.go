@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
@@ -51,6 +52,9 @@ const (
 	keyLen        = 32
 	gcmNonceLen   = 12
 	gcmTagLen     = 16
+	// UnitSigLen is the sender's Ed25519 signature at the end of a unit's plaintext under a key
+	// whose members all sign (see SetMediaKey).
+	UnitSigLen = ed25519.SignatureSize
 )
 
 var (
@@ -62,6 +66,7 @@ var (
 	ErrDecryptionFailed = errors.New("media decryption failed")
 	ErrEncryptionFailed = errors.New("media encryption failed")
 	ErrBadKey           = errors.New("room key must be 32 bytes for AES-256-GCM")
+	ErrBadUnitSignature = errors.New("media unit is not signed by its broadcaster")
 )
 
 // MediaPacket is one fragment on the wire, or a fully reassembled and decrypted unit when
@@ -75,7 +80,15 @@ type MediaPacket struct {
 	FragIdx     uint8
 	FragCount   uint8
 	Payload     []byte
+	// HopCap is what the hop that sent a fragment says of the temporal layers it lets through on
+	// the way to us: 0 for nothing said (every layer), otherwise the cap plus one (see layers.go).
+	// It rides in the upper bits of the fragment index, outside what the unit is sealed with, and
+	// only to children that said they read it: an older node takes such a fragment as malformed.
+	HopCap uint8
 }
+
+// hopCapBit marks a fragment index byte that carries a hop's layer cap in bits 4-6.
+const hopCapBit = 0x80
 
 // unitHeader serialises the fields shared by all fragments of a unit. It is also the AES-GCM
 // additional data, so a relay cannot re-label who sent a unit, for which stream or with which seq.
@@ -101,8 +114,47 @@ func (p *MediaPacket) Encode() []byte {
 	if fragCount == 0 {
 		fragCount = 1
 	}
-	buf = append(buf, p.FragIdx, fragCount)
+	idx := p.FragIdx
+	if p.HopCap != 0 {
+		idx = idx&0x0f | hopCapBit | (p.HopCap-1)&0x07<<4
+	}
+	buf = append(buf, idx, fragCount)
 	return append(buf, p.Payload...)
+}
+
+// fragIdxOffset is where the fragment index byte of a wire fragment is, or -1.
+func fragIdxOffset(data []byte) int {
+	if len(data) < fixedHeaderLen+fragFieldsLen {
+		return -1
+	}
+	off := fixedHeaderLen + int(data[42])
+	if off+fragFieldsLen > len(data) {
+		return -1
+	}
+	return off
+}
+
+// withHopCap returns a copy of a wire fragment that says the hop's cap c (videolayer: 0, 1 or All).
+func withHopCap(raw []byte, c uint8) []byte {
+	off := fragIdxOffset(raw)
+	if off < 0 {
+		return raw
+	}
+	out := append([]byte(nil), raw...)
+	out[off] = out[off]&0x0f | hopCapBit | (c&0x07)<<4
+	return out
+}
+
+// withoutHopCap returns a wire fragment as its sender sealed it: raw itself when it carries no
+// hop cap, otherwise a copy without it.
+func withoutHopCap(raw []byte) []byte {
+	off := fragIdxOffset(raw)
+	if off < 0 || raw[off]&hopCapBit == 0 {
+		return raw
+	}
+	out := append([]byte(nil), raw...)
+	out[off] &= 0x0f
+	return out
 }
 
 // Decode parses one fragment. The payload aliases data.
@@ -130,6 +182,10 @@ func Decode(data []byte) (*MediaPacket, error) {
 	p.StreamID = string(data[off : off+idLen])
 	off += idLen
 	p.FragIdx, p.FragCount = data[off], data[off+1]
+	if p.FragIdx&hopCapBit != 0 {
+		p.HopCap = (p.FragIdx>>4)&0x07 + 1
+		p.FragIdx &= 0x0f
+	}
 	off += fragFieldsLen
 	if p.FragCount == 0 || p.FragCount > MaxFragments || p.FragIdx >= p.FragCount {
 		return nil, ErrBadFragment
@@ -182,9 +238,49 @@ func SealOverhead(streamIDLen int) int {
 }
 
 // VideoUnitBudget is the largest video unit (one RTP packet) of a stream with this ID length that
-// travels as a single fragment, with the room FEC keeps beside it.
+// travels as a single fragment, with the room FEC keeps beside it and the sender's signature.
 func VideoUnitBudget(streamIDLen int) int {
-	return fragmentPayload(streamIDLen) - fecReserve - gcmNonceLen - gcmTagLen
+	return fragmentPayload(streamIDLen) - fecReserve - gcmNonceLen - gcmTagLen - UnitSigLen
+}
+
+// VideoUnitBudgetFor is VideoUnitBudget for a transport whose datagram floor is smaller than the
+// v1 QUIC budget (a v2 session carries DatagramFloor bytes, e.g. 1232): a unit of this size still
+// travels as one datagram there. floor 0 or the v1 budget means VideoUnitBudget.
+func VideoUnitBudgetFor(streamIDLen, floor int) int {
+	budget := VideoUnitBudget(streamIDLen)
+	if floor <= 0 || floor >= DatagramBudget {
+		return budget
+	}
+	return budget - (DatagramBudget - floor)
+}
+
+const unitSigContext = "echofog-call-unit\x00"
+
+// unitSigningBytes is what a sender signs of a unit: the header (kind, seq, timestamp, sender,
+// stream) and the plaintext, so a signature cannot be moved to another unit or another sender.
+func unitSigningBytes(hdr *MediaPacket, payload []byte) []byte {
+	h := hdr.unitHeader()
+	out := make([]byte, 0, len(unitSigContext)+len(h)+len(payload))
+	return append(append(append(out, unitSigContext...), h...), payload...)
+}
+
+// SignUnitPayload returns the payload with the sender's signature over the unit appended.
+func SignUnitPayload(hdr *MediaPacket, payload []byte, priv ed25519.PrivateKey) []byte {
+	sig := ed25519.Sign(priv, unitSigningBytes(hdr, payload))
+	return append(append(make([]byte, 0, len(payload)+UnitSigLen), payload...), sig...)
+}
+
+// VerifyUnitPayload checks the signature at the end of a signed unit's plaintext against the
+// sender's key and returns the payload without it.
+func VerifyUnitPayload(hdr *MediaPacket, plain []byte, pub ed25519.PublicKey) ([]byte, error) {
+	if len(plain) < UnitSigLen || len(pub) != ed25519.PublicKeySize {
+		return nil, ErrBadUnitSignature
+	}
+	body, sig := plain[:len(plain)-UnitSigLen], plain[len(plain)-UnitSigLen:]
+	if !ed25519.Verify(pub, unitSigningBytes(hdr, body), sig) {
+		return nil, ErrBadUnitSignature
+	}
+	return body, nil
 }
 
 // OpenUnit authenticates and decrypts a reassembled unit; hdr supplies the shared header fields.

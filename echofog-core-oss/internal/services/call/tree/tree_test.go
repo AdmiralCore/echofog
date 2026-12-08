@@ -324,3 +324,69 @@ func TestProfileBackdropIsOptional(t *testing.T) {
 	require.NoError(t, json.Unmarshal(withOne, &old))
 	assert.Equal(t, 1000, old.UploadKbps)
 }
+
+// A viewer's screen rides in the stream manifest; a new one is a new epoch, so members that hold
+// the manifest take it, and the same one changes nothing.
+func TestStreamTree_ViewerScreenRateIsInTheManifest(t *testing.T) {
+	e := NewStreamTreeEngine()
+	bc, v := makePeerID(1), makePeerID(2)
+	_, err := e.RegisterStream("s", bc, "screen", 24000, PeerNodeProfile{PeerID: bc, UploadKbps: 50000})
+	require.NoError(t, err)
+	sm, err := e.Subscribe("s", v, PeerNodeProfile{PeerID: v, DisplayHz: 60})
+	require.NoError(t, err)
+	assert.Equal(t, 60, sm.Profiles[v].DisplayHz)
+
+	again, err := e.Subscribe("s", v, PeerNodeProfile{PeerID: v, DisplayHz: 60})
+	require.NoError(t, err)
+	assert.Equal(t, sm.Epoch, again.Epoch, "the same screen is no news")
+
+	moved, err := e.Subscribe("s", v, PeerNodeProfile{PeerID: v, DisplayHz: 144})
+	require.NoError(t, err)
+	assert.Greater(t, moved.Epoch, sm.Epoch)
+	assert.Equal(t, 144, moved.Profiles[v].DisplayHz)
+	assert.Equal(t, []types.PeerID{v}, moved.Subscribers, "still one subscriber")
+
+	plain, err := json.Marshal(PeerNodeProfile{UploadKbps: 1000})
+	require.NoError(t, err)
+	assert.NotContains(t, string(plain), "display_hz", "a screen not known leaves the profile bytes as they were")
+}
+
+// A subscriber the broadcaster found weak relays for nobody: the tree is built again around it,
+// and it hangs at the bottom.
+func TestStreamTree_WeakSubscriberHangsAtTheBottom(t *testing.T) {
+	e := NewStreamTreeEngine()
+	bc := makePeerID(1)
+	_, err := e.RegisterStream("s", bc, "screen", 4000, PeerNodeProfile{PeerID: bc, UploadKbps: 8000})
+	require.NoError(t, err)
+	var subs []types.PeerID
+	for i := 2; i <= 7; i++ {
+		p := makePeerID(byte(i))
+		subs = append(subs, p)
+		_, err := e.Subscribe("s", p, PeerNodeProfile{PeerID: p, MaxRelayChildren: 3, UploadKbps: 20000})
+		require.NoError(t, err)
+	}
+	sm, _ := e.GetStreamManifest("s")
+	var relay types.PeerID
+	for p, children := range sm.DistributionTree {
+		if p != bc && len(children) > 0 {
+			relay = p
+		}
+	}
+	require.NotEqual(t, types.PeerID{}, relay, "someone relays")
+
+	moved, changed, err := e.SetWeak("s", []types.PeerID{relay, makePeerID(99)})
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, []types.PeerID{relay}, moved.Weak, "only subscribers")
+	assert.Greater(t, moved.Epoch, sm.Epoch)
+	assert.Empty(t, moved.DistributionTree[relay], "it feeds nobody")
+	assert.Len(t, moved.ParentMap, len(subs), "everyone still watches")
+	assertValidStreamTree(t, moved)
+
+	_, changed, err = e.SetWeak("s", []types.PeerID{relay})
+	require.NoError(t, err)
+	assert.False(t, changed)
+	after, err := e.Unsubscribe("s", relay)
+	require.NoError(t, err)
+	assert.Empty(t, after.Weak)
+}

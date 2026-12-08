@@ -45,6 +45,15 @@ func (a *App) ChatPins(ref api.ChatRef) ([]api.ChatMessage, error) {
 	return n.ChatPins(ref)
 }
 
+// ChatSearch looks for words in one chat's text, or in every chat when ref has no kind.
+func (a *App) ChatSearch(ref api.ChatRef, query, cursor string, limit int) (api.ChatSearchPage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatSearchPage{}, errNodeNotStarted
+	}
+	return n.ChatSearch(ref, query, cursor, limit)
+}
+
 // ChatMessage is one message.
 func (a *App) ChatMessage(ref api.ChatRef, id string) (api.ChatMessage, error) {
 	n := a.getAPI()
@@ -61,6 +70,33 @@ func (a *App) ChatSend(ref api.ChatRef, req api.SendRequest) (api.ChatMessage, e
 		return api.ChatMessage{}, errNodeNotStarted
 	}
 	return n.ChatSend(ref, req)
+}
+
+// ChatSendVoice sends a recording as a voice message (E29-VOICE-1).
+func (a *App) ChatSendVoice(ref api.ChatRef, req api.VoiceRequest) (api.ChatMessage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatMessage{}, errNodeNotStarted
+	}
+	return n.ChatSendVoice(ref, req)
+}
+
+// ChatVoiceClip is the audio of a voice message, or word that it is still on its way.
+func (a *App) ChatVoiceClip(ref api.ChatRef, id string) (api.VoiceClipDTO, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.VoiceClipDTO{}, errNodeNotStarted
+	}
+	return n.ChatVoiceClip(ref, id)
+}
+
+// ChatForward passes a message on to another chat or space, marked with its first author.
+func (a *App) ChatForward(src api.ChatRef, msgID string, dst api.ChatRef) (api.ChatMessage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatMessage{}, errNodeNotStarted
+	}
+	return n.ChatForward(src, msgID, dst)
 }
 
 // ChatEdit replaces the text of one of my messages.
@@ -88,6 +124,33 @@ func (a *App) ChatReact(ref api.ChatRef, id, emoji string, on bool) error {
 		return errNodeNotStarted
 	}
 	return n.ChatReact(ref, id, emoji, on)
+}
+
+// ChatPollSend posts a poll in a chat.
+func (a *App) ChatPollSend(ref api.ChatRef, req api.PollRequest) (api.ChatMessage, error) {
+	n := a.getAPI()
+	if n == nil {
+		return api.ChatMessage{}, errNodeNotStarted
+	}
+	return n.ChatPollSend(ref, req)
+}
+
+// ChatPollVote sets my vote on a poll: the numbers of the options, none withdraws it.
+func (a *App) ChatPollVote(ref api.ChatRef, id string, choices []int) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.ChatPollVote(ref, id, choices)
+}
+
+// ChatPollClose closes a poll of mine.
+func (a *App) ChatPollClose(ref api.ChatRef, id string) error {
+	n := a.getAPI()
+	if n == nil {
+		return errNodeNotStarted
+	}
+	return n.ChatPollClose(ref, id)
 }
 
 // ChatPin pins (on) or unpins a message for the whole chat.

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/config"
@@ -17,16 +18,7 @@ import (
 // Tor is, and says nothing about EchoFog.
 const proxyCheckTarget = "check.torproject.org:443"
 
-// ProxyStatus is the proxy and call route saved for the next start and those in effect now.
-type ProxyStatus struct {
-	Proxy     string `json:"proxy"`     // SOCKS5 host:port saved for the next start, "" none
-	CallRoute string `json:"callRoute"` // "auto", "direct" or "relay", saved for the next start
-	// Running is the proxy the node goes through now ("" none); RunningCallRoute how calls go now
-	// (with a proxy on, "auto" is "relay").
-	Running          string `json:"running"`
-	RunningCallRoute string `json:"runningCallRoute"`
-	Restart          bool   `json:"restart"` // what is saved differs from what runs: restart the app
-}
+type ProxyStatus = v2api.ProxyStatus
 
 func normalizeCallRoute(r string) (string, error) {
 	switch r {
@@ -39,7 +31,7 @@ func normalizeCallRoute(r string) (string, error) {
 }
 
 // GetProxySettings reports the proxy and call route, saved and in effect.
-func (n *NodeApi) GetProxySettings() (ProxyStatus, error) {
+func (n *v1NetBackend) GetProxySettings() (ProxyStatus, error) {
 	if n.node == nil || n.node.Cfg == nil {
 		return ProxyStatus{}, errors.New("node not started")
 	}
@@ -63,7 +55,7 @@ func (n *NodeApi) GetProxySettings() (ProxyStatus, error) {
 
 // SetProxySettings saves the proxy ("" for none; host:port, or with socks5://) and the call route
 // for the next start. Before the node first starts they apply to that very start.
-func (n *NodeApi) SetProxySettings(proxy, callRoute string) error {
+func (n *v1NetBackend) SetProxySettings(proxy, callRoute string) error {
 	if n.node == nil || n.node.Cfg == nil {
 		return errors.New("node not started")
 	}
@@ -91,7 +83,7 @@ func (n *NodeApi) SetProxySettings(proxy, callRoute string) error {
 
 // CheckProxy connects through the proxy at addr to a public site and closes the connection: the
 // proxy is running and lets the app out. Nothing is sent.
-func (n *NodeApi) CheckProxy(addr string) error {
+func (n *v1NetBackend) CheckProxy(addr string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return network.CheckProxy(ctx, addr, proxyCheckTarget)

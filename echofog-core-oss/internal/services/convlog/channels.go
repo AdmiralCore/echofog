@@ -2,6 +2,7 @@ package convlog
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"sort"
 
@@ -36,11 +37,13 @@ type Channel struct {
 	Removed  bool   `json:"removed,omitempty"`
 	Topic    string `json:"topic,omitempty"`
 	ReadOnly bool   `json:"readOnly,omitempty"` // only those who may manage the group write in it
-	Position int32  `json:"position"`           // the order among channels of its kind
-	Parent   string `json:"parent,omitempty"`   // the category it is in
-	Category bool   `json:"category,omitempty"` // a category, not a channel
-	SlowSecs uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
-	Open     string `json:"open,omitempty"`     // the main entry: the channel the group opens on
+	// Broadcast is a read-only text channel with a feed look (docs/protocol/v2/broadcast-channel.md): ReadOnly always goes with it
+	Broadcast bool   `json:"broadcast,omitempty"`
+	Position  int32  `json:"position"`           // the order among channels of its kind
+	Parent    string `json:"parent,omitempty"`   // the category it is in
+	Category  bool   `json:"category,omitempty"` // a category, not a channel
+	SlowSecs  uint32 `json:"slowSecs,omitempty"` // slow mode: seconds between a member's messages
+	Open      string `json:"open,omitempty"`     // the main entry: the channel the group opens on
 	// Overrides are what roles may do here otherwise than in the group (overrides.go)
 	Overrides []Override `json:"overrides,omitempty"`
 	Reg       Reg        `json:"reg"`     // the last write that set it
@@ -51,6 +54,7 @@ type Channel struct {
 type ChannelSpec struct {
 	ID, Name, Topic, Parent, Open     string
 	Voice, ReadOnly, Remove, Category bool
+	Broadcast                         bool // implies ReadOnly; a text channel only
 	Position                          int32
 	SlowSecs                          uint32
 	Overrides                         []Override
@@ -74,12 +78,17 @@ func validChannel(id, name, topic, parent, open string, voice, removed, category
 
 // ChanStat is where a channel's history ends and where its reader is.
 type ChanStat struct {
-	LastID      string `json:"last_id,omitempty"`
-	LastLamport uint64 `json:"last_lamport,omitempty"`
-	LastTS      int64  `json:"last_ts,omitempty"`
-	Unread      int    `json:"unread,omitempty"`
-	ReadLamport uint64 `json:"read_lamport,omitempty"`
+	LastID         string   `json:"last_id,omitempty"`
+	LastLamport    uint64   `json:"last_lamport,omitempty"`
+	LastTS         int64    `json:"last_ts,omitempty"`
+	Unread         int      `json:"unread,omitempty"`
+	Mentions       int      `json:"mentions,omitempty"`
+	ThreadMentions []uint64 `json:"thread_mentions,omitempty"`
+	ReadLamport    uint64   `json:"read_lamport,omitempty"`
 }
+
+// ValidChannelID reports whether s can be the id of a channel or a category.
+func ValidChannelID(s string) bool { return validChannelID(s) }
 
 func validChannelID(s string) bool {
 	if s == "" || len(s) > maxChannelID {
@@ -133,6 +142,15 @@ func (m *Meta) UnreadAll() int {
 	return n
 }
 
+// MentionsAll is the unread messages that name the reader, in every channel.
+func (m *Meta) MentionsAll() int {
+	n := m.Mentions
+	for _, s := range m.Chans {
+		n += s.Mentions
+	}
+	return n
+}
+
 // applyChannel takes a channel event: who may change the group's channels may write it; a change
 // of its overrides only as overridesChange allows (actor: the author's role there, if the group's
 // membership is on the log).
@@ -159,12 +177,13 @@ func (t *txn) applyChannel(e *Event, author string, rights Rights, actor *Role, 
 			return ErrForbidden
 		}
 	}
-	reg := Reg{L: e.Lamport, A: author, S: e.Seq, TS: e.TsMs}
+	reg := Reg{L: e.Lamport, A: author, N: hex.EncodeToString(e.Lane), S: e.Seq, TS: e.TsMs}
 	created := e.Lamport
 	if known && cur.Created < created {
 		created = cur.Created
 	}
-	next := Channel{ID: b.Id, Name: b.Name, Voice: b.Voice, Removed: b.Removed, Topic: b.Topic, ReadOnly: b.ReadOnly,
+	broadcast := b.Broadcast && !b.Voice && !b.Category // a voice room or a category is no broadcast, whatever the flag says
+	next := Channel{ID: b.Id, Name: b.Name, Voice: b.Voice, Removed: b.Removed, Topic: b.Topic, ReadOnly: b.ReadOnly || broadcast, Broadcast: broadcast,
 		Position: b.Position, Parent: b.Parent, Category: b.Category, SlowSecs: b.SlowSecs, Open: b.Open,
 		Overrides: overridesOf(b.Overrides), Reg: reg, Created: created}
 	if known && !reg.after(cur.Reg) {
@@ -241,7 +260,7 @@ func (l *Log) AppendChannel(c Conv, s ChannelSpec) ([]byte, EventID, error) {
 		return nil, EventID{}, ErrBadBody
 	}
 	return l.Append(c, Draft{Kind: KindChannel, Body: encodeBody(&ChannelBody{Id: s.ID, Name: s.Name, Voice: s.Voice,
-		Removed: s.Remove, Topic: s.Topic, ReadOnly: s.ReadOnly, Position: s.Position, Parent: s.Parent,
+		Removed: s.Remove, Topic: s.Topic, ReadOnly: s.ReadOnly || s.Broadcast && !s.Voice && !s.Category, Broadcast: s.Broadcast, Position: s.Position, Parent: s.Parent,
 		Category: s.Category, SlowSecs: s.SlowSecs, Open: s.Open, Overrides: ov})})
 }
 
@@ -290,10 +309,7 @@ func (l *Log) HistoryIn(c Conv, channel, cursor string, limit int) ([]Message, s
 	if channel == "" {
 		return l.History(c, cursor, limit)
 	}
-	l.views.RLock()
-	defer l.views.RUnlock()
-	bc := l.bc(c.ID)
-	return l.page(bc, c.ID.String(), chanOrderPrefix(bc, channel), cursor, limit)
+	return l.pageOf(c, chanOrderPrefix(l.bc(c.ID), channel), cursor, limit)
 }
 
 // MarkReadIn is MarkRead for one channel ("" for the main one).
@@ -314,7 +330,10 @@ func (l *Log) MarkReadIn(c Conv, channel string, upTo EventID) error {
 	if v.Lamport > st.ReadLamport {
 		st.ReadLamport = v.Lamport
 	}
-	st.Unread = l.countAbove(chanOrderPrefix(bc, channel), st.ReadLamport, bc, meta.Conv)
+	st.Unread, st.Mentions = l.countAbove(chanOrderPrefix(bc, channel), st.ReadLamport, bc, meta.Conv)
+	var inThreads int
+	inThreads, st.ThreadMentions = aboveRead(st.ThreadMentions, st.ReadLamport)
+	st.Mentions += inThreads
 	t.views, t.order = map[string]*View{}, nil
 	err := t.commit(nil, "")
 	ch := &Change{Conv: c, Meta: *meta, Rev: l.nextRev()}
@@ -326,12 +345,12 @@ func (l *Log) MarkReadIn(c Conv, channel string, upTo EventID) error {
 }
 
 // countAbove counts the messages of others in an order index above the read point.
-func (l *Log) countAbove(prefix []byte, read uint64, bc, conv string) int {
+func (l *Log) countAbove(prefix []byte, read uint64, bc, conv string) (int, int) {
 	entries, err := l.st.FindValuesSeek(prefix, prefix, 10000)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	n := 0
+	n, named := 0, 0
 	p := len(prefix)
 	for _, e := range entries {
 		if len(e.Key) < p+8 {
@@ -340,9 +359,12 @@ func (l *Log) countAbove(prefix []byte, read uint64, bc, conv string) int {
 		if ^binary.BigEndian.Uint64(e.Key[p:p+8]) <= read {
 			break
 		}
-		if m, ok := l.render(bc, conv, string(e.Value)); ok && !m.Mine {
+		if m, ok := l.render(bc, conv, string(e.Value)); ok && !m.Mine && !m.Silent {
 			n++
+			if m.Mentioned {
+				named++
+			}
 		}
 	}
-	return n
+	return n, named
 }

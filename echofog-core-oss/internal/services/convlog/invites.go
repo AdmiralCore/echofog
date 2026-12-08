@@ -71,7 +71,7 @@ func (s *memberState) invite(rules GroupRules, author types.PeerID, at pos, d *I
 		return false
 	}
 	if cur, ok := s.invites[d.N]; ok {
-		if !d.Revoked || cur.Revoked || (author != cur.Issuer && actor.Perms&PermManageRoles == 0) {
+		if !d.Revoked || cur.Revoked || (author != cur.Issuer && (actor.Perms&PermManageRoles == 0 || actor.Rank < s.roles[cur.Issuer].Rank)) {
 			return false
 		}
 		next := *cur
@@ -138,6 +138,54 @@ func (l *Log) InviteOf(c Conv, n string) (Invite, bool) {
 		}
 	}
 	return Invite{}, false
+}
+
+// RemovedBeforeInvite reports whether peer was removed from c and every removal of them stands
+// before invitation n in the log's order: n was made for somebody already out. It does not depend
+// on anybody's clock.
+func (l *Log) RemovedBeforeInvite(c Conv, peer types.PeerID, n string) bool {
+	rules := l.groupRules()
+	if c.Kind != KindGroup || rules == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	made, before, after := false, false, false
+	l.membersOf(l.bc(c.ID)).walk(rules, c, func(ev memberEv, _ *memberState, allowed bool) bool {
+		switch {
+		case !allowed:
+		case ev.body.Action == MemberInvite && ev.body.Invite.N == n && !ev.body.Invite.Revoked:
+			made = true
+		case ev.body.Action == MemberRemove || ev.body.Action == MemberBan:
+			if target, ok := pubToID(ev.body.Member); ok && target == peer {
+				before, after = before || !made, after || made
+			}
+		}
+		return true
+	})
+	return made && before && !after
+}
+
+// JoinedVia reports whether the log holds a join of peer, made with invitation n, that stands: their own
+// (a link taken at once) or one the owner wrote when they let them in on a request. A copy that has only
+// the roster of an earlier stay does not: it must not write as if it were in.
+func (l *Log) JoinedVia(c Conv, peer types.PeerID, n string) bool {
+	rules := l.groupRules()
+	if c.Kind != KindGroup || rules == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	found := false
+	l.membersOf(l.bc(c.ID)).walk(rules, c, func(ev memberEv, _ *memberState, allowed bool) bool {
+		if allowed && ev.body.Action == MemberJoin && ev.body.Via == n {
+			if target, ok := pubToID(ev.body.Member); ok && target == peer {
+				found = true
+			}
+		}
+		return true
+	})
+	return found
 }
 
 // AppendInvite makes an invitation of a group, or revokes one (d.Revoked).

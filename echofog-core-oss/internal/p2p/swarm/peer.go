@@ -165,6 +165,9 @@ func (p *Peer) MigrateTransport(targetLink router.PeerTransportLink, reason stri
 	return r.InitiateMigration(targetLink, reason)
 }
 
+// Outbound reports whether this node dialed the peer (rather than the peer dialing in).
+func (p *Peer) Outbound() bool { return p.isOut }
+
 func (p *Peer) ID() types.PeerID {
 	return p.id
 }
@@ -177,6 +180,19 @@ func (p *Peer) RemoteAddr() string {
 		return ""
 	}
 	return p.transport.RemoteAddr().String()
+}
+
+// LocalAddr is our end of the current connection: which of our sockets talks to the peer.
+func (p *Peer) LocalAddr() string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.transport == nil {
+		return ""
+	}
+	if c := p.transport.GetConn(); c != nil && c.LocalAddr() != nil {
+		return c.LocalAddr().String()
+	}
+	return ""
 }
 
 func (p *Peer) PubKey() types.PeerPublicKey {

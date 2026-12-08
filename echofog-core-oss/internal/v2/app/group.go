@@ -1,0 +1,593 @@
+package app
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/echofog/echofog-core/internal/services/convlog"
+	"github.com/echofog/echofog-core/internal/services/groups"
+	"github.com/echofog/echofog-core/pkg/api/types"
+	"google.golang.org/protobuf/proto"
+)
+
+// ErrStillIn reports a local removal of a group this node is still a member of with others.
+var ErrStillIn = errors.New("app: leave the group first")
+
+// ErrTooManyInvites reports one invitation more than a maker may keep active in a group.
+var ErrTooManyInvites = errors.New("app: too many active invitations")
+
+// ErrChannelRequest reports a channel or a category whose parameters are not usable (a name that is
+// too long, a topic, a slow mode, a category that is a room). It is separate from ErrRequest so the
+// window says what is wrong with the channel instead of talking about the term and the entries of
+// an invitation.
+var ErrChannelRequest = errors.New("app: bad channel")
+
+// ErrPendingAdmission reports the chat of a group this node asked to join and has not been let into.
+var ErrPendingAdmission = errors.New("app: waiting to be let in")
+
+// ErrAdmissionExpired reports the chat of a group whose wait for an admission is over: the request is
+// not repeated any more.
+var ErrAdmissionExpired = errors.New("app: nobody answered in time")
+
+const (
+	// joinRetry is the time between two repeats of a join message while a group waits for an answer.
+	joinRetry = 30 * time.Minute
+	// handOversPerMinute and handOverBurst bound the histories of one group handed over on the word of a join message. Such a
+	// message costs its sender a couple of kilobytes and a key made for nothing, and is answered with up to handOverBytes, an
+	// event a letter. The burst lets a link shared with a crowd bring in thirty at once; what comes after waits for the rate, so
+	// that a flood costs the node no more than handOversPerMinute for as long as it lasts, and one burst after a quiet.
+	handOversPerMinute = 10
+	handOverBurst      = 30
+	// handOverCost is the time that earns one hand-over.
+	handOverCost = time.Minute / handOversPerMinute
+	// historyFor is the longest the history read for one newcomer serves the next ones.
+	historyFor = 10 * time.Second
+)
+
+const (
+	// inviteMin and inviteMax bound the term of an invitation.
+	inviteMin = time.Minute
+	inviteMax = 365 * 24 * time.Hour
+	// maxTimeoutMinutes is the longest timeout the log takes (28 days).
+	maxTimeoutMinutes = 28 * 24 * 60
+	// maxJoinRequests bounds the requests kept for one group, maxRequestsPerInvite those of one
+	// invitation in it: one link in many hands does not fill the group's list.
+	maxJoinRequests      = 200
+	maxRequestsPerInvite = 20
+	// handOverBytes bounds the history sent to a newcomer at once; the sync brings the rest.
+	handOverBytes = 1 << 20
+	// handOverEvery is the least time between two hand-overs of a group's history to one key.
+	handOverEvery = 10 * time.Minute
+	maxHanded     = 4096
+	// requestTTL is how long a join request waits for a decision, the longest a newcomer's message is
+	// repeated, and how long a wait that is over stays in the list.
+	requestTTL = 7 * 24 * time.Hour
+	joinPrefix = "fogjoin2:"
+	// refusePrefix starts the refusal of an admission (group-invite.md section 2): sent to a newcomer whose
+	// join message is right in everything but that its key is banned.
+	refusePrefix = "fogjoinno2:"
+	// In refuseEvery one key gets at most refuseMost refusals for one group, refuseGap apart: a person who
+	// tries again is answered, a flood of join messages is not. A newcomer remembers a refusal as long.
+	refuseEvery   = 10 * time.Minute
+	refuseGap     = 10 * time.Second
+	refuseMost    = 5
+	maxJoinMsg    = 2 << 10
+	requestPrefix = "jr/"
+	// declinedPrefix keeps the declined requests: the newcomer, told nothing, repeats the message
+	declinedPrefix = "jd/"
+	// MaxActiveInvites bounds the invitations of one maker in a group that still let people in.
+	MaxActiveInvites = 20
+	// QuickInviteLabel marks the invitation shown as the quick link of a group.
+	QuickInviteLabel = "quick"
+	// QuickInviteTTL is how long the quick link lets people in: the week of v1.
+	QuickInviteTTL = 7 * 24 * time.Hour
+	// QuickInviteRenew: with less than this left, the quick link gives way to the next one.
+	QuickInviteRenew = 24 * time.Hour
+	// inviteWarnPerMinute: more invitations than this in a minute is the sign of a panel asking
+	// for one on every event, not of a person sharing a group.
+	inviteWarnPerMinute = 5
+)
+
+// GroupInfo is one line of the group list.
+type GroupInfo struct {
+	ID, Title, Description, Kind string
+	Role                         string
+	Owner                        bool
+	Members                      int
+	Created                      int64
+	Closed                       bool // the owner closed it: an archive to read
+	Pending                      bool // asked to join, waiting for a decision or for the group's history
+	// PendingUntil is the time (unix seconds) up to which a newcomer's request is repeated; 0 when the
+	// group does not wait for an admission.
+	PendingUntil int64
+	// PendingExpired: PendingUntil has passed; the request is not repeated any more.
+	PendingExpired bool
+	// PendingNobody: none of the join messages has reached anybody: no member who may let us in is there.
+	PendingNobody bool
+	// Ended: this node was removed from the group ("removed"), banned from it ("banned") or its entry was
+	// refused by the one who was asked ("refused"); it stays in the list until it is removed from there.
+	Ended  string
+	Unread int
+}
+
+// GroupMember is one member of a group.
+type GroupMember struct {
+	// Forked: set on the owner who was seen signing two events after one (the window warns of it).
+	Forked            bool
+	Node, Role, Title string
+	// Name and Avatar are the member's own profile in this space (member-profile.md); CanAddContact: the member allowed it.
+	Name          string
+	CanAddContact bool
+	Avatar        []byte
+	Rank          int
+	Owner, Self   bool
+	Alias         string
+	Online        bool
+	HidesPresence bool  // a contact asks not to be shown as online
+	Timeout       int64 // unix seconds; 0: none
+}
+
+// GroupRole is a role of a group.
+type GroupRole struct {
+	ID, Title string
+	Color     uint32
+	Rank      int
+	Perms     uint32
+	Builtin   bool
+}
+
+// InviteSpec is an invitation as its maker wants it.
+type InviteSpec struct {
+	TTL         time.Duration
+	Uses        uint32 // 0: no limit
+	Role, Label string
+	Approval    bool
+	// noWay makes the invitation of a group file, whose link carries no way to anybody.
+	noWay bool
+}
+
+// GroupInvite is an invitation of a group.
+type GroupInvite struct {
+	Nonce, Role, Label, Issuer string
+	Exp                        int64
+	Uses, Used                 uint32
+	Revoked, Approval          bool
+	Link                       string // only for one made on this node
+	Web                        string // its https form, when the node has a join page
+}
+
+// InvitePreview is what a link shows before joining.
+type InvitePreview struct {
+	GroupID, Title, Description, Kind string
+	Expires                           int64
+	Approval                          bool
+	Member                            bool // already in
+}
+
+// JoinRequest is a newcomer waiting for a decision.
+type JoinRequest struct {
+	Node   string
+	TS     int64
+	Invite string
+	// Name and Avatar: the newcomer's profile in a space both are in; empty when there is none
+	Name   string
+	Avatar []byte
+}
+
+// ---- plumbing ------------------------------------------------------------------------------------------------
+
+func (a *App) groupEnv() (*GroupBook, Convs, error) {
+	if a.cfg.Groups == nil {
+		return nil, nil, ErrGroupOff
+	}
+	cv, err := a.convs()
+	if err != nil {
+		return nil, nil, err
+	}
+	return a.cfg.Groups, cv, nil
+}
+
+// grp finds a group this node keeps.
+func (a *App) grp(id string) (*GroupBook, Convs, convlog.Conv, groupRec, error) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return nil, nil, convlog.Conv{}, groupRec{}, err
+	}
+	r, ok := b.rec(id)
+	if !ok {
+		return nil, nil, convlog.Conv{}, groupRec{}, ErrNoGroup
+	}
+	c := convlog.Group(id)
+	if err := cv.Log().Open(c); err != nil {
+		return nil, nil, convlog.Conv{}, groupRec{}, err
+	}
+	return b, cv, c, r, nil
+}
+
+// rightErr turns the log's refusal into the app's.
+func rightErr(err error) error {
+	if errors.Is(err, convlog.ErrClosed) {
+		return ErrGroupClosed
+	}
+	var te *convlog.TimeoutError
+	if errors.As(err, &te) {
+		return fmt.Errorf("%w: %w", ErrNoRight, te)
+	}
+	if errors.Is(err, convlog.ErrForbidden) || errors.Is(err, convlog.ErrNotParticipant) {
+		return ErrNoRight
+	}
+	return err
+}
+
+func (a *App) selfPubBytes() []byte { p := a.cfg.Groups.cfg.Pub; return p[:] }
+
+// publishGroup sends an event of ours to the group. An unreachable member is not a failure of the author:
+// the event is in the log and the sync brings it.
+func (a *App) publishGroup(ctx context.Context, cv Convs, c convlog.Conv, raw []byte) {
+	a.reachFirst(ctx, c, raw)
+	_ = cv.Publish(ctx, c, raw)
+}
+
+func (a *App) memberEvent(cv Convs, c convlog.Conv, b *convlog.MemberBody) ([]byte, error) {
+	body, err := proto.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	raw, _, err := cv.Log().Append(c, convlog.Draft{Kind: convlog.KindMember, Body: body})
+	return raw, rightErr(err)
+}
+
+func groupKind(t groups.GroupType) string {
+	switch t {
+	case groups.GroupTypePublicChannel:
+		return GroupChannel
+	case groups.GroupTypeOpenSwarm:
+		return GroupOpen
+	}
+	return GroupPrivate
+}
+
+// info builds a group's line.
+func (a *App) info(cv Convs, c convlog.Conv, r groupRec) GroupInfo {
+	g := r.Genesis
+	out := GroupInfo{ID: g.GroupID, Title: g.Title, Description: g.Description, Kind: groupKind(g.Type), Created: g.CreatedAt, Pending: true,
+		Closed: cv.Log().Closed(c)}
+	self := cv.Log().Self()
+	members := cv.Log().Members(c)
+	for _, m := range members {
+		if m.Peer == self {
+			out.Pending = false
+			out.Role = m.Role.Name
+			out.Owner = m.Role.Rank >= 100
+		}
+	}
+	if out.Pending && r.Ended != "" && r.Ended != "banned" && (r.Ended != "refused" || !bannedHere(cv, c)) { // a ban held here is the more exact word than a refusal
+		// we were removed from it: that is not a request waiting to be let in
+		out.Pending, out.Ended = false, r.Ended
+	}
+	if out.Pending && bannedHere(cv, c) {
+		// our own log holds a ban: the line says so, also while the maker, who may have lifted it, is asked
+		out.Pending, out.Ended = false, "banned"
+	}
+	if out.Pending && a.refusedLately(g.GroupID, r.Via) {
+		// refused a short while ago: the line says so while the maker is asked again, who may let us in
+		out.Pending, out.Ended = false, "refused"
+	}
+	if !out.Pending {
+		out.Members = len(members)
+		if meta, ok := cv.Log().Meta(c); ok {
+			out.Unread = meta.UnreadAll()
+		}
+	} else {
+		out.PendingUntil, out.PendingExpired = r.pendingUntil(), r.waitOver(a.cfg.Clock.Now())
+		out.PendingNobody = a.nobodyThere(r)
+	}
+	out.Title, out.Description = groupAbout(cv, c, r)
+	return out
+}
+
+// ---- groups --------------------------------------------------------------------------------------------------
+
+// CreateGroup makes a group; the caller is its owner. kind is GroupPrivate, GroupChannel or GroupOpen.
+func (a *App) CreateGroup(ctx context.Context, title, desc, kind string) (GroupInfo, error) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return GroupInfo{}, err
+	}
+	var typ groups.GroupType
+	switch kind {
+	case GroupPrivate:
+		typ = groups.GroupTypePrivateGroup
+	case GroupChannel:
+		typ = groups.GroupTypePublicChannel
+	case GroupOpen:
+		typ = groups.GroupTypeOpenSwarm
+	default:
+		return GroupInfo{}, ErrBadGroup
+	}
+	// one rule for a name and a description, made or changed (group-meta.md §2): what could not be
+	// written again by a rename is not taken here either
+	title = strings.TrimSpace(title)
+	desc = strings.ReplaceAll(desc, "\r\n", "\n")
+	if !convlog.ValidGroupMeta(title, desc) {
+		return GroupInfo{}, ErrBadGroup
+	}
+	pub := b.cfg.Pub
+	creator := types.PeerPubKeyToID(pub)
+	var salt [16]byte
+	if _, err := rand.Read(salt[:]); err != nil {
+		return GroupInfo{}, err
+	}
+	// the history starts with this roster; the group's id names it, so no other start fits the id
+	created := a.cfg.Clock.Now().UnixMilli()
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&convlog.MemberBody{Action: convlog.MemberRoster,
+		Roster: []*convlog.RosterEntry{{Member: pub[:], Role: groups.RoleOwner.Name}}})
+	if err != nil {
+		return GroupInfo{}, err
+	}
+	start := convlog.StartCommit(pub[:], 1, 1, created, body)
+	gen := &groups.GroupGenesisManifest{
+		GroupID: groups.StartedID(types.IdentityPublicKey(pub), salt, start),
+		Title:   title, Description: desc, Type: typ, Creator: creator, CreatorPub: types.IdentityPublicKey(pub),
+		CreatedAt: created, Salt: salt, Start: start,
+	}
+	sig, err := b.cfg.Sign(gen.CanonicalHash())
+	if err != nil || len(sig) != len(gen.Signature) {
+		return GroupInfo{}, errors.New("app: could not sign the group")
+	}
+	copy(gen.Signature[:], sig)
+	if err := groups.VerifyGenesis(gen); err != nil {
+		return GroupInfo{}, err
+	}
+	rec := groupRec{Genesis: gen, Joined: gen.CreatedAt}
+	if err := b.put(rec); err != nil {
+		return GroupInfo{}, err
+	}
+	c := convlog.Group(gen.GroupID)
+	if err := cv.Log().Open(c); err != nil {
+		b.forget(gen.GroupID)
+		return GroupInfo{}, err
+	}
+	if _, _, err := cv.Log().AppendKept(c, convlog.Draft{Kind: convlog.KindMember, Body: body, TsMs: created}); err != nil {
+		b.forget(gen.GroupID)
+		_ = cv.Log().Drop(c)
+		return GroupInfo{}, err
+	}
+	a.publishProfile(ctx, gen.GroupID) // our name in the space we have just made
+	return a.info(cv, c, rec), nil
+}
+
+// Groups lists the groups this node keeps, the newest first.
+func (a *App) Groups() ([]GroupInfo, error) {
+	b, cv, err := a.groupEnv()
+	if err != nil {
+		return nil, err
+	}
+	var out []GroupInfo
+	for _, id := range b.ids() {
+		r, ok := b.rec(id)
+		if !ok {
+			continue
+		}
+		c := convlog.Group(id)
+		if cv.Log().Open(c) != nil {
+			continue
+		}
+		gi := a.info(cv, c, r)
+		if gi.Pending && a.cfg.Clock.Now().Unix() >= r.dropAt() {
+			// nobody answered, and the end of the wait was there to see: the entry goes (a refusal is
+			// never told)
+			b.forget(id)
+			a.dropRequests(id)
+			_ = cv.Log().Drop(c)
+			continue
+		}
+		out = append(out, gi)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Created != out[j].Created {
+			return out[i].Created > out[j].Created
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+// GroupInfoOf is one group's line.
+func (a *App) GroupInfoOf(id string) (GroupInfo, error) {
+	_, cv, c, r, err := a.grp(id)
+	if err != nil {
+		return GroupInfo{}, err
+	}
+	return a.info(cv, c, r), nil
+}
+
+// LeaveGroup leaves a group. The owner hands the group over first (GroupTransfer) unless they are
+// alone in it.
+func (a *App) LeaveGroup(ctx context.Context, id string) error {
+	b, cv, c, _, err := a.grp(id)
+	if err != nil {
+		return err
+	}
+	if cv.Log().Closed(c) {
+		// a closed group takes no more events: leaving it is deleting the archive here
+		b.forget(id)
+		a.dropRequests(id)
+		a.dropDrafts("g:" + id)
+		a.cancelOffersIn(id)
+		return cv.Log().Drop(c)
+	}
+	self := cv.Log().Self()
+	members := cv.Log().Members(c)
+	in := false
+	for _, m := range members {
+		if m.Peer != self {
+			continue
+		}
+		in = true
+		if m.Role.Rank >= 100 && len(members) > 1 {
+			return ErrOwnerStays
+		}
+	}
+	if in && len(members) > 1 {
+		raw, err := a.memberEvent(cv, c, &convlog.MemberBody{Action: convlog.MemberRemove, Member: a.selfPubBytes()})
+		if err != nil {
+			return err
+		}
+		a.publishGroup(ctx, cv, c, raw)
+	}
+	b.forget(id)
+	a.dropRequests(id)
+	a.dropDrafts("g:" + id)
+	a.cancelOffersIn(id)
+	return cv.Log().Drop(c)
+}
+
+// ForgetGroup removes a group from this node: for an owner alone in it, a removed or banned member,
+// or a newcomer who was never let in. A member leaves (LeaveGroup).
+func (a *App) ForgetGroup(id string) error {
+	b, cv, c, _, err := a.grp(id)
+	if err != nil {
+		return err
+	}
+	if cv.Log().Participant(c, cv.Log().Self()) && len(cv.Log().Members(c)) > 1 && !cv.Log().Closed(c) {
+		return ErrStillIn
+	}
+	b.forget(id)
+	a.dropRequests(id)
+	a.dropDrafts("g:" + id)
+	a.cancelOffersIn(id)
+	return cv.Log().Drop(c)
+}
+
+// ---- following the log ---------------------------------------------------------------------------------------
+
+// onGroupChange runs when the log of a group changes: a newcomer whose history arrived writes their
+// join, once.
+func (a *App) onGroupChange(ch convlog.Change) {
+	if ch.Conv.Kind != convlog.KindGroup {
+		return
+	}
+	b := a.cfg.Groups
+	cv := a.cfg.Convs
+	l := cv.Log()
+	if ch.Pixels {
+		a.emitGroup(GroupEvent{Kind: "pixel", Group: ch.Conv.Group}) // the wall has to be drawn again; it is no message
+	}
+	if ch.Avatars {
+		a.emitGroup(GroupEvent{Kind: "avatar", Group: ch.Conv.Group}) // a pose changed; it is no message
+	}
+	if ch.Look {
+		a.emitGroup(GroupEvent{Kind: "look", Group: ch.Conv.Group}) // the look of the group changed; it is no message
+	}
+	if ch.Meta.Closed {
+		// the owner closed the group: the members are told once; the owner, who did it, is not
+		self := false
+		for _, m := range l.Members(ch.Conv) {
+			if m.Peer == l.Self() && m.Role.Rank >= 100 {
+				self = true
+			}
+		}
+		a.noteClosed(ch.Conv, self)
+	}
+	for _, m := range ch.Members {
+		// leaving the group is writing one's own removal: the leaver is not told they were removed
+		if len(m.Member) == 32 && types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) == l.Self() && m.Author != l.Self() {
+			switch m.Action {
+			case convlog.MemberRemove:
+				if !l.Participant(ch.Conv, l.Self()) { // a removal we have been let back in after is stale
+					b.markEnded(ch.Conv.Group, "removed")
+					a.dropDrafts("g:" + ch.Conv.Group)
+				}
+				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "removed"})
+			case convlog.MemberBan:
+				if !l.Participant(ch.Conv, l.Self()) {
+					b.markEnded(ch.Conv.Group, "banned")
+					a.dropDrafts("g:" + ch.Conv.Group)
+				}
+				a.emitGroup(GroupEvent{Kind: "removed", Group: ch.Conv.Group, Reason: "banned"})
+			}
+		}
+		if (m.Action == convlog.MemberJoin || m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan) && len(m.Member) == 32 {
+			// whatever the log says of an account answers the request it waited with, here or at
+			// another who may let in: an old one must not bring a removed member back
+			_ = a.cfg.Store.Delete(requestKey(ch.Conv.Group, nodeHexOfPub([32]byte(m.Member))))
+		}
+		if (m.Action == convlog.MemberRemove || m.Action == convlog.MemberBan || m.Action == convlog.MemberUnban) && len(m.Member) == 32 {
+			a.forgetHanded(ch.Conv.Group, [32]byte(m.Member)) // who left or was unbanned may come back and be given the history again
+		}
+		if m.Action == convlog.MemberUnban && len(m.Member) == 32 {
+			a.forgetRefusals(ch.Conv.Group, [32]byte(m.Member))
+		}
+	}
+	// the member list itself says who left: a change that rebuilt the views names no members
+	a.checkSpaceMembers(ch.Conv.Group)
+	a.kickSpaces() // members and their records may have changed
+	r, ok := b.rec(ch.Conv.Group)
+	if ok && r.Via != "" && !r.Added && l.Participant(ch.Conv, l.Self()) {
+		r.Added = true
+		a.forgetRefusedHere(ch.Conv.Group)
+		if b.put(r) == nil {
+			a.noteJoined(ch.Conv.Group, r.Issuer)
+			a.gev.mu.Lock()
+			if a.gev.addedAt == nil {
+				a.gev.addedAt = map[string]time.Time{}
+			}
+			a.gev.addedAt[ch.Conv.Group] = a.cfg.Clock.Now()
+			a.gev.mu.Unlock()
+			a.emitGroup(GroupEvent{Kind: "added", Group: ch.Conv.Group})
+		}
+	}
+	if a.catchingUp(ch.Conv.Group) || len(ch.Messages) > 1 {
+		for _, m := range ch.Messages {
+			if !m.Mine {
+				a.emitGroup(GroupEvent{Kind: "history", Group: ch.Conv.Group}) // earlier messages came in
+				break
+			}
+		}
+	}
+	// the history comes in parts: an earlier stay of ours reads as being in until its removal arrives.
+	// A removal that stands before the invitation we took does not answer it
+	if ok && (r.JoinSent || r.Added) && !l.Participant(ch.Conv, l.Self()) &&
+		(r.JoinSent && endedBefore(ch.Members, l.Self(), r.Joined) || l.RemovedBeforeInvite(ch.Conv, l.Self(), r.Via)) {
+		// our join was written on a part of the history that was still coming: what undoes it here was
+		// written before we took the link, so the join is written again, after it
+		r, ok = b.reopenJoin(ch.Conv.Group)
+	}
+	if !ok || r.JoinSent || l.Participant(ch.Conv, l.Self()) || !l.HasRoster(ch.Conv) {
+		return
+	}
+	// the join comes after the invitation in the log's order: wait until the invitation is here
+	if _, ok := l.InviteOf(ch.Conv, r.Via); !ok {
+		return
+	}
+	a.joinNow(context.Background(), b, cv, ch.Conv)
+}
+
+// endedBefore reports whether these events hold the end of an earlier stay of ours, written before we
+// took the link at joined (ms): our own leaving, or the lifting of a ban. It is asked of the events that
+// have just arrived, never of what the log has held for long: a removal made after we are in, and our
+// own leaving now, stay final.
+func endedBefore(changes []convlog.MemberChange, self types.PeerID, joined int64) bool {
+	for _, m := range changes {
+		if len(m.Member) != 32 || m.TS >= joined || types.PeerPubKeyToID(types.PeerPublicKey(m.Member)) != self {
+			continue
+		}
+		if m.Action == convlog.MemberUnban || m.Action == convlog.MemberRemove && m.Author == self {
+			return true
+		}
+	}
+	return false
+}
+
+// ErrRoleRequest reports a role whose parameters are not usable (its name, its rank, its permissions).
+// Apart from ErrRequest, so the window names the role, not the term of an invitation.
+var ErrRoleRequest = errors.New("app: bad role")
+
+// ErrSoundRequest reports a chat sound the receivers would refuse (its file or its reaction).
+var ErrSoundRequest = errors.New("app: bad sound")

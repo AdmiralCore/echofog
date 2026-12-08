@@ -86,6 +86,9 @@ func VerifyGenesis(g *GroupGenesisManifest) error {
 	if !ed25519.Verify(ed25519.PublicKey(g.CreatorPub[:]), g.CanonicalHash(), g.Signature[:]) {
 		return ErrInvalidGenesis
 	}
+	if !startMatches(g) {
+		return ErrInvalidGenesis
+	}
 	if IDOfKey(g.CreatorPub) != g.Creator {
 		return ErrInvalidGenesis // the creator id must belong to the creator key
 	}

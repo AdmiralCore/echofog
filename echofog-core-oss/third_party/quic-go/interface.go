@@ -149,6 +149,13 @@ type Config struct {
 	// To avoid deadlocks, it is not valid to call other functions on the connection or on streams
 	// in this callback.
 	AllowConnectionWindowIncrease func(conn *Conn, delta uint64) bool
+	// AllowStreamWindowIncrease is called every time the flow controller of a stream attempts to
+	// increase its receive window by delta bytes (EchoFog, ECHOFOG-PATCH.md §6). If set, the caller can
+	// prevent the increase. As above, it must not call functions of the connection or of streams.
+	AllowStreamWindowIncrease func(conn *Conn, id StreamID, delta uint64) bool
+	// StreamCompleted is called when a stream is done both ways and dropped by the connection. It is
+	// not called for the streams still open when the connection closes (EchoFog, ECHOFOG-PATCH.md §6).
+	StreamCompleted func(conn *Conn, id StreamID)
 	// MaxIncomingStreams is the maximum number of concurrent bidirectional streams that a peer is allowed to open.
 	// If not set, it will default to 100.
 	// If set to a negative value, it doesn't allow any bidirectional streams.
@@ -163,12 +170,34 @@ type Config struct {
 	// If set to 0, then no keep alive is sent. Otherwise, the keep alive is sent on that period (or at most
 	// every half of MaxIdleTimeout, whichever is smaller).
 	KeepAlivePeriod time.Duration
+	// KeepAliveJitter moves each keep-alive by a random part of the period, up to this fraction
+	// either way (0.25: 7.5 to 12.5 s for 10 s), so an idle connection does not tick like a clock.
+	// 0 sends them exactly on the period. Values outside [0, 0.5] are clamped.
+	KeepAliveJitter float64
 	// InitialPacketSize is the initial size (and the lower limit) for packets sent.
 	// Under most circumstances, it is not necessary to manually set this value,
 	// since path MTU discovery quickly finds the path's MTU.
 	// If set too high, the path might not support packets of that size, leading to a timeout of the QUIC handshake.
 	// Values below 1200 are invalid.
 	InitialPacketSize uint16
+	// AllowSmallInitial lets Initial datagrams be smaller than the 1200 bytes of RFC 9000 §14.1.
+	// A server with it set accepts them and does not pad its own Initial packets; the
+	// anti-amplification limit still applies to what it received. It exists for noise3, whose
+	// first datagrams must stay below 1200 bytes (EchoFog wire.md §2.4); both ends are EchoFog.
+	AllowSmallInitial bool
+	// InitialFlightSize, when not zero, is the size of every datagram a client sends until its
+	// handshake completes: the packer fills Initial datagrams with PADDING up to it. After the
+	// handshake the size is InitialPacketSize again. Valid values are 200 up to InitialPacketSize.
+	// Used together with AllowSmallInitial.
+	InitialFlightSize uint16
+	// MaxUDPPayloadSize is the value advertised in the max_udp_payload_size
+	// transport parameter, and the ceiling path MTU discovery may grow the sent
+	// packets to. If not set, it defaults to quic-go's historical 1452 (the
+	// largest UDP payload on an Ethernet path). Values below 1200 are invalid.
+	//
+	// EchoFog sets it for noise3: the inner QUIC datagram must leave room for the
+	// L0 packet overhead and the shape profile's maximum padding (wire.md §5.1).
+	MaxUDPPayloadSize uint16
 	// DisablePathMTUDiscovery disables Path MTU Discovery (RFC 8899).
 	// This allows the sending of QUIC packets that fully utilize the available MTU of the path.
 	// Path MTU discovery is only available on systems that allow setting of the Don't Fragment (DF) bit.
@@ -205,7 +234,24 @@ type Config struct {
 	// Client side only; it has no effect on a listener. Because it pins the
 	// values above, settings that conflict with Chrome's are ignored.
 	ChromeParrot bool
+
+	// ClientHelloHook runs before the ChromeParrot client builds its ClientHello
+	// for real (ECHOFOG-PATCH.md, patch 4). It receives CH0 — the exact marshalled
+	// ClientHello handshake message (type byte, 3-byte length, body) with its
+	// 32-byte random field set to zero — and c, the private X25519 key of the
+	// hello's X25519 key share (or of the X25519 half of X25519MLKEM768 when the
+	// hello has no separate X25519 share). The 32 bytes it returns become the
+	// random of the hello that is hashed and sent; the returned hello is
+	// byte-for-byte CH0 except for those bytes.
+	//
+	// An error aborts the dial before anything is sent. A hook is only honoured
+	// together with ChromeParrot: the plain crypto/tls client has no Chrome hello
+	// and no way to hand out its private key.
+	ClientHelloHook ClientHelloHook
 }
+
+// ClientHelloHook is the token hook of fork patch 4; see Config.ClientHelloHook.
+type ClientHelloHook func(ch0, c []byte) ([32]byte, error)
 
 // ClientInfo contains information about an incoming connection attempt.
 type ClientInfo struct {

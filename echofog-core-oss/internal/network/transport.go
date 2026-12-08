@@ -13,10 +13,11 @@ import (
 	"time"
 
 	"github.com/apernet/quic-go"
+	"github.com/echofog/echofog-core/internal/congestion"
 	"github.com/echofog/echofog-core/internal/network/access"
-	"github.com/echofog/echofog-core/internal/network/congestion"
 	"github.com/echofog/echofog-core/internal/network/dpi"
 	"github.com/echofog/echofog-core/internal/network/handshake"
+	"github.com/echofog/echofog-core/internal/network/jitter"
 	"github.com/echofog/echofog-core/internal/network/mimicry"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
@@ -40,6 +41,9 @@ func GetQuicConfig() *quic.Config {
 	return &quic.Config{
 		Allow0RTT:       true,
 		KeepAlivePeriod: 10 * time.Second,
+		// each keep-alive moves within 7.5..12.5 s (see jitter.Default), not on a clock; the
+		// latest stays well under the 30 s idle timeout of v0.2.0 peers
+		KeepAliveJitter: jitter.Default,
 		MaxIdleTimeout:  30 * time.Second,
 		// What a peer may keep open at once. Every proxied connection through an exit is a bidi
 		// stream, so a browser behind it needs a few hundred; uni streams carry one gossip frame
@@ -120,8 +124,8 @@ type QuicTransport struct {
 	book        peerBook
 
 	regionMu sync.RWMutex
-	regionFn func(addr string) bool // same-region predicate; nil keeps REALITY for every camouflaged peer
-	guard       atomic.Pointer[handshake.Guard] // limits what one address can do before it is authenticated
+	regionFn func(addr string) bool          // same-region predicate; nil keeps REALITY for every camouflaged peer
+	guard    atomic.Pointer[handshake.Guard] // limits what one address can do before it is authenticated
 
 	retryAlways atomic.Bool         // make every new address prove itself with a QUIC Retry (servers)
 	initials    *handshake.AntiDDoS // new-connection Initials per second: many ask for Retry
@@ -175,8 +179,7 @@ func NewQUICTransportWithOptions(addr string, tlsCfg *tls.Config, quicCgf *quic.
 
 	if opts.DirectSocket {
 		// High-Throughput Direct Mode (Public IP / Exit Nodes / Satellite):
-		// Connect raw or obfuscated *net.UDPConn directly to quic.Transport!
-		// Enables hardware GSO & batch syscalls, achieving 1 Gbps+ throughput.
+		// The raw or obfuscated *net.UDPConn without the STUN multiplexer in front.
 		var pConn net.PacketConn = udpConn
 		if obfsActive {
 			pConn = dpi.WrapPacketConn(udpConn, obfs)
@@ -231,7 +234,8 @@ func NewQUICTransportWithOptions(addr string, tlsCfg *tls.Config, quicCgf *quic.
 	}
 	realityConn := NewQuicRealityConn(tr.Conn, qt)
 	qt.realityConn = realityConn
-	tr.Conn = realityConn
+	// over an OOB-capable socket stack quic-go keeps GSO, ECN and batch reads (Linux)
+	tr.Conn = realityConn.PacketConn()
 
 	tr.VerifySourceAddress = qt.verifySourceAddress
 	tr.ConnContext = qt.connContext

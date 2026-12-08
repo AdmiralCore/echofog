@@ -38,7 +38,16 @@ func TestShortIDs(t *testing.T) {
 	if got := Peer(id); got != "ab0000000000" {
 		t.Fatalf("Peer = %q", got)
 	}
-	if got := Call("room_0123456789abcdef01234567"); got != "room_0123456789a" {
-		t.Fatalf("Call = %q", got)
+}
+
+// The ID of a call is its secret: a line holds the start of its hash, the same eight characters the
+// delivery journal and the window write.
+func TestCallIsAFingerprintNotTheID(t *testing.T) {
+	const id = "room_0123456789abcdef01234567"
+	if got := Call(id); got != "befe4dd3" {
+		t.Fatalf("Call = %q, want the start of the SHA-256 of the ID", got)
+	}
+	if got := Call(""); got != "" {
+		t.Fatalf("Call of nothing = %q", got)
 	}
 }

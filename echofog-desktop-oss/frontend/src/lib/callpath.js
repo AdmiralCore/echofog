@@ -14,12 +14,26 @@ const FIXES = {
 export const fixesFor = (reason) => FIXES[reason] || [];
 export const chosen = (reason) => CHOSEN.includes(reason);
 
-/** The badge: hidden (null) unless somebody is reached through a relay. */
+/** The kind of path the panel shows: a relay, a direct link, a mixed group where only a part of the
+ *  path is known, or none yet.
+ *  "not relayed" alone is not "direct": the core reports a member as "none" while the path is
+ *  still being found (call_route=relay before the relay is up, or a direct route without a link).
+ *  A group where one member is direct and another has no link yet is not direct either: part of
+ *  the path is unknown. */
+export function pathKind(path) {
+  if (path.relayed) return 'relay';
+  const links = path.members.map((m) => m.link);
+  if (links.length && links.every((l) => l === 'direct')) return 'direct';
+  if (links.includes('direct')) return 'mixed';
+  return 'unknown';
+}
+
+/** The badge: hidden (null) unless somebody is reached through a relay, or the whole call is direct. */
 export function badgeOf(path) {
   if (!path?.inCall) return null;
   if (!path.relayed) {
     // shown too, calm: people see the call is direct, and the relays are one click away
-    return path.members.some((m) => m.link === 'direct') ? { key: 'callpath.badgeDirect', params: {}, warn: false, direct: true } : null;
+    return pathKind(path) === 'direct' ? { key: 'callpath.badgeDirect', params: {}, warn: false, direct: true } : null;
   }
   const total = path.members.length;
   const warn = !!path.hurts;
@@ -30,12 +44,25 @@ export function badgeOf(path) {
   return { key: 'callpath.badge', params: {}, warn };
 }
 
+/** The panel's heading. */
+export function titleOf(path) {
+  const kind = pathKind(path);
+  if (kind === 'relay') return { key: 'callpath.title', params: {} };
+  if (kind === 'direct') return { key: 'callpath.titleDirect', params: {} };
+  if (kind === 'mixed') return { key: 'callpath.titleMixed', params: {} };
+  return { key: 'callpath.titleUnknown', params: {} };
+}
+
 /** The panel's first line. */
 export function leadOf(path) {
-  if (!path.relayed) return { key: 'callpath.lead.direct', params: {} };
+  const kind = pathKind(path);
+  if (kind === 'direct') return { key: 'callpath.lead.direct', params: {} };
+  if (kind === 'mixed') return { key: 'callpath.lead.mixed', params: {} };
+  if (kind === 'unknown') return { key: 'callpath.lead.unknown', params: {} };
   if (path.members.length > 1) return { key: 'callpath.lead.group', params: { n: path.relayed, total: path.members.length } };
   if (chosen(path.reason)) return { key: 'callpath.lead.chosen', params: {} };
   if (path.reason === 'trying') return { key: 'callpath.lead.trying', params: {} };
+  if (path.reason === 'nodirect') return { key: 'callpath.lead.nodirect', params: {} };
   return { key: 'callpath.lead.failed', params: {} };
 }
 

@@ -5,6 +5,8 @@ package nativecap
 import (
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -28,9 +30,10 @@ const (
 	d3d11BindRenderTarget   = 0x20
 	d3d11BindVideoEncoder   = 0x400
 
-	d3d11UsageDefault  = 0
-	d3d11UsageStaging  = 3
-	d3d11CPUAccessRead = 0x20000
+	d3d11UsageDefault   = 0
+	d3d11UsageStaging   = 3
+	d3d11CPUAccessRead  = 0x20000
+	d3d11CPUAccessWrite = 0x10000
 )
 
 // vtable slots
@@ -64,6 +67,7 @@ const (
 	vctxVideoProcessorBlt              = 53
 )
 
+// texture2DDesc is D3D11_TEXTURE2D_DESC.
 type texture2DDesc struct {
 	Width, Height, MipLevels, ArraySize uint32
 	Format                              uint32
@@ -72,18 +76,23 @@ type texture2DDesc struct {
 	MiscFlags                           uint32
 }
 
+// rect is a RECT.
 type rect struct{ Left, Top, Right, Bottom int32 }
 
 // device is the D3D11 device everything runs on: capture, conversion and the encoder.
 type device struct {
 	dev, ctx      unsafe.Pointer // ID3D11Device, ID3D11DeviceContext
 	vdev, vctx    unsafe.Pointer // ID3D11VideoDevice, ID3D11VideoContext
+	mt            unsafe.Pointer // ID3D10Multithread
 	winrt         unsafe.Pointer // IDirect3DDevice for Windows.Graphics.Capture
 	adapterName   string
 	adapterLUID   uint64
 	adapterVendor uint32
+	refWanted     bool // the stream asked for recovery without a keyframe (Options.RefRecovery)
 }
 
+// newDevice creates the D3D11 device the whole pipeline shares (capture, conversion, encoder), with
+// video and BGRA support and multithread protection on, as the encoder uses it from its own threads.
 func newDevice() (*device, error) {
 	d := &device{}
 	levels := []uint32{0xb100, 0xb000} // 11.1, 11.0
@@ -103,7 +112,7 @@ func newDevice() (*device, error) {
 		return fail(err)
 	}
 	comCall(mt, mtSetMultithreadProtected, 1)
-	release(mt)
+	d.mt = mt
 
 	if d.vdev, err = queryInterface(d.dev, &iidID3D11VideoDevice, "ID3D11VideoDevice"); err != nil {
 		return fail(err)
@@ -145,8 +154,9 @@ func newDevice() (*device, error) {
 	return d, nil
 }
 
+// close releases the device and its video interfaces.
 func (d *device) close() {
-	for _, p := range []*unsafe.Pointer{&d.winrt, &d.vctx, &d.vdev, &d.ctx, &d.dev} {
+	for _, p := range []*unsafe.Pointer{&d.mt, &d.winrt, &d.vctx, &d.vdev, &d.ctx, &d.dev} {
 		release(*p)
 		*p = nil
 	}
@@ -157,6 +167,7 @@ func (d *device) removed() error {
 	return hresult(comCall(d.dev, devGetDeviceRemovedReason)).err("device removed")
 }
 
+// texture creates a 2D texture; zero mip, array and sample counts mean one.
 func (d *device) texture(desc texture2DDesc) (unsafe.Pointer, error) {
 	if desc.MipLevels == 0 {
 		desc.MipLevels = 1
@@ -174,16 +185,19 @@ func (d *device) texture(desc texture2DDesc) (unsafe.Pointer, error) {
 	return tex, nil
 }
 
+// textureDesc reads a texture's description.
 func textureDesc(tex unsafe.Pointer) texture2DDesc {
 	var desc texture2DDesc
 	comCall(tex, texGetDesc, uintptr(unsafe.Pointer(&desc)))
 	return desc
 }
 
+// copyResource queues a GPU copy of src into dst.
 func (d *device) copyResource(dst, src unsafe.Pointer) {
 	comCall(d.ctx, ctxCopyResource, uintptr(dst), uintptr(src))
 }
 
+// flush hands the queued GPU work to the driver without waiting for it.
 func (d *device) flush() { comCall(d.ctx, ctxFlush) }
 
 // readPixels copies a BGRA texture to the CPU (tests and thumbnails only: it waits for the GPU).
@@ -223,6 +237,7 @@ type converter struct {
 	inW, inH   uint32         // the input texture the enumerator was made for
 	outW, outH uint32
 	inputs     map[unsafe.Pointer]unsafe.Pointer // input texture -> its input view
+	pre        *scaler                           // our resize before the processor (nil: the processor scales)
 }
 
 // Color spaces as D3D11_VIDEO_PROCESSOR_COLOR_SPACE bits: Usage, RGB_Range, YCbCr_Matrix,
@@ -232,8 +247,21 @@ const (
 	colorSpaceBT709Studio = 1<<2 | 1<<4 // BT.709 matrix, 16-235
 )
 
+// newConverter makes the video processor that scales BGRA pictures of inW x inH into frames of
+// outW x outH (NV12, BT.709 limited range; with rgb, BGRA full range, for thumbnails). The color spaces
+// are set on both sides explicitly (see the color space constants), not left to the processor.
 func newConverter(d *device, inW, inH, outW, outH uint32, rgb bool) (*converter, error) {
 	c := &converter{d: d, inW: inW, inH: inH, outW: outW, outH: outH, inputs: make(map[unsafe.Pointer]unsafe.Pointer)}
+	if kind := scalerWanted(os.Getenv); kind != scaleDriver && !rgb && (inW != outW || inH != outH) {
+		pre, err := newScaler(d, kind, outW, outH)
+		if err != nil {
+			slog.Warn("nativecap: our scaler is not available, the video processor scales", "filter", kind, "error", err)
+		} else {
+			// the processor only converts the colours: its input is the scaler's picture, the frame's size
+			c.pre, c.inW, c.inH = pre, outW, outH
+			inW, inH = outW, outH
+		}
+	}
 	desc := struct {
 		InputFrameFormat          uint32
 		InNum, InDen              uint32
@@ -243,6 +271,7 @@ func newConverter(d *device, inW, inH, outW, outH uint32, rgb bool) (*converter,
 		Usage                     uint32
 	}{0, 60, 1, inW, inH, 60, 1, outW, outH, 0}
 	if err := comCall(d.vdev, vdevCreateVideoProcessorEnumerator, uintptr(unsafe.Pointer(&desc)), uintptr(unsafe.Pointer(&c.enum))).err("CreateVideoProcessorEnumerator"); err != nil {
+		c.close()
 		return nil, err
 	}
 	if err := comCall(d.vdev, vdevCreateVideoProcessor, uintptr(c.enum), 0, uintptr(unsafe.Pointer(&c.proc))).err("CreateVideoProcessor"); err != nil {
@@ -273,11 +302,17 @@ func newConverter(d *device, inW, inH, outW, outH uint32, rgb bool) (*converter,
 	return c, nil
 }
 
+// close releases the processor and the input views it made.
 func (c *converter) close() {
+	if c == nil {
+		return // a failed rebuild leaves nil; the deferred close must not crash on it
+	}
 	for _, v := range c.inputs {
 		release(v)
 	}
 	c.inputs = nil
+	c.pre.close()
+	c.pre = nil
 	release(c.proc)
 	release(c.enum)
 	c.proc, c.enum = nil, nil
@@ -297,6 +332,7 @@ func (c *converter) outputView(nv12 unsafe.Pointer) (unsafe.Pointer, error) {
 	return view, nil
 }
 
+// inputView returns the processor's input view of a capture texture, made once per texture.
 func (c *converter) inputView(tex unsafe.Pointer) (unsafe.Pointer, error) {
 	if v, ok := c.inputs[tex]; ok {
 		return v, nil
@@ -318,6 +354,13 @@ func (c *converter) inputView(tex unsafe.Pointer) (unsafe.Pointer, error) {
 // convert scales the w x h top-left part of src (a BGRA texture of the input size) into the NV12
 // texture behind out, keeping its aspect ratio.
 func (c *converter) convert(src unsafe.Pointer, w, h uint32, out unsafe.Pointer) error {
+	if c.pre != nil {
+		scaled, err := c.pre.scale(src, w, h)
+		if err != nil {
+			return err
+		}
+		src, w, h = scaled, c.outW, c.outH
+	}
 	in, err := c.inputView(src)
 	if err != nil {
 		return err

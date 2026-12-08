@@ -5,15 +5,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/echofog/echofog-core/internal/network/net_types"
 	"github.com/echofog/echofog-core/internal/services/call/internal/calllog"
+	"github.com/echofog/echofog-core/internal/services/call/transport"
 	"github.com/echofog/echofog-core/pkg/api/types"
 )
 
 // Hop-by-hop loss recovery. Every node that sends a stream to children keeps the ciphertext
 // fragments it sent for a short while. A child that finds a unit missing NACKs its parent over
 // call signaling, and the parent resends from this ring, or asks its own parent if it lost the
-// unit too. Relays still never decrypt: they resend the sealed fragments as they got them.
+// unit too. The ring holds only units that authenticated, as the sealed fragments they came in.
 
 const (
 	// retransmitWindow is how long sent fragments stay resendable; past maxLossWait nobody
@@ -30,7 +30,41 @@ const (
 	nackHoldoff = 50 * time.Millisecond
 	// MaxNackEntries bounds one NACK; a larger gap goes straight to a keyframe request.
 	MaxNackEntries = maxTrackedGap
+
+	// A NACK of a kilobyte could name 64 units of 16 fragments each, over a megabyte, and the same
+	// again a moment later: a child could make its parent pour resends at whoever it liked. What one
+	// NACK resends is bounded, a unit named twice is resent once, and each child has a budget that
+	// refills at nackRate up to nackBurst. Honest loss stays far below: 10% of a 4K stream is ~450
+	// KB a second, and one NACK of real losses rarely asks for more than a fragment per unit.
+	nackMaxBytes = 96 << 10
+	nackRate     = 1 << 20
+	nackBurst    = 256 << 10
 )
+
+// resendBudget is what a child may still pull from this node's ring, in bytes.
+type resendBudget struct {
+	tokens float64
+	at     time.Time
+}
+
+// takeResendLocked spends size bytes of a child's budget if it has them; d.mu must be held.
+func (d *MediaDispatcher) takeResendLocked(child types.PeerID, size int, now time.Time) bool {
+	if d.resend == nil {
+		d.resend = make(map[types.PeerID]*resendBudget)
+	}
+	b := d.resend[child]
+	if b == nil {
+		b = &resendBudget{tokens: nackBurst, at: now}
+		d.resend[child] = b
+	}
+	b.tokens = min(nackBurst, b.tokens+now.Sub(b.at).Seconds()*nackRate)
+	b.at = now
+	if float64(size) > b.tokens {
+		return false
+	}
+	b.tokens -= float64(size)
+	return true
+}
 
 // NackEntry names one lost unit of a stream and the fragments the requester already holds.
 type NackEntry struct {
@@ -53,6 +87,7 @@ type ringUnit struct {
 	frags [MaxFragments][]byte
 	count uint8
 	at    time.Time
+	layer ringLayer
 }
 
 type ringRef struct {
@@ -73,7 +108,7 @@ func newFragRing() *fragRing {
 }
 
 // put stores one wire fragment; raw must not be modified afterwards (the outbox holds it too).
-func (r *fragRing) put(streamID string, seq uint32, idx, count uint8, raw []byte, now time.Time) {
+func (r *fragRing) put(streamID string, seq uint32, idx, count uint8, raw []byte, layer ringLayer, now time.Time) {
 	k := ringKey{streamID, seq}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -84,7 +119,18 @@ func (r *fragRing) put(streamID string, seq uint32, idx, count uint8, raw []byte
 		r.units[k] = u
 		r.order = append(r.order, ringRef{k, now})
 	}
-	u.frags[idx] = raw
+	u.frags[idx], u.layer = raw, layer
+}
+
+// layerOf is the layer of a unit the ring holds.
+func (r *fragRing) layerOf(streamID string, seq uint32) (ringLayer, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u := r.units[ringKey{streamID, seq}]
+	if u == nil {
+		return ringLayer{}, false
+	}
+	return u.layer, true
 }
 
 // lookup returns the fragments of a unit that a holder of have still lacks, which fragments the
@@ -164,18 +210,50 @@ func (d *MediaDispatcher) ServeNack(child types.PeerID, streamID string, lost []
 	}
 	now := time.Now()
 	var upstream []NackEntry
-	sent := 0
+	sent, volume, capped := 0, 0, false
+	named := make(map[uint32]bool, len(lost))
 	for _, e := range lost {
+		if named[e.Seq] {
+			continue // a unit named twice is resent once
+		}
+		named[e.Seq] = true
+		hop, send := d.resendCap(child, streamID, e.Seq)
+		if !send {
+			continue // a frame left out for this child: it was never sent, and it is not owed
+		}
 		frags, held, complete := d.ring.lookup(streamID, e.Seq, e.Have, now)
+		if hop != 0 {
+			for i, f := range frags {
+				frags[i] = withHopCap(f, hop-1)
+			}
+		}
+		size := 0
+		for _, f := range frags {
+			size += len(f)
+		}
+		if size > 0 {
+			d.mu.Lock()
+			ok := volume+size <= nackMaxBytes && d.takeResendLocked(child, size, now)
+			d.mu.Unlock()
+			if !ok {
+				capped = true
+				break // the rest waits for the child's next NACK, or becomes a keyframe request
+			}
+			volume += size
+		}
 		for _, f := range frags {
 			d.retransmitted.Add(1)
 			sent++
-			d.outbox.Send(child, ClassVideo, net_types.TypeCallMediaVideo, f)
+			d.outbox.Send(child, ClassVideo, transport.MediaVideo, f)
 		}
 		if !complete {
 			// whatever arrives from upstream is forwarded to every child, so ask for all we lack
 			upstream = append(upstream, NackEntry{Seq: e.Seq, Have: held})
 		}
+	}
+	if capped {
+		d.lim.Log(d.log, slog.LevelDebug, "nack-capped:"+streamID+":"+child.String(), "A child asked for more resends than its budget",
+			"stream", streamID, "child", calllog.Peer(child), "resent_bytes", volume)
 	}
 	upstream = d.holdoff(streamID, upstream, now)
 	d.nacked.Add(uint64(len(upstream)))
@@ -191,27 +269,62 @@ func (d *MediaDispatcher) ServeNack(child types.PeerID, streamID string, lost []
 	return upstream
 }
 
-// nackGap asks upstream for the units of a gap that are still missing.
-func (d *MediaDispatcher) nackGap(k sourceKey, gap []uint32) {
+// resendCap says whether a unit the ring may hold goes to a child that asks for it again, and the
+// cap it goes with (plus one; 0: none said): only a unit of a frame its layers took.
+func (d *MediaDispatcher) resendCap(child types.PeerID, streamID string, seq uint32) (uint8, bool) {
+	l, ok := d.ring.layerOf(streamID, seq)
+	if !ok || !l.marked {
+		return 0, true
+	}
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	f := d.filters[linkKey{streamID, child}]
+	if !f.active() {
+		return 0, true
+	}
+	c, known := f.capOf(l.frame)
+	if !known {
+		c = f.cap
+	}
+	if l.class > c {
+		return 0, false
+	}
+	return min(c, l.cap) + 1, true
+}
+
+// nackGap asks upstream for the units of a gap, one that showed at gapAt, that are still missing and may be asked for
+// by now (nackwait.go).
+func (d *MediaDispatcher) nackGap(k sourceKey, gap []uint32, gapAt time.Time) {
 	select {
 	case <-d.stop:
 		return
 	default:
 	}
 	var lost []NackEntry
+	first := 0 // units asked for the first time: what the path lost
 	d.mu.Lock()
 	m := d.missing[k]
+	var parity *paritySeen
+	if k.kind == FrameVideo {
+		parity = d.parity[k.streamID]
+	}
+	now := time.Now()
 	for _, s := range gap {
-		if _, ok := m[s]; ok {
+		if _, ok := m[s]; ok && parity.mayAsk(s, gapAt, now) {
 			lost = append(lost, NackEntry{Seq: s})
+			if _, asked := d.nackAsked[ringKey{k.streamID, s}]; !asked {
+				first++
+			}
 		}
 	}
 	cb := d.OnVideoNack
 	d.mu.Unlock()
+	if first > 0 {
+		d.rx.lost(k.streamID, first)
+	}
 	if len(lost) == 0 || cb == nil {
 		return
 	}
-	now := time.Now()
 	for i := range lost {
 		_, held, _ := d.ring.lookup(k.streamID, lost[i].Seq, 0, now)
 		lost[i].Have = held | d.reasm.have(unitKey{k.kind, k.broadcaster, k.streamID, lost[i].Seq})
@@ -245,7 +358,9 @@ func (d *MediaDispatcher) holdoff(streamID string, lost []NackEntry, now time.Ti
 			a.first = now
 		}
 		a.last = now
-		d.nackAsked[k] = a
+		if !d.forgotten[streamID] {
+			d.nackAsked[k] = a
+		}
 		out = append(out, e)
 	}
 	return out

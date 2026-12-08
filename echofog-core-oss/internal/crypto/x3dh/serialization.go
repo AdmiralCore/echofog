@@ -31,6 +31,19 @@ type x3dhSessionDTO struct {
 	AD               []byte
 	InitEK           [32]byte
 	InitMsgKey       []byte
+	PastRemoteDH     [][32]byte // absent in sessions stored before it: decodes as none
+	PQ               bool       // absent in sessions stored before PQXDH: classic
+	// Labels of the key schedule. Absent in sessions stored by v1: they decode as empty and mean
+	// the v1 labels (see FromBytes).
+	Labels labelsDTO
+}
+
+// labelsDTO is Labels on the wire of the session store.
+type labelsDTO struct {
+	Session    string
+	PQXDH      string
+	InitChains string
+	Root       string
 }
 
 type chainStateDTO struct {
@@ -43,13 +56,21 @@ func (x *X3DHSession) ToBytes() ([]byte, error) {
 		Format:           sessionFormat,
 		RemotePeerID:     x.RemotePeerID,
 		SkippedOrder:     x.SkippedOrder,
+		PastRemoteDH:     x.PastRemoteDH,
 		PrevSendCount:    x.PrevSendCount,
 		AD:               x.AD,
 		InitEK:           x.InitEK,
 		LocalRatchetPub:  x.LocalRatchetPub,
 		RemoteRatchetPub: x.RemoteRatchetPub,
 		IsInitiator:      x.IsInitiator,
-		SkippedKeys:      make(map[[32]byte]map[uint32][]byte),
+		PQ:               x.PQ,
+		Labels: labelsDTO{
+			Session:    x.labels.Session,
+			PQXDH:      x.labels.PQXDH,
+			InitChains: x.labels.InitChains,
+			Root:       x.labels.Root,
+		},
+		SkippedKeys: make(map[[32]byte]map[uint32][]byte),
 	}
 
 	getEnc := func(e *memguard.Enclave) ([]byte, error) {
@@ -134,9 +155,17 @@ func FromBytes(data []byte) (*X3DHSession, error) {
 		IsInitiator:      dto.IsInitiator,
 		SkippedKeys:      make(map[[32]byte]map[uint32]*memguard.Enclave),
 		SkippedOrder:     dto.SkippedOrder,
+		PastRemoteDH:     dto.PastRemoteDH,
 		PrevSendCount:    dto.PrevSendCount,
 		AD:               dto.AD,
 		InitEK:           dto.InitEK,
+		PQ:               dto.PQ,
+		labels: Labels{
+			Session:    dto.Labels.Session,
+			PQXDH:      dto.Labels.PQXDH,
+			InitChains: dto.Labels.InitChains,
+			Root:       dto.Labels.Root,
+		}.resolved(),
 	}
 
 	session.RootKey = sealEnc(dto.RootKey)

@@ -105,3 +105,17 @@ func TestCheckPhrase(t *testing.T) {
 		}
 	}
 }
+
+// What is wrong with a phrase is said without any of the words typed: the error reaches the journal.
+func TestCheckPhraseErrorHoldsNoTypedWord(t *testing.T) {
+	typed := append(strings.Fields(strings.Repeat("zoo ", 11)), "zzqx")
+	_, err := CheckPhrase(strings.Join(typed, " "))
+	if err == nil || !strings.Contains(err.Error(), "word 12") {
+		t.Fatalf("want the number of the word, got %v", err)
+	}
+	for _, w := range typed {
+		if strings.Contains(err.Error(), w) {
+			t.Fatalf("the error holds a typed word: %v", err)
+		}
+	}
+}

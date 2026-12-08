@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/hex"
 	"errors"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"sync"
 	"time"
 
@@ -17,81 +18,32 @@ import (
 // every operation on one — edit, delete, reaction, pin, reply, comment in a thread — is a signed
 // event that syncs between the participants. See docs/design/conversation-log.md.
 
-// ChatMessage is a message as a chat shows it: every operation on it resolved (the text after
-// edits, deleted, reactions, pin, replies in its thread) and, for my own, its delivery state.
-type ChatMessage = convlog.Message
+type ChatMessage = v2api.ChatMessage
 
-// ChatReaction is one emoji on a message and who set it.
-type ChatReaction = convlog.Reaction
+type ChatReaction = v2api.ChatReaction
 
-// ChatRef names a chat: a direct chat with a peer (Kind "dm", ID its peer id hex) or a group (Kind
-// "group", ID the group id).
-type ChatRef struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-	// Channel is a group's channel ("" the main one); history, sending and reading follow it.
-	Channel string `json:"channel,omitempty"`
-}
+type ChatRef = v2api.ChatRef
 
-// ConversationDTO is one entry of the chat list.
-type ConversationDTO struct {
-	Ref     ChatRef      `json:"ref"`
-	Conv    string       `json:"conv"`
-	Title   string       `json:"title,omitempty"` // a group's title (a direct chat is named by the contact)
-	Last    *ChatMessage `json:"last,omitempty"`
-	LastTS  int64        `json:"lastTs"` // ms
-	Unread  int          `json:"unread"`
-	Request bool         `json:"request"` // a stranger's chat: shown among the message requests
-	// Upgraded: the chat runs on the log, so replies, threads, edits, deletes, reactions and pins
-	// work. A group runs on it once every member's app does; until then only plain messages.
-	Upgraded bool `json:"upgraded"`
+// ChatLocalNotice is a service line of a chat that only this device shows.
+type ChatLocalNotice = v2api.ChatLocalNotice
 
-	// Kind is "direct", "group" or "channel"; Name is what the list shows (the contact's alias,
-	// the group's title).
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-	// a direct chat: the other side, whether it is connected, whether I blocked it
-	PeerID  string `json:"peerId,omitempty"`
-	PubKey  string `json:"pubKey,omitempty"`
-	Avatar  string `json:"avatar,omitempty"` // the picture I set for the contact (base64)
-	Online  bool   `json:"online"`
-	Blocked bool   `json:"blocked"`
-	// a group: my role and how many are in it
-	Role    string `json:"role,omitempty"`
-	Members int    `json:"members,omitempty"`
-	// Can is what I may do in the chat.
-	Can ConvCan `json:"can"`
-	// a group I joined and wait to be let in: "approval", "admission" or "noroute" (group_pending.go)
-	Pending string `json:"pending,omitempty"`
-	// a group whose requests to join wait for me to decide (those who let members in)
-	Requests int `json:"requests,omitempty"`
-}
+type ConversationDTO = v2api.ConversationDTO
 
-// ChatPage is one page of a chat or a thread; Next is the cursor of the following page, "" at the
-// end.
-type ChatPage struct {
-	Messages []ChatMessage `json:"messages"`
-	Next     string        `json:"next"`
-}
+type ChatPage = v2api.ChatPage
 
-// SendRequest is a message to send.
-type SendRequest struct {
-	Text    string `json:"text"`
-	ReplyTo string `json:"replyTo,omitempty"` // the message answered
-	Thread  string `json:"thread,omitempty"`  // the root message of the thread (a comment)
-}
+type ChatSearchPage = v2api.ChatSearchPage
 
-// ConvChange is pushed to the app when a chat changes: the chat-list entry and the messages that
-// are new or changed.
-type ConvChange struct {
-	Ref          ChatRef         `json:"ref"`
-	Conversation ConversationDTO `json:"conversation"`
-	Messages     []ChatMessage   `json:"messages"`
-	// Reload: the whole chat was computed again (a membership change); read it afresh.
-	Reload bool `json:"reload,omitempty"`
-	// Rev grows with every change; one older than the last one seen for a chat is stale.
-	Rev uint64 `json:"rev"`
-}
+type ChatSearchHit = v2api.ChatSearchHit
+
+type SendRequest = v2api.SendRequest
+type PollRequest = v2api.PollRequest
+
+// VoiceRequest and VoiceClipDTO: voice messages (E29-VOICE-1).
+type VoiceRequest = v2api.VoiceRequest
+
+type VoiceClipDTO = v2api.VoiceClipDTO
+
+type ConvChange = v2api.ConvChange
 
 var (
 	// ErrNeedsUpgrade: the group does not run on the log yet (a member's app is older), so only
@@ -171,7 +123,7 @@ func (n *NodeApi) convsFacade() (*convsFacade, error) {
 }
 
 // SubscribeConversations calls cb whenever a chat changes.
-func (n *NodeApi) SubscribeConversations(cb func(ConvChange)) {
+func (n *v1ChatBackend) SubscribeConversations(cb func(ConvChange)) {
 	n.convsH.mu.Lock()
 	n.convsH.subs = append(n.convsH.subs, cb)
 	n.convsH.mu.Unlock()
@@ -271,7 +223,7 @@ func (f *convsFacade) sink(origin types.PeerID, msg *messenger.PersonalMessagePr
 				f.sendSync(origin, r)
 			}
 			if group != "" {
-				if meta, ok := f.log.Meta(convlog.Group(group)); ok && string(meta.Digest()) != string(before) {
+				if c := convlog.Group(group); string(f.log.Digest(c)) != string(before) {
 					f.groupHistoryArrived(group)
 					if gf, err := f.n.groupsFacade(); err == nil {
 						f.openGroupMembership(gf, group) // the roster may have come: are we in it?
@@ -573,7 +525,9 @@ func (f *convsFacade) migrate() {
 // --- API -------------------------------------------------------------------------------------
 
 // Conversations lists the chats, most recently active first (see ChatRows).
-func (n *NodeApi) Conversations() ([]ConversationDTO, error) { return n.ChatRows() }
+func (n *v1ChatBackend) Conversations() ([]ConversationDTO, error) {
+	return n.ChatRows()
+}
 
 func convOfMeta(m convlog.Meta) (convlog.Conv, bool) {
 	id, err := convlog.ParseConvID(m.Conv)
@@ -608,7 +562,7 @@ func (n *NodeApi) chat(ref ChatRef) (*convsFacade, convlog.Conv, error) {
 
 // ChatHistory returns a page of a chat, newest message first. Pass "" for the newest page and the
 // returned Next for the one before it. Comments in threads are not in it (see ChatThread).
-func (n *NodeApi) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error) {
+func (n *v1ChatBackend) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return ChatPage{}, err
@@ -621,7 +575,7 @@ func (n *NodeApi) ChatHistory(ref ChatRef, cursor string, limit int) (ChatPage, 
 }
 
 // ChatThread returns a page of the thread under root, oldest first.
-func (n *NodeApi) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {
+func (n *v1ChatBackend) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatPage, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return ChatPage{}, err
@@ -638,7 +592,7 @@ func (n *NodeApi) ChatThread(ref ChatRef, root, cursor string, limit int) (ChatP
 }
 
 // ChatPins returns the pinned messages of a chat, most recently pinned first.
-func (n *NodeApi) ChatPins(ref ChatRef) ([]ChatMessage, error) {
+func (n *v1ChatBackend) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return nil, err
@@ -648,7 +602,7 @@ func (n *NodeApi) ChatPins(ref ChatRef) ([]ChatMessage, error) {
 }
 
 // ChatMessage returns one message.
-func (n *NodeApi) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
+func (n *v1ChatBackend) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return convlog.Message{}, err
@@ -665,7 +619,7 @@ func (n *NodeApi) ChatMessage(ref ChatRef, id string) (ChatMessage, error) {
 }
 
 // ChatSend sends a message: plain, an answer to another (ReplyTo) or a comment in a thread (Thread).
-func (n *NodeApi) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
+func (n *v1ChatBackend) ChatSend(ref ChatRef, req SendRequest) (ChatMessage, error) {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return convlog.Message{}, err
@@ -744,35 +698,58 @@ func (n *NodeApi) chatOp(ref ChatRef, target string, kind uint32, do func(*convl
 }
 
 // ChatEdit replaces the text of one of my messages.
-func (n *NodeApi) ChatEdit(ref ChatRef, id, text string) error {
+func (n *v1ChatBackend) ChatEdit(ref ChatRef, id, text string) error {
 	return n.chatOp(ref, id, convlog.KindEdit, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, convlog.EventID, error) {
 		return l.AppendEdit(c, t, text)
 	})
 }
 
+// ChatSearch is not part of the first version of the chats.
+func (n *v1ChatBackend) ChatSearch(ref ChatRef, query, cursor string, limit int) (ChatSearchPage, error) {
+	return ChatSearchPage{}, ErrV2NotBuilt
+}
+
+// ChatForward is not part of the first version of the chats.
+func (n *v1ChatBackend) ChatForward(src ChatRef, msgID string, dst ChatRef) (ChatMessage, error) {
+	return ChatMessage{}, ErrV2NotBuilt
+}
+
 // ChatDelete deletes a message for everyone: mine, or anyone's for a group moderator.
-func (n *NodeApi) ChatDelete(ref ChatRef, id string) error {
+func (n *v1ChatBackend) ChatDelete(ref ChatRef, id string) error {
 	return n.chatOp(ref, id, convlog.KindDelete, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, convlog.EventID, error) {
 		return l.AppendDelete(c, t)
 	})
 }
 
 // ChatReact sets (on) or clears my reaction with emoji on a message.
-func (n *NodeApi) ChatReact(ref ChatRef, id, emoji string, on bool) error {
+func (n *v1ChatBackend) ChatReact(ref ChatRef, id, emoji string, on bool) error {
 	return n.chatOp(ref, id, convlog.KindReact, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, convlog.EventID, error) {
 		return l.AppendReact(c, t, emoji, on)
 	})
 }
 
+// Polls are a protocol v2 feature: the old chats do not have them.
+func (n *v1ChatBackend) ChatPollSend(ref ChatRef, req PollRequest) (ChatMessage, error) {
+	return ChatMessage{}, v2api.ErrNotBuilt
+}
+
+func (n *v1ChatBackend) ChatPollVote(ref ChatRef, id string, choices []int) error {
+	return v2api.ErrNotBuilt
+}
+
+func (n *v1ChatBackend) ChatPollClose(ref ChatRef, id string) error {
+	return v2api.ErrNotBuilt
+}
+
 // ChatPin pins (on) or unpins a message for the whole chat.
-func (n *NodeApi) ChatPin(ref ChatRef, id string, on bool) error {
+func (n *v1ChatBackend) ChatPin(ref ChatRef, id string, on bool) error {
 	return n.chatOp(ref, id, convlog.KindPin, func(l *convlog.Log, c convlog.Conv, t convlog.EventID) ([]byte, convlog.EventID, error) {
 		return l.AppendPin(c, t, on)
 	})
 }
 
 // ChatMarkRead records that the user has read the chat up to message id.
-func (n *NodeApi) ChatMarkRead(ref ChatRef, id string) error {
+func (n *v1ChatBackend) ChatMarkRead(ref ChatRef, id string) error {
 	f, c, err := n.chat(ref)
 	if err != nil {
 		return err

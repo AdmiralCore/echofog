@@ -2,6 +2,9 @@
 
 # Run a node
 
+> **This page still describes protocol v1 (0.2.x).** It is being rewritten for 0.3.0, the first release on
+> protocol v2; some commands, settings and limits here no longer apply. Current overview: [README](../README.md).
+
 EchoFog has no company servers. The network is the people who run it. If you have a VPS (a rented
 server with a public IP) or a home computer that stays on, you can help by running `echofog-node`,
 the headless node.
@@ -210,6 +213,22 @@ to have TCP and the disguise from the start.
   **Proxy → Relay → Relays you use**; another node uses `--relays host:port/<peer id>`. You add their
   peer IDs to `--relay-allow`.
 
+### Permanent entry line (v2)
+
+A v2 node prints a permanent entry line for its own clients:
+
+```bash
+echofog-node v2 entry --data /data
+noise3://203.0.113.10:443?mask=<public mask key>&device=<device id>
+```
+
+There is one line per `noise3` listener. `mask` is the **public** masking key of the profile; the
+private key never leaves the node. `echofog-node v2 status --json` shows the same lines in
+`entry`/`entries`.
+
+**This line is a shared secret for your clients: anyone who has it can reach the node, and it does
+not expire. Do not publish it.**
+
 ## Bandwidth and cost
 
 A signaling node costs almost nothing. A relay is different: it forwards calls, and video uses a
@@ -331,7 +350,7 @@ peer. The defaults suit a VPS; none needs setting.
 
 | What | Limit |
 | --- | --- |
-| Speed probes other peers ask for (12 MB each) | one per peer every 5 s, two at once, 48 MB a minute in all. `--bwprobe-mb-per-min` changes the budget (below 12 turns answering off); `--no-bwprobe-serve` turns it off. Measuring exits yourself is not affected. |
+| Speed probes other peers ask for (4 MB each) | only clients of your exit that opened a tunnel in the last 2 minutes; one per peer every 30 s and per address every 10 s, two at once, 16 MB a minute in all. `--bwprobe-mb-per-min` changes the budget (below 4 turns answering off); `--no-bwprobe-serve` turns it off. Measuring exits yourself is not affected. |
 | Peer lists | answered only to the connected peer asking, at most 16 peers, once per peer every 10 s, 120 answers a minute; lists are taken in only when this node asked, and only public addresses |
 | Known-peer store | peers only heard of are no longer saved past 2000 entries |
 | Offline messages | expired ones are purged every 10 minutes and stop counting against quotas; at most 100 000 recipients remembered |

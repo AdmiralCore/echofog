@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/echofog/echofog-core/pkg/api/v2api"
 	"io"
 	"os"
 	"strings"
@@ -42,18 +43,32 @@ type groupSnapshot struct {
 	Events [][]byte `json:"events"`
 }
 
-// GroupSnapshotInfo is what an import brought.
-type GroupSnapshotInfo struct {
-	Group  GroupDTO `json:"group"`
-	Events int      `json:"events"` // new to this log
+type GroupSnapshotInfo = v2api.GroupSnapshotInfo
+
+// AccountImportInfo is what a copy of the account brought back.
+type AccountImportInfo = v2api.AccountImportInfo
+
+// AccountExport and AccountImport are the copy of the account of protocol 2; protocol 1 keeps its recovery phrase only.
+func (n *v1GroupBackend) AccountExport(path, password string) error { return errNoAccountCopy }
+
+func (n *v1GroupBackend) AccountImport(path, password string) (AccountImportInfo, error) {
+	return AccountImportInfo{}, errNoAccountCopy
 }
+
+func (n *v1GroupBackend) AccountInvites() (int, error)       { return 0, errNoAccountCopy }
+func (n *v1GroupBackend) AccountInvitesRevoke() (int, error) { return 0, errNoAccountCopy }
+func (n *v1GroupBackend) AccountApplyCopy(raw []byte) (AccountImportInfo, error) {
+	return AccountImportInfo{}, errNoAccountCopy
+}
+
+var errNoAccountCopy = errors.New("a copy of the account is made by protocol 2")
 
 func snapshotKey(password string, salt []byte) []byte {
 	return argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, chacha20poly1305.KeySize)
 }
 
 // GroupSnapshotExport writes a group's snapshot to path, sealed with password.
-func (n *NodeApi) GroupSnapshotExport(groupID, path, password string) error {
+func (n *v1GroupBackend) GroupSnapshotExport(groupID, path, password string) error {
 	if utf8.RuneCountInString(password) < snapshotMinPass {
 		return fmt.Errorf("the password needs at least %d characters", snapshotMinPass)
 	}
@@ -70,7 +85,7 @@ func (n *NodeApi) GroupSnapshotExport(groupID, path, password string) error {
 		return err
 	}
 	snap := groupSnapshot{V: 1, Title: gf.titleOf(groupID), Invite: invite, At: time.Now().Unix(),
-		Events: f.log.Export(c, snapshotMaxBytes)}
+		Events: f.log.ExportFile(c, snapshotMaxBytes)}
 	plain, err := json.Marshal(snap)
 	if err != nil {
 		return err
@@ -105,7 +120,7 @@ var errSnapshot = errors.New("not a group file, or the password is wrong")
 
 // GroupSnapshotImport opens a snapshot: it joins the group by its invitation and takes its events
 // in as history.
-func (n *NodeApi) GroupSnapshotImport(path, password string) (GroupSnapshotInfo, error) {
+func (n *v1GroupBackend) GroupSnapshotImport(path, password string) (GroupSnapshotInfo, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return GroupSnapshotInfo{}, err

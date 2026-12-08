@@ -1,129 +1,77 @@
-import { writable, get } from 'svelte/store';
-import { on as EventsOn } from '../api.js';
-import { setSink } from '../sounds.js';
+import { get } from 'svelte/store';
+import { createPace } from '../pace-loop.js';
 import { tr } from '../i18n/index.js';
 import { log, errAttrs } from '../uilog.js';
-
-const PREF = 'echofog.devices';
-function loadPrefs() {
-  try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch (_) { return {}; }
-}
-function savePrefs(p) {
-  try { localStorage.setItem(PREF, JSON.stringify({ ...loadPrefs(), ...p })); } catch (_) { /* private mode */ }
-}
-
-// The Go bridge offer has a fixed layout, so tracks are attached with replaceTrack and the
-// loopback never renegotiates:
-//   m-lines 0..3   UI capture: mic, camera, screen, screen sound (Go receives)
-//   then 16 audio  one playback track per remote speaker        (slots a0..a15)
-//   then 4 video   one playback track per watched stream        (slots v0..v3)
-//   then 4 audio   the sound of each watched stream             (slots s0..s3)
-//   then 1 video   our own screen as viewers get it, when the app captures it itself (slot p0)
-const LOCAL = { mic: 0, camera: 1, screen: 2, screenAudio: 3 };
-const LOCAL_LINES = 4;
-const AUDIO_SLOTS = 16;
-const VIDEO_SLOTS = 4;
-const STREAM_AUDIO_SLOTS = 4;
-const PREVIEW_SLOTS = 1;
-// Screen sound is music and films, not speech: stereo and a bitrate Opus sounds clean at.
-const SCREEN_AUDIO_KBPS = 160;
-const SPEAKING_LEVEL = 0.035;
-const AUTO_WATCH_CAMERAS = 3;
-// how often the WebRTC numbers go into the log while in a call
-const STATS_EVERY_MS = 60_000;
-
-const app = () => window.go?.main?.App || {};
-
-function freshState(prev = {}) {
-  return {
-    inCall: false,
-    connecting: false,
-    error: null,
-    callId: null,
-    self: prev.self || '',
-    coordinator: '',
-    members: [],
-    isMicMuted: false,
-    isDeafened: false,
-    isScreenSharing: false,
-    isCameraOn: false,
-    hasMic: true,
-    speaking: {},          // peer -> true while their level is above the threshold
-    activeStreams: [],     // [{ streamId, broadcaster, mediaType, bitrate, width, height, fps, qualityId }]
-    watching: [],          // stream IDs we receive
-    focusedStreamId: null, // stream shown large on the stage
-    qualities: prev.qualities || [],
-    selectedQualityId: prev.selectedQualityId || '1080p60',
-    streamQualityId: null,
-    streamError: null,
-    slots: {},             // slot -> { kind, peer, streamId }
-    peerVolume: prev.peerVolume || {}, // peer -> 0..2 (1 = 100%)
-    streamVolume: prev.streamVolume || {}, // stream -> 0..2: the sound of a watched stream
-    screenAudio: false,    // our shared screen carries its sound
-    localMuted: prev.localMuted || {}, // peer -> true: muted for us only
-    reported: {},
-    screenStreamId: null,
-    cameraStreamId: null,
-    devices: prev.devices || { mics: [], cams: [], outs: [] },
-    micDeviceId: prev.micDeviceId ?? loadPrefs().mic ?? '',
-    camDeviceId: prev.camDeviceId ?? loadPrefs().cam ?? '',
-    outDeviceId: prev.outDeviceId ?? loadPrefs().out ?? '',
-    // what a shared screen keeps when the encoder is short of time or bitrate: 'motion' its frame
-    // rate (games, films), 'detail' its sharpness (text, slides)
-    screenMode: prev.screenMode || loadPrefs().screenMode || 'motion',
-    // how a screen is captured: 'native' by the app itself on the GPU (Windows; up to the screen's
-    // refresh rate), 'webview' by the webview and its picker (slower). Remembered under a new key:
-    // the first builds chose the webview for its sound, which the app's own capture now has too.
-    screenCapture: prev.screenCapture || loadPrefs().screenCaptureMode || 'native',
-    nativeScreen: prev.nativeScreen || { available: false, reason: '' },
-    screenNative: false,   // our shared screen goes through the app's own capture
-    screenSound: prev.screenSound ?? loadPrefs().screenSound ?? true, // the app's own capture shares the computer's sound
-    screenSource: null,    // { kind, title, app } of it
-    sourcePicker: null,    // { sources } while the user picks what to share
-    // where a broadcaster's camera sits over their screen, for us: shape, place as fractions of the
-    // free room, width as a fraction of the tile, or hidden
-    pip: prev.pip || { shape: 'circle', x: 1, y: 1, w: 0.2, hidden: false, ...loadPrefs().pip },
-    notice: null,
-  };
-}
-
-export const callState = writable(freshState());
-/** slot -> MediaStream for remote video, plus 'local:screen' / 'local:camera' previews. */
-export const videoStreams = writable({});
+import { callTag } from '../calltag.js';
+import { callErrorMessage } from '../call-errors.js';
+import { createLinkKeeper } from '../medialink.js';
+import { createDeferredRetry, createRebuildGate, createNoFrameEscalation, createShowWatch, shownFrames, readInbound } from '../bridgewatch.js';
+import { app, callState, freshState, short, speakLevels, videoStreams } from './call-state.js';
+import { bridgeOffer, LOCAL_LINES, AUDIO_SLOTS, VIDEO_SLOTS, LOCAL, WHISPER_TX, STREAM_AUDIO_SLOTS, bridgeAnswer, waitIceGathering } from './call-sdp.js';
+import { CallStats } from './call-stats.js';
+import { CallWhisper } from './call-whisper.js';
+import { CallBridge } from './call-bridge.js';
+import { CallEvents } from './call-events.js';
+import { CallAudio } from './call-audio.js';
+import { CallMic } from './call-mic.js';
+import { CallScreen } from './call-screen.js';
+import { CallCamera } from './call-camera.js';
+import { CallWatch } from './call-watch.js';
+export { speakLevels, callState, videoStreams } from './call-state.js';
+export { opusStereo } from './call-sdp.js';
 
 class CallService {
   constructor() {
     this.pc = null;
+    this.callGen = 0; // the number of the call: a rebuild that began in an earlier call checks it (FREEZE-3c G4)
+    this.rebuild = null; // this call's rebuild pacer (one at a time, with a pause): made when the call joins (FREEZE-1e)
+    this.cameraQ = null; // the camera's quality, set again on a rebuilt bridge (G5)
     this.tx = null;
+    this.link = null; // restarts the loopback of the running call when it breaks (lib/medialink.js)
     this.mic = null;
     this.screen = null;
     this.camera = null;
     this.audioCtx = null;
     this.audioSlots = new Map(); // slot -> { gain, analyser, el, data }
+    this.pace = createPace({ ctx: () => this.audioCtx, log, catchUp: (slot) => app().CallCatchUpView?.(slot) }); // the picture buffer of watched streams (lib/pace.js)
     this.selfAnalyser = null;
     this.levelTimer = null;
     this.eventsReady = false;
     this.lastSelfSpeaking = false;
     this.noticeTimer = null;
     this.muteOutput = false; // analyse but do not play remote audio (silent previews)
+    // whisper: the branch of the microphone that goes out on its own line, and the track an incoming one plays on
+    this.whisperTx = null;
+    this.whisperTrack = null;
+    this.whisperPlay = null;
+    this.whispering = false;
+    this.whisperTimer = null;
+    this.whisperPoll = null;
+    this.sharingSound = false; // a screen is shared with system sound ...
+    this.screenSoundGuard = 'none'; // ... and how it keeps the app's own audio out
     // a headset plugged in or removed: the lists follow
     try { navigator.mediaDevices?.addEventListener('devicechange', () => this.refreshDevices()); } catch (_) { /* no media devices */ }
   }
 
   // --- lifecycle -------------------------------------------------------------------------
 
-  async joinCall(callId, coordPeerId = '') {
+  /** `sound` is what was off in the call we come from ({ muted, deaf }): it stays off in this one. */
+  async joinCall(callId, coordPeerId = '', sound = null) {
     if (this.pc) return true;
-    callState.update((s) => ({ ...freshState(s), connecting: true, callId }));
+    const muted = !!sound?.muted, deaf = !!sound?.deaf;
+    callState.update((s) => ({ ...freshState(s), connecting: true, callId, isMicMuted: muted, isDeafened: deaf }));
     this.ensureEvents();
-    log.info('call', 'joining the call', { callId, coordinator: short(coordPeerId) });
+    const tag = await callTag(app(), callId);
+    log.info('call', 'joining the call', { call: tag, coordinator: short(coordPeerId) });
     try {
       this.ensureAudioContext();
       this.mic = await this.openMic().catch((e) => {
         log.warn('call', 'microphone did not open, joining without it', errAttrs(e, { device: get(callState).micDeviceId ? 'chosen' : 'default' }));
         return null;
       });
-      callState.update((s) => ({ ...s, hasMic: !!this.mic, isMicMuted: !this.mic }));
+      // off before the track is on the connection: not a sample of it reaches the room
+      if (muted) this.mic?.getAudioTracks().forEach((t) => { t.enabled = false; });
+      callState.update((s) => ({ ...s, hasMic: !!this.mic, isMicMuted: !this.mic || muted }));
 
       const pc = new RTCPeerConnection({ iceServers: [] });
       this.pc = pc;
@@ -133,36 +81,53 @@ class CallService {
       if (!app().JoinRoom) throw new Error(tr('call.err.unavailable'));
       const offer = await app().JoinRoom(callId, coordPeerId);
       // ask the browser to send the screen's sound in stereo (the bridge forwards it untouched)
-      await pc.setRemoteDescription({ type: 'offer', sdp: opusStereo(offer, [LOCAL.screenAudio]) });
+      await pc.setRemoteDescription({ type: 'offer', sdp: bridgeOffer(offer) });
 
       const t = pc.getTransceivers();
       if (t.length < LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS) throw new Error(tr('call.err.bridge'));
       this.tx = { mic: t[LOCAL.mic], camera: t[LOCAL.camera], screen: t[LOCAL.screen], screenAudio: t[LOCAL.screenAudio] };
       for (const role of ['mic', 'camera', 'screen', 'screenAudio']) this.tx[role].direction = 'sendonly';
+      this.whisperTx = t.length > WHISPER_TX ? t[WHISPER_TX] : null;
+      if (this.whisperTx) this.whisperTx.direction = 'sendonly';
       this.preferH264(this.tx.camera);
       this.preferH264(this.tx.screen);
       if (this.mic) await this.tx.mic.sender.replaceTrack(this.mic.getAudioTracks()[0]);
+      await this.openWhisperBranch();
+      try { app().SetWhisperLine?.(!!this.whisperTrack); } catch (_) { /* no core */ } // wv is announced only with the line
 
       // and to decode the sound of watched streams in stereo
       const answer = await pc.createAnswer();
       const first = LOCAL_LINES + AUDIO_SLOTS + VIDEO_SLOTS;
       const streamLines = Array.from({ length: STREAM_AUDIO_SLOTS }, (_, i) => first + i);
-      await pc.setLocalDescription({ type: 'answer', sdp: opusStereo(answer.sdp, streamLines) });
+      await pc.setLocalDescription({ type: 'answer', sdp: bridgeAnswer(answer.sdp, streamLines) });
       await waitIceGathering(pc, 1500);
       await app().SubmitCallAnswer(pc.localDescription.sdp);
+      // this call's rebuild pacer: one rebuild at a time, a pause between, a refused one deferred (FREEZE-1e)
+      this.rebuild = createDeferredRetry({ gate: createRebuildGate(), run: (pc) => this.rebuildNow(pc) });
+      // three failed restarts: the core rebuilds the bridge and the window moves onto it (rebuildBridge)
+      this.link = createLinkKeeper({ restart: () => this.restartLink(pc), alive: () => this.pc === pc, log, onFailed: () => this.rebuildBridge(pc) });
+      // a picture that stops moving on the window, or a bridge that failed, is a dead bridge (bridgewatch.js, FREEZE-1b F1)
+      // restarts that come up with no frame after them escalate to a rebuilt bridge (FREEZE-1c item 2)
+      this.noFrame = createNoFrameEscalation({ onEscalate: () => { if (this.pc === pc) { log.warn('call', 'the link is up but no picture comes: rebuilding the media bridge'); this.rebuildBridge(pc); } } });
+      this.stall = createShowWatch({ readShown: async () => shownFrames(), readState: () => pc.connectionState, readStats: () => readInbound(pc), onProgress: () => { this.noFrame?.progressed(); this.rebuild?.cancel(); }, onStuck: () => { if (this.pc === pc) { log.warn("call", "the decoder is stuck: asking for a keyframe"); this.requestKeyframe(); } }, paused: () => typeof document !== "undefined" && document.hidden === true, onStall: () => { if (this.pc === pc) { log.warn('call', 'the bridge shows no new picture: restarting the link'); if (!this.noFrame?.stalled()) this.link?.lost(); } } });
+      clearInterval(this.stallTimer);
+      this.stallTimer = setInterval(() => this.stall?.tick(), 1000);
 
       this.startLevelMonitor();
       this.startStatsLog();
-      log.info('call', 'joined the call', { callId, mic: !!this.mic, transceivers: t.length, ice: pc.iceGatheringState });
+      log.info('call', 'joined the call', { call: tag, mic: !!this.mic, transceivers: t.length, ice: pc.iceGatheringState });
       callState.update((s) => ({ ...s, inCall: true, connecting: false }));
+      app().SetMicMuted?.(get(callState).isMicMuted);
+      if (muted) app().SetVADState?.(false, 0);
+      if (deaf) this.reportWhisperState();
       this.refreshDevices();
       this.loadQualities();
       this.checkNativeScreen();
       this.syncFromCore();
       return true;
     } catch (err) {
-      log.error('call', 'joining the call failed', errAttrs(err, { callId }));
-      const message = String(err?.message || err);
+      log.error('call', 'joining the call failed', errAttrs(err, { call: tag }));
+      const message = callErrorMessage(err, tr);
       await this.leaveCall();
       callState.update((s) => ({ ...s, error: message }));
       throw err;
@@ -170,15 +135,26 @@ class CallService {
   }
 
   async leaveCall() {
+    this.callGen = (this.callGen || 0) + 1; // a rebuild that is still under way belongs to the call that ended
+    this.rebuild?.cancel(); // a deferred rebuild of the call that ended is dropped (FREEZE-1e)
+    this.rebuild = null;
+    this.link?.up();
+    this.link = null;
+    clearInterval(this.stallTimer);
+    this.stallTimer = null;
+    this.stall = null;
     clearInterval(this.levelTimer);
     this.levelTimer = null;
+    speakLevels.set({});
     clearInterval(this.statsTimer);
     this.statsTimer = null;
     this.stopScreenPcm();
     if (this.pc) {
       await this.logStats('at leaving').catch(() => {});
-      log.info('call', 'leaving the call', { callId: get(callState).callId });
+      log.info('call', 'leaving the call', { call: await callTag(app(), get(callState).callId) });
     }
+    await this.stopWhisper();
+    this.closeWhisper();
     for (const s of [this.mic, this.screen, this.camera]) s?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
     this.mic = this.screen = this.camera = null;
     for (const a of this.audioSlots.values()) {
@@ -187,6 +163,7 @@ class CallService {
     this.audioSlots.clear();
     this.selfAnalyser = null;
     if (this.pc) {
+      this.pace.stop();
       try { this.pc.close(); } catch (_) { /* closed */ }
       this.pc = null;
     }
@@ -199,970 +176,10 @@ class CallService {
     callState.update((s) => ({ ...freshState(s), error: s.error }));
   }
 
-  // --- events from the Go core -----------------------------------------------------------
-
-  ensureEvents() {
-    if (this.eventsReady || !window.runtime) return;
-    this.eventsReady = true;
-    EventsOn('call:media_slot', (ev) => this.onSlot(ev));
-    EventsOn('call:roster', (r) => this.applyRoster(r));
-    EventsOn('call:stream_announced', (st) => this.onStreamAnnounced(st));
-    EventsOn('call:stream_closed', ({ streamId }) => { log.info('call', 'stream closed', { streamId }); this.onStreamClosed(streamId); });
-    EventsOn('call:active_speaker', ({ speaker, speaking }) => {
-      // network VAD is a fallback for peers whose audio we do not play (e.g. deafened)
-      if (!get(callState).isDeafened) return;
-      callState.update((s) => ({ ...s, speaking: { ...s.speaking, [speaker]: speaking || undefined } }));
-    });
-    EventsOn('screen:native_ended', ({ streamId, reason } = {}) => {
-      if (!streamId || get(callState).screenStreamId !== streamId) return;
-      log.warn('screen', "the app's own screen capture ended by itself", { streamId, reason });
-      this.stopScreenShare().then(() => this.notify(/closed/.test(reason || '') ? tr('call.notice.sharedWindowClosed') : tr('call.notice.nativeEnded')));
-    });
-    EventsOn('call:kicked', () => {
-      log.warn('call', 'removed from the call by the room');
-      this.leaveCall().then(() => this.notify(tr('call.notice.removed')));
-    });
-  }
-
-  async syncFromCore() {
-    try {
-      const [roster, slots] = await Promise.all([app().GetCallRoster?.(), app().GetCallSlots?.()]);
-      if (roster) this.applyRoster(roster);
-      (slots || []).forEach((ev) => this.onSlot(ev));
-    } catch (e) { log.warn('call', 'could not read the roster and slots from the core', errAttrs(e)); }
-  }
-
-  applyRoster(r) {
-    if (!r || !r.callId) return;
-    const before = get(callState).members.length;
-    const after = (r.members || []).length;
-    if (before !== after) log.info('call', 'members changed', { from: before, to: after, coordinator: short(r.coordinator) });
-    callState.update((s) => ({ ...s, self: r.self || s.self, coordinator: r.coordinator, members: r.members || [] }));
-  }
-
-  onSlot(ev) {
-    if (!ev?.slot) return;
-    log.debug('call', ev.active ? 'playback slot taken' : 'playback slot freed', { slot: ev.slot, kind: ev.kind, peer: short(ev.peer), streamId: ev.streamId });
-    callState.update((s) => {
-      const slots = { ...s.slots };
-      if (ev.active) slots[ev.slot] = { kind: ev.kind, peer: ev.peer, streamId: ev.streamId };
-      else delete slots[ev.slot];
-      return { ...s, slots };
-    });
-    if (ev.kind === 'audio' || ev.kind === 'streamaudio') this.applyVolume(ev.slot);
-  }
-
-  onStreamAnnounced(st) {
-    if (!st?.streamId) return;
-    const s = get(callState);
-    const known = s.activeStreams.some((x) => x.streamId === st.streamId);
-    callState.update((c) => ({
-      ...c,
-      activeStreams: [...c.activeStreams.filter((x) => x.streamId !== st.streamId), st],
-    }));
-    const mine = st.broadcaster === s.self;
-    if (!known) log.info('call', 'stream announced', { streamId: st.streamId, kind: st.mediaType, by: short(st.broadcaster), quality: st.qualityId, mine });
-    if (!known && !mine && st.mediaType === 'camera') {
-      const cams = s.watching.filter((id) => s.activeStreams.find((x) => x.streamId === id)?.mediaType === 'camera');
-      if (cams.length < AUTO_WATCH_CAMERAS) this.watchStream(st.streamId);
-    }
-  }
-
-  onStreamClosed(streamId) {
-    callState.update((s) => ({
-      ...s,
-      activeStreams: s.activeStreams.filter((x) => x.streamId !== streamId),
-      watching: s.watching.filter((id) => id !== streamId),
-      focusedStreamId: s.focusedStreamId === streamId ? null : s.focusedStreamId,
-    }));
-  }
-
-  // --- remote media ----------------------------------------------------------------------
-
-  slotOf(ev) {
-    const sid = ev.streams?.[0]?.id || '';
-    if (sid.startsWith('efslot-')) return sid.slice(7);
-    const idx = this.pc.getTransceivers().indexOf(ev.transceiver);
-    const v0 = LOCAL_LINES + AUDIO_SLOTS;
-    const s0 = v0 + VIDEO_SLOTS;
-    if (idx >= LOCAL_LINES && idx < v0) return 'a' + (idx - LOCAL_LINES);
-    if (idx >= v0 && idx < s0) return 'v' + (idx - v0);
-    if (idx >= s0 && idx < s0 + STREAM_AUDIO_SLOTS) return 's' + (idx - s0);
-    const p0 = s0 + STREAM_AUDIO_SLOTS;
-    if (idx >= p0 && idx < p0 + PREVIEW_SLOTS) return 'p' + (idx - p0);
-    return '';
-  }
-
-  onTrack(ev) {
-    const slot = this.slotOf(ev);
-    if (!slot) {
-      log.warn('call', 'a track arrived on a line with no slot', { kind: ev.track?.kind, stream: ev.streams?.[0]?.id, line: this.pc?.getTransceivers().indexOf(ev.transceiver) });
-      return;
-    }
-    // tracks end by themselves while in the call only when the bridge drops them; leaving ends all
-    ev.track.onended = () => { if (this.pc) log.info('call', 'remote track ended', { slot, kind: ev.track.kind }); };
-    const stream = ev.streams?.[0] || new MediaStream([ev.track]);
-    if (ev.track.kind === 'video' && !slot.startsWith('p')) smoothPlayout(ev.receiver); // our own preview goes at once
-    if (ev.track.kind === 'audio') {
-      this.attachAudio(slot, stream);
-    } else {
-      videoStreams.update((v) => ({ ...v, [slot]: stream }));
-    }
-  }
-
-  ensureAudioContext() {
-    if (!this.audioCtx) {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      this.audioCtx = new Ctx({ latencyHint: 'interactive', sampleRate: 48000 });
-      const out = get(callState).outDeviceId;
-      if (out && typeof this.audioCtx.setSinkId === 'function') {
-        this.audioCtx.setSinkId(out).catch((e) => log.warn('call', 'the chosen speakers are not available, playing on the default ones', errAttrs(e)));
-      }
-      this.audioCtx.onstatechange = () => {
-        const st = this.audioCtx?.state;
-        if (st && st !== 'running') log.warn('call', 'audio output stopped', { state: st });
-      };
-    }
-    if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch((e) => log.warn('call', 'audio output could not resume', errAttrs(e)));
-    return this.audioCtx;
-  }
-
-  /** Where remote voices play: an output device id, '' for the system default. */
-  async setOutputDevice(deviceId) {
-    callState.update((s) => ({ ...s, outDeviceId: deviceId }));
-    savePrefs({ out: deviceId });
-    const ctx = this.ensureAudioContext();
-    if (typeof ctx.setSinkId === 'function') {
-      try { await ctx.setSinkId(deviceId || ''); } catch (e) { log.warn('call', 'switching speakers failed', errAttrs(e)); this.notify(String(e?.message || e)); }
-    } else {
-      this.notify(tr('call.notice.noSink'));
-    }
-    setSink(deviceId);
-  }
-
-  // One graph per speaker: source -> gain (per-person volume, up to 200%) -> analyser -> out.
-  attachAudio(slot, stream) {
-    const ctx = this.ensureAudioContext();
-    const prev = this.audioSlots.get(slot);
-    if (prev) { try { prev.source.disconnect(); } catch (_) { /* gone */ } }
-    // Chrome only pulls remote WebRTC audio into WebAudio while a media element plays it.
-    const el = prev?.el || new Audio();
-    el.muted = true;
-    el.srcObject = stream;
-    el.play().catch((e) => log.warn('call', 'remote audio did not start', errAttrs(e, { slot })));
-    const source = ctx.createMediaStreamSource(stream);
-    const gain = ctx.createGain();
-    const analyser = ctx.createAnalyser();
-    analyser.fftSize = 512;
-    source.connect(gain).connect(analyser);
-    if (!this.muteOutput) analyser.connect(ctx.destination);
-    this.audioSlots.set(slot, { el, source, gain, analyser, data: new Float32Array(analyser.fftSize) });
-    this.applyVolume(slot);
-  }
-
-  applyVolume(slot) {
-    const a = this.audioSlots.get(slot);
-    if (!a) return;
-    const s = get(callState);
-    const info = s.slots[slot];
-    let v;
-    if (slot.startsWith('s')) {
-      // a stream's sound has its own volume, apart from its broadcaster's voice
-      v = info?.streamId ? (s.streamVolume[info.streamId] ?? 1) : 0;
-      if (s.isDeafened) v = 0;
-    } else {
-      const peer = info?.peer;
-      v = peer ? (s.peerVolume[peer] ?? 1) : 1;
-      if (s.isDeafened || (peer && s.localMuted[peer])) v = 0;
-    }
-    a.gain.gain.setTargetAtTime(v, this.audioCtx.currentTime, 0.02);
-  }
-
-  applyAllVolumes() {
-    for (const slot of this.audioSlots.keys()) this.applyVolume(slot);
-  }
-
-  startLevelMonitor() {
-    const ctx = this.ensureAudioContext();
-    if (this.mic) {
-      const an = ctx.createAnalyser();
-      an.fftSize = 512;
-      ctx.createMediaStreamSource(this.mic).connect(an);
-      this.selfAnalyser = { analyser: an, data: new Float32Array(an.fftSize) };
-    }
-    clearInterval(this.levelTimer);
-    this.levelTimer = setInterval(() => this.sampleLevels(), 100);
-  }
-
-  sampleLevels() {
-    const s = get(callState);
-    const speaking = {};
-    for (const [slot, a] of this.audioSlots) {
-      if (slot.startsWith('s')) continue; // a playing film is not somebody speaking
-      const peer = s.slots[slot]?.peer;
-      if (!peer || s.localMuted[peer] || s.isDeafened) continue;
-      if (rms(a.analyser, a.data) > SPEAKING_LEVEL) speaking[peer] = true;
-    }
-    if (this.selfAnalyser && s.self) {
-      const talking = !s.isMicMuted && rms(this.selfAnalyser.analyser, this.selfAnalyser.data) > SPEAKING_LEVEL;
-      if (talking) speaking[s.self] = true;
-      if (talking !== this.lastSelfSpeaking) {
-        this.lastSelfSpeaking = talking;
-        app().SetVADState?.(talking, 0);
-      }
-    }
-    if (s.isDeafened) return; // keep network VAD values
-    const prev = s.speaking;
-    const same = Object.keys(prev).length === Object.keys(speaking).length && Object.keys(speaking).every((k) => prev[k]);
-    if (!same) callState.update((c) => ({ ...c, speaking }));
-  }
-
-  // --- local capture ---------------------------------------------------------------------
-
-  async openMic() {
-    const { micDeviceId } = get(callState);
-    return navigator.mediaDevices.getUserMedia({
-      audio: {
-        deviceId: micDeviceId ? { exact: micDeviceId } : undefined,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-      video: false,
-    });
-  }
-
-  toggleMic() {
-    const s = get(callState);
-    const track = this.mic?.getAudioTracks()[0];
-    if (!track) {
-      this.notify(tr('call.notice.noMic'));
-      return;
-    }
-    const muted = !s.isMicMuted;
-    track.enabled = !muted;
-    // un-muting while deafened also undeafens, like Discord
-    const isDeafened = muted ? s.isDeafened : false;
-    callState.update((c) => ({ ...c, isMicMuted: muted, isDeafened }));
-    if (!isDeafened) this.applyAllVolumes();
-    if (muted) app().SetVADState?.(false, 0);
-  }
-
-  // Deafen silences everyone and the mic; undeafen restores the mic as it was (Discord-style).
-  toggleDeafen() {
-    const s = get(callState);
-    const deaf = !s.isDeafened;
-    let micMuted;
-    if (deaf) {
-      this.micMutedBeforeDeafen = s.isMicMuted;
-      micMuted = true;
-    } else {
-      micMuted = this.micMutedBeforeDeafen ?? false;
-    }
-    const track = this.mic?.getAudioTracks()[0];
-    if (!track) micMuted = true;
-    else track.enabled = !micMuted;
-    if (micMuted) app().SetVADState?.(false, 0);
-    callState.update((c) => ({ ...c, isDeafened: deaf, isMicMuted: micMuted, speaking: {} }));
-    this.applyAllVolumes();
-  }
-
-  async setMicDevice(deviceId) {
-    callState.update((s) => ({ ...s, micDeviceId: deviceId }));
-    savePrefs({ mic: deviceId });
-    if (!this.pc) return;
-    const next = await this.openMic().catch((e) => {
-      log.warn('call', 'the chosen microphone did not open', errAttrs(e));
-      this.notify(String(e?.message || e));
-      return null;
-    });
-    if (!next) return;
-    const track = next.getAudioTracks()[0];
-    track.enabled = !get(callState).isMicMuted;
-    try {
-      await this.tx.mic.sender.replaceTrack(track);
-    } catch (e) {
-      log.error('call', 'could not switch the microphone in the call', errAttrs(e));
-      next.getTracks().forEach((t) => t.stop());
-      return;
-    }
-    track.onended = () => log.warn('call', 'microphone stopped (unplugged or taken by the system)');
-    log.info('call', 'microphone switched', { label: track.label });
-    this.mic?.getTracks().forEach((t) => t.stop());
-    this.mic = next;
-    this.startLevelMonitor();
-    callState.update((s) => ({ ...s, hasMic: true }));
-  }
-
-  async setCameraDevice(deviceId) {
-    callState.update((s) => ({ ...s, camDeviceId: deviceId }));
-    savePrefs({ cam: deviceId });
-    if (get(callState).isCameraOn) {
-      await this.stopCamera();
-      await this.startCamera();
-    }
-  }
-
-  async refreshDevices() {
-    try {
-      const list = await navigator.mediaDevices.enumerateDevices();
-      callState.update((s) => ({
-        ...s,
-        devices: {
-          mics: list.filter((d) => d.kind === 'audioinput').map((d, i) => ({ id: d.deviceId, label: d.label || tr('call.dev.mic', { n: i + 1 }) })),
-          cams: list.filter((d) => d.kind === 'videoinput').map((d, i) => ({ id: d.deviceId, label: d.label || tr('call.dev.cam', { n: i + 1 }) })),
-          outs: list.filter((d) => d.kind === 'audiooutput').map((d, i) => ({ id: d.deviceId, label: d.label || tr('call.dev.out', { n: i + 1 }) })),
-        },
-      }));
-    } catch (e) { log.warn('call', 'could not list media devices', errAttrs(e)); }
-  }
-
-  async loadQualities() {
-    try {
-      const list = await app().GetStreamQualities?.();
-      if (Array.isArray(list) && list.length) callState.update((s) => ({ ...s, qualities: list }));
-    } catch (e) { log.warn('call', 'could not read stream qualities, keeping defaults', errAttrs(e)); }
-    return get(callState).qualities;
-  }
-
-  quality(qid) {
-    const s = get(callState);
-    return s.qualities.find((q) => q.id === qid) || s.qualities.find((q) => q.fits) || s.qualities[0] ||
-      { id: '1080p30', width: 1920, height: 1080, fps: 30, bitrateKbps: 5000 };
-  }
-
-  async toggleScreenShare(qualityId = null) {
-    if (get(callState).isScreenSharing) return this.stopScreenShare();
-    return this.startScreenShare(qualityId);
-  }
-
-  /** Whether the app's own capture can be used here, and why not (for the quality menu). */
-  async checkNativeScreen() {
-    try {
-      const info = await app().NativeScreenAvailable?.();
-      if (!info) return;
-      callState.update((s) => ({ ...s, nativeScreen: { available: !!info.available, reason: info.reason || '' } }));
-      if (!info.available) log.info('screen', "the app's own screen capture is not available, the webview shares screens", { reason: info.reason });
-    } catch (e) { log.warn('screen', "could not ask whether the app's own capture works", errAttrs(e)); }
-  }
-
-  /** 'native' or 'webview': how the next screen is captured; remembered. */
-  setScreenCapture(mode) {
-    mode = mode === 'webview' ? 'webview' : 'native';
-    callState.update((s) => ({ ...s, screenCapture: mode }));
-    savePrefs({ screenCaptureMode: mode });
-  }
-
-  /** Whether the app's own capture shares the computer's sound with the screen; remembered. */
-  setScreenSound(on) {
-    callState.update((s) => ({ ...s, screenSound: !!on }));
-    savePrefs({ screenSound: !!on });
-  }
-
-  /** Moves, resizes, reshapes or hides the camera over a screen; save remembers it. */
-  setPip(patch, save = true) {
-    callState.update((s) => ({ ...s, pip: { ...s.pip, ...patch } }));
-    if (save) savePrefs({ pip: get(callState).pip });
-  }
-
-  /** Live thumbnails of the sources the picker shows (JPEG data URLs by ID); [] ends them. */
-  async screenPreviews(ids) {
-    try { return (await app().GetScreenPreviews?.(ids)) || {}; } catch (_) { return {}; }
-  }
-
-  /** Opens the list of monitors and windows; resolves to the chosen one, or null. */
-  async pickSource() {
-    let sources = [];
-    try { sources = (await app().ListScreenSources?.()) || []; } catch (e) { log.warn('screen', 'could not list screens and windows', errAttrs(e)); }
-    this.resolvePick?.(null);
-    return new Promise((resolve) => {
-      this.resolvePick = resolve;
-      callState.update((s) => ({ ...s, sourcePicker: { sources } }));
-    });
-  }
-
-  async refreshSources() {
-    if (!get(callState).sourcePicker) return;
-    try {
-      const sources = (await app().ListScreenSources?.()) || [];
-      callState.update((s) => (s.sourcePicker ? { ...s, sourcePicker: { sources } } : s));
-    } catch (_) { /* keep the list shown */ }
-  }
-
-  /** The picker's answer: a source, or null when it was closed. */
-  pickedSource(source) {
-    const resolve = this.resolvePick;
-    this.resolvePick = null;
-    callState.update((s) => ({ ...s, sourcePicker: null }));
-    resolve?.(source || null);
-  }
-
-  async startScreenShare(qualityId = null) {
-    if (!this.pc) return;
-    const q = this.quality(qualityId || get(callState).selectedQualityId);
-    const streamId = 'screen_' + Date.now();
-    const st = get(callState);
-    let source = null;
-    if (st.nativeScreen.available && st.screenCapture === 'native') {
-      source = await this.pickSource();
-      if (!source) {
-        log.info('screen', 'screen picker closed without choosing', { streamId });
-        return;
-      }
-      if (source.webview) source = null; // the webview's own picker, for a screen with its sound
-    }
-    callState.update((s) => ({ ...s, streamError: null }));
-    log.info('screen', 'starting to share the screen', { streamId, quality: q.id, capture: source ? 'native' : 'webview' });
-    try {
-      await app().StartStream(streamId, 'screen', q.id); // the core checks upload capacity first
-    } catch (err) {
-      log.warn('screen', 'the core refused the stream', errAttrs(err, { streamId, quality: q.id }));
-      callState.update((s) => ({ ...s, streamError: String(err?.message || err) }));
-      return;
-    }
-    if (source) {
-      try {
-        await app().StartNativeScreen(streamId, source.id, q.id, true);
-        const sound = get(callState).screenSound ? await this.startNativeSound(streamId) : false;
-        log.info('screen', "sharing the screen with the app's own capture", { streamId, kind: source.kind, width: source.width, height: source.height, fps: q.fps, sound });
-        callState.update((s) => ({ ...s, isScreenSharing: true, screenStreamId: streamId, streamQualityId: q.id, screenAudio: sound,
-          screenNative: true, screenSource: { kind: source.kind, title: source.title, app: source.app || '' } }));
-        return;
-      } catch (err) {
-        // the webview's capture is slower but works wherever the webview does
-        log.warn('screen', "the app's own capture did not start, the webview shares the screen instead", errAttrs(err, { streamId }));
-        this.notify(tr('call.notice.nativeFailed'));
-      }
-    }
-    await this.shareViaWebview(streamId, q);
-  }
-
-  /** The computer's sound for a screen the app captures: Go sends it as PCM, a worklet plays it
-   *  into the screen-sound track, and the webview encodes that as it does a captured tab's. */
-  async startNativeSound(streamId) {
-    try {
-      const ctx = this.ensureAudioContext();
-      if (!this.pcmModule) {
-        const url = URL.createObjectURL(new Blob([PCM_PLAYER], { type: 'text/javascript' }));
-        this.pcmModule = ctx.audioWorklet.addModule(url);
-      }
-      await this.pcmModule;
-      this.stopScreenPcm();
-      const node = new AudioWorkletNode(ctx, 'echofog-pcm', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
-      const dest = ctx.createMediaStreamDestination();
-      dest.channelCount = 2;
-      node.connect(dest);
-      this.pcm = { node, dest, off: EventsOn('screen:pcm', (b64) => this.onPcm(b64)) };
-      await app().StartNativeScreenAudio();
-      const track = dest.stream.getAudioTracks()[0];
-      track.contentHint = 'music';
-      await this.tx.screenAudio?.sender.replaceTrack(track);
-      await applyAudioBitrate(this.tx.screenAudio?.sender, SCREEN_AUDIO_KBPS);
-      return true;
-    } catch (err) {
-      log.warn('screen', "the screen's sound could not be captured, the screen goes without it", errAttrs(err, { streamId }));
-      this.stopScreenPcm();
-      this.notify(tr('call.notice.nativeNoSound'));
-      return false;
-    }
-  }
-
-  onPcm(b64) {
-    const p = this.pcm;
-    if (!p || typeof b64 !== 'string') return;
-    const bin = atob(b64);
-    const n = bin.length >> 1;
-    const f = new Float32Array(n);
-    for (let i = 0; i < n; i++) {
-      const v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8);
-      f[i] = (v >= 0x8000 ? v - 0x10000 : v) / 32768;
-    }
-    p.node.port.postMessage(f, [f.buffer]);
-  }
-
-  stopScreenPcm() {
-    const p = this.pcm;
-    this.pcm = null;
-    if (!p) return;
-    p.off?.();
-    try { p.node.disconnect(); } catch (_) { /* gone */ }
-    p.dest.stream.getTracks().forEach((t) => t.stop());
-  }
-
-  async shareViaWebview(streamId, q) {
-    // System audio carries the call itself: the voices this app plays would go back to the
-    // viewers, who would hear everyone twice. restrictOwnAudio leaves out what this app plays;
-    // where the webview cannot do that, echo cancelling takes the call out of the screen's sound
-    // instead (it uses what the app plays as its reference), at some cost to music.
-    const canExcludeOwn = !!navigator.mediaDevices.getSupportedConstraints?.().restrictOwnAudio;
-    try {
-      this.screen = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.fps, max: q.fps } },
-        // the sound of the screen: the picker offers it as "share system audio" / a tab's audio
-        audio: {
-          echoCancellation: !canExcludeOwn, noiseSuppression: false, autoGainControl: false,
-          channelCount: { ideal: 2 }, sampleRate: { ideal: 48000 },
-          restrictOwnAudio: true, suppressLocalAudioPlayback: false,
-        },
-        systemAudio: 'include',
-        windowAudio: 'system',
-      });
-    } catch (err) {
-      await app().StopScreenShare?.(streamId);
-      if (err?.name === 'NotAllowedError') {
-        log.info('screen', 'screen picker closed without choosing', { streamId });
-      } else {
-        log.warn('screen', 'screen capture did not start', errAttrs(err, { streamId }));
-        callState.update((s) => ({ ...s, streamError: String(err?.message || err) }));
-      }
-      return;
-    }
-    const track = this.screen.getVideoTracks()[0];
-    const mode = get(callState).screenMode;
-    track.contentHint = mode === 'detail' ? 'detail' : 'motion';
-    track.onended = () => {
-      log.info('screen', 'screen capture ended (stopped from the system bar or the window closed)', { streamId });
-      this.stopScreenShare();
-    };
-    try {
-      await this.tx.screen.sender.replaceTrack(track);
-    } catch (err) {
-      log.error('screen', 'could not put the screen into the call', errAttrs(err, { streamId }));
-      await this.stopScreenShare();
-      callState.update((s) => ({ ...s, streamError: String(err?.message || err) }));
-      return;
-    }
-    await applySenderQuality(this.tx.screen.sender, q, mode);
-    const vs = track.getSettings?.() || {};
-    const sound = this.screen.getAudioTracks()[0] || null;
-    let soundGuard = 'none';
-    if (sound) {
-      sound.contentHint = 'music';
-      soundGuard = await this.guardScreenAudio(sound, canExcludeOwn);
-      sound.onended = () => log.info('screen', 'screen sound ended', { streamId });
-      try {
-        await this.tx.screenAudio?.sender.replaceTrack(sound);
-      } catch (err) {
-        log.error('screen', 'could not put the screen sound into the call', errAttrs(err, { streamId }));
-      }
-      await applyAudioBitrate(this.tx.screenAudio?.sender, SCREEN_AUDIO_KBPS);
-    } else {
-      this.notify(tr('call.notice.noScreenAudio'));
-    }
-    log.info('screen', 'sharing the screen', {
-      streamId, surface: vs.displaySurface, width: vs.width, height: vs.height, fps: vs.frameRate, mode,
-      sound: !!sound, soundGuard, ...(sound ? audioSettings(sound) : {}),
-    });
-    videoStreams.update((v) => ({ ...v, 'local:screen': this.screen }));
-    callState.update((s) => ({ ...s, isScreenSharing: true, screenStreamId: streamId, streamQualityId: q.id, screenAudio: !!sound }));
-  }
-
-  async stopScreenShare() {
-    const id = get(callState).screenStreamId;
-    if (get(callState).screenNative) {
-      this.stopScreenPcm();
-      await safeCall('StopNativeScreen');
-    }
-    this.screen?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
-    this.screen = null;
-    try { await this.tx?.screen.sender.replaceTrack(null); } catch (_) { /* closed */ }
-    try { await this.tx?.screenAudio?.sender.replaceTrack(null); } catch (_) { /* closed */ }
-    if (id) {
-      log.info('screen', 'stopped sharing the screen', { streamId: id });
-      await safeCall('StopScreenShare', id);
-    }
-    videoStreams.update((v) => { const n = { ...v }; delete n['local:screen']; return n; });
-    callState.update((s) => ({ ...s, isScreenSharing: false, screenAudio: false, screenStreamId: null, streamQualityId: null, streamError: null,
-      screenNative: false, screenSource: null, focusedStreamId: s.focusedStreamId === id ? null : s.focusedStreamId }));
-  }
-
-  async setStreamQuality(qualityId) {
-    callState.update((s) => ({ ...s, selectedQualityId: qualityId }));
-    const s = get(callState);
-    if (!s.isScreenSharing || !s.screenStreamId) return;
-    const q = this.quality(qualityId);
-    try {
-      await app().UpdateStreamQuality?.(s.screenStreamId, q.id);
-    } catch (err) {
-      log.warn('screen', 'the core refused the new quality', errAttrs(err, { streamId: s.screenStreamId, quality: q.id }));
-      callState.update((c) => ({ ...c, streamError: String(err?.message || err) }));
-      return;
-    }
-    if (s.screenNative) {
-      // a new size or frame rate needs a new encoder: the capture restarts with it
-      try {
-        await app().UpdateNativeScreen(q.id);
-        log.info('screen', 'stream quality changed', { streamId: s.screenStreamId, quality: q.id, capture: 'native' });
-        callState.update((c) => ({ ...c, streamQualityId: q.id, streamError: null }));
-      } catch (err) {
-        log.warn('screen', "the app's own capture did not restart at the new quality", errAttrs(err, { quality: q.id }));
-        await this.stopScreenShare();
-        callState.update((c) => ({ ...c, streamError: String(err?.message || err) }));
-      }
-      return;
-    }
-    const track = this.screen?.getVideoTracks()[0];
-    const mode = get(callState).screenMode;
-    if (track) {
-      track.contentHint = mode === 'detail' ? 'detail' : 'motion';
-      await track.applyConstraints({ width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.fps, max: q.fps } })
-        .catch((e) => log.warn('screen', 'the capture did not take the new size or frame rate', errAttrs(e, { quality: q.id })));
-      log.info('screen', 'stream quality changed', { streamId: s.screenStreamId, quality: q.id });
-    }
-    await applySenderQuality(this.tx.screen.sender, q, mode);
-    callState.update((c) => ({ ...c, streamQualityId: q.id, streamError: null }));
-  }
-
-  /** What a shared screen keeps under pressure: 'motion' (smooth) or 'detail' (sharp); applied at
-   *  once to a screen being shared, and remembered. */
-  async setScreenMode(mode) {
-    mode = mode === 'detail' ? 'detail' : 'motion';
-    callState.update((s) => ({ ...s, screenMode: mode }));
-    savePrefs({ screenMode: mode });
-    const s = get(callState);
-    const track = this.screen?.getVideoTracks()[0];
-    if (!s.isScreenSharing || !track) return;
-    track.contentHint = mode === 'detail' ? 'detail' : 'motion';
-    await applySenderQuality(this.tx.screen.sender, this.quality(s.streamQualityId), mode);
-    log.info('screen', 'screen mode changed', { streamId: s.screenStreamId, mode });
-  }
-
-  /** How our shared screen is encoded now: { encoder, hardware, width, height, fps, kbps, limit }
-   *  from the browser's own stats; null when nothing is sent. */
-  async screenEncoderInfo() {
-    if (get(callState).screenNative) {
-      const st = await app().NativeScreenStats?.();
-      if (!st?.active) return null;
-      const before = this.prevNativeStats;
-      this.prevNativeStats = st;
-      const dt = before ? (st.at - before.at) / 1000 : 0;
-      const per = (k) => (dt > 0 ? Math.max(0, Math.round((st[k] - before[k]) / dt)) : 0);
-      return { encoder: st.encoder, hardware: st.hardware, width: st.width, height: st.height, fps: per('sent'),
-        kbps: dt > 0 ? Math.round(((st.bytes - before.bytes) * 8) / dt / 1000) : 0, limit: '' };
-    }
-    const sender = this.tx?.screen?.sender;
-    if (!sender || !this.screen) return null;
-    const report = await sender.getStats();
-    let info = null;
-    report.forEach((r) => {
-      if (r.type !== 'outbound-rtp' || r.kind !== 'video') return;
-      const before = this.prevEncoderStats;
-      info = {
-        encoder: r.encoderImplementation || '',
-        hardware: r.powerEfficientEncoder === true ? true : r.powerEfficientEncoder === false ? false : null,
-        width: r.frameWidth || 0, height: r.frameHeight || 0, fps: Math.round(r.framesPerSecond || 0),
-        kbps: rateKbps(r, before), limit: r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? r.qualityLimitationReason : '',
-      };
-      this.prevEncoderStats = r;
-    });
-    return info;
-  }
-
-  async toggleCamera() {
-    if (get(callState).isCameraOn) return this.stopCamera();
-    return this.startCamera();
-  }
-
-  async startCamera() {
-    if (!this.pc) return;
-    const s = get(callState);
-    const q = this.quality(s.qualities.find((x) => x.id === '720p30') ? '720p30' : s.selectedQualityId);
-    const streamId = 'camera_' + Date.now();
-    try {
-      await app().StartStream(streamId, 'camera', q.id);
-    } catch (err) {
-      log.warn('camera', 'the core refused the camera stream', errAttrs(err, { streamId, quality: q.id }));
-      callState.update((c) => ({ ...c, streamError: String(err?.message || err) }));
-      return;
-    }
-    try {
-      this.camera = await navigator.mediaDevices.getUserMedia({
-        video: {
-          deviceId: s.camDeviceId ? { exact: s.camDeviceId } : undefined,
-          width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.fps, max: q.fps },
-        },
-        audio: false,
-      });
-    } catch (err) {
-      log.warn('camera', 'camera did not open', errAttrs(err, { streamId, device: s.camDeviceId ? 'chosen' : 'default' }));
-      await app().StopScreenShare?.(streamId);
-      callState.update((c) => ({ ...c, streamError: tr('call.err.camera') }));
-      return;
-    }
-    const track = this.camera.getVideoTracks()[0];
-    track.onended = () => {
-      log.info('camera', 'camera stopped (unplugged or taken by another app)', { streamId });
-      this.stopCamera();
-    };
-    try {
-      await this.tx.camera.sender.replaceTrack(track);
-    } catch (err) {
-      log.error('camera', 'could not put the camera into the call', errAttrs(err, { streamId }));
-      await this.stopCamera();
-      return;
-    }
-    await applySenderQuality(this.tx.camera.sender, q);
-    const cs = track.getSettings?.() || {};
-    log.info('camera', 'camera on', { streamId, width: cs.width, height: cs.height, fps: cs.frameRate });
-    videoStreams.update((v) => ({ ...v, 'local:camera': this.camera }));
-    callState.update((c) => ({ ...c, isCameraOn: true, cameraStreamId: streamId }));
-    this.refreshDevices();
-  }
-
-  async stopCamera() {
-    const id = get(callState).cameraStreamId;
-    this.camera?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
-    this.camera = null;
-    try { await this.tx?.camera.sender.replaceTrack(null); } catch (_) { /* closed */ }
-    if (id) {
-      log.info('camera', 'camera off', { streamId: id });
-      await safeCall('StopScreenShare', id);
-    }
-    videoStreams.update((v) => { const n = { ...v }; delete n['local:camera']; return n; });
-    callState.update((c) => ({ ...c, isCameraOn: false, cameraStreamId: null }));
-  }
-
-  // --- watching ----------------------------------------------------------------------------
-
-  async watchStream(streamId, focus = false) {
-    const s = get(callState);
-    if (!s.watching.includes(streamId)) {
-      if (s.watching.length >= VIDEO_SLOTS) {
-        this.notify(tr('call.notice.maxStreams', { n: VIDEO_SLOTS }));
-        return;
-      }
-      try {
-        await app().WatchStream?.(streamId);
-        log.info('call', 'watching a stream', { streamId });
-      } catch (err) {
-        log.warn('call', 'could not watch the stream', errAttrs(err, { streamId }));
-        this.notify(String(err?.message || err));
-        return;
-      }
-    }
-    callState.update((c) => ({
-      ...c,
-      watching: c.watching.includes(streamId) ? c.watching : [...c.watching, streamId],
-      focusedStreamId: focus ? streamId : c.focusedStreamId,
-    }));
-  }
-
-  async unwatchStream(streamId) {
-    try { await app().UnwatchStream?.(streamId); } catch (e) { log.debug('call', 'unwatch failed (stream already gone)', errAttrs(e, { streamId })); }
-    callState.update((c) => ({
-      ...c,
-      watching: c.watching.filter((id) => id !== streamId),
-      focusedStreamId: c.focusedStreamId === streamId ? null : c.focusedStreamId,
-    }));
-  }
-
-  focusStream(streamId) {
-    callState.update((c) => ({ ...c, focusedStreamId: streamId }));
-  }
-
-  /** Remote video MediaStream of a stream, or the local preview of our own. */
-  streamFor(streamId, $state, $videos) {
-    if (streamId && streamId === $state.screenStreamId && $state.screenNative) {
-      // the app's own capture: our screen as viewers get it, on the preview track
-      const p = Object.keys($state.slots).find((k) => $state.slots[k].kind === 'preview' && $state.slots[k].streamId === streamId);
-      return p ? $videos[p] || null : null;
-    }
-    if (streamId && streamId === $state.screenStreamId) return $videos['local:screen'] || null;
-    if (streamId && streamId === $state.cameraStreamId) return $videos['local:camera'] || null;
-    const slot = Object.keys($state.slots).find((k) => $state.slots[k].kind === 'video' && $state.slots[k].streamId === streamId);
-    return slot ? $videos[slot] || null : null;
-  }
-
-  /** Raw totals of one stream for its stats overlay: the browser's side (capture, encoder or
-   *  decoder) and the node's (packets sent, delivered, lost, dropped). The overlay diffs two of
-   *  them for rates. own: our screen or camera; else the stream we watch, shown by media. */
-  async tileStats(streamId, media, own) {
-    const out = { at: performance.now(), own, browser: null, node: null };
-    try {
-      let report = null;
-      const st = get(callState);
-      if (own && streamId === st.screenStreamId && st.screenNative) {
-        // the app's own capture: its totals in the shape of the browser's
-        const n = await app().NativeScreenStats?.();
-        if (n?.active) {
-          out.browser = { captured: n.captured, encoded: n.encoded, frames: n.sent, dropped: n.skipped, bytes: n.bytes, packets: n.packets,
-            width: n.width, height: n.height, codecTime: n.encodeSeconds, impl: n.encoder, hw: n.hardware, limit: '' };
-        }
-      } else if (own) {
-        const tx = streamId === get(callState).cameraStreamId ? this.tx?.camera : this.tx?.screen;
-        report = tx ? await tx.sender.getStats() : null;
-      } else {
-        const track = media?.getVideoTracks?.()[0];
-        const rx = track && this.pc?.getReceivers().find((r) => r.track === track);
-        report = rx ? await rx.getStats() : null;
-      }
-      const b = out.browser || {};
-      report?.forEach((r) => {
-        if (r.kind && r.kind !== 'video') return;
-        if (r.type === 'media-source') b.captureFps = r.framesPerSecond || 0;
-        if (r.type === 'outbound-rtp' || r.type === 'inbound-rtp') Object.assign(b, {
-          fps: r.framesPerSecond || 0, width: r.frameWidth || 0, height: r.frameHeight || 0,
-          bytes: r.bytesSent ?? r.bytesReceived ?? 0, frames: r.framesSent ?? r.framesReceived ?? 0,
-          encoded: r.framesEncoded || 0, decoded: r.framesDecoded || 0, dropped: r.framesDropped || 0,
-          packets: r.packetsSent ?? r.packetsReceived ?? 0, lost: r.packetsLost || 0,
-          freezes: r.freezeCount || 0, freezeSec: r.totalFreezesDuration || 0, pli: r.pliCount || 0, nack: r.nackCount || 0,
-          codecTime: r.totalEncodeTime ?? r.totalDecodeTime ?? 0,
-          jbDelay: r.jitterBufferDelay || 0, jbCount: r.jitterBufferEmittedCount || 0,
-          impl: r.encoderImplementation || r.decoderImplementation || '',
-          hw: r.powerEfficientEncoder ?? r.powerEfficientDecoder ?? null,
-          limit: r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? r.qualityLimitationReason : '',
-        });
-      });
-      out.browser = b;
-    } catch (_) { /* the call is closing */ }
-    try { out.node = await app().CallStreamStats?.(streamId); } catch (_) { /* an older core, or no call */ }
-    return out;
-  }
-
-  // --- per-person controls & moderation ----------------------------------------------------
-
-  /** Volume of a watched stream's sound, 0..2 (1 = 100%); 0 mutes it. */
-  setStreamVolume(streamId, volume) {
-    callState.update((s) => ({ ...s, streamVolume: { ...s.streamVolume, [streamId]: volume } }));
-    this.applyAllVolumes();
-  }
-
-  /** The sound slot of a watched stream, or '' while none plays. */
-  soundSlotOf(streamId, $state) {
-    return Object.keys($state.slots).find((k) => $state.slots[k].kind === 'streamaudio' && $state.slots[k].streamId === streamId) || '';
-  }
-
-  setPeerVolume(peer, volume) {
-    callState.update((s) => ({ ...s, peerVolume: { ...s.peerVolume, [peer]: volume } }));
-    this.applyAllVolumes();
-  }
-
-  toggleLocalMute(peer) {
-    callState.update((s) => {
-      const localMuted = { ...s.localMuted };
-      if (localMuted[peer]) delete localMuted[peer];
-      else localMuted[peer] = true;
-      return { ...s, localMuted };
-    });
-    this.applyAllVolumes();
-  }
-
-  async reportPeer(peer, reason = 'spam') {
-    // muting for ourselves is immediate; the room removes them once enough members agree
-    callState.update((s) => ({ ...s, localMuted: { ...s.localMuted, [peer]: true }, reported: { ...s.reported, [peer]: true } }));
-    this.applyAllVolumes();
-    try {
-      await app().ReportCallMember?.(peer, reason);
-      this.notify(tr('call.notice.reported'));
-    } catch (err) {
-      log.warn('call', 'reporting a member failed', errAttrs(err, { peer: short(peer) }));
-      this.notify(String(err?.message || err));
-    }
-  }
-
-  async switchRelay(streamId) {
-    try {
-      await app().RequestRelayChange?.(streamId);
-      this.notify(tr('call.notice.switching'));
-    } catch (err) {
-      log.warn('call', 'asking for another relay failed', errAttrs(err, { streamId }));
-      this.notify(String(err?.message || err));
-    }
-  }
-
   notify(text) {
     clearTimeout(this.noticeTimer);
     callState.update((s) => ({ ...s, notice: text }));
     this.noticeTimer = setTimeout(() => callState.update((s) => ({ ...s, notice: null })), 4000);
-  }
-
-  // Go relays never transcode, so every broadcaster sends H264, which every viewer decodes.
-  preferH264(transceiver) {
-    try {
-      const caps = RTCRtpSender.getCapabilities('video');
-      if (!caps) return;
-      // High profile before Main before Baseline: same bitrate, noticeably more detail
-      const rank = (c) => { const p = /profile-level-id=(..)/i.exec(c.sdpFmtpLine || '')?.[1]?.toLowerCase(); return p === '64' ? 0 : p === '4d' ? 1 : 2; };
-      const h264 = caps.codecs.filter((c) => c.mimeType === 'video/H264').sort((a, b) => rank(a) - rank(b));
-      if (h264.length) transceiver.setCodecPreferences(h264);
-      else log.warn('call', 'this webview offers no H264: video will not reach viewers');
-    } catch (e) {
-      log.warn('call', 'codec preference skipped', errAttrs(e));
-    }
-  }
-
-  // --- diagnostics -------------------------------------------------------------------------
-
-  // The loopback to the Go bridge should never fail; when it does, nothing reaches anybody.
-  watchConnection(pc) {
-    pc.onconnectionstatechange = () => {
-      const st = pc.connectionState;
-      if (st === 'failed' || st === 'disconnected') {
-        log.error('call', 'connection to the local media bridge ' + st, { ice: pc.iceConnectionState });
-        this.logStats('at bridge ' + st).catch(() => {});
-      } else {
-        log.info('call', 'media bridge ' + st);
-      }
-    };
-    pc.onicecandidateerror = (ev) => log.warn('call', 'ICE candidate error', { code: ev.errorCode, text: ev.errorText });
-  }
-
-  // Once a minute (and when leaving): what the browser sends and receives, so a frozen stream,
-  // lost packets or an encoder held back by the CPU show up in the log.
-  startStatsLog() {
-    clearInterval(this.statsTimer);
-    this.prevStats = {};
-    this.statsTimer = setInterval(() => this.logStats('periodic').catch(() => {}), STATS_EVERY_MS);
-  }
-
-  async logStats(when) {
-    const pc = this.pc;
-    if (!pc) return;
-    const report = await pc.getStats();
-    const prev = this.prevStats || {};
-    const now = {};
-    const out = [];
-    const inn = [];
-    let lost = 0;
-    report.forEach((r) => {
-      if (r.type === 'outbound-rtp' && r.bytesSent > 0) {
-        now[r.id] = r;
-        const limit = r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? r.qualityLimitationReason : '';
-        const enc = r.kind === 'video' && r.encoderImplementation ? ` enc:${r.encoderImplementation}${r.powerEfficientEncoder ? '(hw)' : ''}` : '';
-        out.push(`${r.kind}${r.frameWidth ? ` ${r.frameWidth}x${r.frameHeight}@${Math.round(r.framesPerSecond || 0)}` : ''} ${rateKbps(r, prev[r.id])}kbps${enc}${limit ? ' limited:' + limit : ''}`);
-        if (limit && prev[r.id]?.qualityLimitationReason !== r.qualityLimitationReason) {
-          log.warn('call', 'our ' + r.kind + ' is held back', { by: limit, width: r.frameWidth, height: r.frameHeight, fps: r.framesPerSecond });
-        }
-      }
-      if (r.type === 'inbound-rtp' && r.bytesReceived > 0) {
-        now[r.id] = r;
-        lost += r.packetsLost || 0;
-        inn.push(`${r.kind} ${rateKbps(r, prev[r.id])}kbps lost:${r.packetsLost || 0}` +
-          (r.kind === 'video' ? ` ${r.frameWidth || 0}x${r.frameHeight || 0}@${Math.round(r.framesPerSecond || 0)} dropped:${r.framesDropped || 0} freezes:${r.freezeCount || 0}` : ''));
-      }
-    });
-    this.prevStats = now;
-    log.info('call', 'media stats ' + when, { state: pc.connectionState, sending: out.join(' | ') || 'nothing', receiving: inn.join(' | ') || 'nothing', lost });
-  }
-
-  // The screen's sound must not carry the call back to the viewers. Returns how it is kept out:
-  // 'own-audio-excluded', 'echo-cancel', or 'none' when neither worked (the user is told).
-  async guardScreenAudio(sound, canExcludeOwn) {
-    const st = sound.getSettings?.() || {};
-    if (canExcludeOwn && st.restrictOwnAudio !== false) return 'own-audio-excluded';
-    if (st.echoCancellation) return 'echo-cancel';
-    try {
-      await sound.applyConstraints({ echoCancellation: true });
-      if (sound.getSettings?.().echoCancellation) {
-        log.warn('screen', 'the webview cannot leave its own sound out of the shared audio; echo cancelling it instead');
-        return 'echo-cancel';
-      }
-    } catch (e) {
-      log.warn('screen', 'echo cancelling the shared audio failed', errAttrs(e));
-    }
-    log.warn('screen', 'the call may be heard in the shared audio: neither own-audio exclusion nor echo cancelling is available');
-    this.notify(tr('call.notice.screenAudioEcho'));
-    return 'none';
   }
 
   getCurrentState() {
@@ -1170,146 +187,16 @@ class CallService {
   }
 }
 
-async function safeCall(method, ...args) {
-  try {
-    return await app()[method]?.(...args);
-  } catch (e) {
-    log.warn('call', 'call to the core failed', errAttrs(e, { method }));
-    return undefined;
-  }
-}
-
-const short = (id) => (id ? String(id).slice(0, 12) : '');
-
-function audioSettings(track) {
-  const s = track.getSettings?.() || {};
-  return { soundChannels: s.channelCount, soundRate: s.sampleRate, ownAudioExcluded: s.restrictOwnAudio, echoCancel: s.echoCancellation };
-}
-
-function rateKbps(r, before) {
-  const bytes = r.bytesSent ?? r.bytesReceived ?? 0;
-  const prevBytes = before ? (before.bytesSent ?? before.bytesReceived ?? 0) : 0;
-  const dt = before ? (r.timestamp - before.timestamp) / 1000 : 0;
-  return dt > 0 ? Math.round(((bytes - prevBytes) * 8) / dt / 1000) : 0;
-}
-
-// Frames that cross relays come unevenly; the browser shows them as they come, so the picture
-// stutters even when none is lost. A short buffer before showing them evens that out, at the cost
-// of as much delay (the sound waits with them).
-const PLAYOUT_MS = 100;
-function smoothPlayout(receiver) {
-  if (!receiver) return;
-  try {
-    if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = PLAYOUT_MS;
-    else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = PLAYOUT_MS / 1000;
-  } catch (e) {
-    log.warn('call', 'could not set the playout buffer', errAttrs(e));
-  }
-}
-
-function rms(analyser, data) {
-  analyser.getFloatTimeDomainData(data);
-  let sum = 0;
-  for (let i = 0; i < data.length; i++) sum += data[i] * data[i];
-  return Math.sqrt(sum / data.length);
-}
-
-// What gives way when the encoder is short of time or bitrate. A screen in 'detail' mode gives up
-// frame rate and keeps its resolution (blurred text is worse than a lower frame rate); in 'motion'
-// mode, and a camera at 60 fps, it keeps moving and loses detail instead.
-async function applySenderQuality(sender, quality, screenMode = '') {
-  if (!sender) return;
-  try {
-    const params = sender.getParameters();
-    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-    params.encodings[0].maxBitrate = quality.bitrateKbps * 1000;
-    params.encodings[0].maxFramerate = quality.fps;
-    params.encodings[0].scaleResolutionDownBy = 1;
-    params.degradationPreference = screenMode === 'detail' ? 'maintain-resolution'
-      : screenMode === 'motion' || quality.fps >= 60 ? 'maintain-framerate' : 'balanced';
-    await sender.setParameters(params);
-  } catch (e) {
-    log.warn('call', 'could not set the video bitrate and frame rate', errAttrs(e, { quality: quality.id }));
-  }
-}
-
-async function applyAudioBitrate(sender, kbps) {
-  if (!sender) return;
-  try {
-    const params = sender.getParameters();
-    if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-    params.encodings[0].maxBitrate = kbps * 1000;
-    params.encodings[0].priority = 'high';
-    await sender.setParameters(params);
-  } catch (e) {
-    log.warn('call', 'could not set the audio bitrate', errAttrs(e, { kbps }));
-  }
-}
-
-// opusStereo marks Opus as stereo with a music bitrate on the given m-lines (0-based): in an
-// offer that makes the browser send stereo, in our answer it makes the browser decode stereo.
-export function opusStereo(sdp, lines) {
-  const parts = sdp.split(/\r\n(?=m=)/);
-  const want = new Set(lines.map((i) => i + 1)); // parts[0] is the session part
-  for (let i = 1; i < parts.length; i++) {
-    if (!want.has(i)) continue;
-    const pt = /a=rtpmap:(\d+) opus\/48000/i.exec(parts[i])?.[1];
-    if (!pt) continue;
-    parts[i] = parts[i].replace(new RegExp('a=fmtp:' + pt + ' ([^\\r\\n]*)'), (line, params) => {
-      let out = params;
-      for (const [k, v] of [['stereo', '1'], ['sprop-stereo', '1'], ['maxaveragebitrate', String(SCREEN_AUDIO_KBPS * 1000)]]) {
-        if (!new RegExp('(^|;)\\s*' + k + '=').test(out)) out += ';' + k + '=' + v;
-      }
-      return 'a=fmtp:' + pt + ' ' + out;
-    });
-  }
-  return parts.join('\r\n');
-}
-
-// Plays the PCM of a screen's sound (Float32 stereo, interleaved) as it comes: it starts with
-// 40 ms in hand, drops the oldest when more than 200 ms wait (the capture's clock runs ahead of
-// ours), and plays silence while nothing comes (nothing plays on the computer).
-const PCM_PLAYER = `
-class EchofogPcm extends AudioWorkletProcessor {
-  constructor() {
-    super();
-    this.q = []; this.at = 0; this.queued = 0; this.playing = false;
-    this.port.onmessage = (e) => {
-      this.q.push(e.data);
-      this.queued += e.data.length;
-      while (this.queued > 2 * sampleRate * 0.2 && this.q.length > 1) {
-        const d = this.q.shift();
-        this.queued -= d.length - this.at;
-        this.at = 0;
-      }
-    };
-  }
-  process(_, outputs) {
-    const l = outputs[0][0], r = outputs[0][1] || l;
-    if (!this.playing && this.queued < 2 * sampleRate * 0.04) return true;
-    this.playing = true;
-    for (let i = 0; i < l.length; i++) {
-      const d = this.q[0];
-      if (!d) { l[i] = r[i] = 0; this.playing = false; continue; }
-      l[i] = d[this.at]; r[i] = d[this.at + 1];
-      this.at += 2; this.queued -= 2;
-      if (this.at >= d.length) { this.q.shift(); this.at = 0; }
+// The parts of the service live in the call-*.js files beside this one.
+function mix(target, ...parts) {
+  for (const part of parts) {
+    for (const name of Object.getOwnPropertyNames(part.prototype)) {
+      if (name === 'constructor') continue;
+      if (name in target.prototype) throw new Error('two parts of the call service have ' + name);
+      Object.defineProperty(target.prototype, name, Object.getOwnPropertyDescriptor(part.prototype, name));
     }
-    return true;
   }
 }
-registerProcessor('echofog-pcm', EchofogPcm);
-`;
-
-// The Go bridge receives one SDP and has no trickle channel, so send the answer with candidates.
-function waitIceGathering(pc, timeoutMs) {
-  if (pc.iceGatheringState === 'complete') return Promise.resolve();
-  return new Promise((resolve) => {
-    const done = () => { pc.removeEventListener('icegatheringstatechange', check); resolve(); };
-    const check = () => pc.iceGatheringState === 'complete' && done();
-    pc.addEventListener('icegatheringstatechange', check);
-    setTimeout(done, timeoutMs);
-  });
-}
+mix(CallService, CallStats, CallWhisper, CallBridge, CallEvents, CallAudio, CallMic, CallScreen, CallCamera, CallWatch);
 
 export const callService = new CallService();

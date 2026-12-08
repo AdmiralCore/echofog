@@ -1,77 +1,32 @@
 import { writable, get } from 'svelte/store';
+import { SOUNDS } from './soundDefs.js';
+import { soundOf, allowed, clickEventOf, CLICK_SOUNDS } from './soundMap.js';
 
 // Interface sounds are synthesized: soft sine tones with gentle attacks and long, quiet tails,
-// a little bell overtone and a warm low-pass. No files, nothing harsh.
+// a little bell overtone and a warm low-pass. No files, nothing harsh. The notes live in soundDefs.js, the map of
+// events to sounds in soundMap.js.
 
 const KEY = 'echofog.sounds';
 
 function load() {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return { enabled: v.enabled !== false, volume: typeof v.volume === 'number' ? Math.min(1, Math.max(0, v.volume)) : 0.6 };
+    return {
+      enabled: v.enabled !== false,
+      volume: typeof v.volume === 'number' ? Math.min(1, Math.max(0, v.volume)) : 0.6,
+      clicks: v.clicks !== false, // the sounds of the interface itself: buttons, switches, tabs, windows
+      ringtone: v.ringtone !== false, // the tune of an incoming call and the tone of an outgoing one
+    };
   } catch (_) {
-    return { enabled: true, volume: 0.6 };
+    return { enabled: true, volume: 0.6, clicks: true, ringtone: true };
   }
 }
 
-/** { enabled, volume 0..1 }, remembered between runs */
+/** { enabled, volume 0..1, clicks, ringtone }, remembered between runs */
 export const soundSettings = writable(load());
 soundSettings.subscribe((v) => {
   try { localStorage.setItem(KEY, JSON.stringify(v)); } catch (_) { /* private mode */ }
 });
-
-// note frequencies
-const N = { A3: 220, C4: 261.63, E4: 329.63, G4: 392, A4: 440, B4: 493.88, Cs5: 554.37, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880, B5: 987.77 };
-
-/**
- * Each sound is a list of notes: { f, at, dur, gain, to (glide target), type, bell (overtone) }.
- * Levels are low on purpose; the master volume comes on top.
- */
-const SOUNDS = {
-  click: { len: 0.06, notes: [{ f: 1250, to: 950, at: 0, dur: 0.045, gain: 0.07, attack: 0.002 }] },
-  send: { len: 0.25, notes: [{ f: N.D5, to: N.A5, at: 0, dur: 0.18, gain: 0.22, glide: 0.07 }] },
-  receive: {
-    len: 0.9,
-    notes: [
-      { f: N.E5, at: 0, dur: 0.55, gain: 0.2, bell: true },
-      { f: N.B5, at: 0.11, dur: 0.7, gain: 0.17, bell: true },
-    ],
-  },
-  join: {
-    len: 0.85,
-    notes: [
-      { f: N.C5, at: 0, dur: 0.4, gain: 0.17, bell: true },
-      { f: N.E5, at: 0.09, dur: 0.4, gain: 0.17, bell: true },
-      { f: N.G5, at: 0.18, dur: 0.6, gain: 0.17, bell: true },
-    ],
-  },
-  leave: {
-    len: 0.85,
-    notes: [
-      { f: N.G4, at: 0, dur: 0.4, gain: 0.15, bell: true },
-      { f: N.E4, at: 0.1, dur: 0.4, gain: 0.15, bell: true },
-      { f: N.C4, at: 0.2, dur: 0.6, gain: 0.16, bell: true },
-    ],
-  },
-  error: {
-    len: 0.45,
-    notes: [
-      { f: N.E4, to: N.C4, at: 0, dur: 0.16, gain: 0.2, type: 'triangle', glide: 0.12 },
-      { f: N.C4, to: N.A3, at: 0.15, dur: 0.22, gain: 0.18, type: 'triangle', glide: 0.15 },
-    ],
-  },
-  muteOn: { len: 0.2, notes: [{ f: N.A5, to: N.E5, at: 0, dur: 0.14, gain: 0.14, glide: 0.06 }] },
-  muteOff: { len: 0.2, notes: [{ f: N.E5, to: N.A5, at: 0, dur: 0.14, gain: 0.14, glide: 0.06 }] },
-  ring: {
-    len: 1.6,
-    notes: [
-      { f: N.A4, at: 0, dur: 0.5, gain: 0.18, bell: true },
-      { f: N.Cs5, at: 0.16, dur: 0.5, gain: 0.18, bell: true },
-      { f: N.E5, at: 0.32, dur: 0.5, gain: 0.18, bell: true },
-      { f: N.A5, at: 0.48, dur: 1.0, gain: 0.15, bell: true },
-    ],
-  },
-};
 
 let ctx = null;
 const buffers = new Map();
@@ -139,8 +94,8 @@ function buffer(name) {
 /** Plays a named sound. quiet lowers it, e.g. while a call is running. */
 export async function play(name, { quiet = false } = {}) {
   const s = get(soundSettings);
-  if (!s.enabled || s.volume <= 0 || !SOUNDS[name]) return;
-  if (name !== 'click') lastLoud = Date.now();
+  if (!SOUNDS[name] || !allowed(name, s)) return;
+  if (!CLICK_SOUNDS.includes(name)) lastLoud = Date.now();
   const c = context();
   const buf = await buffer(name);
   if (!c || !buf) return;
@@ -152,10 +107,17 @@ export async function play(name, { quiet = false } = {}) {
   src.start();
 }
 
-/** Plays the ring tune every few seconds until the returned function is called. */
-export function startRinging() {
-  play('ring');
-  const timer = setInterval(() => play('ring'), 2600);
+/** Plays the sound of an event of the map (soundMap.js). */
+export function playEvent(event, opts) {
+  const name = soundOf(event);
+  return name ? play(name, opts) : Promise.resolve();
+}
+
+/** Plays the tune of a call every few seconds until the returned function is called: 'call.incoming' or 'call.outgoing'. */
+export function startRinging(event = 'call.incoming') {
+  const every = event === 'call.outgoing' ? 3600 : 2600;
+  playEvent(event);
+  const timer = setInterval(() => playEvent(event), every);
   return () => clearInterval(timer);
 }
 
@@ -165,7 +127,17 @@ export function installClickSounds() {
     const btn = e.target instanceof Element ? e.target.closest('button') : null;
     if (!btn || btn.disabled || btn.dataset.silent !== undefined) return;
     const at = Date.now();
-    setTimeout(() => { if (lastLoud < at) play('click'); }, 40);
+    // the kind of click is read now: a switch is told by its state before the click
+    const event = clickEventOf({
+      role: btn.getAttribute('role') || '',
+      checked: btn.getAttribute('aria-checked') || '',
+      expanded: btn.getAttribute('aria-expanded') || '',
+      haspopup: btn.getAttribute('aria-haspopup') || '',
+      label: btn.getAttribute('aria-label') || btn.title || '',
+      inTabs: !!btn.closest('[role="tablist"]'),
+      inNav: !!btn.closest('nav'),
+    });
+    setTimeout(() => { if (lastLoud < at) playEvent(event); }, 40);
   };
   document.addEventListener('click', handler, true);
   return () => document.removeEventListener('click', handler, true);

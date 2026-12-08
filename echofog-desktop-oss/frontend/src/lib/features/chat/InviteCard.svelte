@@ -2,7 +2,7 @@
   /** A group invitation posted in a chat, as a card: the group's name (signed by its creator, read
    *  from the invitation alone, nothing fetched), how many it names and its term. Joining is not
    *  done here: the button opens the usual "Open a link" window, which asks first. */
-  import { App } from '../../api.js';
+  import { App, copy } from '../../api.js';
   import { openLinkDialog } from '../../links.js';
   import { chats, openChat } from '../../stores/chats.js';
   import { t, intlLocale } from '../../i18n/index.js';
@@ -11,9 +11,11 @@
 
   export let link; // the invitation, as fromWebLink gives it
   export let mine = false;
+  export let shown = false; // the card has read the invitation and stands on screen
 
   let info = null;
   $: read(link);
+  $: shown = !!info;
   async function read(l) {
     info = null;
     if (!l) return;
@@ -23,10 +25,18 @@
     } catch (_) { /* not one we can read: the text stays a plain link */ }
   }
   $: joined = info && (info.joined || $chats.some((c) => c.groupId === info.groupId));
+  let copied = false;
+  async function copyLink() {
+    copied = await copy(link);
+    setTimeout(() => (copied = false), 1500);
+  }
   $: when = info?.exp ? new Date(info.exp * 1000).toLocaleDateString(intlLocale(), { day: '2-digit', month: '2-digit' }) : '';
 </script>
 
-{#if info}
+{#if info && mine}
+  <!-- one's own invitation is a service line, not a card -->
+  <p class="sent small"><Icon name="users" size={13} /> {$t('chats.invCard.sent', { name: info.title })}</p>
+{:else if info}
   <div class="inv" class:mine>
     <div class="top">
       <Avatar id={'g:' + info.groupId} name={info.title} size={42} />
@@ -45,22 +55,21 @@
     {:else if !mine}
       <button class="primary small with-icon" disabled={info.expired} on:click={() => openLinkDialog(link)}><Icon name="users" size={14} /> {$t('chats.invCard.join')}</button>
     {/if}
+    <button class="ghost small" on:click={copyLink}>{copied ? $t('chats.linkCard.copied') : $t('chats.linkCard.copy')}</button>
   </div>
 {/if}
 
 <style>
   .inv {
-    display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px; min-width: min(260px, 60vw); max-width: 340px;
-    border-radius: 14px; background: var(--raised); border: 1px solid var(--line-soft);
+    display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 12px; min-width: min(260px, 60vw); max-width: min(340px, 100%);
+    border-radius: var(--r-xl); background: var(--surface-2); border: 1px solid var(--border);
   }
-  .inv.mine { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.25); }
   .top { display: flex; gap: 10px; align-items: center; }
   .what { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
   .eyebrow { font-size: 11px; font-weight: 650; letter-spacing: 0.03em; text-transform: uppercase; color: var(--accent); }
-  .mine .eyebrow { color: rgba(255, 255, 255, 0.85); }
   .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .sub { font-size: 12px; color: var(--muted); }
-  .mine .sub { color: rgba(255, 255, 255, 0.78); }
   .inv button { align-self: flex-start; }
-  .mine button { color: #fff; border-color: rgba(255, 255, 255, 0.4); background: rgba(255, 255, 255, 0.12); }
+  .sent { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--muted); }
+  @media (max-width: 600px) { .inv button { min-height: 44px; } }
 </style>

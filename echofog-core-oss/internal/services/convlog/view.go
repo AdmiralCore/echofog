@@ -11,6 +11,7 @@ import (
 type Reg struct {
 	L    uint64 `json:"l"`            // Lamport clock of the operation
 	A    string `json:"a"`            // its author (peer id hex)
+	N    string `json:"n,omitempty"`  // its author's lane (hex)
 	S    uint64 `json:"s"`            // its author's sequence number
 	TS   int64  `json:"t"`            // its author's clock, ms (display)
 	On   bool   `json:"on,omitempty"` // reactions and pins: set or cleared
@@ -25,10 +26,13 @@ func (r Reg) after(o Reg) bool {
 	if r.A != o.A {
 		return r.A > o.A
 	}
+	if r.N != o.N {
+		return r.N > o.N
+	}
 	return r.S > o.S
 }
 
-// evRef points at an event in the log: author's peer id hex and sequence number.
+// evRef points at an event in the log: the writer (lane.go) and sequence number.
 type evRef struct {
 	A string `json:"a"`
 	S uint64 `json:"s"`
@@ -41,17 +45,24 @@ type View struct {
 	Present bool   `json:"present"`
 	Legacy  bool   `json:"legacy,omitempty"` // imported from the old storage, not synced
 
-	Author   string `json:"author,omitempty"` // peer id hex
-	Seq      uint64 `json:"seq,omitempty"`
-	Lamport  uint64 `json:"lamport,omitempty"`
-	TS       int64  `json:"ts,omitempty"` // ms
-	Text     string `json:"text,omitempty"`
-	Type     uint32 `json:"type,omitempty"`
-	Metadata string `json:"meta,omitempty"`
-	ReplyTo  string `json:"reply_to,omitempty"`
-	Thread   string `json:"thread,omitempty"`
-	Channel  string `json:"channel,omitempty"`  // a group's channel ("" the main one)
-	Withheld bool   `json:"withheld,omitempty"` // arrived without its body and no delete explains it
+	Author string `json:"author,omitempty"` // peer id hex
+	Seq    uint64 `json:"seq,omitempty"`
+	Lane   string `json:"lane,omitempty"` // the lane Seq counts in (hex)
+	// Aside holds the newest edit, vote or reaction of a lane where another lane of the same author holds the register
+	// shown: it is what a later one of that lane replaces (lane.go).
+	Aside    map[string]Reg `json:"aside,omitempty"`
+	Lamport  uint64         `json:"lamport,omitempty"`
+	TS       int64          `json:"ts,omitempty"` // ms
+	Text     string         `json:"text,omitempty"`
+	Type     uint32         `json:"type,omitempty"`
+	Metadata string         `json:"meta,omitempty"`
+	ReplyTo  string         `json:"reply_to,omitempty"`
+	Thread   string         `json:"thread,omitempty"`
+	Channel  string         `json:"channel,omitempty"`  // a group's channel ("" the main one)
+	Withheld bool           `json:"withheld,omitempty"` // arrived without its body and no delete explains it
+	// Mentions are the peer ids (hex) the message names, MentionsAll that it names everybody.
+	Mentions    []string `json:"mentions,omitempty"`
+	MentionsAll bool     `json:"mentions_all,omitempty"`
 
 	// Edits keeps each editor's latest edit; only the author's counts (see Render), but the author
 	// is not known while this is a stub.
@@ -62,6 +73,11 @@ type View struct {
 	Deletes map[string]Reg `json:"deletes,omitempty"`
 	// Reacts: emoji -> reactor (peer id hex) -> state.
 	Reacts map[string]map[string]Reg `json:"reacts,omitempty"`
+	// Poll is the poll the message carries; Votes keeps each member's latest vote (Reg.Text = the indices), Closes who
+	// closed it (only the author's counts). See poll.go.
+	Poll   *PollDef       `json:"poll,omitempty"`
+	Votes  map[string]Reg `json:"votes,omitempty"`
+	Closes map[string]Reg `json:"closes,omitempty"`
 	// Pin is the conversation-wide pin state of this message.
 	Pin *Reg `json:"pin,omitempty"`
 
@@ -70,9 +86,34 @@ type View struct {
 	// ThreadTitle names the thread under the message (last writer wins).
 	ThreadTitle *Reg `json:"thread_title,omitempty"`
 	Stripped    bool `json:"stripped,omitempty"` // its event no longer carries the body
+	// Att is the file the message carries (T11.3e).
+	Att *AttView `json:"att,omitempty"`
+	// Silent marks a service message (the media of the group's look): it counts nowhere.
+	Silent bool `json:"silent,omitempty"`
+	// GoneFile is the ID of the file a deleted message carried, kept when its body goes (SEC-REST-1); views written
+	// before it lack it and name no file.
+	GoneFile string `json:"gf,omitempty"`
 }
 
-const maxEditRefs = 64
+// fileID is the ID of the file the message carries: an attachment, or a file named in its metadata.
+func (v *View) fileID() string {
+	if v.Att != nil {
+		return v.Att.Fid
+	}
+	if f := fileOf(v.Type, v.Text, v.Metadata); f != nil {
+		return f.ID
+	}
+	return ""
+}
+
+// AttView is a message's attachment as the view keeps it (hex ids).
+type AttView struct {
+	Fid  string `json:"fid"`
+	Size uint64 `json:"size"`
+	Root string `json:"root"`
+	Name string `json:"name"`
+	Mime string `json:"mime,omitempty"`
+}
 
 // deleted reports whether the message is gone for everyone: deleted by its author, or by a
 // moderator.
@@ -109,9 +150,7 @@ func (v *View) applyEdit(r Reg, ref evRef) {
 	if cur, ok := v.Edits[r.A]; !ok || r.after(cur) {
 		v.Edits[r.A] = r
 	}
-	if len(v.EditRefs) < maxEditRefs {
-		v.EditRefs = append(v.EditRefs, ref)
-	}
+	_ = ref // the newest edit of each author is in Edits: that is what a deletion strips
 }
 
 func (v *View) applyDelete(r Reg) {
@@ -153,14 +192,20 @@ type Reaction struct {
 	Count int      `json:"count"`
 	By    []string `json:"by"` // peer ids hex
 	Mine  bool     `json:"mine"`
+	// At is the author's clock (ms) of each reaction, in the same order as By. It is the time a
+	// combo is counted from (docs/protocol/v2/combos.md); it is a view of the signed react event
+	// and is not sent anywhere.
+	At []int64 `json:"at,omitempty"`
 }
 
 // Message is what the app shows for one message: the view with every operation resolved.
 type Message struct {
-	ID          string     `json:"id"`
-	Conv        string     `json:"conv"`
-	Author      string     `json:"author"`
-	Mine        bool       `json:"mine"`
+	ID     string `json:"id"`
+	Conv   string `json:"conv"`
+	Author string `json:"author"`
+	Mine   bool   `json:"mine"`
+	// Reason is why a letter of mine still waits, in the words of the chat service.
+	Reason      string     `json:"reason,omitempty"`
 	TS          int64      `json:"ts"` // ms
 	Lamport     uint64     `json:"lamport"`
 	Type        uint32     `json:"type"`
@@ -174,6 +219,7 @@ type Message struct {
 	Deleted     bool       `json:"deleted"`
 	DeletedBy   string     `json:"deletedBy,omitempty"`
 	Withheld    bool       `json:"withheld,omitempty"`
+	Silent      bool       `json:"silent,omitempty"` // service message (media of the group's look): counts nowhere
 	Pinned      bool       `json:"pinned"`
 	PinnedBy    string     `json:"pinnedBy,omitempty"`
 	PinnedAt    int64      `json:"pinnedAt,omitempty"`
@@ -182,6 +228,11 @@ type Message struct {
 	LastReplyAt int64      `json:"lastReplyAt,omitempty"`
 	ThreadTitle string     `json:"threadTitle,omitempty"`
 	Legacy      bool       `json:"legacy,omitempty"`
+	// Mentions are the peer ids (hex) the message names; MentionsAll that it names everybody;
+	// Mentioned that it names me (by id, or everybody) and is not mine.
+	Mentions    []string `json:"mentions,omitempty"`
+	MentionsAll bool     `json:"mentionsAll,omitempty"`
+	Mentioned   bool     `json:"mentioned,omitempty"`
 	// State is the delivery state of my own message (keys, offline, relayed, sent, delivered),
 	// filled in by the caller from the outbox.
 	State string `json:"state,omitempty"`
@@ -191,6 +242,8 @@ type Message struct {
 	Kind string `json:"kind"`
 	// File is the file a file message offers (nil for any other kind, and once deleted).
 	File *FileRef `json:"file,omitempty"`
+	// Poll is the poll the message carries, with its totals (nil for any other message).
+	Poll *PollView `json:"poll,omitempty"`
 	// Can is what I may do with the message, filled in by the caller.
 	Can MsgCan `json:"can"`
 }
@@ -200,6 +253,8 @@ type FileRef struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
 	Size int64  `json:"size"`
+	// Root is the Merkle root of the file as a group event names it (hex); empty for a file of the old kind.
+	Root string `json:"root,omitempty"`
 	Mime string `json:"mime,omitempty"`
 	// Thumb is a picture's thumbnail (base64 JPEG, sent with the offer), W and H its size.
 	Thumb string `json:"thumb,omitempty"`
@@ -279,17 +334,20 @@ func (v *View) Render(conv, self string) Message {
 		ID: v.ID, Conv: conv, Author: v.Author, Mine: v.Author == self && self != "",
 		TS: v.TS, Lamport: v.Lamport, Type: v.Type, Text: v.Text, Metadata: v.Metadata,
 		ReplyTo: v.ReplyTo, Thread: v.Thread, Channel: v.Channel, Replies: v.Replies, LastReplyAt: v.LastReplyTS,
-		Legacy: v.Legacy, Withheld: v.Withheld, Reactions: []Reaction{},
+		Legacy: v.Legacy, Withheld: v.Withheld, Silent: v.Silent, Reactions: []Reaction{},
 	}
 	if v.ThreadTitle != nil {
 		m.ThreadTitle = v.ThreadTitle.Text
 	}
+	m.Mentions, m.MentionsAll, m.Mentioned = v.Mentions, v.MentionsAll, !m.Mine && v.names(self)
 	m.Kind = "text"
 	switch {
 	case v.Type == MsgTypeSystem:
 		m.Kind = "system"
 	case strings.HasPrefix(v.Text, CallInvitePrefix):
 		m.Kind = "call"
+	case v.Att != nil:
+		m.Kind, m.File = "file", &FileRef{ID: v.Att.Fid, Name: v.Att.Name, Size: int64(v.Att.Size), Mime: v.Att.Mime, Root: v.Att.Root}
 	default:
 		if f := fileOf(v.Type, v.Text, v.Metadata); f != nil {
 			m.Kind, m.File = "file", f
@@ -298,8 +356,13 @@ func (v *View) Render(conv, self string) Message {
 	if del, by := v.deleted(); del {
 		m.Deleted, m.DeletedBy = true, by
 		m.Text, m.Metadata, m.Withheld, m.File = "", "", false, nil
+		m.Mentions, m.MentionsAll, m.Mentioned = nil, false, false
 	} else if e, ok := v.edit(); ok {
 		m.Text, m.Edited, m.EditedAt = e.Text, true, e.TS
+	}
+	if v.Poll != nil && !m.Deleted {
+		m.Kind, m.Poll = "poll", v.pollView(self)
+		m.Text, m.Edited, m.EditedAt = v.Poll.Question, false, 0
 	}
 	if v.Pin != nil && v.Pin.On && !m.Deleted {
 		m.Pinned, m.PinnedBy, m.PinnedAt = true, v.Pin.A, v.Pin.TS
@@ -312,18 +375,27 @@ func (v *View) Render(conv, self string) Message {
 		sort.Strings(emojis)
 		for _, e := range emojis {
 			r := Reaction{Emoji: e}
+			type holder struct {
+				who string
+				at  int64
+			}
+			holders := make([]holder, 0, len(v.Reacts[e]))
 			for who, reg := range v.Reacts[e] {
 				if reg.On {
-					r.By = append(r.By, who)
-					if who == self {
-						r.Mine = true
-					}
+					holders = append(holders, holder{who: who, at: reg.TS})
 				}
 			}
-			if len(r.By) == 0 {
+			if len(holders) == 0 {
 				continue
 			}
-			sort.Strings(r.By)
+			sort.Slice(holders, func(i, j int) bool { return holders[i].who < holders[j].who })
+			for _, h := range holders {
+				r.By = append(r.By, h.who)
+				r.At = append(r.At, h.at)
+				if h.who == self {
+					r.Mine = true
+				}
+			}
 			r.Count = len(r.By)
 			m.Reactions = append(m.Reactions, r)
 		}

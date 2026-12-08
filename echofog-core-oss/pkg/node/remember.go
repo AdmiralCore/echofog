@@ -88,9 +88,19 @@ func (n *Node) RememberUnlock(appPassword []byte, askPayments bool) error {
 	if p == nil {
 		return ErrRememberUnsupported
 	}
-	if n.identity == nil || n.Storage == nil {
+	if n.identity == nil {
 		return errors.New("node is not logged in")
 	}
+	done, err := n.useProfile()
+	if err != nil {
+		return err
+	}
+	defer done()
+	return n.remember(p, appPassword, askPayments)
+}
+
+// remember is RememberUnlock with the database already at hand.
+func (n *Node) remember(p osprotect.Protector, appPassword []byte, askPayments bool) error {
 	key, err := n.identity.UnlockKey(appPassword)
 	if errors.Is(err, identity.ErrInvalidPass) {
 		return ErrWrongPassword
@@ -179,19 +189,24 @@ func (n *Node) LoginRemembered() (askPayments bool, err error) {
 	}
 	defer memguard.WipeBytes(key)
 
-	if err := n.initDB(); err != nil {
+	if err := n.openForLogin(); err != nil {
 		return false, err
 	}
-	idMgr := identity.NewProtectedIdentity(n.Storage)
+	recordLeft := n.takeOverRecord(func([]byte) ([]byte, error) { return append([]byte(nil), key...), nil })
+	idMgr := identity.NewProtectedIdentity(profileStore{n})
 	if err := idMgr.LoadWithKey(key); err != nil {
 		// release the database, as Login does: the password screen comes next and opens it again
-		n.Storage.Close()
-		n.Storage = nil
+		n.closeProfile()
 		if errors.Is(err, identity.ErrInvalidPass) {
 			_ = ForgetUnlock(n.Cfg)
 			return false, ErrRememberedStale
 		}
 		return false, fmt.Errorf("corrupted identity: %w", err)
+	}
+	n.warnRecordLeft(recordLeft)
+	n.moveRootToFile(func() ([]byte, error) { return append([]byte(nil), key...), nil })
+	if n.Cfg.IsV2() {
+		n.closeProfile()
 	}
 
 	n.identity = idMgr

@@ -62,6 +62,10 @@ Stop the node first: the database opens in one process only. With Docker, in dep
 	if !n.IsRegistered() {
 		fatal("no identity in %s: nothing to clean", k.dataDir)
 	}
+	if n.Cfg.IsV2() {
+		fmt.Println("Protocol 2 keeps none of this: nothing to clean.")
+		return 0
+	}
 	if err := n.Login([]byte(pass)); err != nil {
 		fatal("cannot open the node's data (is the node still running?): %v", err)
 	}

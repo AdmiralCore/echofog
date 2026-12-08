@@ -19,10 +19,18 @@ const appScheme = "echofog://"
 // WebLink is the https form of an echofog:// link; "" for anything else.
 func WebLink(link string) string {
 	link = strings.TrimSpace(link)
-	if len(link) <= len(appScheme) || !strings.EqualFold(link[:len(appScheme)], appScheme) {
+	if len(link) <= len(appScheme) || !strings.EqualFold(link[:len(appScheme)], appScheme) || !webKind(link[len(appScheme):]) {
 		return ""
 	}
 	return WebLinkBase + link[len(appScheme):]
+}
+
+// webKind reports whether the part of a link after "echofog://" is a kind the join page hands back
+// to the app (FromWebLink reads no other): a web link of anything else would lead nowhere.
+func webKind(rest string) bool {
+	l := strings.ToLower(rest)
+	return strings.HasPrefix(l, "join?") || strings.HasPrefix(l, "join/?") || strings.HasPrefix(l, "relay/") ||
+		strings.HasPrefix(l, "group/") || strings.HasPrefix(l, "contact/")
 }
 
 // FromWebLink turns the https form of a link back into the echofog:// link it carries, from any
@@ -32,6 +40,9 @@ func FromWebLink(text string) string {
 	t := strings.TrimSpace(text)
 	lower := strings.ToLower(t)
 	if !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
+		if d := dropJoinSlash(t); d != t {
+			return d
+		}
 		return text
 	}
 	i := strings.IndexByte(t, '#')
@@ -42,9 +53,19 @@ func FromWebLink(text string) string {
 	lf := strings.ToLower(frag)
 	switch {
 	case strings.HasPrefix(lf, appScheme):
-		return frag
-	case strings.HasPrefix(lf, "join?"), strings.HasPrefix(lf, "relay/"), strings.HasPrefix(lf, "group/"), strings.HasPrefix(lf, "contact/"):
-		return appScheme + frag
+		return dropJoinSlash(frag)
+	case webKind(frag):
+		return dropJoinSlash(appScheme + frag)
 	}
 	return text
+}
+
+// dropJoinSlash takes off the "/" a browser or the OS may put before the "?" of an
+// echofog://join?… link on its way to the app (echofog://join/?…): the link is the same.
+func dropJoinSlash(link string) string {
+	const slashed = appScheme + "join/?"
+	if len(link) < len(slashed) || !strings.EqualFold(link[:len(slashed)], slashed) {
+		return link
+	}
+	return link[:len(slashed)-2] + link[len(slashed)-1:]
 }
