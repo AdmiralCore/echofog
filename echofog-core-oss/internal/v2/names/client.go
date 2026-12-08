@@ -91,6 +91,8 @@ type Mark struct {
 	Server    keys.AKey
 	Checked   time.Time
 	Confirmed bool
+	// Asked is when this node last checked the name; Checked is the server's time.
+	Asked time.Time
 }
 
 // CheckResult is what a check of a contact's name found.
@@ -465,6 +467,9 @@ func markKey(node [32]byte) []byte { return append([]byte("mark:"), node[:]...) 
 
 // Pin keeps the name beside a contact added from a record. The contact is its account key.
 func (c *Client) Pin(node [32]byte, f Person) error {
+	if err := c.cfg.KV.Put(pinnedKey(f.Name), node[:]); err != nil {
+		return fmt.Errorf("names: pin the name: %w", err)
+	}
 	return c.putMark(node, Mark{Name: f.Name, Account: f.Account, Server: f.Server, Checked: f.Checked, Confirmed: true})
 }
 
@@ -474,6 +479,30 @@ func (c *Client) putMark(node [32]byte, m Mark) error {
 		return err
 	}
 	return c.cfg.KV.Put(markKey(node), b)
+}
+
+func pinnedKey(name string) []byte { return []byte("pinned:" + name) }
+
+// PinnedAs is the contact last added under that name.
+func (c *Client) PinnedAs(name string) ([32]byte, Mark, bool) {
+	var node [32]byte
+	b, err := c.cfg.KV.Get(pinnedKey(clean(name)))
+	if err != nil || len(b) != len(node) {
+		return node, Mark{}, false
+	}
+	copy(node[:], b)
+	m, ok := c.Mark(node)
+	return node, m, ok
+}
+
+// checkEvery is how often a contact's name is looked up again when the user turned that on
+// (names.md §4).
+const checkEvery = 7 * 24 * time.Hour
+
+// CheckDue says that the weekly check of that contact's name is due.
+func (c *Client) CheckDue(node [32]byte) bool {
+	m, ok := c.Mark(node)
+	return ok && c.cfg.Now().Sub(m.Asked) >= checkEvery
 }
 
 // Mark is what is kept about the name of a contact.
@@ -505,6 +534,7 @@ func (c *Client) Check(ctx context.Context, node [32]byte) (CheckResult, error) 
 	default:
 		m.Confirmed, m.Server, m.Checked = true, found.Server, found.Checked
 	}
+	m.Asked = c.cfg.Now()
 	return res, c.putMark(node, m)
 }
 

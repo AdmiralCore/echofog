@@ -217,6 +217,8 @@ type v2Stack struct {
 	// mem is the memory of reached nodes, opened once (v2_entry_host.go).
 	memOnce sync.Once
 	mem     *entrymem.Memory
+	// names is the user-name client of this session (v2_names.go).
+	names *v2Names
 	// boot is the official entry list and the user's entries (T5.6).
 	boot *bootstrap.Manager
 	// keep redials the runtime while no live sessions remain and watches the interfaces.
@@ -273,6 +275,7 @@ func (n *NodeApi) startV2Locked() error {
 	// layer is built here, not while the stack is assembled (V2-FIELD-1: "v2 calls are off").
 	n.applyLinkCopy(ctx, s) // the copy that came with a device link, once
 	s.startCalls(ctx, n.Logger)
+	s.startNames()
 	n.startLAN(s)
 	n.v2s = s
 	n.AttachV2(s.ap)
