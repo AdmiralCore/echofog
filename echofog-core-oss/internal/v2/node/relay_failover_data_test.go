@@ -172,21 +172,26 @@ func TestRelayDiesInTheMiddleOfAFile(t *testing.T) {
 	}
 }
 
-// 50 letters are going when the relay dies: every one arrives, once, within 3 s of the death. (A backlog drains at the pace the chat stream is let to go,
-// about a dozen letters a second, so most of those 3 s are not the failover.)
+// 50 letters are going when the relay dies: every one arrives, once. The sender writes 16 letters a second
+// to a device (chat/pace.go), so the batch itself takes three seconds whatever the relay does: what the
+// failover costs is measured on the first letter written after the death, and the rest is that pace.
 func TestRelayDiesInTheMiddleOfABatchOfLetters(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {
 		t.Skip("takes real seconds")
 	}
+	const killAt = 20 // letters written before the relay dies
 	var mu sync.Mutex
 	got := map[string]int{}
-	var last time.Time
+	var last, resumed time.Time
 	w := newTwoRelays(t, func(c *node.Config) {
 		c.ChatEvents = chat.Events{Message: func(in chat.Incoming) error {
 			mu.Lock()
 			got[in.Message.Text]++
 			last = time.Now()
+			if in.Message.Text == fmt.Sprint("letter ", killAt) {
+				resumed = last
+			}
 			mu.Unlock()
 			return nil
 		}}
@@ -202,7 +207,7 @@ func TestRelayDiesInTheMiddleOfABatchOfLetters(t *testing.T) {
 	var killedAt time.Time
 	var other int
 	for i := 0; i < 50; i++ {
-		if i == 20 {
+		if i == killAt {
 			other = w.killRelay(t)
 			killedAt = time.Now()
 		}
@@ -221,10 +226,16 @@ func TestRelayDiesInTheMiddleOfABatchOfLetters(t *testing.T) {
 			t.Errorf("%q arrived %d times", text, n)
 		}
 	}
-	d := last.Sub(killedAt)
-	t.Logf("the last letter %v after the relay died", d)
-	if d > 3*time.Second {
-		t.Errorf("the last letter took %v after the relay died, want at most 3 s", d)
+	// the first letter written after the death waits for the other relay and for the pace window the letters
+	// before the death have filled (under a second)
+	over, drain := resumed.Sub(killedAt), last.Sub(resumed)
+	t.Logf("the letters went on %v after the relay died, the rest took %v", over, drain)
+	if over > 2*time.Second {
+		t.Errorf("the letters went on %v after the relay died, want at most 2 s", over)
+	}
+	// 30 letters at 16 a second are two more windows; one more is the margin
+	if drain > 3*time.Second {
+		t.Errorf("the rest of the batch took %v, want at most 3 s", drain)
 	}
 	if w.relays[other].rt.RelayConnectsForTest() == 0 {
 		t.Error("the session did not move to the other relay")
