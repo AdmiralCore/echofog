@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/handshake"
 	"github.com/echofog/echofog-core/internal/v2/identity"
@@ -99,4 +100,34 @@ func (r *Runtime) nameServerCard(ctx context.Context, server names.ServerLine) (
 		return card, nil
 	}
 	return nil, names.ErrServerUnknown
+}
+
+// NameInvites makes the contact link a findable name carries: an invitation of its own, apart from
+// the standing link (names.md §3).
+func (r *Runtime) NameInvites() names.Invites { return nameInvites{r} }
+
+type nameInvites struct{ r *Runtime }
+
+func (n nameInvites) Reach(ctx context.Context) (string, time.Time, error) {
+	if !n.r.ReachOnly() {
+		return "", time.Time{}, ErrNotReachOnly
+	}
+	in, err := n.r.accessMgr.NameInvite(ctx)
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("node: invitation of the name: %w", err)
+	}
+	return n.r.heldLink(ctx, in)
+}
+
+// Revoke also works on a node that listens now: the link it made while hidden is to end.
+func (n nameInvites) Revoke(ctx context.Context) error {
+	if n.r.accessMgr == nil {
+		return nil
+	}
+	err := n.r.accessMgr.RevokeNameInvites(ctx)
+	n.r.relayc.kickRegister()
+	if err != nil {
+		return fmt.Errorf("node: revoke the invitations of the name: %w", err)
+	}
+	return nil
 }

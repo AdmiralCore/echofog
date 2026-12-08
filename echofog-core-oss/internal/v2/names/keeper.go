@@ -115,10 +115,9 @@ func (k *Keeper) save(s kept) error {
 	return nil
 }
 
-// State is the name as the server last accepted it and the wish that waits.
+// State is the name as the server last accepted it and the wish that waits. It takes no lock: the
+// window must not wait for a request on its way, and what is kept is written in one piece.
 func (k *Keeper) State() State {
-	k.mu.Lock()
-	defer k.mu.Unlock()
 	s, err := k.load()
 	if err != nil {
 		return State{}

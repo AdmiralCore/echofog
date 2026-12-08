@@ -582,6 +582,11 @@ func (r *Runtime) ReachLink(ctx context.Context) (string, time.Time, error) {
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	return r.heldLink(ctx, in)
+}
+
+// heldLink is the link of the invitation once an entry node holds its registration.
+func (r *Runtime) heldLink(ctx context.Context, in access.Info) (string, time.Time, error) {
 	wait := time.NewTimer(linkRegisterWait)
 	defer wait.Stop()
 	for {

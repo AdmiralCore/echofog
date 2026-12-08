@@ -251,6 +251,8 @@ func TestClientPinsAndChecksAgain(t *testing.T) {
 	require.Equal(t, CheckMoved, got)
 	mark, _ = c.Mark(node)
 	require.False(t, mark.Confirmed)
+	_, moved := mark.Shown()
+	require.True(t, moved)
 	require.True(t, alice.Public().Equal(mark.Account), "the contact keeps its key")
 }
 
