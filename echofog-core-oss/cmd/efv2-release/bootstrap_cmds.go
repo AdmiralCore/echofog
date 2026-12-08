@@ -39,6 +39,9 @@ func cmdBootstrapSign(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := refuseTerms(string(text)); err != nil {
+		return err
+	}
 	entries, err := bootstrap.Parse(string(text), time.Now())
 	if err != nil {
 		return fmt.Errorf("the list is not usable: %w", err)
@@ -99,4 +102,15 @@ func cmdBootstrapVerify(args []string, stdout io.Writer) error {
 	_, err = fmt.Fprintf(stdout, "valid: seq %d, %d entries, until %d, signer %s\n",
 		l.Seq, len(l.Entries), l.NotAfter, l.Signer.Text())
 	return err
+}
+
+// refuseTerms refuses a list with a line that has a term: from the day one passes, the builds
+// refuse the whole list and are left without entry nodes. A card link always has one.
+func refuseTerms(text string) error {
+	for i, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "echofog:") {
+			return fmt.Errorf("line %d: строка со сроком истечёт и сделает весь список недействительным", i+1)
+		}
+	}
+	return nil
 }
