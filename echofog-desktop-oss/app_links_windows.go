@@ -3,17 +3,24 @@
 package main
 
 import (
+	"log/slog"
 	"os"
 
 	"golang.org/x/sys/windows/registry"
 )
 
 // registerLinkScheme makes echofog:// links open this program, for the current user only (no
-// administrator rights): HKCU\Software\Classes\echofog. It rewrites the entry only when it points
-// elsewhere, so the copy started last owns the links.
+// administrator rights): HKCU\Software\Classes\echofog. A build or a test run does not write it at all
+// (shouldRegisterLinkScheme), and a handler that points to a program which exists outside a temp folder is
+// kept (mayReplaceLinkOwner): the first installed copy owns the links.
 func registerLinkScheme() {
 	exe, err := os.Executable()
 	if err != nil {
+		return
+	}
+	temps := registerTempDirs()
+	if ok, why := shouldRegisterLinkScheme(exe, os.Getenv, temps); !ok {
+		slog.Info("echofog:// handler not registered", "reason", why)
 		return
 	}
 	command := `"` + exe + `" "%1"`
@@ -21,6 +28,10 @@ func registerLinkScheme() {
 		cur, _, _ := k.GetStringValue("")
 		k.Close()
 		if cur == command {
+			return
+		}
+		if !mayReplaceLinkOwner(cur, command, fileExists, temps) {
+			slog.Info("echofog:// handler kept: another installed copy owns it", "owner", commandProgram(cur))
 			return
 		}
 	}

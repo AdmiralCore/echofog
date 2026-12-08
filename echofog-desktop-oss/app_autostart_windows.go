@@ -22,17 +22,6 @@ const startupApprovedPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\
 // autostartCommand is what the Run entry starts.
 func autostartCommand(exe string) string { return `"` + exe + `" ` + autostartFlag }
 
-// commandProgram is the program a Run entry's command line starts.
-func commandProgram(cmd string) string {
-	cmd = strings.TrimSpace(cmd)
-	if rest, ok := strings.CutPrefix(cmd, `"`); ok {
-		prog, _, _ := strings.Cut(rest, `"`)
-		return prog
-	}
-	prog, _, _ := strings.Cut(cmd, " ")
-	return prog
-}
-
 func autostartState(name, exe string) AutostartDTO {
 	st := AutostartDTO{Supported: true}
 	k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
