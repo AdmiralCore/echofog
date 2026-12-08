@@ -306,6 +306,9 @@ func sealDeviceList(account *identity.Account, device *identity.Device, idf *ide
 // Server is an open profile with its runtime and operator API.
 type Server struct {
 	sources []node.ListenerSource // as given to the runtime
+	// namesLine is the line of the signed list of a name server.
+	namesLine  string
+	stopRejoin context.CancelFunc
 
 	dir     string
 	cfg     *Config
@@ -365,6 +368,9 @@ func serviceOffers(names []string) []*pb.ServiceOffer {
 		}
 		sort.Slice(o.Versions, func(i, j int) bool { return o.Versions[i] < o.Versions[j] })
 		out = append(out, o)
+	}
+	if slices.Contains(names, roleNames) {
+		out = append(out, namesOffer())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Id < out[j].Id })
 	return out
@@ -857,6 +863,11 @@ func Open(ctx context.Context, dataDir string, log *slog.Logger) (*Server, error
 	if m := cfg.Mail; m != nil {
 		ncfg.MailboxQueueBytes, ncfg.MailboxQuotaBytesPerDay, ncfg.MailboxTotalBytes = int64(m.QuotaPerRecipient), int64(m.QuotaPerSender), int64(m.MaxTotal)
 	}
+	if slices.Contains(cfg.Roles, roleNames) {
+		if ncfg.Names, err = s.openNames(); err != nil {
+			return nil, err
+		}
+	}
 	s.sources = sources
 	rt, err := node.New(ncfg)
 	if err != nil {
@@ -971,9 +982,22 @@ func (s *Server) dialBootstrap(ctx context.Context) {
 	if len(entries) == 0 {
 		return
 	}
+	join := func(ctx context.Context, entries []bootstrap.Entry) bootstrap.Report {
+		return bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+	}
+	var stop context.Context
+	if slices.Contains(s.cfg.Roles, roleNames) {
+		s.mu.Lock()
+		stop, s.stopRejoin = context.WithCancel(ctx)
+		s.mu.Unlock()
+		ctx = stop
+	}
 	go func() {
-		rep := bootstrap.New(s.rt, entries, s.rt.Clock().Now).Log(s.log).Run(ctx)
+		rep := join(ctx, entries)
 		s.log.Info("bootstrap finished", "entries", len(entries), "joined", rep.Joined, "failed", rep.Failed)
+		if stop != nil {
+			s.rejoin(stop, entries, join)
+		}
 	}()
 }
 
@@ -1005,6 +1029,9 @@ func (s *Server) Close(ctx context.Context) error {
 	}
 	s.closed = true
 	srv := s.http
+	if s.stopRejoin != nil {
+		s.stopRejoin()
+	}
 	s.mu.Unlock()
 	var errs []error
 	if srv != nil {

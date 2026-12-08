@@ -396,7 +396,7 @@ func (c *Client) accept(name string, raw []byte, all []ServerLine, primary Serve
 	}
 	body := rec.Claim.Body
 	if body.GetKind() != KindOfficial || body.GetName() != name || !bytes.Equal(body.GetServer(), primary.Device[:]) ||
-		!body.GetFindable() || body.GetRelease() {
+		!body.GetFindable() || body.GetRelease() || !now.Before(time.Unix(int64(body.GetIssued()), 0).Add(Term)) {
 		return Person{}, ErrNotFound
 	}
 	if reach := body.GetReach(); reach != "" {

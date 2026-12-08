@@ -36,30 +36,42 @@ type Stream interface {
 type streams struct {
 	mu     sync.Mutex
 	open   int
-	served map[[16]byte]time.Time
+	served map[[16]byte]bool
+	order  []seen // the same sessions, the oldest first
+}
+
+type seen struct {
+	sid [16]byte
+	at  time.Time
+}
+
+func (s *streams) forget() {
+	delete(s.served, s.order[0].sid)
+	s.order = s.order[1:]
 }
 
 func (s *streams) enter(sid [16]byte) (code uint64, ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
-	if len(s.served) >= maxSessions/2 {
-		for k, at := range s.served {
-			if now.Sub(at) > sessionMemory {
-				delete(s.served, k)
-			}
-		}
+	for len(s.order) > 0 && now.Sub(s.order[0].at) > sessionMemory {
+		s.forget()
 	}
-	if _, again := s.served[sid]; again {
+	if s.served[sid] {
 		return frame.CodeRefused, false
 	}
-	if s.open >= maxStreams || len(s.served) >= maxSessions {
+	if s.open >= maxStreams {
 		return frame.CodeOverloaded, false
 	}
 	if s.served == nil {
-		s.served = map[[16]byte]time.Time{}
+		s.served = map[[16]byte]bool{}
 	}
-	s.served[sid] = now
+	// A session costs nothing to open, so a full memory forgets the oldest and refuses nobody.
+	for len(s.order) >= maxSessions {
+		s.forget()
+	}
+	s.served[sid] = true
+	s.order = append(s.order, seen{sid: sid, at: now})
 	s.open++
 	return 0, true
 }

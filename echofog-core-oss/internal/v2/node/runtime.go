@@ -30,6 +30,7 @@ import (
 	"github.com/echofog/echofog-core/internal/v2/keys"
 	"github.com/echofog/echofog-core/internal/v2/mailbox"
 	"github.com/echofog/echofog-core/internal/v2/mux"
+	"github.com/echofog/echofog-core/internal/v2/names"
 	"github.com/echofog/echofog-core/internal/v2/node/cards"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/pex"
@@ -105,6 +106,8 @@ type Config struct {
 	// relay is reached by that card: the addresses a link writes beside its ID are the publisher's own
 	// and would show it who opens the link (SEC-REVIEW-NAMES 1). Nil: no list.
 	ListedRelay func(node [32]byte) *objects.Card
+	// Names makes the node a name server (names.md); nil: it is none.
+	Names *NamesRole
 	// Volunteer: the node is, or was until lately, a volunteer's mail server (K10).
 	Volunteer *VolunteerRole
 	// NoVolunteerAnchors keeps the node's own mail off volunteers' anchors: the anonymous and the
@@ -284,7 +287,8 @@ type Config struct {
 
 // Runtime is one running v2 node (02-architecture AD5).
 type Runtime struct {
-	lastSkewEvent atomic.Int64 // unix nanoseconds of the last EventClockSkew
+	lastSkewEvent atomic.Int64  // unix nanoseconds of the last EventClockSkew
+	nameServer    *names.Server // set on a name server
 	cfg           Config
 	log           *slog.Logger
 	events        EventSink

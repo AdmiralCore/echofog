@@ -1990,6 +1990,59 @@ func (x *NameRecord) GetChecked() uint64 {
 	return 0
 }
 
+// NameRemoval is the body of name-removal/1: the operator took a name away.
+type NameRemoval struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Removed       uint64                 `protobuf:"varint,2,opt,name=removed,proto3" json:"removed,omitempty"` // when; the name goes to nobody for 90 days after it
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *NameRemoval) Reset() {
+	*x = NameRemoval{}
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *NameRemoval) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*NameRemoval) ProtoMessage() {}
+
+func (x *NameRemoval) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_v2_objects_pb_objects_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use NameRemoval.ProtoReflect.Descriptor instead.
+func (*NameRemoval) Descriptor() ([]byte, []int) {
+	return file_internal_v2_objects_pb_objects_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *NameRemoval) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *NameRemoval) GetRemoved() uint64 {
+	if x != nil {
+		return x.Removed
+	}
+	return 0
+}
+
 var File_internal_v2_objects_pb_objects_proto protoreflect.FileDescriptor
 
 const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
@@ -2163,7 +2216,10 @@ const file_internal_v2_objects_pb_objects_proto_rawDesc = "" +
 	"NameRecord\x12\x14\n" +
 	"\x05claim\x18\x01 \x01(\fR\x05claim\x12\x14\n" +
 	"\x05since\x18\x02 \x01(\x04R\x05since\x12\x18\n" +
-	"\achecked\x18\x03 \x01(\x04R\acheckedBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
+	"\achecked\x18\x03 \x01(\x04R\achecked\";\n" +
+	"\vNameRemoval\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\aremoved\x18\x02 \x01(\x04R\aremovedBBZ@github.com/echofog/echofog-core/internal/v2/objects/pb;objectspbb\x06proto3"
 
 var (
 	file_internal_v2_objects_pb_objects_proto_rawDescOnce sync.Once
@@ -2177,7 +2233,7 @@ func file_internal_v2_objects_pb_objects_proto_rawDescGZIP() []byte {
 	return file_internal_v2_objects_pb_objects_proto_rawDescData
 }
 
-var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_internal_v2_objects_pb_objects_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*NodeCard)(nil),      // 0: echofog.v2.objects.NodeCard
 	(*ClusterRef)(nil),    // 1: echofog.v2.objects.ClusterRef
@@ -2206,6 +2262,7 @@ var file_internal_v2_objects_pb_objects_proto_goTypes = []any{
 	(*Artifact)(nil),      // 24: echofog.v2.objects.Artifact
 	(*NameClaim)(nil),     // 25: echofog.v2.objects.NameClaim
 	(*NameRecord)(nil),    // 26: echofog.v2.objects.NameRecord
+	(*NameRemoval)(nil),   // 27: echofog.v2.objects.NameRemoval
 }
 var file_internal_v2_objects_pb_objects_proto_depIdxs = []int32{
 	3,  // 0: echofog.v2.objects.NodeCard.addrs:type_name -> echofog.v2.objects.Addr
@@ -2251,7 +2308,7 @@ func file_internal_v2_objects_pb_objects_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_v2_objects_pb_objects_proto_rawDesc), len(file_internal_v2_objects_pb_objects_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

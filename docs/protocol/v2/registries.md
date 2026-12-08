@@ -213,6 +213,7 @@ Labels are ASCII, case-sensitive, without a terminating zero.
 | `echofog/release/2` | release manifest with co-signatures | 20000 | 400 days | objects.md §9 |
 | `echofog/name-claim/1` | a user name claimed by an account (account key) | 17000 | 180 days | names.md §3 |
 | `echofog/name-record/1` | a name record of a name server (names key) | 18000 | 7 days | names.md §4 |
+| `echofog/name-removal/1` | a name taken away by the operator of a name server (names key; not sent to clients) | 64 | 90 days | names.md §11 |
 | `echofog/cluster-master/2` | cluster master delegation (signed by the cluster root key) | 512 | 90 days | cluster.md §1.1 |
 | `echofog/cluster/2` | cluster membership of one node | 512 | 3 days | cluster.md §1.2 |
 | `echofog/cluster-pass/2` | cluster pass | 1024 | by term | cluster.md §7 |

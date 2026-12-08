@@ -20,6 +20,8 @@ import (
 type memKV struct {
 	mu sync.Mutex
 	m  map[string][]byte
+	// readErr and writeErr make the store fail.
+	readErr, writeErr error
 }
 
 func newKV() *memKV { return &memKV{m: map[string][]byte{}} }
@@ -27,6 +29,9 @@ func newKV() *memKV { return &memKV{m: map[string][]byte{}} }
 func (k *memKV) Get(key []byte) ([]byte, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.readErr != nil {
+		return nil, k.readErr
+	}
 	v, ok := k.m[string(key)]
 	if !ok {
 		return nil, store.ErrNotFound
@@ -37,6 +42,9 @@ func (k *memKV) Get(key []byte) ([]byte, error) {
 func (k *memKV) Put(key, value []byte) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.writeErr != nil {
+		return k.writeErr
+	}
 	k.m[string(key)] = bytes.Clone(value)
 	return nil
 }
@@ -46,8 +54,37 @@ func (k *memKV) PutTTL(key, value []byte, _ time.Duration) error { return k.Put(
 func (k *memKV) Delete(key []byte) error {
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	if k.writeErr != nil {
+		return k.writeErr
+	}
 	delete(k.m, string(key))
 	return nil
+}
+
+func (k *memKV) ApplyBatch(sets []store.Entry, deletes [][]byte) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.writeErr != nil {
+		return k.writeErr
+	}
+	for _, e := range sets {
+		k.m[string(e.Key)] = bytes.Clone(e.Value)
+	}
+	for _, key := range deletes {
+		delete(k.m, string(key))
+	}
+	return nil
+}
+
+// dump is a copy of everything stored.
+func (k *memKV) dump() map[string]string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	out := map[string]string{}
+	for key, v := range k.m {
+		out[key] = string(v)
+	}
+	return out
 }
 
 func (k *memKV) Has(key []byte) (bool, error) {
@@ -60,6 +97,9 @@ func (k *memKV) Scan(prefix []byte, limit int) ([]store.Entry, error) {
 }
 
 func (k *memKV) ScanFrom(prefix, start []byte, limit int) ([]store.Entry, error) {
+	if limit <= 0 || limit > store.MaxScanLimit {
+		return nil, store.ErrBadLimit
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	var all []string

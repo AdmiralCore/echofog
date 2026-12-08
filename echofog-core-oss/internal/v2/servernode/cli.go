@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -49,11 +50,14 @@ usage:
   echofog-node v2 invite extend --data DIR ID --access 7d
   echofog-node v2 link [--data DIR]                            print the node's join link as one line
   echofog-node v2 link check LINK                                  offline: does this link open?
+  echofog-node v2 names remove    --data DIR NAME   (name server: nobody gets NAME for 90 days)
+  echofog-node v2 names reserve   --data DIR NAME
+  echofog-node v2 names unreserve --data DIR NAME
   echofog-node v2 rotate-keys   --data DIR
 
 setup prints the recovery phrase once and keeps it in recovery-phrase.txt until the operator
 confirms; the plain mode (no terminal, CI, ssh -T) never prints it or the operator token.
-status, invite and rotate-keys talk to the running node through its operator API on 127.0.0.1 with
+status, invite, names and rotate-keys talk to the running node through its operator API on 127.0.0.1 with
 the token in DIR/operator.token. entry reads the profile and needs no running node. doctor sends
 nothing out unless --dns is given; with --cover it sends DNS, one TCP probe, one TLS handshake and one
 GET to the cover's own name and address, so the cover can be checked before the profile exists.
@@ -150,6 +154,8 @@ func MainIO(args []string, env func(string) string, stdin io.Reader, stdout, std
 		err = cmdInvite(args[1:], env, stdout)
 	case "link":
 		err = cmdLink(args[1:], env, stdout)
+	case "names":
+		err = cmdNames(args[1:], env, stdout)
 	case "rotate-keys":
 		err = cmdRotate(args[1:], env, stdout)
 	default:
@@ -318,6 +324,17 @@ func cmdEntry(args []string, env func(string) string, out, errOut io.Writer) err
 	}
 	for _, l := range lines {
 		fmt.Fprintln(out, l)
+	}
+	if slices.Contains(cfg.Roles, roleNames) {
+		line, err := readLimited(filepath.Join(*data, namesLineFile), 1<<10)
+		switch {
+		case os.IsNotExist(err):
+			fmt.Fprintln(errOut, "warning: no #names line yet: start the node once, it makes its names key then")
+		case err != nil:
+			return err
+		default:
+			fmt.Fprintln(out, strings.TrimSpace(string(line)))
+		}
 	}
 	if cfg.Visibility == "hidden" || cfg.Cover == "" {
 		fmt.Fprintln(errOut, "warning: this node has no public card (no cover or hidden), so the line above is an address only:")
@@ -586,6 +603,31 @@ func cmdInvite(args []string, env func(string) string, out io.Writer) error {
 		return nil
 	}
 	return usageError{fmt.Errorf("unknown invite command %q", sub)}
+}
+
+func cmdNames(args []string, env func(string) string, out io.Writer) error {
+	if len(args) == 0 || !slices.Contains(namesVerbs, args[0]) {
+		return usageError{errors.New("names needs remove, reserve or unreserve")}
+	}
+	verb := args[0]
+	fs := flag.NewFlagSet("names "+verb, flag.ContinueOnError)
+	data := dataFlag(fs, env)
+	_, pos, err := clientFor(fs, data, args[1:])
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usageError{fmt.Errorf("names %s needs one name", verb)}
+	}
+	c, err := newClient(*data)
+	if err != nil {
+		return err
+	}
+	if err := c.call("POST", "/v1/names/"+verb, map[string]string{"name": pos[0]}, nil); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, verb+":", pos[0])
+	return nil
 }
 
 func cmdRotate(args []string, env func(string) string, out io.Writer) error {

@@ -19,6 +19,7 @@ Status: specification, no code. The service number 9 `names` ([registries.md](re
   records the primary signed and never signs a record itself. While the primary does not answer, registering and every other
   change **wait** (the app keeps the wish and tries again, and says so), and lookups and search go to the copy. A record lives 7
   days (§4), so after that long without the primary the copy has nothing to answer.
+  **Later (not built):** the copy pulls from the primary an append-only log of the signed records, numbered by `seq`.
 - **Rotation of the names key.** A list names the old and the new key; records are accepted under either; a later list drops
   the old one.
 
@@ -66,12 +67,16 @@ Rules:
   its newest claim is older than 30 days, or `reach` needs refreshing (below).
 - **Release and expiry.** After a release or the end of the term the name is not given to **another** account for 90 days (its
   skeleton too); the former holder can take it back.
+- **Who can be findable.** For now only a node without a listener (hidden mode): whoever comes in by the link of any
+  other node would be handed its card with its addresses. The app of such a node refuses the switch with
+  `names-needs-hidden` and says: «Поиск по имени работает в скрытом режиме: иначе по имени можно узнать адрес
+  устройства» / "Search by name works in hidden mode: otherwise a device's address could be learnt from its name".
 - **`reach`.** The account key alone does not reach somebody without a public listener, so with `findable` the claim carries a
   contact link. It leads through our relays and rendezvous only and **names no address of its owner**, whatever kind of node
   the owner is:
   - an invitation link as a reach-only node makes it ([drafts/reach-card.md](drafts/reach-card.md) §2, §3): a card of scope
     `invite` with `s`, **without addresses and masking keys**, reached by the rendezvous ID of the invitation at the official
-    relays (a node with a listener registers it there too);
+    relays;
   - `i=` with anchors that are relays of the signed list;
   - an optional `n=`, an entry line of the signed list ([bootstrap-list.md](bootstrap-list.md) §5).
 
@@ -116,7 +121,8 @@ name to an account that never claimed it. It can still bind a name to an account
 6 rate, 7 stale, 8 invalid, 9 queued (§7). RECORD and FOUND use 0, 5 and 6. Timeout 10 s per request.
 
 An answer that is not status 0 says **nothing about the name**: the app says that the server is busy and when to try again,
-never "not found", and changes nothing of what it keeps about a contact.
+never "not found", and changes nothing of what it keeps about a contact. A server that cannot read or write its store
+answers `rate`: a record it cannot read is never taken for a free name, and a change it cannot keep whole is not made.
 
 **LOOKUP** answers a record only for a name whose holder is findable: with the switch off a person is not found by the
 exact name either. A name that is not held, one held by somebody not
@@ -154,10 +160,14 @@ The server sees no client address (§6), so limits by address do not exist. What
   **queued**: `queued` with `retry_at`, and the name is held for that account in the order of arrival. Sending the same claim
   again answers `queued` or, once it is taken, `ok` with the record. The queue holds at most 10000 claims, each for at most 24
   hours; only when it is full is the answer `rate`.
-- **Lookups and searches** have a global bound per second; over it, `rate` with `retry_at`.
+- **Lookups and searches** have a global bound per second; over it, `rate` with `retry_at`. **Renewals** (a claim for the name
+  the account holds) are bounded for each account apart, 10 in an hour, with the same answer: they are cheap and each writes a claim, and
+  nobody else's renewals hold an account up. A claim that turns *findable* off is outside the bound.
 - **Per relay:** the relay's own limits on circuits to one target apply.
 - Reserved names, look-alikes, one name per account and the 30 and 90 days (§2, §3). Accounts are free, so none of this stops a
-  determined squatter; the operator can remove a record by hand, and the answer is then the empty one.
+  determined squatter, so the operator has commands on the server: `echofog-node v2 names remove NAME` takes a name away
+  (the lookup answer is then the empty one, nobody gets the name for 90 days, the former holder included, and the server keeps a
+  signed removal record), and `names reserve NAME` / `names unreserve NAME` add to the reserved list and take from it.
 - **What stays open.** 26 bits are seconds of one computer, so a determined person can still keep registrations dear and the
   queue busy. Names already held, lookups and renewals are not touched by that.
 
@@ -223,4 +233,6 @@ names included if they are checked; releasing removes the record but cannot take
 By skeleton: the newest claim, `since`, and for a released or expired name the former account and the date it becomes free.
 By account: the highest `issued` taken, kept for good, also after a release or a removal by the operator. A claim is readable
 inside every record, so without this anybody could bring a released name back within the 10 minutes of §3.
+For a name the operator removed: `name-removal/1`, `{ string name = 1; uint64 removed = 2; }` signed with the names key, 90
+days; it is not sent to clients (it is for the log of the copy, §1). Also the names the operator reserved.
 No addresses, no request log with names or prefixes. A claim that replaces one with a `reach` removes it with the old claim.

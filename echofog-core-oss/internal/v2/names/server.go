@@ -24,6 +24,9 @@ const (
 	defaultQueueAfter = 1000
 	defaultQueueCap   = 10000
 	defaultPerSecond  = 50
+	// renewalsPerHour is what one account may renew its name: far above what the app sends, and a
+	// bound on what a puzzle of renewalBits can make the server write
+	renewalsPerHour = 10
 
 	renewalBits = 12
 	lookupBits  = 14
@@ -56,9 +59,13 @@ type Config struct {
 	Log                             *slog.Logger
 }
 
+// ErrBadName is the operator giving what is no name.
+var ErrBadName = errors.New("names: not a name")
+
 // Server is the directory of one primary name server.
 type Server struct {
-	cfg Config
+	cfg   Config
+	batch store.Batcher
 
 	mu sync.Mutex
 	// fresh are the times new names were taken in the last hour.
@@ -66,6 +73,8 @@ type Server struct {
 	second  int64
 	asked   int
 	lastSeq uint64
+	// queueLen is how many claims wait.
+	queueLen int
 
 	streams streams
 }
@@ -93,6 +102,7 @@ type entry struct {
 	Since    uint64
 	Issued   uint64
 	Released uint64 // when, 0 while held
+	Removed  bool   // by the operator
 	Findable bool
 }
 
@@ -116,12 +126,18 @@ type account struct {
 	Held      string // the name last held
 	Renamed   uint64
 	Waiting   uint64 // its place in the queue, 0 none
+	// Renewals counts the renewals of the hour that began at Since
+	Renewals int
+	Since    uint64
 }
 
 type waiting struct {
 	Claim []byte
 	At    uint64
 }
+
+// held marks, by skeleton, a name somebody waits for.
+type held struct{ Seq uint64 }
 
 // New returns the server over its store.
 func New(cfg Config) (*Server, error) {
@@ -152,44 +168,98 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	s := &Server{cfg: cfg}
-	queue, err := cfg.KV.Scan([]byte("q/"), cfg.QueueCap+1)
-	if err != nil {
-		return nil, err
+	batch, ok := cfg.KV.(store.Batcher)
+	if !ok {
+		return nil, errors.New("names: the store must write several keys at once")
 	}
-	if n := len(queue); n > 0 {
-		s.lastSeq = binary.BigEndian.Uint64(queue[n-1].Key[2:])
+	s := &Server{cfg: cfg, batch: batch}
+	var after []byte
+	for {
+		page, err := cfg.KV.ScanFrom([]byte("q/"), after, store.MaxScanLimit)
+		if err != nil {
+			return nil, err
+		}
+		if len(page) == 0 {
+			return s, nil
+		}
+		s.queueLen += len(page)
+		after = page[len(page)-1].Key
+		s.lastSeq = binary.BigEndian.Uint64(after[2:])
 	}
-	return s, nil
 }
 
-// read and write keep the records as JSON; a store that fails is a server that does not answer, so
-// the errors only reach the journal.
-func (s *Server) read(key string, v any) bool {
-	b, err := s.cfg.KV.Get([]byte(key))
-	if err != nil {
-		if !errors.Is(err, store.ErrNotFound) {
-			s.cfg.Log.Warn("names: reading the store", "err", err)
-		}
+// tx is one change of the store: what it writes is kept aside and written at once, or not at all.
+// A record that cannot be read is not an absent one: after such a failure nothing is written.
+type tx struct {
+	s       *Server
+	pending map[string][]byte // nil: delete
+	err     error
+	queued  int         // the change of queueLen
+	fresh   []time.Time // names taken
+}
+
+func (s *Server) begin() *tx { return &tx{s: s, pending: map[string][]byte{}} }
+
+// read reports whether there is a record under key and reads it into v.
+func (t *tx) read(key string, v any) bool {
+	b, ok := t.pending[key]
+	if ok && b == nil {
 		return false
 	}
-	return json.Unmarshal(b, v) == nil
+	if !ok {
+		var err error
+		if b, err = t.s.cfg.KV.Get([]byte(key)); err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				t.fail(err)
+			}
+			return false
+		}
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		t.fail(errors.New("names: a damaged record"))
+		return false
+	}
+	return true
 }
 
-func (s *Server) write(key string, v any) {
+func (t *tx) fail(err error) {
+	if t.err == nil {
+		t.err = err
+	}
+}
+
+func (t *tx) write(key string, v any) {
 	b, err := json.Marshal(v)
-	if err == nil {
-		err = s.cfg.KV.Put([]byte(key), b)
-	}
 	if err != nil {
-		s.cfg.Log.Warn("names: writing the store", "err", err)
+		t.fail(err)
+		return
 	}
+	t.pending[key] = b
 }
 
-func (s *Server) drop(key string) {
-	if err := s.cfg.KV.Delete([]byte(key)); err != nil {
-		s.cfg.Log.Warn("names: writing the store", "err", err)
+func (t *tx) drop(key string) { t.pending[key] = nil }
+
+// commit writes the change. An error means that none of it is kept.
+func (t *tx) commit() error {
+	if t.err == nil && len(t.pending) > 0 {
+		var sets []store.Entry
+		var deletes [][]byte
+		for key, value := range t.pending {
+			if value == nil {
+				deletes = append(deletes, []byte(key))
+			} else {
+				sets = append(sets, store.Entry{Key: []byte(key), Value: value})
+			}
+		}
+		t.err = t.s.batch.ApplyBatch(sets, deletes)
 	}
+	if t.err != nil {
+		t.s.cfg.Log.Warn("names: the store", "err", t.err)
+		return t.err
+	}
+	t.s.queueLen += t.queued
+	t.s.fresh = append(t.s.fresh, t.fresh...)
+	return nil
 }
 
 func accountKey(k keys.AKey) string {
@@ -199,44 +269,52 @@ func accountKey(k keys.AKey) string {
 
 func queueKey(seq uint64) string { return string(binary.BigEndian.AppendUint64([]byte("q/"), seq)) }
 
-func (s *Server) account(k keys.AKey) account {
+func (t *tx) account(k keys.AKey) account {
 	var a account
-	s.read(accountKey(k), &a)
+	if !t.read(accountKey(k), &a) {
+		return account{}
+	}
 	return a
 }
 
-func (s *Server) entry(name string) *entry {
+func (t *tx) entry(name string) *entry {
 	e := &entry{}
-	if !s.read("s/"+Skeleton(name), e) {
+	if !t.read("s/"+Skeleton(name), e) {
 		return nil
 	}
 	return e
 }
 
 // held is the name the account holds now, nil when none.
-func (s *Server) held(a account, k keys.AKey, now time.Time) *entry {
+func (t *tx) held(a account, k keys.AKey, now time.Time) *entry {
 	if a.Held == "" {
 		return nil
 	}
-	e := s.entry(a.Held)
+	e := t.entry(a.Held)
 	if e == nil || e.Name != a.Held || !k.Equal(e.Account) || !e.live(now) {
 		return nil
 	}
 	return e
 }
 
-func (s *Server) put(e *entry) {
-	s.write("s/"+Skeleton(e.Name), e)
+func (t *tx) put(e *entry) {
+	t.write("s/"+Skeleton(e.Name), e)
 	if e.Findable && e.Released == 0 {
-		s.write("n/"+e.Name, struct{}{})
+		t.write("n/"+e.Name, struct{}{})
 	} else {
-		s.drop("n/" + e.Name)
+		t.drop("n/" + e.Name)
 	}
 }
 
-func (s *Server) release(e *entry, now time.Time) {
+func (t *tx) release(e *entry, now time.Time) {
 	e.Released, e.Claim, e.Findable = uint64(now.Unix()), nil, false
-	s.put(e)
+	t.put(e)
+}
+
+// reserved reports a name the server or its operator keeps back.
+func (t *tx) reserved(name string) bool {
+	var kept string
+	return Reserved(name, t.s.cfg.Reserved) || t.read("r/"+Skeleton(name), &kept)
 }
 
 func registrationBits(lastHour int) uint32 {
@@ -273,24 +351,47 @@ func (s *Server) BitsFor(raw []byte) uint32 {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	a := s.account(c.Account)
+	t := s.begin()
+	a := t.account(c.Account)
 	hash := sha256.Sum256(raw)
-	if e := s.held(a, c.Account, s.cfg.Now()); e != nil && e.Name == c.Body.GetName() || bytes.Equal(a.Last, hash[:]) {
+	if e := t.held(a, c.Account, s.cfg.Now()); e != nil && e.Name == c.Body.GetName() || bytes.Equal(a.Last, hash[:]) {
 		return min(renewalBits, full)
 	}
 	return full
 }
 
-// queued is the waiting claims in the order of arrival.
-func (s *Server) queued() []store.Entry {
-	q, err := s.cfg.KV.Scan([]byte("q/"), s.cfg.QueueCap+1)
-	if err != nil {
-		s.cfg.Log.Warn("names: reading the queue", "err", err)
+// unqueue removes a waiting claim and the hold on its name.
+func (t *tx) unqueue(seq uint64) {
+	var w waiting
+	if !t.read(queueKey(seq), &w) {
+		return
 	}
-	return q
+	if c, err := OpenClaim(w.Claim); err == nil {
+		t.drop("w/" + Skeleton(c.Body.GetName()))
+	}
+	t.drop(queueKey(seq))
+	t.queued--
 }
 
-// drain takes waiting claims while the hourly bound allows, and drops those that waited a day.
+// removed reports a name the operator took away that is not free again yet.
+func (t *tx) removed(name string, now time.Time) bool {
+	e := t.entry(name)
+	return e != nil && e.Removed && now.Before(e.freeAt())
+}
+
+// waitedFor reports a name another account waits for.
+func (t *tx) waitedFor(name string, by keys.AKey) bool {
+	var h held
+	var w waiting
+	if !t.read("w/"+Skeleton(name), &h) || !t.read(queueKey(h.Seq), &w) {
+		return false
+	}
+	c, err := OpenClaim(w.Claim)
+	return err == nil && !c.Account.Equal(by)
+}
+
+// drain takes waiting claims while the hourly bound allows, and drops those that waited a day. A
+// store that fails leaves the queue for the next request.
 func (s *Server) drain(now time.Time) {
 	for {
 		q, err := s.cfg.KV.Scan([]byte("q/"), 1)
@@ -306,43 +407,58 @@ func (s *Server) drain(now time.Time) {
 		if !expired && s.lastHour(now) >= s.cfg.QueueAfter {
 			return
 		}
-		s.drop(string(q[0].Key))
-		if c == nil {
-			continue
+		t := s.begin()
+		if c != nil {
+			t.unqueue(binary.BigEndian.Uint64(q[0].Key[2:]))
+			a := t.account(c.Account)
+			a.Waiting = 0
+			// the operator may have reserved or removed the name while the claim waited
+			if !expired && !t.reserved(c.Body.GetName()) && !t.removed(c.Body.GetName(), now) {
+				t.take(c, w.Claim, &a, now)
+				a.FromQueue = true
+			}
+			t.write(accountKey(c.Account), a)
+			if t.err != nil && !expired {
+				return
+			}
 		}
-		a := s.account(c.Account)
-		a.Waiting = 0
-		if !expired {
-			s.take(c, w.Claim, &a, now)
-			a.FromQueue = true
+		if c == nil || t.err != nil { // a wish that cannot be applied any more
+			t = s.begin()
+			t.drop(string(q[0].Key))
+			t.queued--
 		}
-		s.write(accountKey(c.Account), a)
+		if t.commit() != nil {
+			return
+		}
 	}
 }
 
 // take gives the account the name of its claim; the caller has checked that it may.
-func (s *Server) take(c *Claim, raw []byte, a *account, now time.Time) {
+func (t *tx) take(c *Claim, raw []byte, a *account, now time.Time) {
 	name := c.Body.GetName()
 	since := uint64(now.Unix())
-	if old := s.held(*a, c.Account, now); old != nil && old.Name != name && Skeleton(old.Name) != Skeleton(name) {
-		s.release(old, now)
+	if old := t.held(*a, c.Account, now); old != nil && old.Name != name && Skeleton(old.Name) != Skeleton(name) {
+		t.release(old, now)
 	}
-	if e := s.entry(name); e != nil {
+	if e := t.entry(name); e != nil {
 		if e.Name == name && c.Account.Equal(e.Account) {
 			since = e.Since
 		} else {
-			s.drop("n/" + e.Name)
+			t.drop("n/" + e.Name)
 		}
 	}
 	if a.Held != "" && a.Held != name {
 		a.Renamed = uint64(now.Unix())
 	}
 	a.Held = name
-	s.put(&entry{Name: name, Account: c.Account, Claim: raw, Since: since, Issued: c.Body.GetIssued(), Findable: c.Body.GetFindable()})
-	s.fresh = append(s.fresh, now)
+	t.put(&entry{Name: name, Account: c.Account, Claim: raw, Since: since, Issued: c.Body.GetIssued(), Findable: c.Body.GetFindable()})
+	t.fresh = append(t.fresh, now)
 }
 
 func (s *Server) record(e *entry, now time.Time) []byte {
+	if e == nil {
+		return nil
+	}
 	raw, err := SealRecord(s.cfg.Key, e.Claim, e.Since, now)
 	if err != nil {
 		s.cfg.Log.Warn("names: signing a record", "err", err)
@@ -361,7 +477,22 @@ func (s *Server) Claim(raw []byte) Answer {
 	defer s.mu.Unlock()
 	now := s.cfg.Now()
 	s.drain(now)
-	a := s.account(c.Account)
+	t := s.begin()
+	answer := s.claim(t, c, raw, now)
+	if t.commit() != nil {
+		return unavailable(now)
+	}
+	return answer
+}
+
+// unavailable is the answer of a server that cannot use its store: it says nothing about the name.
+func unavailable(now time.Time) Answer {
+	return Answer{Status: StatusRate, RetryAt: uint64(now.Add(time.Hour).Unix())}
+}
+
+// claim answers a claim and puts what it changes into t.
+func (s *Server) claim(t *tx, c *Claim, raw []byte, now time.Time) Answer {
+	a := t.account(c.Account)
 	hash := sha256.Sum256(raw)
 	name, issued := c.Body.GetName(), c.Body.GetIssued()
 	retry := func(at time.Time) uint64 { return uint64(at.Unix()) }
@@ -373,7 +504,7 @@ func (s *Server) Claim(raw []byte) Answer {
 			return Answer{Status: StatusQueued, RetryAt: later}
 		}
 		if a.FromQueue {
-			if e := s.held(a, c.Account, now); e != nil && bytes.Equal(e.Claim, raw) {
+			if e := t.held(a, c.Account, now); e != nil && bytes.Equal(e.Claim, raw) {
 				return Answer{Status: StatusOK, Record: s.record(e, now)}
 			}
 		}
@@ -388,11 +519,11 @@ func (s *Server) Claim(raw []byte) Answer {
 	if reach != "" && (!c.Body.GetFindable() || !s.reachOK(reach, c.Account, now)) {
 		return Answer{Status: StatusInvalid}
 	}
-	cur := s.held(a, c.Account, now)
+	cur := t.held(a, c.Account, now)
 
 	accept := func() {
 		if a.Waiting != 0 {
-			s.drop(queueKey(a.Waiting))
+			t.unqueue(a.Waiting)
 			a.Waiting = 0
 		}
 		a.Highest, a.Last, a.FromQueue = issued, hash[:], false
@@ -402,39 +533,41 @@ func (s *Server) Claim(raw []byte) Answer {
 			return Answer{Status: StatusInvalid}
 		}
 		accept()
-		s.release(cur, now)
-		s.write(accountKey(c.Account), a)
+		t.release(cur, now)
+		t.write(accountKey(c.Account), a)
 		return Answer{Status: StatusOK}
 	}
 	if cur != nil && cur.Name == name {
+		// the bound is the account's own, so that nobody else's renewals hold it up; taking
+		// oneself out of search is never held up at all
+		if !cur.Findable || c.Body.GetFindable() {
+			if until := time.Unix(int64(a.Since), 0).Add(time.Hour); !now.Before(until) {
+				a.Since, a.Renewals = uint64(now.Unix()), 0
+			} else if a.Renewals >= renewalsPerHour {
+				return Answer{Status: StatusRate, RetryAt: retry(until)}
+			}
+			a.Renewals++
+		}
 		accept()
 		cur.Claim, cur.Issued, cur.Findable = raw, issued, c.Body.GetFindable()
-		s.put(cur)
-		s.write(accountKey(c.Account), a)
+		t.put(cur)
+		t.write(accountKey(c.Account), a)
 		return Answer{Status: StatusOK, Record: s.record(cur, now)}
 	}
 
 	// a new name or a rename
-	if Reserved(name, s.cfg.Reserved) {
+	if t.reserved(name) {
 		return Answer{Status: StatusReserved}
 	}
-	if e := s.entry(name); e != nil && !c.Account.Equal(e.Account) && now.Before(e.freeAt()) {
+	if e := t.entry(name); e != nil && (e.Removed || !c.Account.Equal(e.Account)) && now.Before(e.freeAt()) {
 		return Answer{Status: StatusTaken}
 	}
-	queue, others := s.queued(), 0
-	for _, q := range queue {
-		var w waiting
-		if json.Unmarshal(q.Value, &w) != nil {
-			continue
-		}
-		o, err := OpenClaim(w.Claim)
-		if err != nil || o.Account.Equal(c.Account) {
-			continue
-		}
-		others++
-		if Skeleton(o.Body.GetName()) == Skeleton(name) {
-			return Answer{Status: StatusTaken}
-		}
+	if t.waitedFor(name, c.Account) {
+		return Answer{Status: StatusTaken}
+	}
+	others := s.queueLen
+	if a.Waiting != 0 {
+		others--
 	}
 	if a.Held != "" && a.Held != name && a.Renamed != 0 {
 		if at := time.Unix(int64(a.Renamed), 0).Add(renameEvery); now.Before(at) {
@@ -448,14 +581,16 @@ func (s *Server) Claim(raw []byte) Answer {
 		accept()
 		s.lastSeq++
 		a.Waiting = s.lastSeq
-		s.write(queueKey(s.lastSeq), waiting{Claim: raw, At: uint64(now.Unix())})
-		s.write(accountKey(c.Account), a)
+		t.write(queueKey(s.lastSeq), waiting{Claim: raw, At: uint64(now.Unix())})
+		t.write("w/"+Skeleton(name), held{Seq: s.lastSeq})
+		t.queued++
+		t.write(accountKey(c.Account), a)
 		return Answer{Status: StatusQueued, RetryAt: later}
 	}
 	accept()
-	s.take(c, raw, &a, now)
-	s.write(accountKey(c.Account), a)
-	return Answer{Status: StatusOK, Record: s.record(s.entry(name), now)}
+	t.take(c, raw, &a, now)
+	t.write(accountKey(c.Account), a)
+	return Answer{Status: StatusOK, Record: s.record(t.entry(name), now)}
 }
 
 // busy applies the bound on lookups and searches.
@@ -479,7 +614,11 @@ func (s *Server) Lookup(name string) Answer {
 	if !Valid(name) {
 		return Answer{}
 	}
-	e := s.entry(name)
+	t := s.begin()
+	e := t.entry(name)
+	if t.commit() != nil {
+		return unavailable(now)
+	}
 	if e == nil || e.Name != name || !e.Findable || !e.live(now) {
 		return Answer{}
 	}
@@ -505,13 +644,21 @@ func (s *Server) Search(prefix string) Found {
 		page, err := s.cfg.KV.ScanFrom(key, after, searchPage)
 		if err != nil {
 			s.cfg.Log.Warn("names: searching", "err", err)
-			return f
+			a := unavailable(now)
+			return Found{Status: a.Status, RetryAt: a.RetryAt}
 		}
 		for _, p := range page {
 			after = p.Key
 			name := string(p.Key[2:])
-			if e := s.entry(name); e == nil || e.Name != name || !e.Findable || !e.live(now) {
-				s.drop("n/" + name) // expired since it was indexed
+			t := s.begin()
+			e := t.entry(name)
+			if t.err != nil {
+				_ = t.commit() // says what is wrong; the name is left out
+				continue
+			}
+			if e == nil || e.Name != name || !e.Findable || !e.live(now) {
+				t.drop("n/" + name) // expired since it was indexed
+				_ = t.commit()
 				continue
 			}
 			if len(f.Names) == maxFound {
@@ -528,16 +675,60 @@ func (s *Server) Search(prefix string) Found {
 	return f
 }
 
-// Remove takes a name away by the operator's hand. The account's claims stay remembered, so an old
-// one cannot bring it back.
+// Remove takes a name away by the operator's hand: nobody gets it for 90 days, the former holder
+// included, and a signed removal record is kept. The account's claims stay remembered, so an old one
+// cannot bring it back.
 func (s *Server) Remove(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.cfg.Now()
-	e := s.entry(name)
-	if e == nil || e.Name != name || e.Released != 0 {
+	t := s.begin()
+	e := t.entry(name)
+	if t.err == nil && (e == nil || e.Name != name || e.Removed || !now.Before(e.freeAt())) {
 		return store.ErrNotFound
 	}
-	s.release(e, now)
-	return nil
+	if t.err == nil {
+		raw, err := SealRemoval(s.cfg.Key, name, now)
+		if err != nil {
+			return err
+		}
+		e.Removed = true
+		t.release(e, now)
+		t.pending["x/"+Skeleton(name)] = raw
+	}
+	return s.operator(t, "remove", name)
+}
+
+// Reserve keeps a name, and what looks like it, from being taken. Whoever holds it keeps it.
+func (s *Server) Reserve(name string) error {
+	if !Valid(name) {
+		return ErrBadName
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.begin()
+	t.write("r/"+Skeleton(name), name)
+	return s.operator(t, "reserve", name)
+}
+
+// Unreserve takes back a Reserve. The names built into the server are not the operator's to free.
+func (s *Server) Unreserve(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.begin()
+	var kept string
+	if !t.read("r/"+Skeleton(name), &kept) && t.err == nil {
+		return store.ErrNotFound
+	}
+	t.drop("r/" + Skeleton(name))
+	return s.operator(t, "unreserve", name)
+}
+
+// operator writes what the operator asked for and says so in the journal: names of lookups are never there.
+func (s *Server) operator(t *tx, do, name string) error {
+	err := t.commit()
+	if err == nil {
+		s.cfg.Log.Info("names: the operator", "do", do, "name", name)
+	}
+	return err
 }
