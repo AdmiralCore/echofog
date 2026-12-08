@@ -386,7 +386,7 @@ func (s *Server) hideOwners() error {
 				continue
 			}
 			rec, err := s.queueFrom(e.Value)
-			if err != nil || rec.AuthSealed == ([authKeySealedSize]byte{}) && rec.legacyAuthKey == ([32]byte{}) {
+			if err != nil || rec.noAuthKey() {
 				continue // damaged: no key to seal, and it must not stop the start
 			}
 			if err := s.putQueueLocked(e.Key[len(prefix):], rec, s.now()); err != nil {
@@ -520,6 +520,11 @@ func parseQueueRecord(b []byte) (queueRecord, error) {
 	default:
 		return r, ErrCorrupt
 	}
+}
+
+// noAuthKey reports a record that parses and cannot be written back: it has no key to seal.
+func (r *queueRecord) noAuthKey() bool {
+	return r.AuthSealed == ([authKeySealedSize]byte{}) && r.legacyAuthKey == ([32]byte{})
 }
 
 func queueKey(q []byte) []byte {
@@ -1624,7 +1629,9 @@ func (s *Server) expireQueueEntryLocked(q []byte, expires int64, indexKey []byte
 	}
 	rec, err := s.queueFrom(raw)
 	if err != nil {
-		return err
+		// the entry would stop every request; the letters have their own, the record its store TTL
+		s.log.Error("mailbox: a damaged queue record; the queue is left to the store", "err", err)
+		return s.cfg.Store.Delete(indexKey)
 	}
 	if rec.Expires*int64(time.Second) != expires {
 		return s.cfg.Store.Delete(indexKey)

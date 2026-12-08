@@ -6,7 +6,6 @@ package mailbox
 
 import (
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/echofog/echofog-core/internal/v2/store"
@@ -78,19 +77,26 @@ func (s *Server) applyRemovalsLocked(removals []*removal, now time.Time) error {
 	return errors.Join(errs...)
 }
 
+// applyRemovalLocked counts out one queue of an expiry pass. A record that cannot be read or
+// written back does not keep the letters in the index: they have expired, so every later request
+// would meet them again and fail, for every queue. They leave the totals as those of a queue that
+// is gone do; only a write that failed puts them back.
 func (s *Server) applyRemovalLocked(r *removal, now time.Time) error {
 	raw, err := s.cfg.Store.Get(queueKey(r.queue))
-	if errors.Is(err, store.ErrNotFound) {
-		return s.countOutLocked(r, nil, now)
-	}
 	var rec queueRecord
 	if err == nil {
 		rec, err = s.queueFrom(raw)
 	}
-	if err != nil {
-		return s.notCountedLocked(s.restoreEntries(r), int64(len(r.entries)), fmt.Errorf("mailbox: reading a queue: %w", err))
+	if err == nil && rec.noAuthKey() {
+		err = ErrCorrupt
 	}
-	return s.countOutLocked(r, &rec, now)
+	switch {
+	case err == nil:
+		return s.countOutLocked(r, &rec, now)
+	case !errors.Is(err, store.ErrNotFound):
+		s.log.Error("mailbox: a queue record cannot be used; its counters stay as they are", "err", err)
+	}
+	return s.countOutLocked(r, nil, now)
 }
 
 // reapLocked deletes one expired letter and notes it in gone.
