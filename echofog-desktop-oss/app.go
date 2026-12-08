@@ -29,6 +29,11 @@ type App struct {
 	files          *fileTickets   // files the user chose in a Go dialog, by one-time number (app_filetickets.go)
 	pw             pwThrottle     // wrong passwords slow down (app_devguard.go)
 	linkGuest      linkGuestState // the first-run screen "Sign in from another device" (app_linkguest.go)
+
+	// stand-ins for tests; nil is the real thing (app_quit.go)
+	hideWindow  func(context.Context)
+	profileHeld func(profile string) bool
+	sayClosing  func(on bool)
 }
 
 // NewApp creates a new App facade instance.
@@ -121,6 +126,10 @@ func (a *App) Register(appPassword string, passphrase string) (string, error) {
 }
 
 func (a *App) Login(appPassword string) error {
+	if a.getAPI() == nil {
+		a.awaitPreviousRun(a.getActiveProfile())
+	}
+
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
