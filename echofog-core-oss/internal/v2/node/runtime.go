@@ -120,6 +120,8 @@ type Config struct {
 	ChatIsContact func(node [32]byte) bool
 	// ChatIsBlocked is chat.ServiceConfig.IsBlocked.
 	ChatIsBlocked func(node [32]byte) bool
+	// ChatHolds is chat.ServiceConfig.Holds.
+	ChatHolds []chat.Carrier
 	// MailboxWait is the long-poll time of the fetch loop; zero means 30 s.
 	MailboxWait time.Duration
 	// MailboxTotalItems and MailboxTotalBytes are what an anchor (a server that holds mail) takes in

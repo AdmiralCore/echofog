@@ -151,6 +151,8 @@ type ComposeConfig struct {
 	EntryNeedsConsent func(line string) bool
 	// ChatDir replaces the DHT as the place accounts are looked up (tests).
 	ChatDir chat.Directory
+	// SpaceTransports is convsync.Config.Transports. The holds of personal letters are Node.ChatHolds.
+	SpaceTransports func(convlog.Conv) []convsync.SpaceTransport
 	// Log is for the link service.
 	Log *slog.Logger
 	// App has the app layer's own settings (Store, Mode, Version, CallPeer, the files and storage ones).
@@ -355,7 +357,7 @@ func Compose(cfg ComposeConfig) (*Composed, error) {
 		Pub: pub, Sign: sign, Store: st.Store("v2/app/convs"), IDs: ids,
 		Rules: book.Rules(), Groups: book.Conv, Members: book.Members, SharedGroups: book.SharedGroups,
 		Net: states.Wrap(LazyChat{ref}), Own: LazyChat{ref}, Dir: directory, Now: rt.Clock().Now,
-		Letters: LazyChat{ref}, Joined: func() []convlog.Conv { return book.SharedGroups(pub) },
+		Letters: LazyChat{ref}, Transports: cfg.SpaceTransports, Joined: func() []convlog.Conv { return book.SharedGroups(pub) },
 		Live: func(account [32]byte) bool { r := ref.Get(); return r != nil && r.HasSession(node.NodeID(account)) },
 		CardOf: func(anchor [32]byte, hs []byte) []byte {
 			if r := ref.Get(); r != nil {
