@@ -56,10 +56,7 @@ type PendingWish struct {
 	Findable, Release bool
 	// Also is the name held while the wish is about another: it is released, or taken out of
 	// search, whatever becomes of that other one.
-	Also string
-	// Prior is an earlier wish the server may still keep waiting: it comes back if this one is
-	// refused, so that no claim of ours is forgotten while the server may act on it.
-	Prior   *PendingWish
+	Also    string
 	Status  string
 	RetryAt time.Time
 }
@@ -70,6 +67,8 @@ type State struct {
 	Findable            bool
 	Renewed, RenameFrom time.Time
 	Pending             *PendingWish
+	// Queued is the claim the server keeps waiting, whatever is wished now.
+	Queued *Queued
 }
 
 type kept struct {
@@ -77,6 +76,7 @@ type kept struct {
 	Findable                    bool
 	Renewed, Renamed, ReachEnds time.Time
 	Pending                     *PendingWish
+	Queued                      *Queued
 }
 
 var keptKey = []byte("kept")
@@ -115,7 +115,7 @@ func (k *Keeper) State() State {
 	if err != nil {
 		return State{}
 	}
-	st := State{Name: s.Name, Findable: s.Findable, Renewed: s.Renewed, Pending: s.Pending}
+	st := State{Name: s.Name, Findable: s.Findable, Renewed: s.Renewed, Pending: s.Pending, Queued: s.Queued}
 	if !s.Renamed.IsZero() {
 		st.RenameFrom = s.Renamed.Add(renameGap)
 	}
@@ -157,6 +157,9 @@ func (k *Keeper) Release(ctx context.Context) (Outcome, error) {
 	}
 	// a claim that waits, or whose answer was lost, is withdrawn as much as the name held
 	name := s.Name
+	if s.Queued != nil {
+		name = s.Queued.Name
+	}
 	if s.Pending != nil {
 		name = s.Pending.Name
 	}
@@ -209,17 +212,10 @@ func (k *Keeper) apply(ctx context.Context, w PendingWish) (Outcome, error) {
 	if !w.Findable && !w.Release && s.Findable && s.Name != w.Name {
 		w.Also = s.Name
 	}
-	w.Status, w.RetryAt, w.Prior = "unavailable", time.Time{}, nil
-	if old := s.Pending; old != nil && !w.Release {
-		if old.Prior != nil && old.Status != "queued" {
-			old = old.Prior // the one the server said it keeps
-		}
-		if old.Release || old.Name != w.Name {
-			prior := *old
-			prior.Prior, prior.Also, prior.Status, prior.RetryAt = nil, "", "unavailable", time.Time{}
-			prior.Findable = prior.Findable && w.Findable
-			w.Prior = &prior
-		}
+	w.Status, w.RetryAt = "unavailable", time.Time{}
+	// should the one in the queue be asked for again, it is not to be found either
+	if !w.Findable && !w.Release && s.Queued != nil {
+		s.Queued.Findable = false
 	}
 	s.Pending = &w
 	if err := k.save(s); err != nil {
@@ -231,9 +227,11 @@ func (k *Keeper) apply(ctx context.Context, w PendingWish) (Outcome, error) {
 	}
 	if w.Also != "" {
 		out, err := k.send(ctx, Wish{Name: w.Also})
-		switch {
-		case err != nil:
+		if err != nil {
 			return Outcome{}, err
+		}
+		s.Queued = s.Queued.heard(w.Also, false, out.Status)
+		switch {
 		case out.Status == statusName(StatusOK):
 			s.Findable, s.Renewed, s.ReachEnds = false, k.cfg.Client.cfg.Now(), time.Time{}
 		case waits(out.Status):
@@ -254,9 +252,11 @@ func (k *Keeper) apply(ctx context.Context, w PendingWish) (Outcome, error) {
 		}
 	}
 	out, err := k.send(ctx, wish)
-	switch {
-	case err != nil:
+	if err != nil {
 		return Outcome{}, err
+	}
+	s.Queued = s.Queued.heard(w.Name, w.Findable, out.Status)
+	switch {
 	case waits(out.Status):
 		return k.wait(s, out)
 	case out.Status == statusName(StatusOK):
@@ -265,12 +265,12 @@ func (k *Keeper) apply(ctx context.Context, w PendingWish) (Outcome, error) {
 			s.Name, s.Renamed = w.Name, now
 		}
 		s.Findable, s.Renewed, s.ReachEnds = w.Findable, now, ends
-	default:
-		// refused: what the server may still keep of the earlier wish is still wanted
-		s.Pending = s.Pending.Prior
-		return out, k.save(s)
 	}
 	s.Pending = nil
+	// refused: the claim in the queue stays the server's, so it is followed up again
+	if s.Queued != nil && s.Queued.Name != w.Name {
+		s.Pending = &PendingWish{Name: s.Queued.Name, Findable: s.Queued.Findable, Status: "queued"}
+	}
 	return out, k.save(s)
 }
 
