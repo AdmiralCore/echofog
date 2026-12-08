@@ -83,6 +83,22 @@ func TestUnprovenPathIsNotUsedUntilItAnswered(t *testing.T) {
 	}
 }
 
+// A path asked for by name is taken only once it is proven, as any other.
+func TestPreferPathTakesOnlyAProvenPath(t *testing.T) {
+	pr, relayID := relayedPair(t, provingTimers)
+	id, _ := bindLocal(t, pr)
+	if pr.a.PreferPath(id) || activeOf(pr.a) != relayID {
+		t.Fatalf("an unproven path was taken: active %d", activeOf(pr.a))
+	}
+	if pr.a.PreferPath(id+100) || activeOf(pr.a) != relayID {
+		t.Fatalf("a path the session does not have was taken: active %d", activeOf(pr.a))
+	}
+	waitFor(t, func() bool { return activeOf(pr.a) == id })
+	if !pr.a.PreferPath(id) || activeOf(pr.a) != id {
+		t.Fatalf("a proven path was refused: active %d", activeOf(pr.a))
+	}
+}
+
 // A path that never answers is not taken, and is abandoned.
 func TestUnprovenPathThatStaysSilentIsAbandoned(t *testing.T) {
 	pr, relayID := relayedPair(t, func(a, b *Config) {

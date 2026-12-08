@@ -24,6 +24,7 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/echofog/echofog-core/pkg/events"
+	"github.com/echofog/echofog-core/pkg/logging"
 	"github.com/echofog/echofog-core/pkg/node"
 )
 
@@ -194,11 +195,12 @@ func (n *NodeApi) StopNode() {
 	n.stopV2()
 	steps.Done("v2")
 	if n.node != nil {
-		n.node.Stop()
+		n.node.StopKeepingLog()
 	}
 	steps.Done("node")
 	steps.Log(n.Logger, "node: all stopped")
 	n.clearPrivateTemp() // clips and booth pictures nobody sent or exported
+	logging.Close()      // after the last line about the stop
 }
 
 func (n *v1NetBackend) GetPeers() []dto.PeerDTO {

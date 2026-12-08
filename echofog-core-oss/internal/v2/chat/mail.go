@@ -342,6 +342,9 @@ type MailboxMail struct {
 	Prefer func(m [32]byte, card []byte, via [][32]byte) [][32]byte
 	// SingleHop is told that an envelope was stored by m with no relay in between.
 	SingleHop func(m [32]byte)
+	// Unnamed takes the deposits whose writer the relay of the queue must not learn at all: those into
+	// an admission queue. taken false: the envelope goes the usual way.
+	Unnamed func(ctx context.Context, t MailTarget, envelope []byte) (status uint32, taken bool, err error)
 
 	mu   sync.Mutex
 	held map[holdKey]*heldHop // the letters no forwarding relay takes
@@ -376,6 +379,11 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 		// a deposit is forwarded to a device
 		if device, card, ok := m.Named(t.Relay, t.HS, t.Offered); ok {
 			t.Relay, t.RelayCard = device, card
+		}
+	}
+	if m.Unnamed != nil {
+		if st, taken, err := m.Unnamed(ctx, t, envelope); taken {
+			return unnamedAnswer(st, err)
 		}
 	}
 	hs, err := m.HS(t.Relay, t.RelayCard)
@@ -483,6 +491,25 @@ func (m *MailboxMail) DepositTo(ctx context.Context, t MailTarget, envelope []by
 	}
 	m.hold(key, known, via[:next])
 	return fmt.Errorf("%w: %w", ErrSingleHopHeld, last)
+}
+
+// unnamedAnswer is what a deposit made under a one-time identity came to.
+func unnamedAnswer(st uint32, err error) error {
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrRelayDial, err)
+	case st == mailbox.StatusStored:
+		return nil
+	case st == mailbox.StatusUnknownQueue:
+		return fmt.Errorf("%w: %w", ErrNoQueue, mailbox.ErrUnknownQueue)
+	case st == mailbox.StatusFull:
+		return ErrQueueFull
+	case st == mailbox.StatusTooLarge:
+		return mailbox.ErrTooLarge
+	case st == mailbox.StatusPowRequired:
+		return mailbox.ErrPowInvalid
+	}
+	return fmt.Errorf("chat: the mailbox answered %d", st)
 }
 
 // holdGap ends a wait nothing was retried in: a waiting letter is tried about once a minute, and the
