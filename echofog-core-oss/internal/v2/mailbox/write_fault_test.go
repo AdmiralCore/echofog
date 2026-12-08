@@ -77,9 +77,10 @@ func assertNothingCounted(t *testing.T, f *fixture) {
 	}
 }
 
-// Whichever write of a deposit fails, what was already counted is taken back.
+// Whichever write of a deposit fails, what was already counted is taken back, and the memory of
+// duplicates with it: the same letter sent again is stored, not just answered as stored.
 func TestAFailedDepositWriteLeavesNothingCounted(t *testing.T) {
-	for _, prefix := range []string{"q/", string(totalsKey(true)), "p/", "pd/"} {
+	for _, prefix := range []string{"q/", string(totalsKey(true)), "p/", "pd/", "u/"} {
 		t.Run(prefix, func(t *testing.T) {
 			f, kv, _, m := faulted(t)
 			left := 1
@@ -97,6 +98,10 @@ func TestAFailedDepositWriteLeavesNothingCounted(t *testing.T) {
 				t.Fatal("no write of this kind: the case tests nothing")
 			}
 			assertNothingCounted(t, f)
+			status, id, err := f.srv.Deposit(f.peer(1), m)
+			if err != nil || status != StatusStored || len(id) == 0 {
+				t.Fatalf("sent again: status %d, id %x, err %v", status, id, err)
+			}
 		})
 	}
 }
