@@ -247,6 +247,23 @@ func CopyRoot(record, key []byte) ([]byte, error) {
 	return data, nil
 }
 
+// RootFileOfRecord is the root file a record of an older build copies to. Unlike CopyRoot it is
+// not proved to open: it is for telling whether the record is still the one that was copied.
+func RootFileOfRecord(record []byte) ([]byte, error) {
+	r, err := parseRootRecord(record)
+	if err != nil {
+		return nil, err
+	}
+	return r.encode(), nil
+}
+
+// IsCopiedRootFile says that data is a sound root file still holding the root as an older build
+// sealed it: no password has been written to it since.
+func IsCopiedRootFile(data []byte) bool {
+	r, err := parseRootFile(data)
+	return err == nil && r.version == rootCopied
+}
+
 // ReadRootFile reads the root file at path. It does not check it (see CheckRootFile).
 func ReadRootFile(path string) ([]byte, error) {
 	f, err := os.Open(path)

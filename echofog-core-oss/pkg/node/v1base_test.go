@@ -44,12 +44,12 @@ func hasDatabase(cfg *config.AppConfig) bool {
 	return false
 }
 
-// holding names a file of the profile that holds secret, "" if none does.
+// holding names a file of the profile, the root file aside, that holds secret; "" if none does.
 func holding(t *testing.T, cfg *config.AppConfig, secret []byte) string {
 	t.Helper()
 	found := ""
 	require.NoError(t, filepath.WalkDir(filepath.Dir(cfg.Storage.DatabasePath), func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || path == efk(cfg) {
 			return err
 		}
 		data, err := os.ReadFile(path)
@@ -148,7 +148,10 @@ func TestAfterANewPasswordNothingOnDiskOpensWithTheOld(t *testing.T) {
 
 	require.False(t, hasDatabase(cfg))
 	require.Empty(t, holding(t, cfg, p.record.Salt))
-	_, err := loggedIn(t, cfg, oldPassword)
+	file, err := os.ReadFile(efk(cfg))
+	require.NoError(t, err)
+	require.NotContains(t, string(file), string(p.record.Salt))
+	_, err = loggedIn(t, cfg, oldPassword)
 	require.Error(t, err)
 	_, err = loggedIn(t, cfg, "new-pass-1")
 	require.NoError(t, err)
@@ -175,6 +178,7 @@ func TestARemovalCutShortIsFinishedAtTheNextStart(t *testing.T) {
 		require.NoError(t, err)
 		reg.Stop()
 		olderRecord, _ := olderBuildSeals(t, cfg, oldPassword)
+		put(t, efk(cfg)+".removing", "")
 
 		oneStart(t, cfg, "new-pass-1")
 		require.False(t, hasDatabase(cfg))

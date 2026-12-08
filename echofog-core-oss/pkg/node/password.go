@@ -38,8 +38,24 @@ func (n *Node) ChangePassword(oldPassword, newPassword []byte) error {
 
 	// what the remembered unlock keeps, read while it still opens
 	remembered, askPayments := n.RememberedUnlock()
+	// protocol 2: the old database holds the old password and goes with it. Noted before the new one
+	// is written, so that a stop in between leaves nothing of the old.
+	retire := n.Cfg.IsV2() && n.hasDatabase() && n.rootFileSound()
+	if retire {
+		if err := n.markRemoval(); err != nil {
+			return err
+		}
+	}
 	if err := n.identity.Save(append([]byte(nil), newPassword...)); err != nil {
+		if retire {
+			err = errors.Join(err, removeIfThere(rootFilePath(n.Cfg)+removingExt))
+		}
 		return fmt.Errorf("could not seal the identity with the new password: %w", err)
+	}
+	if retire {
+		if err := n.removeOldDatabase(); err != nil {
+			n.Logger.Warn("The old database could not be removed yet; the next start does it", "err", err)
+		}
 	}
 	if remembered {
 		if err := n.remember(rememberProtector, append([]byte(nil), newPassword...), askPayments); err != nil {

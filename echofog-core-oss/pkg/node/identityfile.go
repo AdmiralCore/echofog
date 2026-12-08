@@ -17,7 +17,7 @@ import (
 // what protocol 2 otherwise has no use for, and a new password written over its record leaves the
 // old one, which the old password opens, in its files. A profile of an older build still has the
 // record; the first login copies it to the file. The record stays, so the older build still works,
-// until a new root is written.
+// until a new root is written. What becomes of the database after that is in v1base.go.
 
 const (
 	rootFileName = "identity.efk"
@@ -40,7 +40,7 @@ func rootFilePath(cfg *config.AppConfig) string {
 // the database, or the old identity goes on being the one that opens.
 func RemoveIdentityFiles(cfg *config.AppConfig) error {
 	path := rootFilePath(cfg)
-	for _, p := range []string{path, path + rootBadExt, path + ".tmp"} {
+	for _, p := range []string{path, path + rootBadExt, path + ".tmp", path + startsExt, path + removingExt} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("removing the identity file: %w", err)
 		}
@@ -77,16 +77,23 @@ func (n *Node) readRoot(db storage.Storage) ([]byte, error) {
 	return db.Get([]byte(identity.RootRecordKey))
 }
 
-// writeRoot keeps a newly sealed root in the file and drops the record of the database, which
-// would go on opening to the old password if the file were ever lost.
+// writeRoot keeps a newly sealed root in the file and drops what would go on opening to the old
+// password: the record of the database, a damaged file set aside and the copies repairs made.
 func (n *Node) writeRoot(db storage.Storage, data []byte) error {
-	if err := identity.WriteRootFile(rootFilePath(n.Cfg), data); err != nil {
+	path := rootFilePath(n.Cfg)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("the profile folder: %w", err)
+	}
+	if err := identity.WriteRootFile(path, data); err != nil {
 		return err
+	}
+	// the new root is in place: failures from here on must not read as a password that did not change
+	if err := errors.Join(removeIfThere(path+rootBadExt), removeRepairCopies(n.Cfg.Storage.DatabasePath)); err != nil {
+		n.Logger.Warn("A copy of the old identity could not be removed", "err", err)
 	}
 	if db == nil || !db.Exists([]byte(identity.RootRecordKey)) {
 		return nil
 	}
-	// the new root is in place: a failure here must not read as a password that did not change
 	if err := db.Delete([]byte(identity.RootRecordKey)); err != nil {
 		n.Logger.Warn("The old identity record could not be removed from the database", "err", err)
 	}
