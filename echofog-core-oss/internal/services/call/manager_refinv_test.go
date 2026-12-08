@@ -138,10 +138,12 @@ func TestRefInvalidate_AChildGetsFourASecond(t *testing.T) {
 	assert.Equal(t, 5, refUpOf(r).sends, "the next second")
 }
 
-// refSource is nodes[0] broadcasting s1 to nodes[1] with enc as its encoder.
+// refSource is nodes[0] broadcasting s1 to nodes[1] with enc as its encoder. The room ticks are held: a tick after
+// the stream is there asks a periodic key picture for its buffer, and what a viewer asks then waits two seconds.
 func refSource(t *testing.T, enc LocalEncoder) ([]*testNode, func(ts uint32, base *uint32)) {
 	t.Helper()
-	nodes, _, _ := signedRoom(t, 2)
+	nodes, _, m := signedRoom(t, 2)
+	holdTicks(t, m, nodes...)
 	b := nodes[0].cm
 	b.SetLocalEncoder(bridge.RoleScreen, enc)
 	kfStream(t, nodes, nodes[1])
@@ -205,7 +207,8 @@ func TestRefInvalidate_WhatCannotBeServedGetsAKeyframe(t *testing.T) {
 			publish(500000, nil)
 			before := b.KeyframesServed()
 			refAsk(b, nodes[1].id, c.after, 500000, time.Now())
-			require.Eventually(t, func() bool { return b.KeyframesServed() == before+1 }, time.Second, 5*time.Millisecond)
+			serveGathered(b)
+			assert.Equal(t, before+1, b.KeyframesServed())
 			assert.Len(t, c.enc.got(), c.asked)
 		})
 	}
