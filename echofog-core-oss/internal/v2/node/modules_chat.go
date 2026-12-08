@@ -190,12 +190,15 @@ func (r *Runtime) registerChat() {
 			Account:   r.cfg.Account.Public(),
 			DeviceKey: r.cfg.Device.Public(),
 		},
-		Crypto: cr,
-		Dir:    r.chatDirectory(),
-		Link:   r.chatLink(),
-		Store:  r.cfg.Store.Store(ChatNamespace),
-		Now:    r.clock.Now,
-		Events: r.cfg.ChatEvents,
+		Crypto:   cr,
+		Dir:      r.chatDirectory(),
+		Link:     r.chatLink(),
+		Store:    r.cfg.Store.Store(ChatNamespace),
+		Now:      r.clock.Now,
+		Events:   r.cfg.ChatEvents,
+		Revoked:  r.cardBook.Revoked,
+		OwnPeers: ownPeers{r},
+		OwnCarry: r.carryContactList,
 		OwnDevices: func() (out [][32]byte) {
 			for _, d := range r.AccountDevices() {
 				if k, err := keys.Parse(d.Key); err == nil && !d.This {
@@ -233,6 +236,7 @@ func (r *Runtime) registerChat() {
 			cfg.Mail = r.mailOut
 		}
 	}
+	cfg.Events.Message = r.ownWires(cfg.Events.Message)   // cards and lists of the own devices (ownchannel.go)
 	cfg.Intro, cfg.CardHash = r.chatIntro, r.chatCardHash // the account card (card.go)
 	cfg.Introducing = r.linkIntroduced
 	if kd, ok := cfg.Dir.(*chat.KnownDir); ok && mailDir != nil {
@@ -272,13 +276,16 @@ func (r *Runtime) registerChat() {
 			Now:       r.clock.Now,
 			// the letters of one answer together: a call signal among them goes first
 			HandleBatch: mailBatch(svc),
-			Handling:    r.linkFetched,
-			Taken:       r.linkTaken(svc), // a used personal link ends (card.go)
-			Announce:    func(mailbox.QueueRef) { r.announceQueues() },
-			Limited:     func() bool { return mailboxLimited(r.Background()) },
-			Suspended:   func() bool { return r.Background() == BackgroundSuspended },
-			Wait:        r.cfg.MailboxWait,
-			Standby:     func() bool { return r.Background() == BackgroundStandby },
+			Handling: func(role mailbox.QueueRole, name string, blob []byte) {
+				r.linkFetched(role, name, blob)
+				r.ownFetched(role, name, blob)
+			},
+			Taken:     r.linkTaken(svc), // a used personal link ends (card.go)
+			Announce:  func(mailbox.QueueRef) { r.announceQueues() },
+			Limited:   func() bool { return mailboxLimited(r.Background()) },
+			Suspended: func() bool { return r.Background() == BackgroundSuspended },
+			Wait:      r.cfg.MailboxWait,
+			Standby:   func() bool { return r.Background() == BackgroundStandby },
 		})
 		if err != nil {
 			r.log.Warn("node: mailbox receiver", "err", err)
@@ -333,10 +340,16 @@ func (r *Runtime) registerChat() {
 		defer func() { svc.Wait(); cr.Close(); ids.Close() }()
 		t := time.NewTicker(chatTick)
 		defer t.Stop()
+		own := time.NewTicker(ownDevicesTick)
+		defer own.Stop()
 		for {
 			select {
 			case <-r.ctx.Done():
 				return
+			case <-own.C:
+				if r.Background() != BackgroundSuspended {
+					r.OwnDevicesTick()
+				}
 			case <-t.C:
 				svc.Dispatch(r.ctx) // the timer does not wait: nobody stands behind those who are away
 			case <-svc.Woken():

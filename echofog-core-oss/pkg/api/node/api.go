@@ -24,6 +24,7 @@ import (
 	"github.com/echofog/echofog-core/pkg/api/types"
 	"github.com/echofog/echofog-core/pkg/dto"
 	"github.com/echofog/echofog-core/pkg/events"
+	"github.com/echofog/echofog-core/pkg/logging"
 	"github.com/echofog/echofog-core/pkg/node"
 )
 
@@ -130,7 +131,10 @@ func (n *NodeApi) Recover(mnemonic string, mnemonicPassphrase string, newAppPass
 	if err != nil {
 		return err
 	}
-	return n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword))
+	if err := n.node.Recover(phrase, []byte(mnemonicPassphrase), []byte(newAppPassword)); err != nil {
+		return err
+	}
+	return n.seedRestored()
 }
 
 // RecoverFromRoot makes the profile of a device that is linked to an account from the root of its key tree (64 bytes, wiped
@@ -191,11 +195,12 @@ func (n *NodeApi) StopNode() {
 	n.stopV2()
 	steps.Done("v2")
 	if n.node != nil {
-		n.node.Stop()
+		n.node.StopKeepingLog()
 	}
 	steps.Done("node")
 	steps.Log(n.Logger, "node: all stopped")
 	n.clearPrivateTemp() // clips and booth pictures nobody sent or exported
+	logging.Close()      // after the last line about the stop
 }
 
 func (n *v1NetBackend) GetPeers() []dto.PeerDTO {

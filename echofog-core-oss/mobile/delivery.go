@@ -149,6 +149,7 @@ func (i *instance) setState(wanted node.Background) error {
 	if wanted == node.BackgroundForeground && before != wanted {
 		i.ev.emit(resyncEvent()) // the window may have slept through events
 	}
+	i.pokeNearby() // the host names no network while the app is not on screen
 	return nil
 }
 

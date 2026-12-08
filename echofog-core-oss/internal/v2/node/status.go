@@ -62,6 +62,8 @@ type Status struct {
 	SocketBuffers sockbuf.Stats
 	// DirectSkipped is why no direct path was tried lately, and for how many peers.
 	DirectSkipped []DirectSkip
+	// RelayFailed is what the relays answered lately where no circuit was made, and for how many peers.
+	RelayFailed []DirectSkip
 	// AnchorsNotDiverse: two of the anchors the node receives mail on share a network or a provider.
 	AnchorsNotDiverse bool
 }
@@ -106,6 +108,7 @@ func (r *Runtime) Status() Status {
 	st.UDP = r.udpState()
 	st.SocketBuffers = sockbuf.Snapshot()
 	st.DirectSkipped = r.directSkipped()
+	st.RelayFailed = r.relayFailed.counts(r.clock.Now())
 	st.AnchorsNotDiverse = r.anchorsShared.Load()
 	st.Profile.Roles = append([]Role(nil), st.Profile.Roles...)
 	table := r.table

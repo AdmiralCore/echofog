@@ -171,7 +171,7 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 	var dels [][]byte
 	var legacyOrder []storage.Entry
 	for _, pfx := range [][]byte{bs(pfxView + bc + "/"), bs(pfxThread + bc + "/"), bs(pfxPin + bc + "/"), bs(pfxIndex + bc + "/"),
-		bs(pfxChanO + bc + "/"), bs(tipPrefix(bc)), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), memberKeysPrefix(bc), channelPrefix(bc), bs(pfxPark + bc + "/"), profileKey(bc), soundKey(bc), groupMetaKey(bc), groupLookKey(bc)} {
+		bs(pfxChanO + bc + "/"), bs(tipPrefix(bc)), bs(pfxAtt + bc + "/"), bs(pfxPixel + bc + "/"), bs(pfxAva + bc + "/"), reachPrefix(bc), memberKeysPrefix(bc), channelPrefix(bc), bs(pfxPark + bc + "/"), profileKey(bc), soundKey(bc), groupMetaKey(bc), groupLookKey(bc), devicePrefix(bc)} {
 		entries, err := l.st.FindValues(pfx, 0)
 		if err != nil {
 			return nil, err
@@ -211,7 +211,15 @@ func (l *Log) rebuildLocked(c Conv, bc string) (*Change, error) {
 			meta.MaxLamport = v.Lamport
 		}
 	}
-	delete(l.members, bc) // loaded again from the stored membership events
+	delete(l.members, bc)    // loaded again from the stored membership events
+	for _, se := range evs { // a record counts wherever it stands, so all are known before the first event is weighed
+		if c.Kind != KindGroup || se.e.Kind != KindDevices {
+			continue
+		}
+		if r, err := readRecord(se.e); err == nil && l.recordAllowed(c, bc, se.e, r) && l.membersOf(bc).follows(r) {
+			l.membersOf(bc).addRecord(r)
+		}
+	}
 	for _, se := range evs {
 		mode := modeReplay
 		if se.fork {

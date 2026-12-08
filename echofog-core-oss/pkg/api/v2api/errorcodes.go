@@ -34,6 +34,7 @@ func errorCodes() []codedText {
 		of("link-unavailable", app.ErrLinkOff),
 		of("not-caught-up", node.ErrNotCaughtUp),
 		of("lanes-exhausted", identity.ErrLanesExhausted),
+		of("linked-copy", node.ErrLinkedCopy),
 		of("read-only-device", convlog.ErrReadOnlyDevice),
 		of("link-broken", app.ErrInviteBroken),
 		of("link-old-version", app.ErrInviteOld),

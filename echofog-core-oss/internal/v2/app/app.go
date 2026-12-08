@@ -136,6 +136,8 @@ type Config struct {
 	LinkRoot func() ([]byte, error)
 	// LinkAuth asks the app password again before the root leaves, though the profile is unlocked; nil: the host has none.
 	LinkAuth func(password string) error
+	// TakeOverAuth is the same before the account is taken over (1052); nil: the host cannot, and it is refused.
+	TakeOverAuth func(password string) error
 	// Voice is the live roster of the voice rooms; nil turns GroupVoice off.
 	Voice VoiceRooms
 	// States tells the delivery state of the own messages; nil leaves them without one.

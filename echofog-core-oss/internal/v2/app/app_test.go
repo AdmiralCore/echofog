@@ -845,6 +845,16 @@ func TestReportSaysWhenTheAnchorsShareANetwork(t *testing.T) {
 	}
 }
 
+// The report says what the relays answered to the dials that went through them (DIAL-ERR).
+func TestReportSaysWhatTheRelayAnswered(t *testing.T) {
+	r := newRig(t, app.ModeHidden)
+	r.rt.status = node.Status{Sessions: sessions(), RelayFailed: []node.DirectSkip{{Reason: "unavailable", Peers: 2}}}
+	_ = r.a.Start(context.Background())
+	if rep := r.a.Report(); !strings.Contains(rep, "relay did not connect: unavailable (peers: 2)") {
+		t.Fatalf("report lacks the answer of the relay: %q", rep)
+	}
+}
+
 // The report says why no direct path is tried, with no address and no ID (DIRECT-WHY-COUNTRY-1).
 func TestReportSaysWhyNoDirectPathIsTried(t *testing.T) {
 	r := newRig(t, app.ModeHidden)

@@ -84,6 +84,9 @@ type Log struct {
 	now     func() time.Time
 	guard   atomic.Pointer[func() error]  // see SetWriteGuard
 	lane    atomic.Pointer[func() []byte] // see SetLane
+	// see SetDeviceSigner
+	deviceSign atomic.Pointer[func([]byte) ([]byte, error)]
+	recomputed map[string][]time.Time // see mayRecompute
 
 	mu sync.Mutex
 	// views is held for writing while a rebuild writes a conversation's views again. Readers
@@ -172,6 +175,15 @@ func (l *Log) membersOf(bc string) *members {
 			}
 			if b, ok := decodeMember(e); ok {
 				m.add(newMemberEv(e, id, b))
+			}
+		}
+	}
+	if entries, err := l.st.FindValues(devicePrefix(bc), 0); err == nil {
+		for _, en := range entries {
+			if e, _, err := Decode(en.Value); err == nil && e.Kind == KindDevices {
+				if r, err := readRecord(e); err == nil {
+					m.addRecord(r)
+				}
 			}
 		}
 	}
@@ -454,7 +466,7 @@ func (t *txn) strip(k []byte) {
 		return
 	}
 	var e Event
-	if proto.Unmarshal(raw, &e) != nil || Stripped(&e) {
+	if proto.Unmarshal(raw, &e) != nil || Stripped(&e) || e.Kind == KindDevices {
 		return
 	}
 	if out, err := Encode(Strip(&e)); err == nil {
@@ -550,7 +562,9 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 	}
 
 	var err error
-	if !own && (t.c.Kind == KindGroup || e.Kind == KindThread) && waitsForTarget(e) && !t.view(hexRef(e.Target)).Present &&
+	if e.Kind == KindDevices {
+		err = l.applyDevices(t, e, idHex, raw, mode)
+	} else if !own && (t.c.Kind == KindGroup || e.Kind == KindThread) && waitsForTarget(e) && !t.view(hexRef(e.Target)).Present &&
 		l.rightsAt(t.c, t.bc, authorID, e.Author, at).Member {
 		// it cannot be weighed without the channel of what it acts on: kept without effect until the target
 		// comes (wake)
@@ -574,6 +588,9 @@ func (l *Log) apply(t *txn, e *Event, id EventID, raw []byte, own bool, mode app
 				eventNeed(e, t.ownsTarget(e, author))) {
 				return ErrNotParticipant // written after their removal, placed before it
 			}
+		}
+		if t.c.Kind == KindGroup && !own && l.membersOf(t.bc).deviceCut(authorID, hashOf(e), markOf(e)) {
+			return ErrNotParticipant // written by a device its account removed
 		}
 		if t.c.Kind == KindGroup && timedOutKind(e.Kind) {
 			if rules := l.groupRules(); rules != nil && l.membersOf(t.bc).timedOut(rules, t.c, authorID, e.Lane, e.Seq, e.TsMs) {
@@ -1540,6 +1557,14 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 		}
 		e.Body = l.withLanes(meta, body)
 	}
+	if c.Kind == KindGroup && d.Kind == KindDevices {
+		body, err := l.withHeads(c, bc, d.Body)
+		if err != nil {
+			l.mu.Unlock()
+			return nil, EventID{}, err
+		}
+		e.Body = body
+	}
 	e.Prev = l.nextPrev(c, bc, meta, lane)
 	if !d.Target.IsZero() {
 		e.Target = d.Target[:]
@@ -1549,6 +1574,10 @@ func (l *Log) append(c Conv, d Draft, keepRefused bool) ([]byte, EventID, error)
 	}
 	if !d.Thread.IsZero() {
 		e.Thread = d.Thread[:]
+	}
+	if err := l.signByDevice(e); err != nil {
+		l.mu.Unlock()
+		return nil, EventID{}, err
 	}
 	if err := Sign(e, l.sign); err != nil {
 		l.mu.Unlock()
@@ -1889,7 +1918,7 @@ func (l *Log) Drop(c Conv) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	bc := l.bc(c.ID)
-	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxPark, pfxQuarantine} {
+	for _, p := range []string{pfxEvent, pfxFork, pfxIndex, pfxOrder, pfxView, pfxThread, pfxPin, pfxMember, pfxChan, pfxChanO, pfxAtt, pfxPixel, pfxAva, pfxReach, pfxKEM, pfxLink, pfxTip, pfxNext, pfxMemProf, pfxHold, pfxDevice, pfxPark, pfxQuarantine} {
 		entries, err := l.st.FindValues(bs(p+bc+"/"), 0)
 		if err != nil {
 			return err

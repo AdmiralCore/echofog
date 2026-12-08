@@ -44,6 +44,9 @@ type AcceptConfig struct {
 	// AdmitVersion refuses peers by protocol version with REJECT{version} (versioning §5). The
 	// runtime wires objects.ReleaseState.PeerRefused here; nil admits everyone.
 	AdmitVersion func(peerProto uint32) bool
+	// Revoked gives the signed device list that removed the device of the peer, nil when it is not removed. Such a peer
+	// is refused with REJECT{policy, "device-revoked", devices} after message 3. A nil func refuses nobody.
+	Revoked func(*handshake.CardInfo) []byte
 	// Replay is the 0-RTT replay cache (handshake §10).
 	Replay *handshake.ReplayCache
 	// Observed overrides the initiator's address as seen (feature observed-addr, wire.md §7.2).
@@ -318,6 +321,11 @@ func AcceptCarrier(ctx context.Context, c mux.Carrier, cfg AcceptConfig) (*Estab
 				// refusal after message 3 so that timing does not tell the reasons apart (AD20).
 				return nil, sendRejectAfterFinish(c, pend.Stream, clk, hs, cfg.Kind, handshake.ReasonBanned, ErrBanned)
 			}
+			if hs.Peer != nil && cfg.Revoked != nil {
+				if list := cfg.Revoked(hs.Peer); list != nil {
+					return nil, sendRejectAfterFinish(c, pend.Stream, clk, hs, cfg.Kind, handshake.ReasonPolicy, ErrDeviceRevoked, list...)
+				}
+			}
 			return finish(c, pend.Guard, pend.Stream, hs, RoleResponder, cfg.Kind, local, remoteOf(c),
 				cfg.Control, cfg.Timers, cfg.Policy, cfg.LowPower, cfg.DatagramQueueBytes,
 				newIdlePadding(cfg.IdlePadding, cfg.IdlePaddingRand, cfg.LowPower),
@@ -348,8 +356,15 @@ func rejectAfterFinish(c mux.Carrier, s mux.RawStream, clk carrier.Clock, hs *ha
 }
 
 // sendRejectAfterFinish sends REJECT{reason} after message 3 and closes once it is flushed.
-func sendRejectAfterFinish(c mux.Carrier, s mux.RawStream, clk carrier.Clock, hs *handshake.Session, kind mux.PathKind, reason uint32, cause error) error {
+func sendRejectAfterFinish(c mux.Carrier, s mux.RawStream, clk carrier.Clock, hs *handshake.Session, kind mux.PathKind, reason uint32, cause error, list ...byte) error {
 	payload := (&handshake.Reject{Reason: reason}).Marshal()
+	if errors.Is(cause, ErrDeviceRevoked) {
+		rej := frame.Reject{Reason: reason, Detail: "device-revoked"}
+		if len(list) <= frame.MaxRejectDevices {
+			rej.Devices = list
+		}
+		payload = rej.Append(nil)
+	}
 	sealed := c.Sealed() || kind == mux.PathRelay
 	if sealed {
 		body := frame.AppendFrame(nil, frame.Frame{Type: frame.TypeReject, Payload: payload})

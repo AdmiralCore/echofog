@@ -255,10 +255,16 @@ type DeviceStateDTO struct {
 	Primary  bool   `json:"primary"`
 	ReadOnly bool   `json:"readOnly"`
 	Banner   string `json:"banner,omitempty"`
+	// Revoked: this device was removed from the account; Erase: its profile is a linked copy and is to be erased.
+	Revoked bool `json:"revoked,omitempty"`
+	Erase   bool `json:"erase,omitempty"`
+	// CanTakeOver: the old primary device is gone and this one may take the account over.
+	CanTakeOver bool `json:"canTakeOver,omitempty"`
 }
 
 // DeviceDTO is a device of the account in the list of devices.
 type DeviceDTO struct {
+	ID      string `json:"id,omitempty"`
 	Label   string `json:"label,omitempty"`
 	Primary bool   `json:"primary"`
 	This    bool   `json:"this"`

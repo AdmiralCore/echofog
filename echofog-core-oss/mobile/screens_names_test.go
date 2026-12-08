@@ -27,7 +27,7 @@ var screenNames = map[string]int{
 	"AutoUnlock": 0, "GetProfiles": 0, "SelectProfile": 1, "IsRegistered": 0, "StartNode": 0, "GetMyID": 0,
 	"GetMyPubKey": 0, "GetProtocol": 0,
 	// the network
-	"GetNetworkStatus": 0, "GetAccessStatus": 0, "GetDeviceState": 0, "GetDevices": 0, "LinkDeviceScan": 1, "LinkDeviceConfirm": 3, "MakeDevicePrimary": 0, "ParseInvite": 1, "JoinInvite": 1,
+	"GetNetworkStatus": 0, "GetAccessStatus": 0, "GetDeviceState": 0, "GetDevices": 0, "LinkDeviceScan": 1, "LinkDeviceConfirm": 3, "MakeDevicePrimary": 0, "TakeOverAccount": 1, "RevokeDevice": 1, "WipeRevokedDevice": 0, "ParseInvite": 1, "JoinInvite": 1,
 	// contacts
 	"GetContacts": 0, "GetContactLink": 0, "AddContactByKey": 2, "DeleteContact": 1, "SetContactProfile": 3, "BlockPeer": 1,
 	"UnblockPeer": 1, "GetBlockedPeers": 0, "AcceptMessageRequest": 2, "DismissMessageRequest": 1, "ContactSafety": 1,
@@ -61,6 +61,8 @@ var screenNames = map[string]int{
 	"SetMediaLimit": 1, "ConnectionReport": 0, "GetLogs": 1, "GetLogsText": 0, "LogUI": 4,
 	"ChatThreads": 1, "ChatThread": 4, "ChatThreadTitle": 3, "ChatFollow": 3, "ChatFollowing": 1,
 	"ChatAttachments": 1, "RevokeContactLink": 0,
+	// nearby contacts (ANDROID-LAN-A)
+	"GetLANDiscovery": 0, "SetLANDiscovery": 1, "SetLANNetwork": 1,
 	// files (E19-PHONE-FILES-1a); choosing, opening and saving are the host's, not the page's
 	"AcceptFile": 1, "DeclineFile": 1, "CancelFile": 1, "ListFileTransfers": 1, "IsRiskyFile": 1,
 	// saved messages (PHONE-SAVED-ALBUM-1)

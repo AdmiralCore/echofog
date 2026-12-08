@@ -103,6 +103,10 @@ func (n *NodeApi) LinkDeviceConfirm(yes bool, code, password string) error {
 	return n.netDomain().LinkDeviceConfirm(yes, code, password)
 }
 
+func (n *NodeApi) TakeOverAccount(password string) error {
+	return n.netDomain().TakeOverAccount(password)
+}
+
 func (n *NodeApi) MakeDevicePrimary() error {
 	return n.netDomain().MakeDevicePrimary()
 }
@@ -189,7 +193,12 @@ func (n *NodeApi) RotateAccessSecret() (string, error) {
 }
 
 func (n *NodeApi) SetAccessMode(mode string) error {
-	return n.netDomain().SetAccessMode(mode)
+	d := n.netDomain()
+	// protocol 2 before its first start: the welcome screen asks then, and there is no backend yet
+	if _, notYet := d.(v2PendingBackend); notYet && n.node != nil && n.node.Cfg != nil {
+		return n.chooseV2Access(mode)
+	}
+	return d.SetAccessMode(mode)
 }
 
 func (n *NodeApi) SetAnonymity(mode string, walletDirect bool) error {
@@ -222,4 +231,8 @@ func (n *NodeApi) StopLocalDiscovery() {
 
 func (n *NodeApi) UnpinGuard(entry string) error {
 	return n.netDomain().UnpinGuard(entry)
+}
+
+func (n *NodeApi) RevokeDevice(id string) error {
+	return n.netDomain().RevokeDevice(id)
 }

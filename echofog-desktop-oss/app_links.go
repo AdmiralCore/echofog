@@ -141,13 +141,17 @@ func (a *App) serveLinkHandoff(ctx context.Context) {
 		safeEventsEmit(ctx, "link:open", link)
 	})}
 	go func() { _ = srv.Serve(ln) }()
-	go func() {
-		<-ctx.Done()
+	stop := sync.OnceFunc(func() {
 		_ = srv.Close()
 		// only remove the file if it still points here (a later window may have taken over)
 		if data, err := os.ReadFile(file); err == nil && strings.HasPrefix(string(data), ln.Addr().String()+" ") {
 			_ = os.Remove(file)
 		}
+	})
+	a.stopLinks.Store(&stop) // the quit closes it before the window goes (app_quit.go)
+	go func() {
+		<-ctx.Done()
+		stop()
 	}()
 }
 

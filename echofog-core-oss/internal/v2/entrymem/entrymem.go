@@ -12,6 +12,7 @@ import (
 	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -135,6 +136,10 @@ func linesOf(c *objects.Card) (out []string) {
 		case objects.SuiteReality2TCP:
 			scheme, sni = "reality2-tcp", objects.SuiteParams(a).GetSni()
 		default:
+			continue
+		}
+		// a card may say anything here, and the line is read back as text
+		if strings.IndexFunc(a.GetHost()+sni, func(r rune) bool { return r <= ' ' || strings.ContainsRune("&?#/@", r) }) >= 0 {
 			continue
 		}
 		if scheme != "noise3" && sni == "" {

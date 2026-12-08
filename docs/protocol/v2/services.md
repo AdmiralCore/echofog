@@ -175,9 +175,26 @@ message QueueRef {
 }
 ```
 
-The parser refuses the whole `Inner` when: `intro` is longer than **8192** bytes as sent; an object is
+The parser refuses the whole `Inner` when: `intro` is longer than **16384** bytes as sent; an object is
 missing, or `anchors` is above 640; a queue is missing, has another role than its field says, an anchor
 or a queue ID of a wrong length, or no end; the meeting secret is not 16 bytes.
+
+Sizes that carry a device list or prekeys, in one place:
+
+| object | at most, bytes |
+|---|---|
+| `devices/2` envelope (a letter to a member carries it whole at most this long) | 10752 |
+| `prekeys/2` envelope | 8192 |
+| `anchors/1` of an introduction | 640 |
+| introduction (`intro`) as sent | 16384 |
+
+The limits of the parts do not add up to the limit of the introduction: both the largest list and the largest
+prekeys do not fit together. The prekeys a device publishes are about 2.6 KiB, and with them the largest list fits.
+
+A frame that carries the device list and prekeys together is at most 16384 bytes, and the receiver refuses a longer one.
+The sender keeps within it by itself: an introduction carries the published prekeys, which have no one-time prekeys; a
+one-time prekey is asked for apart (BUNDLE, §4.1), as when prekeys are missing. The list and the signed prekey are never
+shortened.
 
 **A message with an intro lies in a plaintext bucket of at most 16384** (§4.3): with `intro` set, the
 body must parse and its ciphertext be at most 16384 + 40 bytes, else the `Inner` is refused. A sender
@@ -224,7 +241,7 @@ sig over "echofog/chat2/member-letter" ‖ account akey(33) ‖ device akey(33) 
 |---|---|---|
 | `account` | an Ed25519 akey, the signer of the list | is refused whole |
 | `devices_hash` | 32 bytes, SHA-256 of the list | is refused whole |
-| `devices` | absent, or a valid, unexpired devices/2 object, ≤ 6144 bytes, with that hash | is refused whole |
+| `devices` | absent, or a valid devices/2 object (unexpired unless a device signed it, objects.md §6), ≤ 10752 bytes, with that hash | is refused whole |
 | `device` | an Ed25519 akey that the list names | is refused whole |
 | `content` | 1..49152 bytes | is refused whole |
 | `sig` | verifies over the bytes above | is refused whole |
@@ -1796,6 +1813,50 @@ writer is held (for an edit, also the deletion of the message). What another lan
 whatever its number, replaces and confirms nothing.
 
 **Older builds** do not know `lane`: the signature of such an event does not verify for them.
+
+### 10.2 Removed devices in a group
+
+**The device signature.** An event written in a lane also carries `device_sig` (field 16): the Ed25519
+signature of the writing device's key over "echofog-ev-dev-v1" followed by the signed bytes without it.
+The signed bytes of the account then end with "dev" and `device_sig`, length-prefixed. An event with
+`device_sig` of another length, or without `lane`, is refused. An account that never had a second device
+writes in lane 0 and carries neither.
+
+**The record** is an event of kind 21 in a group: `DevicesBody` is `list` (1), the account's
+`echofog/devices/2` object, and `seen` (2), the heads of the author's chains over all lanes, at most 64.
+A copy takes it only if the list is signed by the event's author and `device_sig` verifies under the key
+of the list's primary device, listed with the event's lane. Its author must be a member where it stands (one
+of a banned or removed account has no effect); it needs no other right and no timeout stops it. Its list must be
+one that may follow the list of the author's record before it (objects.md §6: the chain of the primary device, no
+removed device listed again). Every takeover is stored, however close to another. A copy keeps
+at most 32 records of one author in a conversation. It computes the conversation again for a record only when
+the record changes what counts of the events held, and for at most 4 such records of one author an hour, takeovers aside (one
+past that is not stored and is asked for again). The primary device writes one into every
+group it is in when its list removes a device or was made by a takeover, and again when the list of a
+group that holds a record changes (a device linked afterwards counts only once a record names it).
+
+**The rule.** From the first record of an account in a group on, an event of that account in it,
+membership events included, counts only if
+- `device_sig` verifies under a key that a record lists for the event's lane and that no record removes; or
+- it is in the causal past (§10) of `seen` of every record that removes its signer (of every record that
+  the account, when the event has no signature that verifies). A device signature is therefore required
+  even when one device is left: a device that has been one of several keeps its lane and goes on signing.
+
+So what a removed device signed before its removal stays, what it signs afterwards has no effect, and the
+order of arrival does not matter: a record that comes late takes the effects back. The start of a group
+that its id names is never taken away. The records themselves are not cut. In direct chats there are no
+records: a removed device is refused by the transport and by the sealing of letters.
+
+**A takeover** (`reset_seq` above zero in the list) is shown by every copy as a system message of the
+group, once for each `reset_seq`, at most one of a member within 24 hours (by the dates of the records) and at
+most 3 of one member in all (the member chooses both), so
+that the others see that the member's devices changed.
+
+**Threat model.** The rule protects against a lost or stolen device that runs the ordinary application.
+A removed device keeps the account key: a modified client can make its own device lists and records, or
+take the account over, and is **not** stopped by this. Against it the other administrators ban the account
+or take its role (the removal then cuts what they had not seen, §10); the owner of a group has no such
+protection.
 
 ## 11. Conversation sync (`conv_sync`)
 

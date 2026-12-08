@@ -49,6 +49,7 @@
   <p id="lan-state" class="small muted" class:warn={locked}>
     {locked ? $t('lan.locked.' + (l.locked || 'anonymous')) : $t('lan.state.' + stateKey)}
   </p>
+  {#if l.temporary && !locked}<p class="small faint">{$t('lan.temporary')}</p>{/if}
   <p class="small faint">{$t('lan.public')}</p>
   {#if error}<p class="small error">{error}</p>{/if}
 </div>

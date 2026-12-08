@@ -356,7 +356,7 @@ func checkIntro(raw []byte, c *objects.Card, now time.Time) (*chatpb.LinkIntro, 
 	if err != nil {
 		return bad("intro", err)
 	}
-	dl, err := objects.VerifyDeviceList(in.GetDevices(), now)
+	dl, err := objects.VerifyCarriedDeviceList(in.GetDevices(), now)
 	if err != nil || dl.NodeID != c.NodeID {
 		return bad("device list", err)
 	}

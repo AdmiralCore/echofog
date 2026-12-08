@@ -11,7 +11,7 @@ import (
 // 1069: the codes are what the windows have their words under, so they do not change.
 func TestTheErrorCodesAreStable(t *testing.T) {
 	want := strings.Fields(`link-invite-expired link-invite-used link-invite-wrong link-not-primary link-confirm-owner
-		wrong-app-password link-wrong-digits unlock-profile link-unavailable not-caught-up lanes-exhausted read-only-device
+		wrong-app-password link-wrong-digits unlock-profile link-unavailable not-caught-up lanes-exhausted linked-copy read-only-device
 		link-broken link-old-version link-expired link-clock link-address link-bad account-copy-wrong
 		account-copy-other account-copy-password camera-only album-size no-such-file phone-settings
 		nothing-to-export slow-mode bad-profile no-permit own-link blocked-list-full contact-blocked

@@ -8,6 +8,7 @@ package chat
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -61,6 +62,7 @@ type letter struct {
 	pm   *chatpb.PersonalMessageProto
 	done func()
 	came []byte // the envelope, when it came with an introduction that held
+	env  [32]byte
 }
 
 func pendingKey(h [32]byte) []byte { return []byte(pendingPrefix + hex.EncodeToString(h[:])) }
@@ -191,6 +193,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	l := &letter{pendingLetter: pendingLetter{Node: senderKey.ID(), Device: deviceKey.ID(), At: s.cfg.Now().UnixNano(), Stored: stored}}
 	copy(l.ID[:], in.Id)
 	l.hash = seenHash(l.Device, in.Id)
+	l.env = sha256.Sum256(envelope)
 	keep := false
 	// a letter that goes no further is written here, one that is handed over where that ends
 	defer func() {
@@ -220,8 +223,14 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 		return nil, chatpb.StatusDuplicate, false, false
 	}
 
-	if status, transient := s.introduceKeys(l.Node, in.Intro); status != chatpb.StatusOK {
+	// What another device of this account says of its addresses is no address of the account: its card is (owndev.go).
+	ownLetter := l.Node == s.cfg.Self.Node && s.cfg.OwnPeers != nil
+	if status, transient := s.introduceOthers(ownLetter, l.Node, in.Intro); status != chatpb.StatusOK {
 		return nil, status, transient, false
+	}
+	// a removed device may still hold a ratchet with this one: nothing of it is taken, and so nothing is answered
+	if s.cfg.Revoked != nil && s.cfg.Revoked(l.Node, l.Device) {
+		return nil, chatpb.StatusRefused, false, false
 	}
 
 	old, have := s.pendingGet(l.hash)
@@ -263,7 +272,7 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 		return nil, chatpb.StatusRefused, true, false
 	}
 	// the letter opened: it is of this account, and so is what it says of its addresses
-	if in.Intro != nil {
+	if in.Intro != nil && !ownLetter {
 		if status, _ := s.introduce(l.Node, in.Intro); status == chatpb.StatusOK {
 			s.rememberIntro(envelope)
 			l.came = envelope
@@ -271,6 +280,14 @@ func (s *Service) open(ctx context.Context, envelope []byte, wait bool, stored i
 	}
 	keep = true
 	return l, chatpb.StatusOK, false, false
+}
+
+// introduceOthers is introduceKeys for a letter of somebody else.
+func (s *Service) introduceOthers(own bool, node [32]byte, in *chatpb.Intro) (uint32, bool) {
+	if own {
+		return chatpb.StatusOK, false
+	}
+	return s.introduceKeys(node, in)
 }
 
 // introduce hands the intro of a letter to the directory, before anything else of the letter is
@@ -341,7 +358,12 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	// interested in (ЧМ-2).
 	var res *dht.Resolved
 	var err error
-	if node == s.cfg.Self.Node {
+	if node == s.cfg.Self.Node && s.cfg.OwnPeers != nil {
+		var ok bool
+		if res, ok = s.cfg.OwnPeers.Writer(device, in.GetIntro().GetPrekeys()); !ok {
+			return nil, chatpb.StatusRefused, true
+		}
+	} else if node == s.cfg.Self.Node {
 		// another device of this account: the directory answers for one device at a time, ask for the one that writes
 		if !s.takeResolveSlot() {
 			return nil, chatpb.StatusRefused, true
@@ -356,10 +378,13 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	if res == nil || res.Devices == nil || res.Devices.NodeID != node {
 		return nil, chatpb.StatusRefused, false
 	}
-	var pk *objects.Prekeys
-	for _, p := range res.Prekeys {
-		if p != nil && p.DeviceID == device && p.VouchedBy(res.Devices) {
-			pk = p
+	pk := prekeysOf(res, device)
+	// an answer for an account names the keys of one device; what is kept may hold those of the one that writes
+	if k, ok := s.cfg.Dir.(knownKeeper); pk == nil && ok {
+		if mine, err := k.Known(WithDevice(ctx, device), node); err == nil && mine.Devices != nil && mine.Devices.NodeID == node {
+			if pk = prekeysOf(mine, device); pk != nil {
+				res = mine
+			}
 		}
 	}
 	if pk == nil {
@@ -384,6 +409,21 @@ func (s *Service) decrypt(ctx context.Context, in *chatpb.Inner, l *letter, pers
 	return plain, chatpb.StatusOK, false
 }
 
+// knownKeeper is a Directory that can answer from what it keeps alone.
+type knownKeeper interface {
+	Known(ctx context.Context, account [32]byte) (*dht.Resolved, error)
+}
+
+// prekeysOf is the keys of the device in an answer, nil without them.
+func prekeysOf(res *dht.Resolved, device [32]byte) *objects.Prekeys {
+	for _, p := range res.Prekeys {
+		if p != nil && p.DeviceID == device && p.VouchedBy(res.Devices) {
+			return p
+		}
+	}
+	return nil
+}
+
 // finish hands an opened letter to the application and, only when it was taken, remembers the ID,
 // queues the receipt and forgets the text.
 func (s *Service) finish(l *letter) (status uint32, transient bool) {
@@ -391,7 +431,7 @@ func (s *Service) finish(l *letter) (status uint32, transient bool) {
 		s.cfg.Introducing(l.Node, l.came)
 	}
 	if !l.Handed {
-		if err := s.dispatch(l.Node, l.Device, l.ID, l.pm, l.Stored); err != nil {
+		if err := s.dispatch(l.Node, l.Device, l.ID, l.pm, l.Stored, l.env); err != nil {
 			return chatpb.StatusRefused, true
 		}
 	}
@@ -492,7 +532,7 @@ func (s *Service) offer(p pendingLetter) {
 		return
 	}
 	// no stamp: a call that is offered again from the kept text does not ring
-	if s.dispatch(p.Node, p.Device, p.ID, pm, 0) != nil {
+	if s.dispatch(p.Node, p.Device, p.ID, pm, 0, [32]byte{}) != nil {
 		return
 	}
 	l := &letter{pendingLetter: p, hash: h, pm: pm}

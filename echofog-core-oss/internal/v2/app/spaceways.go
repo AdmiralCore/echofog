@@ -457,6 +457,7 @@ func (a *App) publishReach(ctx context.Context, rt spaceRuntime, c convlog.Conv,
 	}
 	ext, kem := spaceMailOf(rt, c.Group)
 	ext.Admit = a.admitFor(c, self)
+	a.recordDevices(ctx, c)
 	a.publishMemberKeys(ctx, c, self, kem)
 	body := reachBody(way, ext)
 	if cur, ok := l.Reaches(c)[self]; ok && bytes.Equal(cur.Secret, way.Secret) && cur.NotAfter == way.NotAfter && a.keepRecord(c, cur, body) {
@@ -485,6 +486,7 @@ func (a *App) publishMail(ctx context.Context, rt spaceRuntime, c convlog.Conv, 
 	if !l.Participant(c, l.Self()) {
 		return
 	}
+	a.recordDevices(ctx, c)
 	a.publishMemberKeys(ctx, c, self, kem)
 	ext.Admit = a.admitFor(c, self)
 	body := convlog.EncodeReachBodyExt(nil, nil, nil, ext.Queue.NotAfter, ext)

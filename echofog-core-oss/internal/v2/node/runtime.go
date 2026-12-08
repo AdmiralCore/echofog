@@ -292,6 +292,7 @@ type Runtime struct {
 	services     *service.Registry
 	localInfo    carrier.LocalInfo
 	noDirect     noDirectLog // why no direct path is tried, per peer
+	relayFailed  noDirectLog // what the relays answered when no circuit was made, per peer
 	relayc       *relayClient
 	reach        reachState
 	spaces       atomic.Pointer[SpaceWays]
@@ -454,6 +455,7 @@ type Runtime struct {
 	// mailboxDialHook is the same for the dials of the forwarding relay F.
 	mailboxDialHook func(*objects.Card) DialOpt
 	card            cardState // the account card (card.go)
+	own             ownChannel
 	// anchorDialHook is the same for the addresses of the listed anchors.
 	anchorDialHook func(BootstrapTarget) DialOpt
 	// anchorLookup finds the cards of an account by its node ID (the DHT); a test sets it.
@@ -633,6 +635,7 @@ func New(cfg Config) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node: card book: %w", err)
 	}
+	r.cardBook.SetOnList(func(account [32]byte) { go r.dropRevoked(account) })
 	r.cardBook.OnNewDevice(func(account [32]byte) {
 		if r.events != nil {
 			r.events.Emit(Event{Kind: EventContactDevice, Message: "a device list gained a device", At: r.clock.Now(), Contact: NodeID(account)})

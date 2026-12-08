@@ -342,3 +342,68 @@ func TestAWordFromADeviceThatIsNotListedIsNotHeard(t *testing.T) {
 		t.Fatal("a word without a device was taken")
 	}
 }
+
+// toFirst takes what b has on the way to the account into the first device alone, as a letter into its queue does.
+func (p *ownPair) toFirst(t *testing.T) {
+	t.Helper()
+	p.net.mu.Lock()
+	var mine []*chatpb.PersonalMessageProto
+	rest := p.net.queue[:0:0]
+	for _, l := range p.net.queue {
+		if l.from == p.b.node && l.to == p.a.node {
+			mine = append(mine, l.pm)
+		} else {
+			rest = append(rest, l)
+		}
+	}
+	p.net.queue = rest
+	p.net.mu.Unlock()
+	for _, m := range mine {
+		p.a.app.OnIncoming(context.Background(), p.b.node, m)
+	}
+	p.net.drain(t)
+}
+
+// What a contact writes reaches the one device it wrote to; that one passes it to the others (1091b). The same event,
+// shown once, and not passed round again.
+func TestWhatAContactWritesToOneDeviceShowsOnTheOther(t *testing.T) {
+	p := newOwnPair(t)
+	ctx := context.Background()
+	m, err := p.b.app.ChatSend(ctx, dm(p.a.nodeHex()), app.SendReq{Text: "ответ"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.toFirst(t)
+	for name, c := range map[string]*chatNode{"the one written to": p.a, "the other": p.a2} {
+		page, err := c.app.ChatHistory(ctx, dm(p.b.nodeHex()), "", 20)
+		if err != nil || len(page.Messages) != 1 || page.Messages[0].ID != m.ID || page.Messages[0].Mine {
+			t.Fatalf("history on %s: %+v, %v", name, page, err)
+		}
+	}
+	if n := p.w2.count(convsync.OwnCopyPrefix); n != 0 {
+		t.Fatalf("the copy was passed round again %d times", n)
+	}
+	// both devices get it from the contact itself and copy it to each other: still one message
+	p.fromB(t, "всем")
+	for _, c := range []*chatNode{p.a, p.a2} {
+		if page, err := c.app.ChatHistory(ctx, dm(p.b.nodeHex()), "", 20); err != nil || len(page.Messages) != 2 {
+			t.Fatalf("history after both got it: %+v, %v", page, err)
+		}
+	}
+}
+
+// What somebody writes who is not a contact waits where it came, as a request: it is not passed on.
+func TestWhatAStrangerWritesIsNotPassedToTheOtherDevices(t *testing.T) {
+	p := newOwnPair(t)
+	if err := p.a.app.DeleteContact(p.b.nodeHex()); err != nil {
+		t.Fatal(err)
+	}
+	before := p.w.count(convsync.OwnCopyPrefix)
+	if _, err := p.b.app.ChatSend(context.Background(), dm(p.a.nodeHex()), app.SendReq{Text: "кто здесь"}); err != nil {
+		t.Fatal(err)
+	}
+	p.toFirst(t)
+	if n := p.w.count(convsync.OwnCopyPrefix) - before; n != 0 {
+		t.Fatalf("%d copies of a stranger's message", n)
+	}
+}

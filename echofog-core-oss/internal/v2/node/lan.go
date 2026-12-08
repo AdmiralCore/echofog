@@ -11,8 +11,10 @@ import (
 
 	"github.com/echofog/echofog-core/internal/v2/carrier"
 	"github.com/echofog/echofog-core/internal/v2/lan"
+	"github.com/echofog/echofog-core/internal/v2/mux"
 	"github.com/echofog/echofog-core/internal/v2/objects"
 	pb "github.com/echofog/echofog-core/internal/v2/objects/pb"
+	"github.com/echofog/echofog-core/internal/v2/session"
 )
 
 // LANContact is a mutual contact device the app offers to the nearby-contacts feature
@@ -285,9 +287,18 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool
 	if r.hasPath(peer) {
 		return // already connected, over any path
 	}
-	card := r.cards.Peer(peer)
+	card := r.lanCard(peer)
 	if card == nil {
 		return
+	}
+	r.lanDialCard(ctx, ev, card, allowed)
+}
+
+// lanCard is the card to dial a contact by on the local link.
+func (r *Runtime) lanCard(peer DeviceID) *objects.Card {
+	card := r.cards.Peer(peer)
+	if card == nil {
+		return nil
 	}
 	// the LAN key is in the peer card only: an invitation or public card issued later has nothing to dial with here
 	if lanBaseAddr(card) == nil && card.Body.GetLanMask() == nil {
@@ -295,12 +306,36 @@ func (r *Runtime) lanDial(ctx context.Context, ev lan.Event, allowed func() bool
 			card = p
 		}
 	}
-	r.lanDialCard(ctx, ev, card, allowed)
+	return card
 }
 
 // lanDialCard dials card over the endpoint of ev.
 func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.Card, allowed func() bool) {
 	peer := DeviceID(ev.Device)
+	r.lanEndpoints(ctx, ev, card, allowed, func(dctx context.Context, opt DialOpt) error {
+		// a session that lost every path is replaced, not taken for the way to the peer
+		_, _, err := r.establishedReplacing(dctx, peer, opt, r.liveMainSession(peer))
+		return err
+	})
+}
+
+// lanAddPath binds one more path to a live session over the endpoint of ev (auto-lan.md §5.4). The path carries
+// nothing until it is proven (wire.md §8.6), and a failure of it costs the carrier pair no pause: the take-over of a
+// dead session needs the same address.
+func (r *Runtime) lanAddPath(ctx context.Context, ev lan.Event, est *session.Established, allowed func() bool) {
+	card := r.lanCard(DeviceID(ev.Device))
+	if card == nil || !allowed() {
+		return
+	}
+	r.lanEndpoints(ctx, ev, card, allowed, func(dctx context.Context, opt DialOpt) error {
+		opt.PathKind, opt.unproven, opt.repair = mux.PathDirect, true, true
+		_, err := r.addPathTo(dctx, est, opt, false)
+		return err
+	})
+}
+
+// lanEndpoints dials the ports ev names with the stored card until one of them works.
+func (r *Runtime) lanEndpoints(ctx context.Context, ev lan.Event, card *objects.Card, allowed func() bool, dial func(context.Context, DialOpt) error) {
 	card, base := lanTarget(card)
 	if base == nil {
 		return
@@ -318,14 +353,14 @@ func (r *Runtime) lanDialCard(ctx context.Context, ev lan.Event, card *objects.C
 		}
 		a := &pb.Addr{Suite: base.GetSuite(), Host: host, Port: uint32(p.Port), Mask: base.GetMask(), Params: base.GetParams(), Flags: base.GetFlags()}
 		dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		// a session that lost every path is replaced, not taken for the way to the peer
-		_, _, err := r.establishedReplacing(dctx, peer, DialOpt{
+		err := dial(dctx, DialOpt{
 			Card:     card,
 			Attempts: []carrier.Attempt{{Kind: carrier.AttemptCarrier, Suite: objects.SuiteNoise3, Addr: a}},
 			// The address answered with a valid ack on the node's own link: it is not "foreign", and a node
 			// without internet has no country at all, so the country policy must not cut it (auto-lan.md §5.2).
 			Explicit: true,
-		}, r.liveMainSession(peer))
+			lanLink:  true,
+		})
 		cancel()
 		if err == nil {
 			return

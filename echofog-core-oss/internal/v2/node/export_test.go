@@ -5,6 +5,8 @@ package node
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"github.com/echofog/echofog-core/internal/v2/chat"
 	chatpb "github.com/echofog/echofog-core/internal/v2/chat/pb"
@@ -370,6 +372,13 @@ func ChatDeliverOpen(ctx context.Context, r *Runtime, device DeviceID, env []byt
 // AnnounceQueuesForTest tells the contacts about the current queue as the fetch loop does after a round.
 func (r *Runtime) AnnounceQueuesForTest() { r.announceQueues() }
 
+// RelayUsedForTest is the device of the relay that carries the circuit dialed to the peer.
+func (r *Runtime) RelayUsedForTest(peer [32]byte) [32]byte {
+	r.relayc.mu.Lock()
+	defer r.relayc.mu.Unlock()
+	return r.relayc.lastRelay[peer]
+}
+
 // DeadRelaysForTest is how many IDs of relays whose circuit died are being avoided now.
 func (r *Runtime) DeadRelaysForTest() int {
 	dead, _ := r.relayc.dead.Active(r.clock.Now())
@@ -457,6 +466,7 @@ func (r *Runtime) AddOwnDeviceListForTest(raw []byte) error {
 	if err != nil {
 		return err
 	}
+	r.sawList(dl.Env.Seq)
 	return r.cardBook.AddDeviceList(dl)
 }
 
@@ -468,8 +478,145 @@ func OfferKeys(r *Runtime, account [32]byte, in *chatpb.Intro) error {
 	return r.chatDirectory().(*chat.KnownDir).OfferKeys(account, in)
 }
 
+// MarkLinkedForTest marks the profile of r as a copy made by a device link.
+func MarkLinkedForTest(r *Runtime) { _ = r.publishKV().Put([]byte(LinkedKey), []byte{1}) }
+
+// DeliverOwnWireForTest hands r a wire that chat/2 would deliver as written by the device of this account named by its
+// ID; next gets what is passed on to the rest of the node (nil: nobody).
+func DeliverOwnWireForTest(r *Runtime, device [32]byte, metadata string, next ...func(chat.Incoming) error) error {
+	var to func(chat.Incoming) error
+	if len(next) > 0 {
+		to = next[0]
+	}
+	return r.ownWires(to)(chat.Incoming{From: [32]byte(r.identity.NodeID), Device: device,
+		Message: &chatpb.PersonalMessageProto{Metadata: metadata}})
+}
+
+// KeepDeviceListForTest puts raw in the place of the kept device list, as a profile finds it at its start.
+func KeepDeviceListForTest(t interface{ Fatal(...any) }, r *Runtime, raw []byte) {
+	r.devList.mu.Lock()
+	defer r.devList.mu.Unlock()
+	if err := r.publishKV().Put([]byte(devicesKey), raw); err != nil {
+		t.Fatal(err)
+	}
+	r.devList.raw = raw
+}
+
+// OwnCardSeqForTest is the number of the kept card of the device; 0: none.
+func OwnCardSeqForTest(r *Runtime, device [32]byte) uint64 {
+	_, c, ok := r.keptCardOf(device)
+	if !ok {
+		return 0
+	}
+	return c.Seq
+}
+
+// SetOwnDirectoryForTest puts d in the place of the DHT for the records of the own devices and ends the rest between
+// two looks; the returned func gives the rest back.
+func SetOwnDirectoryForTest(r *Runtime, d ownDirectory) func() {
+	r.own.mu.Lock()
+	r.own.dir, r.own.asListed = d, true
+	r.own.published = nil
+	r.own.mu.Unlock()
+	pause := ownLookupPause
+	ownLookupPause = 0
+	return func() { ownLookupPause = pause }
+}
+
+// AgeOwnCardForTest makes the card of this device that much older.
+func AgeOwnCardForTest(r *Runtime, by time.Duration) error {
+	r.own.mu.Lock()
+	defer r.own.mu.Unlock()
+	var mine myOwnCard
+	raw, err := r.ownKV().Get([]byte("mine"))
+	if err == nil {
+		err = json.Unmarshal(raw, &mine)
+	}
+	if err != nil {
+		return err
+	}
+	mine.At -= int64(by / time.Second)
+	if raw, err = json.Marshal(mine); err != nil {
+		return err
+	}
+	return r.ownKV().Put([]byte("mine"), raw)
+}
+
+// OwnCardForTest is the kept card of the device.
+func OwnCardForTest(r *Runtime, device [32]byte) []byte {
+	rec, _, _ := r.keptCardOf(device)
+	return rec.Card
+}
+
+// KeepOwnCardForTest puts card in the place of the kept card of the device, whatever its number.
+func KeepOwnCardForTest(r *Runtime, device [32]byte, card []byte) error {
+	rec, _, ok := r.keptCardOf(device)
+	if !ok {
+		return ErrNoCard
+	}
+	rec.Card = card
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	return r.ownKV().Put(cardKey(device), raw)
+}
+
+// AccountListForTest is the accepted list of the account; nil: none.
+func AccountListForTest(r *Runtime) (*objects.DeviceList, error) { return r.accountList() }
+
 // MailboxLimited exposes the rule of the receiver's long poll to the tests.
 func MailboxLimited(bg Background) bool { return mailboxLimited(bg) }
+
+// OwnSlotForTest is the name of the queue the other devices are to write into now.
+func OwnSlotForTest(r *Runtime) string { return r.ownSlot() }
+
+// DeliverOwnWireFromQueueForTest is DeliverOwnWireForTest of a letter that lay in the own queue of that name.
+func DeliverOwnWireFromQueueForTest(r *Runtime, queue string, device [32]byte, metadata string) error {
+	blob := []byte(queue + metadata)
+	r.ownFetched(mailbox.RoleSpace, queue, blob)
+	return r.ownWires(nil)(chat.Incoming{From: [32]byte(r.identity.NodeID), Device: device,
+		Envelope: sha256.Sum256(blob), Message: &chatpb.PersonalMessageProto{Metadata: metadata}})
+}
+
+// HasSessionForTest says the session table holds a session with the device that has not ended.
+func (r *Runtime) HasSessionForTest(id DeviceID) bool {
+	for _, e := range r.table.Sessions() {
+		if e.Peer.DeviceID != [32]byte(id) {
+			continue
+		}
+		select {
+		case <-e.Session.Done():
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// HeldListForTest is the device list the card book holds of the account, nil: none.
+func (r *Runtime) HeldListForTest(account NodeID) []byte {
+	if dl := r.cardBook.DeviceList([32]byte(account)); dl != nil {
+		return dl.Env.Raw
+	}
+	return nil
+}
+
+// PutReachForTest keeps a pass of a device, as one of its grants would.
+func PutReachForTest(r *Runtime, account, device [32]byte, secret []byte, until time.Time) error {
+	return r.reach.store.put(reachEntry{secret: secret, notAfter: until, node: account, device: device})
+}
+
+// ReachSecretForTest is the pass kept of a device, or nil.
+func ReachSecretForTest(r *Runtime, device [32]byte) []byte { return r.reachSecret(device) }
+
+// ContactWiresForTest counts the wires about contacts this device sent to its own devices.
+func ContactWiresForTest(r *Runtime) int { return int(r.own.contactWires.Load()) }
+
+// DeviceRevokedAtForTest says whether this node knows the device of the account as removed.
+func DeviceRevokedAtForTest(r *Runtime, account, device [32]byte) bool {
+	return r.cardBook.Revoked(account, device)
+}
 
 // LANListen is the listener the node opens on a marked network.
 var LANListen = (*Runtime).lanListen
@@ -500,6 +647,11 @@ func (r *Runtime) LinkCardConn(ctx context.Context, card *objects.Card) (mailbox
 // LANOnOwnNetwork is the rule behind ViaLAN.
 func LANOnOwnNetwork(r *Runtime, d DeviceID, at netip.Addr) bool {
 	return r.lanFeature.Load().onOwnNetwork(d, at)
+}
+
+// LANHeard is a valid probe of the device: it is on the network, and nothing yet says where to dial it.
+func LANHeard(r *Runtime, d DeviceID, addr netip.Addr) {
+	r.lanFeature.Load().note(lan.Event{Kind: lan.EventNearbyOn, Device: lan.DeviceID(d), Addr: addr})
 }
 
 // OnDirectDialForTest is told every attempt to dial a card itself.

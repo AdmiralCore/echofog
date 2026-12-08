@@ -72,7 +72,7 @@ func TestProtocol2StartsWithoutV1Network(t *testing.T) {
 	require.Nil(t, n.Services)
 	require.Nil(t, n.Files)
 
-	require.NotNil(t, n.Storage, "storage works offline")
+	require.Nil(t, n.Storage, "the database is given up once the node has started")
 	require.NotNil(t, n.TonWallet, "the wallet comes up offline")
 	require.NotEqual(t, types.PeerID{}, n.ID, "the identity is loaded")
 	require.True(t, n.NetworkOff())

@@ -127,6 +127,9 @@ func (a *App) Report() string {
 	for _, s := range st.DirectSkipped {
 		line("direct path not tried: %s (peers: %d)", s.Reason, s.Peers)
 	}
+	for _, s := range st.RelayFailed {
+		line("relay did not connect: %s (peers: %d)", s.Reason, s.Peers)
+	}
 	ids := make([]int, 0, len(suites))
 	for s := range suites {
 		ids = append(ids, int(s))

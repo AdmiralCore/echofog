@@ -1,8 +1,10 @@
 package identity
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -14,8 +16,14 @@ import (
 // DeviceListLifetime is the lifetime of a device list (objects.md §6: at most 30 days).
 const DeviceListLifetime = 30 * 24 * time.Hour
 
+// maxRevokedKeys is how many removed keys a list holds (objects.md §6).
+const maxRevokedKeys = 64
+
 // MaxDevices is the processing limit of a device list (objects.md §6).
 const MaxDevices = 16
+
+// ErrDeviceRemoved refuses to list a device the account removed.
+var ErrDeviceRemoved = errors.New("identity: the device was removed from the account")
 
 // MaxLane is the highest lane number a device list gives out (services.md §10.1).
 const MaxLane = 63
@@ -41,15 +49,23 @@ type DeviceEntry struct {
 // object is verified before it is returned, so a bad entry (for example a non-Ed25519 key) is an
 // error here rather than at the peer.
 func (a *Account) SealDeviceList(seq, notAfter uint64, entries []DeviceEntry) ([]byte, error) {
-	return a.sealDeviceList(seq, notAfter, entries, 0)
+	return a.sealDeviceList(seq, notAfter, entries, 0, nil, 0)
 }
 
-// sealDeviceList is SealDeviceList that records lastLane, or the highest number of an entry, as the last given out.
-func (a *Account) sealDeviceList(seq, notAfter uint64, entries []DeviceEntry, lastLane uint32) ([]byte, error) {
+// SealDeviceListWith is SealDeviceList with the removed device keys and the number of the last reset (0: none).
+func (a *Account) SealDeviceListWith(seq, notAfter uint64, entries []DeviceEntry, revoked [][]byte, reset uint64) ([]byte, error) {
+	return a.sealDeviceList(seq, notAfter, entries, 0, revoked, reset)
+}
+
+// sealDeviceList is SealDeviceListWith that records lastLane, or the highest number of an entry, as the last given out.
+func (a *Account) sealDeviceList(seq, notAfter uint64, entries []DeviceEntry, lastLane uint32, revoked [][]byte, reset uint64) ([]byte, error) {
 	if len(entries) > MaxDevices {
 		return nil, fmt.Errorf("identity: %d devices in a list of at most %d", len(entries), MaxDevices)
 	}
-	body := &pb.DeviceList{Devices: make([]*pb.Device, 0, len(entries))}
+	body := &pb.DeviceList{Devices: make([]*pb.Device, 0, len(entries)), ResetSeq: reset}
+	for _, r := range revoked {
+		body.Revoked = append(body.Revoked, bytes.Clone(r))
+	}
 	for _, e := range entries {
 		var flags uint32
 		if e.Primary {
@@ -160,6 +176,9 @@ func (a *Account) IssueDeviceList(known *objects.DeviceList, self *Device, now t
 // IssueDeviceListFor is IssueDeviceList for a device that is named by its key alone: the main device adds a device it is
 // linking (LINK) without holding any of its secrets.
 func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKey, now time.Time, takeOver bool) ([]byte, error) {
+	if known != nil && known.IsRevoked(selfKey) {
+		return nil, ErrDeviceRemoved
+	}
 	self := struct{ pub keys.AKey }{selfKey}
 	var entries []DeviceEntry
 	haveSelf, hasPrimary := false, false
@@ -227,12 +246,13 @@ func (a *Account) IssueDeviceListFor(known *objects.DeviceList, selfKey keys.AKe
 		}
 		return string(entries[i].Key) < string(entries[j].Key)
 	})
-	var last uint64
+	var last, reset uint64
+	var revoked [][]byte
 	var lane uint32
 	if known != nil {
-		last, lane = known.Env.Seq, known.Body.GetLastLane()
+		last, reset, revoked, lane = known.Env.Seq, known.ResetSeq(), known.Revoked(), known.Body.GetLastLane()
 	}
-	return a.sealDeviceList(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, lane)
+	return a.sealDeviceList(NextDeviceListSeq(last, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, lane, revoked, reset)
 }
 
 // NumberDeviceList signs known again with a lane number for every device that has none, this device (self) first, when
@@ -265,7 +285,7 @@ func (a *Account) NumberDeviceList(known *objects.DeviceList, self keys.AKey, fl
 	if !changed {
 		return known.Env.Raw, nil
 	}
-	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, last)
+	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, last, known.Revoked(), known.ResetSeq())
 }
 
 // entryOf is the entry of a verified list, k its parsed key.
@@ -284,5 +304,77 @@ func (a *Account) RenewDeviceList(known *objects.DeviceList, now time.Time) ([]b
 		}
 		entries = append(entries, entryOf(k, d))
 	}
-	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Body.GetLastLane())
+	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Body.GetLastLane(), known.Revoked(), known.ResetSeq())
+}
+
+// IssueDeviceListWithout signs known above its number with the devices of revoke removed for good, beside those known
+// removes already, and with the later of the two resets. self is listed whatever known says (it must not be among the
+// removed), and is the primary one if none is left.
+func (a *Account) IssueDeviceListWithout(known *objects.DeviceList, revoke [][]byte, reset uint64, self keys.AKey, now time.Time) ([]byte, error) {
+	var revoked [][]byte
+	for _, r := range append(slices.Clone(known.Revoked()), revoke...) {
+		if !slices.ContainsFunc(revoked, func(x []byte) bool { return bytes.Equal(x, r) }) {
+			revoked = append(revoked, r)
+		}
+	}
+	gone := func(k []byte) bool {
+		return slices.ContainsFunc(revoked, func(x []byte) bool { return bytes.Equal(x, k) })
+	}
+	if gone(self) {
+		return nil, ErrDeviceRemoved
+	}
+	var entries []DeviceEntry
+	haveSelf, hasPrimary := false, false
+	for _, d := range known.Devices() {
+		k, err := keys.Parse(d.GetKey())
+		if err != nil || gone(k) {
+			continue
+		}
+		e := entryOf(k, d)
+		haveSelf = haveSelf || k.Equal(self)
+		hasPrimary = hasPrimary || e.Primary
+		entries = append(entries, e)
+	}
+	if !haveSelf {
+		entries = append(entries, DeviceEntry{Key: self, Added: now})
+	}
+	for i := range entries {
+		entries[i].Primary = entries[i].Primary || !hasPrimary && entries[i].Key.Equal(self)
+	}
+	return a.sealDeviceList(NextDeviceListSeq(known.Env.Seq, now), uint64(now.Add(DeviceListLifetime).Unix()), entries, known.Body.GetLastLane(), revoked, max(reset, known.ResetSeq()))
+}
+
+// ResetDeviceList drafts the list of a takeover (objects.md §6): self alone, as the primary device, in the lane after the
+// last one given out (floor: the highest this device knows of), and everybody known before removed. SignDeviceList puts
+// the takeover into the chain.
+func (a *Account) ResetDeviceList(known *objects.DeviceList, self keys.AKey, floor uint32, now time.Time) ([]byte, error) {
+	var revoked [][]byte
+	var last uint64
+	lane := floor
+	if known != nil {
+		if known.IsRevoked(self) {
+			return nil, ErrDeviceRemoved
+		}
+		last, revoked = known.Env.Seq, slices.Clone(known.Revoked())
+		lane = max(lane, known.Body.GetLastLane())
+		for _, d := range known.Devices() {
+			lane = max(lane, d.GetLane())
+			if !bytes.Equal(d.GetKey(), self) {
+				revoked = append(revoked, d.GetKey())
+			}
+		}
+	}
+	if n := len(revoked) - maxRevokedKeys; n > 0 { // readers keep what they have seen: a full list does not stop a takeover
+		revoked = revoked[n:]
+	}
+	entry := DeviceEntry{Key: self, Added: now, Primary: true}
+	if lane > 0 {
+		if lane >= MaxLane {
+			return nil, ErrLanesExhausted
+		}
+		lane++
+		entry.Lane = lane
+	}
+	seq := NextDeviceListSeq(last, now)
+	return a.sealDeviceList(seq, uint64(now.Add(DeviceListLifetime).Unix()), []DeviceEntry{entry}, lane, revoked, seq)
 }

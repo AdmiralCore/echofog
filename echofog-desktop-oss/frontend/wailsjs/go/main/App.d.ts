@@ -436,11 +436,17 @@ export function RetryPendingJoins():Promise<number>;
 
 export function RemoveJoinedPeer(arg1:string):Promise<void>;
 
+export function RevokeDevice(arg1:string):Promise<void>;
+
+export function WipeRevokedDevice():Promise<void>;
+
 export function ReportCallMember(arg1:string,arg2:string):Promise<void>;
 
 export function RequestRelayChange(arg1:string):Promise<void>;
 
 export function GetDeviceState():Promise<node.DeviceStateDTO>;
+
+export function TakeOverAccount(arg1:string):Promise<void>;
 
 export function MakeDevicePrimary():Promise<void>;
 

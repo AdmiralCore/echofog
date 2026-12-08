@@ -4,19 +4,65 @@ One account key is on every device (variant A, [link.md](link.md)). The devices 
 chat/2: a letter from the account to itself, **sealed for one device** (its own ratchet session), one letter per other device
 of the signed list `devices/2` ([objects.md](objects.md) §6), at most 3 of them.
 
-- **Way.** Over a session with that device only. Never the account's mailbox: the first device that fetched it would take what
-  another one is meant to open. A device that is away is retried until the term of the letter ends. No delivery receipt is sent
-  for it: the answer of the session is the confirmation.
+- **Way: the channel of the own devices.** Over an open session with that device, otherwise into the queue its card names
+  ([link.md](link.md), "Cards"). Never the account's mailbox: the first device that fetched it would take what another one is
+  meant to open. Never the directory: the letter is sealed with the prekeys of the card. A letter the queue took is done: no
+  delivery receipt is sent between own devices. A device that gave no card is not looked for (the sender notes
+  `no-own-device-card`); the letter rests until a card comes or its term ends.
+- **First letter.** It carries the sender's introduction as any first letter does; of it only the prekeys are used, against
+  the receiver's own list. It does not become an address of the account.
 - **Heard** only from a device of the account's own list, other than this one. A letter of this kind from anybody else, or from
   the own account without a listed device, is dropped. It is a wire (it has `metadata`): never shown as a message, never counted
   as a talk with anybody.
 
-## Copy of an outgoing message
+## Cards and lists
 
-`metadata = "fogself1:" ‖ hex(node ID of the contact)`, `conv_event` = the event of the direct chat exactly as it was sent to
-the contact (message, edit, delete, reaction). The receiving device takes it into its log of the chat of the account with that
+`metadata = "fogd1|" ‖ base64(device card)` and `metadata = "fogd1list|" ‖ base64(devices/2)`; term 30 days. See
+[link.md](link.md). They are taken by the node and never reach the application.
+
+## Contacts
+
+What a device knows of a contact goes to the other devices of the account: a hidden contact is in no directory, so a linked
+device has no other way to write to it. `metadata = "fogd1contact|" ‖ JSON`, at most 28 KiB, term 30 days; byte strings are
+base64.
+
+| field | content |
+|---|---|
+| `a` | node ID of the contact (32 bytes) |
+| `l` | the contact's `devices/2` |
+| `i` | the contact's introduction as it is kept (`Intro`, [services.md](services.md) §4.2.1): prekeys, mail anchors, queues, meeting secret |
+| `c` | cards of the contact's devices, at most 8 |
+| `p` | passes the contact gave, at most 8: `d` device ID, `s` secret (16 bytes), `t` end (unix seconds), `h` others hold it too |
+
+In the outbox the records have room of their own, and copies of what came in take the room of catch-up: neither shuts
+out a copy of what was written on this device.
+
+A record that does not fit goes without `l` (when `i` is there), then with fewer cards.
+
+- **Sent** for the contacts the user keeps, never for strangers or blocked accounts: all of them to a device that has just
+  been linked (once its card is there), then a record that changed (the term of a pass counts by the day).
+- **Taken** from a listed device only. Lists, cards and the introduction are checked against `a` as if they had come from
+  the contact. A pass replaces the one kept for the device only when it lasts longer, or replaces a shared one with one that
+  is not; its term is bound as that of `PASS_GRANT`. What came this way is not sent on.
+- **A pass is a bearer secret:** it travels in this channel only (sealed for one device) and is never logged.
+- **Removal:** a removed device is sent nothing more and keeps what it had. The contact refuses it by its identity
+  (`device-revoked`), not by the pass.
+
+## Copy of a message of a direct chat
+
+`metadata = "fogself1:" ‖ hex(node ID of the contact) [‖ "|" ‖ base64(the contact's devices/2)]`, `conv_event` = the event of the direct chat exactly as it was sent to
+the contact (message, edit, delete, reaction). A contact writes to one device of the account, so the device that takes an
+event from a contact sends it to the others the same way (not a message request, nothing of a blocked account); what came
+as a copy is not sent on, and the log shows an event once however many ways it came. The receiving device takes it into its log of the chat of the account with that
 contact; the log checks the signature and the chat id, so a copy can bring nothing the chat could not. Groups are not copied.
 Term: 24 hours.
+
+A device takes at most 200 copies at once and 20 a second after that. A copy over that is neither acknowledged nor
+dropped: it waits and is taken later.
+
+The list is there when the sender knows it: it names the contact's key, and a linked device may have no other way to it
+(a contact that is in no directory). The receiving node keeps it by its signature, only if it is the list of the node named,
+and takes it off the wire before the application sees the copy.
 
 ## State
 

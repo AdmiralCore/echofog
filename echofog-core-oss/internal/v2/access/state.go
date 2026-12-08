@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/echofog/echofog-core/internal/v2/objects"
 	"github.com/echofog/echofog-core/internal/v2/store"
 )
 
@@ -25,7 +26,7 @@ const stateVersion = 1
 // Bounds of a decoded record. They keep a damaged or hostile store value from asking for a huge
 // allocation and bound the pass list the node will hold in memory.
 const (
-	maxInvitationCard = 4096 // objects.md §3, envelope limit
+	maxInvitationCard = objects.MaxCardEnvelope // objects.md §3, envelope limit
 	maxEntriesLimit   = 10000
 	maxRecords        = 1 << 16
 	secretLen         = 16

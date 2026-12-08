@@ -225,10 +225,14 @@ func NewKnownDir(cfg KnownDirConfig) (*KnownDir, error) {
 
 var errNoData = errors.New("chat: nothing is known about the account")
 
-// listLive says a device list is usable now: not expired by the rule of Verify.
+// listLive says a device list is usable now: one a device signed was accepted and stays so until another follows it,
+// one no device signed holds while its term does.
 func listLive(dl *objects.DeviceList, now time.Time) bool {
 	if dl == nil {
 		return false
+	}
+	if dl.By() != nil {
+		return true
 	}
 	t := now.Unix()
 	return t <= 0 || dl.Env.NotAfter > uint64(t) || uint64(t)-dl.Env.NotAfter < objects.ClockSkew
@@ -599,12 +603,11 @@ func (d *KnownDir) fromDHT(ctx context.Context, account [32]byte, now time.Time)
 		return nil, err
 	}
 	dl := d.cfg.Book.DeviceList(account)
-	if !listLive(dl, now) || res.Devices.Env.Seq > dl.Env.Seq {
+	if !listLive(dl, now) || res.Devices.Newer(dl) {
 		_ = d.cfg.Book.AddDeviceList(res.Devices)
-		if kept := d.cfg.Book.DeviceList(account); kept != nil {
-			dl = kept
-		} else {
-			dl = res.Devices
+		if dl = d.cfg.Book.DeviceList(account); dl == nil { // refused: nothing is taken from it
+			d.fail(account, now)
+			return nil, errNoData
 		}
 	}
 	for _, c := range res.Cards {
@@ -623,7 +626,12 @@ func (d *KnownDir) fromDHT(ctx context.Context, account [32]byte, now time.Time)
 	d.mu.Unlock()
 	d.persist(account)
 
-	out := &dht.Resolved{Devices: dl, Cards: res.Cards}
+	out := &dht.Resolved{Devices: dl}
+	for _, c := range res.Cards {
+		if c != nil && dl.Contains(c.DeviceKey) {
+			out.Cards = append(out.Cards, c)
+		}
+	}
 	for _, dev := range d.candidates(dl) {
 		if only, ok := deviceOf(ctx); ok && dev != only {
 			continue
@@ -871,13 +879,14 @@ func (d *KnownDir) OfferKeys(account [32]byte, in *chatpb.Intro) error {
 // anything is kept, then the keys go the way of a bundle (keep). An intro with older anchors than the
 // ones kept changes nothing and is no fault: letters overtake each other. ErrBadIntro is final, any
 // other error is the store.
+// The signed list and the keys of a device are taken even when the addresses are older than the kept ones.
 func (d *KnownDir) Offer(account [32]byte, in *chatpb.Intro) error {
 	return d.offer(account, in, true)
 }
 
 func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) error {
 	now := d.cfg.Now()
-	dl, err := objects.VerifyDeviceList(in.GetDevices(), now)
+	dl, err := objects.VerifyCarriedDeviceList(in.GetDevices(), now)
 	if err != nil || dl.NodeID != account {
 		return fmt.Errorf("%w: device list", ErrBadIntro)
 	}
@@ -893,6 +902,9 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 	old, ok := d.Introduced(account)
 	// a link names a queue its maker chose: it moves no device of an account that has spoken itself
 	newest := addresses && !(ok && got.Recovery == nil && old.Recovery != nil) && d.noteDevice(account, pk.DeviceID, got)
+	// the signed list counts by its own order, whatever is said of addresses: a removal must not be lost because
+	// another device of the account spoke later
+	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
 	if ok && (got.Seq < old.Seq || got.Recovery == nil && old.Recovery != nil) {
 		// an older introduction may be that of another device of the account, whose keys are not held yet
 		if kept := d.cfg.Book.DeviceList(account); kept != nil && pk.VouchedBy(kept) {
@@ -905,7 +917,6 @@ func (d *KnownDir) offer(account [32]byte, in *chatpb.Intro, addresses bool) err
 		}
 		return nil // older, or a link where the account itself has spoken
 	}
-	_ = d.cfg.Book.AddDeviceList(dl) // an older or a conflicting list: the kept one decides
 	if kept := d.cfg.Book.DeviceList(account); kept == nil || !pk.VouchedBy(kept) {
 		return fmt.Errorf("%w: the device is not listed", ErrBadIntro)
 	}
@@ -988,6 +999,28 @@ func (d *KnownDir) Introduced(account [32]byte) (Introduction, bool) {
 		return Introduction{}, false
 	}
 	return i.got, true
+}
+
+// IntroducedAccounts names the accounts an introduction is kept of.
+func (d *KnownDir) IntroducedAccounts() [][32]byte {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := make([][32]byte, 0, len(d.intros))
+	for id := range d.intros {
+		out = append(out, id)
+	}
+	return out
+}
+
+// IntroductionBytes is the introduction of an account as it is kept, or nil: what another device of this account
+// needs to write to it (sync.md, "contacts").
+func (d *KnownDir) IntroductionBytes(account [32]byte) []byte {
+	v, err := d.cfg.KV.Get(introKey(account))
+	var r introRec
+	if err != nil || len(v) < 2 || v[0] != knownVersion || json.Unmarshal(v[1:], &r) != nil {
+		return nil
+	}
+	return r.Intro
 }
 
 // trimIntroductions drops the introductions of accounts that are not contacts: those older than
