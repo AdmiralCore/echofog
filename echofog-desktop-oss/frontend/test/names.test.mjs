@@ -55,6 +55,16 @@ test('every answer of a claim has its words', () => {
   assert.equal(retryLater('not-found'), false);
 });
 
+// names.md section 3: search by name is for hidden nodes only; the core refuses and writes nothing
+test('a node with a listener is told why it cannot be found by name', () => {
+  const o = claimOutcome({ status: 'names-needs-hidden' });
+  assert.deepEqual(o, { key: 'names.err.names-needs-hidden', waits: false });
+  assert.equal(texts.ru[o.key], 'Поиск по имени работает в скрытом режиме: иначе по имени можно узнать адрес устройства');
+  assert.equal(texts.en[o.key], "Search by name works in hidden mode: otherwise a device's address could be learnt from its name");
+  // the box shows what the core holds, not the click it refused
+  assert.match(read('../src/lib/components/NamesCard.svelte'), /box\.checked = !!\$names\.findable/);
+});
+
 // names.md section 5: a search says whether the server is busy or silent; nothing is sent again by itself
 test('a search has its own words, none of them those of a registration', () => {
   assert.equal(searchNote('rate'), 'names.search.busy');

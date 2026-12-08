@@ -45,7 +45,7 @@ export function searchQuery(input) {
   return { kind: raw.startsWith('@') ? 'exact' : 'prefix', text };
 }
 
-const OUTCOMES = ['taken', 'reserved', 'bad-name', 'too-soon', 'puzzle', 'rate', 'stale', 'invalid', 'queued', 'unavailable', 'no-relay', 'too-hard'];
+const OUTCOMES = ['taken', 'reserved', 'bad-name', 'too-soon', 'puzzle', 'rate', 'stale', 'invalid', 'queued', 'unavailable', 'no-relay', 'too-hard', 'names-needs-hidden'];
 // the change is kept and sent again by itself
 const WAITS = ['queued', 'unavailable', 'rate'];
 
