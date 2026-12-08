@@ -316,7 +316,7 @@ func finish(c mux.Carrier, g *mux.Guard, ctrl mux.RawStream, hs *handshake.Sessi
 	}
 	var src controlSource
 	if ctl != nil {
-		src = controlSource{peer: peerID}
+		src = newControlSource(peerID)
 		if kind == mux.PathDirect {
 			// Only a direct path says anything about the peer's network and our socket.
 			peer := remote
